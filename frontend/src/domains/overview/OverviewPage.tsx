@@ -27,7 +27,7 @@ import { useRunEventFeed } from '@shared/lib/useRunEventFeed';
 
 const { Text } = Typography;
 const numberFormat = new Intl.NumberFormat('ru-RU');
-const REFRESH_INTERVAL_MS = 30_000;
+const REFRESH_INTERVAL_MS = 60_000;
 
 /**
  * Перенос frontend/src/pages/Overview.jsx. Дашборд платформы: метрики, здоровье,

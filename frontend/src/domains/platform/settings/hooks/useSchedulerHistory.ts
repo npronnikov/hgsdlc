@@ -13,7 +13,7 @@ export function useSchedulerHistory(filter: SchedulerHistoryFilter, enabled = tr
     } catch {
       if (!signal.aborted) setSnapshot({ key });
     }
-  }, [key], { enabled, intervalMs: 15_000 });
+  }, [key], { enabled, intervalMs: 30_000 });
   const current = snapshot?.key === key ? snapshot : undefined;
   return { page: current?.page, loading: enabled && current == null, failed: current != null && !current.page };
 }
@@ -29,7 +29,7 @@ export function useSchedulerDeliveries(invocationId: string | undefined, offset:
     } catch {
       if (!signal.aborted) setSnapshot({ key });
     }
-  }, [key], { enabled: invocationId != null, intervalMs: 15_000 });
+  }, [key], { enabled: invocationId != null, intervalMs: 30_000 });
   const current = snapshot?.key === key ? snapshot : undefined;
   return { page: current?.page, loading: invocationId != null && current == null, failed: current != null && !current.page };
 }

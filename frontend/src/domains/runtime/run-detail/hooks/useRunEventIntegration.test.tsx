@@ -58,7 +58,7 @@ describe('live Run detail subscription', () => {
     await tick(0);
     expect(vi.mocked(apiRequest)).toHaveBeenCalledTimes(2);
     snapshot(projection(2), false);
-    await tick(2_000);
+    await tick(5_000);
     expect(vi.mocked(apiRequest)).toHaveBeenCalledTimes(4);
     snapshot(projection(2), true, 1);
     emit('run.updated', projection(3, { status: 'QUEUED', changes: ['RUN_CHANGED'] }));
@@ -66,7 +66,7 @@ describe('live Run detail subscription', () => {
     await tick(10_000);
     expect(vi.mocked(apiRequest)).toHaveBeenCalledTimes(4);
     await act(async () => { disconnect(); await Promise.resolve(); });
-    await tick(2_100);
+    await tick(5_100);
     expect(vi.mocked(apiRequest).mock.calls.length).toBeGreaterThan(4);
     unmount();
   });

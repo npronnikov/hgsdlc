@@ -29,7 +29,7 @@ function useWorkerProbe<T extends Measurement>(
       const current = !worker || (value?.worker_id === worker.worker_id && value.incarnation_id === key);
       setSnapshot({ key, value: current ? value : null });
     }
-  }, [key, worker?.worker_id], { enabled: canLoad, intervalMs: 15_000 });
+  }, [key, worker?.worker_id], { enabled: canLoad, intervalMs: 30_000 });
   return canLoad && snapshot?.key === key ? snapshot.value : null;
 }
 

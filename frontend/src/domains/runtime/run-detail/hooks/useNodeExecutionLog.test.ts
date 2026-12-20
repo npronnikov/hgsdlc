@@ -72,4 +72,26 @@ describe('useNodeExecutionLog', () => {
       hidden.mockRestore();
     }
   });
+
+  it('polls every five seconds when idle and returns to two seconds when new log data arrives', async () => {
+    fetchLog.mockResolvedValueOnce({ content: 'first', offset: 5, running: true })
+      .mockResolvedValueOnce({ content: '', offset: 5, running: true })
+      .mockResolvedValueOnce({ content: 'second', offset: 11, running: true })
+      .mockResolvedValueOnce({ content: '', offset: 11, running: false });
+    const { result } = renderHook(() => useNodeExecutionLog(attempt));
+    await advance(0);
+    await advance(2000);
+    expect(fetchLog).toHaveBeenCalledTimes(2);
+    await advance(4999);
+    expect(fetchLog).toHaveBeenCalledTimes(2);
+    await advance(1);
+    expect(fetchLog).toHaveBeenLastCalledWith('run-1', 'attempt-1', 5, 'stdout', expect.any(AbortSignal));
+    expect(result.current.content).toBe('firstsecond');
+    await advance(1999);
+    expect(fetchLog).toHaveBeenCalledTimes(3);
+    await advance(1);
+    expect(fetchLog).toHaveBeenCalledTimes(4);
+    await advance(5000);
+    expect(fetchLog).toHaveBeenCalledTimes(4);
+  });
 });

@@ -275,11 +275,11 @@ async function openRunActions(): Promise<void> {
   await screen.findByRole('menu');
 }
 
-// Триггерит один цикл фонового поллинга RunDetailView (интервал 2с).
-async function load2sPoll(): Promise<void> {
+// Триггерит один цикл фонового поллинга RunDetailView (интервал 5с).
+async function load5sPoll(): Promise<void> {
   await act(async () => {
     await new Promise((resolve) => {
-      setTimeout(resolve, 2100);
+      setTimeout(resolve, 5100);
     });
   });
 }
@@ -702,10 +702,10 @@ describe('RunDetailView active node auto-select', () => {
 
     currentNodeId = 'nodeB';
     vi.mocked(apiRequest).mockClear();
-    await load2sPoll();
+    await load5sPoll();
 
     expect(await screen.findByText('Node detail panel: nodeB')).toBeInTheDocument();
-  });
+  }, 10000);
 });
 
 describe('RunDetailView repeat run', () => {

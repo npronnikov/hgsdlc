@@ -155,8 +155,8 @@ describe('selected gate persisted comments and10.3 integration', () => {
     expect(screen.queryByText('Decision applied.')).toBeNull();
 
     commandStatus = 'applied';
-    expect(await screen.findByText('Decision applied.', {}, { timeout: 3500 })).toBeInTheDocument();
-  });
+    expect(await screen.findByText('Decision applied.', {}, { timeout: 7000 })).toBeInTheDocument();
+  }, 10000);
 
   it('opens artifact Source when a saved discussion is selected from explicit history', async () => {
     const path = '.hgsdlc/nodes/produce/attempt-1/report.md';
@@ -336,7 +336,7 @@ it('keeps an uncertain reply visible and replays it exactly after the gate close
   fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
   await screen.findByRole('button', { name: 'Retry original request' });
   review = activeReviewFixture({ phase: 'APPROVED' });
-  await screen.findByRole('button', { name: 'Show diff' }, { timeout: 5000 });
+  await screen.findByRole('button', { name: 'Show diff' }, { timeout: 7000 });
   expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('uncertain reply');
   expect(screen.getByRole('textbox', { name: 'Reply' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Send reply' })).toBeNull();
@@ -344,7 +344,7 @@ it('keeps an uncertain reply visible and replays it exactly after the gate close
   await screen.findByText('uncertain reply');
   expect(posts).toHaveLength(2);
   expect(posts[1]).toEqual(posts[0]);
-});
+}, 10000);
 });
 
 describe('GatePanel.review.test', () => {

@@ -240,7 +240,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
             nodeExecutions={nodeExecutions}
             autoRefresh={runActive}
             enabled={panelVisible}
-            refreshIntervalMs={2000}
+            refreshIntervalMs={5000}
           />
         ),
       },
@@ -481,7 +481,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
       hideNodeExecutionFilter
       autoRefresh={runActive}
       enabled={panelVisible}
-      refreshIntervalMs={2000}
+      refreshIntervalMs={5000}
     />
   ) : (
     <Text type="secondary">{t('runDetail.noExecution')}</Text>

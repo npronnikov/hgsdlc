@@ -39,7 +39,7 @@ export interface UseRunDetailResult {
   reload: (options?: { silent?: boolean; includeRuntimeSettings?: boolean; signal?: AbortSignal }) => Promise<void>;
 }
 
-const POLL_INTERVAL_MS = 2000;
+const POLL_INTERVAL_MS = 5000;
 
 export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
   const { t } = useTranslation();
@@ -274,7 +274,7 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
     if (attemptDetailsChanged(previous, projection)) refresh('nodes');
   }, [stream.invalidated, stream.ready, stream.runs, runId]);
 
-  // Поллинг каждые 2с, пока run активен (или до первой загрузки, пока run ещё null).
+  // Поллинг каждые 5с, пока run активен (или до первой загрузки, пока run ещё null).
   // На терминальном статусе планировщик отключается. useRunPolling закрывает три бага
   // v1-интервала: рекурсивный setTimeout + abort предыдущего тика (race), pause на
   // скрытой вкладке (document.hidden — больше нет «90 запросов/мин» в фоне), реальная

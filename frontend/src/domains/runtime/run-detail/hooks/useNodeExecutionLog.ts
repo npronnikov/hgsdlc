@@ -30,10 +30,12 @@ export function useNodeExecutionLog({
   const [content, setContent] = useState('');
   const [running, setRunning] = useState(true);
   const offsetRef = useRef(0);
+  const receivedContentRef = useRef(true);
 
   useEffect(() => {
     setContent('');
     offsetRef.current = 0;
+    receivedContentRef.current = true;
     setRunning(true);
   }, [runId, nodeExecutionId, source]);
 
@@ -44,6 +46,7 @@ export function useNodeExecutionLog({
     try {
       const data = await fetchNodeExecutionLog(runId, nodeExecutionId, offsetRef.current, source, signal);
       if (signal.aborted) return;
+      receivedContentRef.current = Boolean(data.content);
       if (data.content) {
         setContent((prev) => prev + data.content);
       }
@@ -53,7 +56,7 @@ export function useNodeExecutionLog({
       if (!signal.aborted) setRunning(false);
     }
   }, [runId, nodeExecutionId, source], {
-    intervalMs: 2000,
+    intervalMs: () => receivedContentRef.current ? 2000 : 5000,
     enabled: enabled && Boolean(runId && nodeExecutionId),
     repeat: running,
   });

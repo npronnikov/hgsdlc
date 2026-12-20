@@ -17,7 +17,7 @@ import { CodeChangesWorkbench, createRunCodeDataSource } from '@domains/runtime/
 import { TESTIDS } from '@shared/index';
 import type { RunCodeEditorProps } from '../model';
 
-const POLL_INTERVAL_MS = 10_000;
+const POLL_INTERVAL_MS = 30_000;
 
 export function RunCodeEditor({
   runId,

@@ -20,9 +20,9 @@ Monitor server load and free disk space to spot resource shortages in time. Data
 ## How it works
 
 1. Open Settings → Workers and select a worker in the table to inspect CPU, memory, disk space, and logs.
-2. Open Data Maintenance to set the retention period for completed Runs (3 days by default) and the cleanup cron. Retention starts at the last activity of each Run.
+2. Open Data Maintenance to set the retention period for completed Runs (120 days by default) and the cleanup cron. Retention starts at the last activity of each Run.
 3. Use Delete Runs by Date for manual deletion, including emergency disk space recovery. Choose a date no later than yesterday, review the preview, and confirm. Operators can explicitly include protected benchmark Runs.
-4. Check the global `run-retention-purge` job history for database deletion results. The cleanup queue shows pending jobs and errors by owner. A Worker processes its own queue upon startup and every 30 seconds. Previous file cleanup logs remain available separately.
+4. Check the global `run-retention-purge` job history for database deletion results. The cleanup queue shows pending jobs and errors by owner. A Worker processes its own queue upon startup and every 120 seconds. Previous file cleanup logs remain available separately.
 
 ## Retained data
 

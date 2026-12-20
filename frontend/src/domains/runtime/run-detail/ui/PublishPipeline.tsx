@@ -195,7 +195,7 @@ export function PublishPipeline({
     runId: run?.run_id,
     autoRefresh: run?.status === 'waiting_publish' || run?.status === 'awaiting_merge',
     enabled: visible,
-    refreshIntervalMs: 2000,
+    refreshIntervalMs: 5000,
   });
   const publishEvents = publishAudit.events.filter((event) => event.event_type?.startsWith('publish_'));
 

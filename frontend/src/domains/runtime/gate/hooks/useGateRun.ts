@@ -388,7 +388,7 @@ export function useGateRun({ runId, gateId, active = true, onResolved }: UseGate
   useRunSectionRefresh(async (signal, reason) => {
     await readBarrier.runAutomatic(signal, () => load(signal, reason === 'manual', true));
   }, { runId, section: 'gate', resourceKey: context, enabled: active && !!runId && !!gateId,
-    repeat: !resolvedGate, intervalMs: 2000, onInvalidate: clearReads });
+    repeat: !resolvedGate, intervalMs: 5000, onInvalidate: clearReads });
 
   const setRunAndGate = useCallback((nextRun: GateRun | null, nextGate: Gate | null) => {
     setRun(nextRun);

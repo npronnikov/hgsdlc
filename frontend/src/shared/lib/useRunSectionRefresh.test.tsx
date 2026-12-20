@@ -197,7 +197,7 @@ describe('shared Run section refresh', () => {
     expect(pending[1]!.signal.aborted).toBe(true);
     await tick();
     expect(pending).toHaveLength(3);
-    await tick(30_000);
+    await tick(60_000);
     expect(streams).toHaveLength(3);
     snapshot(projection(2, sectionValues({ outboundHooks: 2 })));
     expect(pending[2]!.signal.aborted).toBe(true);

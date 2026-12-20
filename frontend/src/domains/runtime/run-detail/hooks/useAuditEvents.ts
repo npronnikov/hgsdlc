@@ -47,7 +47,7 @@ export function useAuditEvents({
   hideNodeExecutionFilter = false,
   autoRefresh = false,
   enabled = true,
-  refreshIntervalMs = 2000,
+  refreshIntervalMs = 5000,
 }: UseAuditEventsArgs): UseAuditEventsResult {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [filterNodeExecutionId, setFilterNodeExecutionId] = useState<string | undefined>(undefined);

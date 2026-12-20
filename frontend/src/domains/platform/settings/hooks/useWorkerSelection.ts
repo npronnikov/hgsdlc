@@ -36,7 +36,7 @@ export function useWorkerSelection(enabled: boolean): WorkerSelection & { refres
       }
     },
     [directoryRevision],
-    { enabled: enabled && (directory == null || workerSelectionRequired), intervalMs: 15_000 },
+    { enabled: enabled && (directory == null || workerSelectionRequired), intervalMs: 30_000 },
   );
 
   return { workers, executionSettingsRevision: directory?.execution_settings_revision,

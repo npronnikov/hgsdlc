@@ -379,10 +379,10 @@ describe('useFlowDebugger — characterization', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(result.current.debugRuns.map((run) => run.run_id)).toEqual(['run-1']);
       vi.mocked(debugApi.loadDebugRuns).mockResolvedValue([{ run_id: 'run-2', status: 'completed' }]);
-      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
       expect(result.current.debugRuns.map((run) => run.run_id)).toEqual(['run-2']);
       expect(debugApi.loadDebugRuns).toHaveBeenLastCalledWith('my-flow@1.1', expect.any(AbortSignal));
-      await act(async () => { await vi.advanceTimersByTimeAsync(36_000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(62_000); });
       expect(listConnection).toBeDefined();
       act(() => listConnection!.onEvent({ event: 'run.snapshot', data: JSON.stringify({
         schemaVersion: 1, snapshotId: 'debug-snapshot', part: 0, complete: true, runs: [],

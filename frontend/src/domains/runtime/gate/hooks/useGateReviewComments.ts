@@ -178,7 +178,7 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
     await readBarrier.runAutomatic(signal, () => load(signal));
   }, {
     runId: runId ?? review?.run_id, section: 'gate', resourceKey: actorContext,
-    intervalMs: 2000, enabled: enabled && active && !!gateId,
+    intervalMs: 5000, enabled: enabled && active && !!gateId,
     repeat: input ? ['AWAITING_INPUT', 'FAILED_VALIDATION'].includes(input.phase.toUpperCase()) : !!review && !isReviewClosed(review.phase),
     onInvalidate: () => {
       ++sequence.current;

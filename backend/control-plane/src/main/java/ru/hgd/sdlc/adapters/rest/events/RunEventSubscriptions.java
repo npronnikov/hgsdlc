@@ -63,7 +63,7 @@ public final class RunEventSubscriptions implements RunEventFeed.Sink, AutoClose
         this.overview = overview;
         this.overviewMapper = overviewMapper;
         this.feedSubscription = feed.subscribe(this);
-        overviewRefresh.scheduleWithFixedDelay(this::refreshOverview, 30, 30, TimeUnit.SECONDS);
+        overviewRefresh.scheduleWithFixedDelay(this::refreshOverview, 60, 60, TimeUnit.SECONDS);
     }
 
     public void open(SseEmitter emitter, RunProjectionFilter filter, boolean overviewView, RunStreamAccess.Handle access) {

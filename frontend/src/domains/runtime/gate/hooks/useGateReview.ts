@@ -104,7 +104,7 @@ export function useGateReview({ gateId, runId, active = true, actorId, enabled, 
     await readBarrier.runAutomatic(signal, () => load(signal, true));
   }, {
     runId: runId ?? state?.run_id, section: 'gate', resourceKey: context,
-    intervalMs: 2000, enabled: enabled && active && !!gateId,
+    intervalMs: 5000, enabled: enabled && active && !!gateId,
     repeat: !isReviewClosed(state?.phase),
     onInvalidate: () => {
       ++sequence.current;

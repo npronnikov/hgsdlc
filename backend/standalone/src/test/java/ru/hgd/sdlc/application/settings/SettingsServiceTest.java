@@ -205,7 +205,7 @@ class SettingsServiceTest {
         SettingsService service = newService(repository);
 
         Assertions.assertEquals(10, service.getRuntimeSettings().diskMinFreeGb());
-        Assertions.assertEquals(3, service.getRuntimeSettings().workspaceRetentionDaysTerminal());
+        Assertions.assertEquals(120, service.getRuntimeSettings().workspaceRetentionDaysTerminal());
         Assertions.assertEquals(10, service.getRuntimeSettings().workspaceRetentionDaysActive());
         Assertions.assertEquals(WorkspaceRetentionSettings.DAILY_CLEANUP_CRON, service.getRuntimeSettings().workspaceCleanupCron());
 
@@ -363,18 +363,18 @@ class SettingsServiceTest {
 
         SettingsService service = newService(repository);
 
-        Assertions.assertEquals(10, service.getRuntimeSettings().serverMetricIntervalSeconds());
+        Assertions.assertEquals(30, service.getRuntimeSettings().serverMetricIntervalSeconds());
         Assertions.assertEquals(7, service.getRuntimeSettings().serverMetricRetentionDays());
 
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
                 "/tmp/workspace", "qwen", null, 900, null, null, null, null, null, null,
-                null, null, null, null, 30, 14, null, null,
+                null, null, null, null, 10, 14, null, null,
                 false, "en", "qwen --acp", "", false, null, null, null, "tester"
         ));
 
-        Assertions.assertEquals("30", storage.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY).getSettingValue());
+        Assertions.assertEquals("10", storage.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY).getSettingValue());
         Assertions.assertEquals("14", storage.get(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY).getSettingValue());
-        Assertions.assertEquals(30, service.getRuntimeSettings().serverMetricIntervalSeconds());
+        Assertions.assertEquals(10, service.getRuntimeSettings().serverMetricIntervalSeconds());
         Assertions.assertEquals(14, service.getRuntimeSettings().serverMetricRetentionDays());
 
         service.updateRuntimeSettings(new UpdateRuntimeSettingsCommand(
@@ -383,7 +383,7 @@ class SettingsServiceTest {
                 false, "en", "qwen --acp", "", false, null, null, null, "tester"
         ));
 
-        Assertions.assertEquals("30", storage.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY).getSettingValue());
+        Assertions.assertEquals("10", storage.get(SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY).getSettingValue());
         Assertions.assertEquals("14", storage.get(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY).getSettingValue());
 
         Assertions.assertThrows(

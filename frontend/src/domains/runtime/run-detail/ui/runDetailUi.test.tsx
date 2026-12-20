@@ -2517,7 +2517,7 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     let visibility: DocumentVisibilityState = 'visible';
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
     render(<RunCodeEditor runId="r1" runStatus="running" />);
-    act(() => { vi.advanceTimersByTime(10_000); });
+    act(() => { vi.advanceTimersByTime(30_000); });
     const before = lastWorkbenchProps?.refreshKey;
     act(() => { visibility = 'hidden'; document.dispatchEvent(new Event('visibilitychange')); });
     expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(false);
@@ -2527,7 +2527,7 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(true);
     // На возобновлении поллинга сразу догоняем пропущенные изменения — без ожидания тика.
     expect(lastWorkbenchProps?.refreshKey).toBe((before ?? 0) + 1);
-    act(() => { vi.advanceTimersByTime(10_000); });
+    act(() => { vi.advanceTimersByTime(30_000); });
     expect(lastWorkbenchProps?.refreshKey).toBe((before ?? 0) + 2);
   });
 
@@ -2547,7 +2547,7 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     vi.stubGlobal('IntersectionObserver', FakeObserver as unknown as typeof IntersectionObserver);
     try {
       render(<RunCodeEditor runId="r1" runStatus="running" />);
-      act(() => { vi.advanceTimersByTime(10_000); });
+      act(() => { vi.advanceTimersByTime(30_000); });
       const before = lastWorkbenchProps?.refreshKey;
 
       // Панель ушла под display:none (keep-alive таба) — поллинг останавливается.
@@ -2560,19 +2560,19 @@ describe('RunCodeEditor read-only gating + default panel', () => {
       act(() => { observerCallback([{ isIntersecting: true } as IntersectionObserverEntry], [] as unknown as IntersectionObserver); });
       expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(true);
       expect(lastWorkbenchProps?.refreshKey).toBe((before ?? 0) + 1);
-      act(() => { vi.advanceTimersByTime(10_000); });
+      act(() => { vi.advanceTimersByTime(30_000); });
       expect(lastWorkbenchProps?.refreshKey).toBe((before ?? 0) + 2);
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it('обновляет workbench ровно раз в 10 секунд во время running', () => {
+  it('обновляет workbench ровно раз в 30 секунд во время running', () => {
     render(<RunCodeEditor runId="r1" runStatus="running" />);
 
     expect(screen.getByTestId('workbench-mock')).toHaveTextContent('0');
     act(() => {
-      vi.advanceTimersByTime(9_999);
+      vi.advanceTimersByTime(29_999);
     });
     expect(screen.getByTestId('workbench-mock')).toHaveTextContent('0');
 
@@ -2582,7 +2582,7 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     expect(screen.getByTestId('workbench-mock')).toHaveTextContent('1');
 
     act(() => {
-      vi.advanceTimersByTime(10_000);
+      vi.advanceTimersByTime(30_000);
     });
     expect(screen.getByTestId('workbench-mock')).toHaveTextContent('2');
   });
@@ -2596,7 +2596,7 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     render(<RunCodeEditor runId="r1" runStatus={runStatus} />);
 
     act(() => {
-      vi.advanceTimersByTime(20_000);
+      vi.advanceTimersByTime(60_000);
     });
 
     expect(screen.getByTestId('workbench-mock')).toHaveTextContent('0');
@@ -2606,14 +2606,14 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     const { rerender } = render(<RunCodeEditor runId="r1" runStatus="running" />);
     expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(true);
     act(() => {
-      vi.advanceTimersByTime(10_000);
+      vi.advanceTimersByTime(30_000);
     });
     const refreshKeyBeforePause = lastWorkbenchProps?.refreshKey;
 
     rerender(<RunCodeEditor runId="r1" runStatus="waiting_gate" />);
     expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(false);
     act(() => {
-      vi.advanceTimersByTime(20_000);
+      vi.advanceTimersByTime(60_000);
     });
 
     expect(lastWorkbenchProps?.refreshKey).toBe(refreshKeyBeforePause);

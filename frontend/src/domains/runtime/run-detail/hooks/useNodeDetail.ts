@@ -207,7 +207,7 @@ export function useNodeDetail({
     }
   }, {
     runId, section: 'audit', resourceKey: JSON.stringify([promptKey, waitingForPrompt]),
-    enabled: promptEnabled, repeat: waitingForPrompt && !renderedPrompt, intervalMs: 2000,
+    enabled: promptEnabled, repeat: waitingForPrompt && !renderedPrompt, intervalMs: 5000,
     onInvalidate: clearPrompt,
   });
 

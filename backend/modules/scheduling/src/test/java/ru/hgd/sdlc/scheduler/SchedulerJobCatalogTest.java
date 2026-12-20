@@ -23,14 +23,14 @@ class SchedulerJobCatalogTest {
     @ParameterizedTest
     @CsvSource({
             "run-schedule-dispatch,runtime.scheduler.run-schedules.dispatch-interval-ms,30,10",
-            "pr-queue,runtime.pr-queue.interval-ms,30,20",
-            "catalog-pr-queue,runtime.pr-queue.interval-ms,30,20",
+            "pr-queue,runtime.pr-queue.interval-ms,60,20",
+            "catalog-pr-queue,runtime.pr-queue.interval-ms,60,20",
             "benchmark-dispatch,benchmark.dispatch-interval-ms,60,15",
-            "benchmark-evidence,benchmark.evidence-interval-ms,30,18",
-            "benchmark-judge,benchmark.judge-interval-ms,30,22",
-            "benchmark-report,benchmark.judge-interval-ms,30,22",
-            "notification-delivery,hgsdlc.notifications.delivery-interval,10,0",
-            "scheduler-worker-sync,hgsdlc.scheduler.worker-sync-interval,10,0"
+            "benchmark-evidence,benchmark.evidence-interval-ms,60,18",
+            "benchmark-judge,benchmark.judge-interval-ms,60,22",
+            "benchmark-report,benchmark.judge-interval-ms,60,22",
+            "notification-delivery,hgsdlc.notifications.delivery-interval,30,0",
+            "scheduler-worker-sync,hgsdlc.scheduler.worker-sync-interval,30,0"
     })
     void usesCurrentRecurringPropertiesAndFixedFirstDelays(String id, String property, long interval, long initial) {
         var environment = new MockEnvironment();
@@ -97,8 +97,8 @@ class SchedulerJobCatalogTest {
         var catalog = new SchedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)));
         var now = Instant.parse("2026-03-28T15:00:00Z");
         assertThat(catalog.get(SchedulerJobName.RUN_SCHEDULE_DISPATCH).nextDue(now)).isEqualTo(now.plusSeconds(30));
-        assertThat(catalog.get(SchedulerJobName.PR_QUEUE).nextDue(now)).isEqualTo(now.plusSeconds(30));
-        assertThat(catalog.get(SchedulerJobName.CATALOG_PR_QUEUE).nextDue(now)).isEqualTo(now.plusSeconds(30));
+        assertThat(catalog.get(SchedulerJobName.PR_QUEUE).nextDue(now)).isEqualTo(now.plusSeconds(60));
+        assertThat(catalog.get(SchedulerJobName.CATALOG_PR_QUEUE).nextDue(now)).isEqualTo(now.plusSeconds(60));
         assertThat(catalog.get(SchedulerJobName.RUN_SCHEDULE_DISPATCH).firstDue(now)).isEqualTo(now.plusSeconds(10));
         assertThat(catalog.get(SchedulerJobName.PR_QUEUE).firstDue(now)).isEqualTo(now.plusSeconds(20));
         assertThat(catalog.get(SchedulerJobName.CATALOG_PR_QUEUE).firstDue(now)).isEqualTo(now.plusSeconds(20));
@@ -109,13 +109,13 @@ class SchedulerJobCatalogTest {
     }
 
     @Test
-    void evidenceAndJudgeBothDefaultToThirtySeconds() {
+    void evidenceAndJudgeBothDefaultToSixtySeconds() {
         var catalog = new SchedulerJobCatalog(new MockEnvironment(), new SchedulerTimingDefaults(Duration.ofSeconds(30)));
         var completed = Instant.parse("2026-12-16T00:00:00Z");
         assertThat(catalog.get(SchedulerJobName.BENCHMARK_EVIDENCE).nextDue(completed))
-                .isEqualTo(completed.plusSeconds(30));
+                .isEqualTo(completed.plusSeconds(60));
         assertThat(catalog.get(SchedulerJobName.BENCHMARK_JUDGE).nextDue(completed))
-                .isEqualTo(completed.plusSeconds(30));
+                .isEqualTo(completed.plusSeconds(60));
     }
 
     @Test

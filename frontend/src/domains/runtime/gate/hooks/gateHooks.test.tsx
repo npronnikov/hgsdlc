@@ -1386,9 +1386,9 @@ describe('useGateReview', () => {
   it('periodic refresh updates remote state without resolving', async () => {
     const { result, onResolved } = await setup();
     current = reviewFixture({ phase: 'APPROVED' });
-    await waitFor(() => expect(result.current.state?.phase).toBe('APPROVED'), { timeout: 3500 });
+    await waitFor(() => expect(result.current.state?.phase).toBe('APPROVED'), { timeout: 7000 });
     expect(onResolved).not.toHaveBeenCalled();
-  });
+  }, 10000);
   it('does not send unauthorized commands using old role-derived rights', async () => {
     current.permissions = { ...current.permissions, can_approve: false, can_rework: false, can_start_review: false };
     const { result } = await setup();

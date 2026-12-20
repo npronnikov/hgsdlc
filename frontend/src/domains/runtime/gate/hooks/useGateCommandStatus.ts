@@ -21,7 +21,7 @@ export function useGateCommandStatus(actorScope: string, gateId?: string | null,
         setResult({ key, status: null });
       } else if (!signal.aborted) throw error;
     }
-  }, { runId, section: 'gate', resourceKey: key, intervalMs: 2000,
+  }, { runId, section: 'gate', resourceKey: key, intervalMs: 5000,
     enabled: (active || current === 'accepted' || (accepted && current === undefined)) && !!gateId && !!commandId,
     repeat: current === undefined || current === 'accepted',
     // A command can be accepted before its first receipt read. Keep tracking it while hidden.

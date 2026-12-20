@@ -361,7 +361,7 @@ class RunEventConnection {
       if (!this.stopped) {
         this.publish({ ...this.state, ready: false });
         if (!document.hidden) {
-          const delay = disabled ? 30_000 : Math.min(30_000, 1_000 * 2 ** Math.min(this.failures++, 5));
+          const delay = disabled ? 60_000 : Math.min(30_000, 1_000 * 2 ** Math.min(this.failures++, 5));
           this.timer = setTimeout(() => {
             this.timer = null;
             if (!this.stopped && !document.hidden) void this.open();

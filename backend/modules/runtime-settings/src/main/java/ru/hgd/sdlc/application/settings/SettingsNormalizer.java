@@ -21,11 +21,11 @@ public class SettingsNormalizer implements PromptLanguagePolicy {
     private static final int DEFAULT_DISK_MIN_FREE_GB = 10;
     private static final int MIN_DISK_MIN_FREE_GB = 0;
     private static final int MAX_DISK_MIN_FREE_GB = 1024;
-    private static final int DEFAULT_WORKSPACE_RETENTION_DAYS_TERMINAL = 3;
+    private static final int DEFAULT_WORKSPACE_RETENTION_DAYS_TERMINAL = 120;
     private static final int DEFAULT_WORKSPACE_RETENTION_DAYS_ACTIVE = 10;
     private static final int MIN_WORKSPACE_RETENTION_DAYS = 1;
     private static final int MAX_WORKSPACE_RETENTION_DAYS = 3650;
-    private static final int DEFAULT_SERVER_METRIC_INTERVAL_SECONDS = 10;
+    private static final int DEFAULT_SERVER_METRIC_INTERVAL_SECONDS = 30;
     private static final int MIN_SERVER_METRIC_INTERVAL_SECONDS = 5;
     private static final int MAX_SERVER_METRIC_INTERVAL_SECONDS = 3600;
     private static final int DEFAULT_SERVER_METRIC_RETENTION_DAYS = 7;

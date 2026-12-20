@@ -78,7 +78,7 @@ public class EventStreamConfiguration {
             ObjectMapper mapper,
             @Value("${hgsdlc.events.postgres.poll-millis:1000}") int pollMillis,
             @Value("${hgsdlc.events.postgres.network-timeout-millis:10000}") int networkTimeoutMillis,
-            @Value("${hgsdlc.events.postgres.monitor-interval-seconds:10}") int monitorSeconds,
+            @Value("${hgsdlc.events.postgres.monitor-interval-seconds:30}") int monitorSeconds,
             @Value("${hgsdlc.events.postgres.queue-warning-threshold:0.1}") double threshold) {
         // Do not create a PostgreSQL connection or execute its SQL in the local mode.
         PostgresNotificationReceiver.ConnectionFactory connections = mode == Mode.CLUSTER

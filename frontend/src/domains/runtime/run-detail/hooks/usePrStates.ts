@@ -20,7 +20,7 @@ export interface UsePrStatesResult {
   refresh: () => Promise<void>;
 }
 
-export function usePrStates({ runId, enabled, repeat = true, intervalMs = 15000 }: UsePrStatesArgs): UsePrStatesResult {
+export function usePrStates({ runId, enabled, repeat = true, intervalMs = 30000 }: UsePrStatesArgs): UsePrStatesResult {
   const [prStates, setPrStates] = useState<RunPrStateLike[]>([]);
   const clearRead = useCallback(() => setPrStates([]), []);
   useLayoutEffect(clearRead, [runId, enabled, clearRead]);

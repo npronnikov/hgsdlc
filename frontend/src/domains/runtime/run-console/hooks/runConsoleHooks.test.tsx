@@ -1109,10 +1109,10 @@ describe('useRunList.test', () => {
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(result.current.total).toBe(0);
-      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
       expect(result.current.runs).toEqual([{ run_id: 'r-1', status: 'completed' }]);
       expect(result.current.stats.completed).toBe(1);
-      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
       expect(fetchRunsMock).toHaveBeenCalledTimes(3);
       expect(fetchRunListCountsMock).toHaveBeenCalledTimes(3);
       expect(fetchProjectsMock).toHaveBeenCalledTimes(1);
@@ -1138,9 +1138,9 @@ describe('useRunList.test', () => {
     const wrapper = ({ children }: PropsWithChildren) => <RunEventSessionContext.Provider value="list-session">{children}</RunEventSessionContext.Provider>;
     const { result, unmount } = renderHook(() => useRunList(), { wrapper });
     try {
-      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
       expect(fetchRunsMock).toHaveBeenCalledTimes(2);
-      await act(async () => { await vi.advanceTimersByTimeAsync(36_000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(62_000); });
       expect(connected).toBeDefined();
       act(() => connected!.onEvent({ event: 'run.snapshot', data: JSON.stringify({
         schemaVersion: 1, snapshotId: 'snapshot', part: 0, complete: true, runs: [],
@@ -1150,7 +1150,7 @@ describe('useRunList.test', () => {
       expect(result.current.total).toBe(0);
       await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
       expect(fetchRunsMock).toHaveBeenCalledTimes(duringSse);
-      await act(async () => { disconnect!(); await vi.advanceTimersByTimeAsync(7000); });
+      await act(async () => { disconnect!(); await vi.advanceTimersByTimeAsync(12000); });
       expect(fetchRunsMock.mock.calls.length).toBeGreaterThan(duringSse);
       expect(result.current.total).toBe(12);
     } finally {

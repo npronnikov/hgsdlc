@@ -656,7 +656,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     if (!debugListRequest.current) await refreshDebugRuns(signal);
   }, [debugCanonicalName, debugFeed.scopeKey, debugFeed.invalidated], {
     enabled: Boolean(debugCanonicalName) && !debugFeed.ready,
-    intervalMs: 5000,
+    intervalMs: 10000,
   });
 
   const {

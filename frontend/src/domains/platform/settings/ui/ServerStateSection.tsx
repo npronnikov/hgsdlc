@@ -318,7 +318,7 @@ export function ServerStateSection({
             noStyle
             rules={[{ required: true, message: t('settingsPage.fieldRequired') }]}
           >
-            <InputNumber aria-label={t('settingsPage.workspaceRetentionTerminal')} min={1} max={3650} precision={0} style={{ width: 120 }} placeholder="3" />
+            <InputNumber aria-label={t('settingsPage.workspaceRetentionTerminal')} min={1} max={3650} precision={0} style={{ width: 120 }} placeholder="120" />
           </Form.Item>
         </SettingRow>
         <Alert style={{ marginBottom: 12 }} type={settings.workspace_retention_days_terminal < 90 ? 'warning' : 'info'}
@@ -348,7 +348,7 @@ export function ServerStateSection({
             noStyle
             rules={[{ required: true, message: t('settingsPage.fieldRequired') }]}
           >
-            <InputNumber min={5} max={3600} precision={0} style={{ width: 120 }} placeholder="10" />
+            <InputNumber min={5} max={3600} precision={0} style={{ width: 120 }} placeholder="30" />
           </Form.Item>
         </SettingRow>
         <SettingRow

@@ -324,7 +324,7 @@ class WorkerSettingsPostgresTest {
     @Test
     void splitWorkerAcknowledgesCommittedSettingsWhileMetricScheduleRetriesTheSameRevision() throws Exception {
         var old = settings.getRuntimeSettings();
-        int newIntervalSeconds = 30;
+        int newIntervalSeconds = old.serverMetricIntervalSeconds() == 60 ? 30 : 60;
         var newInterval = Duration.ofSeconds(newIntervalSeconds);
         var writerToken = adminToken();
         var scheduler = mock(TaskScheduler.class);

@@ -61,7 +61,7 @@ export function useGateClarification(
       if (!signal.aborted) setReadError(error as Error);
       throw error;
     }
-  }, { runId: runId ?? gate?.run_id, section: 'gate', resourceKey: gateId, intervalMs: 2000, enabled: active,
+  }, { runId: runId ?? gate?.run_id, section: 'gate', resourceKey: gateId, intervalMs: 5000, enabled: active,
     repeat: !observedStatus || observedStatus === 'awaiting_input',
     onInvalidate: () => { ++authorizationEpoch.current; setGate(null); setObservedStatus(undefined); setReadError(null); } });
 

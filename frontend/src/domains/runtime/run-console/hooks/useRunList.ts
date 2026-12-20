@@ -190,7 +190,7 @@ export function useRunList({
 
   useRunPolling(async (signal, reason) => {
     if (reason !== 'initial') await load(true, signal);
-  }, [load, stream.invalidated], { intervalMs: 5000, enabled: !stream.ready });
+  }, [load, stream.invalidated], { intervalMs: 10000, enabled: !stream.ready });
 
   useEffect(() => {
     if (stream.invalidated) {

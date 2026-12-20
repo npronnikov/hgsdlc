@@ -16,15 +16,15 @@ public record SchedulerTimingDefaults(Duration externalGatePollInterval) {
             "${runtime.scheduler.run-schedules.dispatch-interval-ms:30000}",
             Duration.ofSeconds(10));
     public static final FixedDelay PR_QUEUE = new FixedDelay(
-            "${runtime.pr-queue.interval-ms:30000}",
+            "${runtime.pr-queue.interval-ms:60000}",
             Duration.ofSeconds(20));
     public static final FixedDelay CATALOG_PR_QUEUE = PR_QUEUE;
     public static final FixedDelay BENCHMARK_DISPATCH = new FixedDelay(
             "${benchmark.dispatch-interval-ms:60000}", Duration.ofSeconds(15));
     public static final FixedDelay BENCHMARK_EVIDENCE = new FixedDelay(
-            "${benchmark.evidence-interval-ms:30000}", Duration.ofSeconds(18));
+            "${benchmark.evidence-interval-ms:60000}", Duration.ofSeconds(18));
     public static final FixedDelay BENCHMARK_JUDGE = new FixedDelay(
-            "${benchmark.judge-interval-ms:30000}", Duration.ofSeconds(22));
+            "${benchmark.judge-interval-ms:60000}", Duration.ofSeconds(22));
 
     public static Duration parseDuration(String value) {
         return DurationStyle.detectAndParse(value, ChronoUnit.MILLIS);

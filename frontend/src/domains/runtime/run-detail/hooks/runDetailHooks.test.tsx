@@ -77,10 +77,10 @@ describe('useNodeDetail prompt', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(result.current.promptLoading).toBe(true);
     expect(result.current.renderedPrompt).toBe('');
-    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(result.current.promptLoading).toBe(false);
     expect(result.current.renderedPrompt).toBe('Built prompt');
-    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
     expect(fetchAiExecutionDetails).toHaveBeenCalledTimes(2);
   });
 
@@ -89,7 +89,7 @@ describe('useNodeDetail prompt', () => {
     const { result } = renderHook(useNodeDetail, { initialProps: execution(props(), 'failed') });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(result.current.promptLoading).toBe(false);
-    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
     expect(fetchAiExecutionDetails).toHaveBeenCalledTimes(1);
   });
 
@@ -100,9 +100,9 @@ describe('useNodeDetail prompt', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(result.current.promptLoading).toBe(true);
     rerender(execution(args, 'failed'));
-    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(result.current.promptLoading).toBe(false);
-    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
     expect(fetchAiExecutionDetails).toHaveBeenCalledTimes(2);
   });
 
@@ -114,7 +114,7 @@ describe('useNodeDetail prompt', () => {
     rerender(execution(args, 'succeeded', 'execution-2'));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(result.current.renderedPrompt).toBe('Built prompt');
-    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
     expect(fetchAiExecutionDetails).toHaveBeenCalledTimes(2);
   });
 });
@@ -388,7 +388,7 @@ describe('useRunPolling.test', () => {
  *   - на терминальном статусе опрос останавливается (enabled flip), refresh() после
  *     retry и смена runId перезапускают его;
  *   - AbortError глотается без записи в error;
- *   - адаптивный интервал: 2s пока run активен, 10s пока run неизвестен.
+ *   - адаптивный интервал: 5s пока run активен, 10s пока run неизвестен.
  */
 
 
@@ -435,7 +435,7 @@ describe('useRunPolling (flow-debug)', () => {
     renderHook(() => useRunPolling('run-1'));
     await tickFor(0);
     expect(callPaths()).toEqual(['/runs/run-1', '/runs/run-1/nodes']);
-    await tickFor(2000);
+    await tickFor(5000);
     expect(callPaths()).toEqual([
       '/runs/run-1', '/runs/run-1/nodes',
       '/runs/run-1', '/runs/run-1/nodes',
@@ -453,14 +453,14 @@ describe('useRunPolling (flow-debug)', () => {
     expect(callPaths()).toHaveLength(2);
 
     // retry: бэкенд перевёл ран в активный; refresh() переворачивает enabled —
-    // планировщик перезапускается немедленным тиком и дальше тикает каждые 2s.
+    // планировщик перезапускается немедленным тиком и дальше тикает каждые 5s.
     mockRunResponse('running');
     await act(async () => {
       await result.current.refresh();
     });
     expect(result.current.isActive).toBe(true);
     await tickFor(0);
-    await tickFor(2000);
+    await tickFor(5000);
     expect(callPaths().filter((path) => path === '/runs/run-1')).toHaveLength(4);
   });
 
@@ -480,7 +480,7 @@ describe('useRunPolling (flow-debug)', () => {
     rerender({ runId: 'run-2' });
     await tickFor(0);
     expect(callPaths().slice(2)).toEqual(['/runs/run-2', '/runs/run-2/nodes']);
-    await tickFor(2000);
+    await tickFor(5000);
     expect(callPaths().filter((path) => path === '/runs/run-2')).toHaveLength(2);
   });
 
@@ -495,7 +495,7 @@ describe('useRunPolling (flow-debug)', () => {
     expect(result.current.error).toBeNull();
   });
 
-  it('polls at 2s once the run is active, but 10s while the run is unknown', async () => {
+  it('polls at 5s once the run is active, but 10s while the run is unknown', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
       if (path.endsWith('/nodes')) return [];
       throw new Error('network down');
@@ -503,9 +503,9 @@ describe('useRunPolling (flow-debug)', () => {
     renderHook(() => useRunPolling('run-1'));
     await tickFor(0);
     expect(callPaths()).toHaveLength(2);
-    await tickFor(2000);
+    await tickFor(5000);
     expect(callPaths()).toHaveLength(2);
-    await tickFor(8000);
+    await tickFor(5000);
     expect(callPaths()).toHaveLength(4);
   });
 

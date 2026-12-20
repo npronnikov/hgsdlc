@@ -111,7 +111,7 @@ class WorkerWorkspaceCleanupExecutorTest {
             context.refresh();
             var schedule = context.getBean(JobRegistry.class).schedules().getFirst();
             assertThat(schedule.name()).isEqualTo("workspace-cleanup-queue");
-            assertThat(schedule.timing().intervalMillis()).isEqualTo(30_000L);
+            assertThat(schedule.timing().intervalMillis()).isEqualTo(120_000L);
             assertThat(schedule.timing().initialDelayMillis()).isZero();
             assertThat(schedule.timing().fixedRate()).isFalse();
             assertThat(schedule.timing().cron()).isNull();

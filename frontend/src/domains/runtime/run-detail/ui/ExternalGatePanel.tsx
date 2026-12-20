@@ -148,7 +148,7 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active, visible = tr
     }
   }, {
     runId, section: 'externalGate', resourceKey: JSON.stringify([nodeExecutionId, active]),
-    intervalMs: 5000, enabled: visible && Boolean(runId && nodeExecutionId), repeat: active, onInvalidate: clearRead,
+    intervalMs: 10000, enabled: visible && Boolean(runId && nodeExecutionId), repeat: active, onInvalidate: clearRead,
   });
 
   const retryDispatch = useCallback(async (executionId: string): Promise<void> => {

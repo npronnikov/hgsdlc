@@ -505,7 +505,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             worker.context().getBean("ownedWorkerTimers", ScheduledTaskRegistrar.class).destroy();
             var jobs = worker.context().getBean(JobRegistry.class);
             var schedule = jobs.schedules().stream().filter(job -> job.name().equals("workspace-cleanup-queue")).findFirst().orElseThrow().timing();
-            assertThat(schedule.intervalMillis()).isEqualTo(30_000L);
+            assertThat(schedule.intervalMillis()).isEqualTo(120_000L);
             assertThat(schedule.initialDelayMillis()).isZero();
             assertThat(schedule.fixedRate()).isFalse();
             assertThat(schedule.cron()).isNull();
@@ -553,7 +553,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                         "http://127.0.0.1:" + unresponsive.getLocalPort(), identity.workerId());
                 routes.refresh();
                 purgeOldRun(token, second);
-                await().atMost(Duration.ofSeconds(40)).untilAsserted(() ->
+                await().atMost(Duration.ofSeconds(140)).untilAsserted(() ->
                         assertThat(cleanupError(second)).contains("writers"));
             }
         }
@@ -649,7 +649,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         try (var directory = Files.newDirectoryStream(ownerRoot)) {
             secureOperations = directory instanceof SecureDirectoryStream<?>;
         }
-        await().atMost(Duration.ofSeconds(40)).untilAsserted(() -> {
+        await().atMost(Duration.ofSeconds(140)).untilAsserted(() -> {
             var errors = jdbcTemplate.queryForList("""
                     SELECT last_error FROM workspace_cleanup_jobs WHERE target_kind='RUN' AND target_key=?
                     """, String.class, runId.toString());

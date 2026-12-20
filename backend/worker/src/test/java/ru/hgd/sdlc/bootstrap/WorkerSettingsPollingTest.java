@@ -76,7 +76,7 @@ class WorkerSettingsPollingTest {
                 var interval = context.getBean(ServerMetricSamplerJob.class).activeInterval();
                 if (Duration.ofSeconds(5).equals(interval)) {
                     updatedSample.countDown();
-                } else if (Duration.ofSeconds(10).equals(interval)) {
+                } else if (Duration.ofSeconds(30).equals(interval)) {
                     originalSample.countDown();
                 }
                 return null;
@@ -90,7 +90,7 @@ class WorkerSettingsPollingTest {
             context.refresh();
 
             var metrics = context.getBean(ServerMetricSamplerJob.class);
-            assertThat(metrics.effectiveSchedule()).isEqualTo("PT10S");
+            assertThat(metrics.effectiveSchedule()).isEqualTo("PT30S");
             assertThat(originalSample.await(5, TimeUnit.SECONDS)).isTrue();
 
             storedValues.set(Map.of("runtime.server_metric_interval_seconds", "5",

@@ -14,10 +14,10 @@ public final class SystemJobs {
     // Повторяет отложенную очистку ресурсов процессов ACP. Раз в минуту, первый вызов через минуту.
     public static final FixedDelay ACP_DEFERRED_CLEANUP = springDelay("acp-deferred-cleanup", "60000", "60000");
 
-    // Разбирает очередь полного удаления workspace. Первый вызов сразу, затем каждые 30 с.
-    public static final FixedDelay WORKSPACE_CLEANUP_QUEUE = springDelay("workspace-cleanup-queue", "30000", "0");
+    // Разбирает очередь полного удаления workspace. Первый вызов сразу, затем каждые 120 с.
+    public static final FixedDelay WORKSPACE_CLEANUP_QUEUE = springDelay("workspace-cleanup-queue", "120000", "0");
 
-    // Записывает загрузку CPU и память. Первый замер сразу, затем по умолчанию каждые 10 с по fixed rate из БД.
+    // Записывает загрузку CPU и память. Первый замер сразу, затем по умолчанию каждые 30 с по fixed rate из БД.
     public static final Job SERVER_METRIC_SAMPLE = new Job("server-metric-sample", SPRING,
             "database fixed rate " + SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY);
 

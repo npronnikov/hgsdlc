@@ -3,7 +3,7 @@
  *
  * В frontend shared/useRunPolling — это generic-планировщик опроса. Здесь
  * специализированная реализация v1-контракта: загрузка run/nodes + адаптивный
- * интервал (2s для активных прогонов, 10s для завершённых). Сам цикл опроса
+ * интервал (5s для активных запусков, 10s пока статус неизвестен). Сам цикл опроса
  * делегируется в @shared/useRunPolling — это закрывает три бага v1-цикла:
  *   1) race — ответ от предыдущего тика мог прийти позже свежего и перезаписать его;
  *   2) нет pause на скрытой вкладке — setInterval тикал в фоне («90 запросов/мин»);
@@ -21,7 +21,7 @@ import { useRunEventFeed } from '@shared/lib/useRunEventFeed';
 import type { RunProjection } from '@shared/lib/runEventFeed';
 import { attemptDetailsChanged, mergeAttemptProjections, mergeRunProjection, runDetailChanged } from '@shared/lib/runEventProjection';
 
-const ACTIVE_POLL_MS = 2000;
+const ACTIVE_POLL_MS = 5000;
 const IDLE_POLL_MS = 10000;
 
 export interface UseRunPollingResult {
@@ -55,7 +55,7 @@ export function useRunPolling(runId: string | null): UseRunPollingResult {
   const observed = useRef<RunProjection>();
   const targeted = useRef<{ run?: AbortController; nodes?: AbortController }>({});
 
-  // Адаптивный интервал: 2s для активного прогона, 10s для завершённого.
+  // Адаптивный интервал: 5s для активного запуска, 10s пока статус неизвестен.
   // Обновляется load'ом после получения runData; читается функцией intervalMs планировщика.
   const isActiveRef = useRef(false);
   // Первичная загрузка после смены runId: держим спиннер до первого завершённого тика.

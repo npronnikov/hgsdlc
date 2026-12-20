@@ -217,7 +217,7 @@ describe('shared stream subscriptions', () => {
     vi.mocked(streamSseEvents).mockReset().mockResolvedValue('disabled');
     const states: RunFeedState[] = [];
     subscriber('session', '/events/runs?runId=run-1', states);
-    await vi.advanceTimersByTimeAsync(29_999);
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(vi.mocked(streamSseEvents)).toHaveBeenCalledTimes(1);
     expect(states.at(-1)?.ready).toBe(false);
     await vi.advanceTimersByTimeAsync(1);

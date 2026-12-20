@@ -3131,7 +3131,7 @@
     "workspaceCleanupDesc": "After the retention period expires, eligible terminal runs, audit events, logs, artifacts and entire workspaces are permanently deleted. Active and protected runs are excluded.",
     "diskFreeSpace": "Free {{free}} of {{total}}",
     "workspaceRetentionTerminal": "Terminal run retention, days",
-    "workspaceRetentionTerminalHint": "Counted from the last run activity (default: 3 days).",
+    "workspaceRetentionTerminalHint": "Counted from the last run activity (default: 120 days).",
     "workspaceCleanupCron": "Automatic run deletion schedule (cron)",
     "workspaceCleanupCronHint": "Spring cron expression in the Scheduler time zone.",
     "workspaceCleanupCronRequired": "Cron expression is required",

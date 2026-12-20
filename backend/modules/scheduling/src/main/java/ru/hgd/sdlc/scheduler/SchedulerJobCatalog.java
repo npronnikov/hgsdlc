@@ -54,9 +54,9 @@ public final class SchedulerJobCatalog {
             @Override public Instant nextDue(Instant completedAt) { return retentionSchedule(completedAt).due(); }
         });
         fixed(SchedulerJobName.NOTIFICATION_DELIVERY, () -> Duration.ZERO,
-                () -> configuredDelay("hgsdlc.notifications.delivery-interval", "10s"));
+                () -> configuredDelay("hgsdlc.notifications.delivery-interval", "30s"));
         fixed(SchedulerJobName.SCHEDULER_WORKER_SYNC, () -> Duration.ZERO,
-                () -> configuredDelay("hgsdlc.scheduler.worker-sync-interval", "10s"));
+                () -> configuredDelay("hgsdlc.scheduler.worker-sync-interval", "30s"));
     }
 
     public SchedulerJobDefinition get(SchedulerJobName job) {

@@ -70,7 +70,7 @@ test('run console refreshes the open gate discussion and terminal list in the co
   const commentsBefore = network.count(commentsPath);
   const reviewBefore = network.count(reviewPath);
   const changesBefore = network.count(changesPath);
-  await page.waitForTimeout(4500); // Longer than two gate polling intervals.
+  await page.waitForTimeout(11_000); // Longer than two gate polling intervals.
   if (sseEnabled) {
     expect(network.streamCount(runId)).toBe(1);
     expect(network.count(commentsPath)).toBe(commentsBefore);
@@ -108,7 +108,7 @@ test('run console refreshes the open gate discussion and terminal list in the co
   await page.waitForTimeout(1000);
   const listBefore = network.count('/api/runs');
   const countBefore = network.count('/api/runs/count');
-  await page.waitForTimeout(6000); // Longer than the run list polling interval.
+  await page.waitForTimeout(11_000); // Longer than the run list polling interval.
   if (sseEnabled) {
     expect(network.count('/api/runs')).toBe(listBefore);
     expect(network.count('/api/runs/count')).toBe(countBefore);
@@ -147,7 +147,7 @@ test('run console polls the log only while the running attempt viewer is visible
     await info.getByRole('button', { name: 'Collapse Information panel', exact: true }).click();
     await expect(info.getByRole('button', { name: 'Expand Information panel', exact: true })).toBeVisible();
     const hiddenBefore = network.count(logPath);
-    await page.waitForTimeout(4500);
+    await page.waitForTimeout(6000);
     expect(network.count(logPath)).toBe(hiddenBefore);
     await info.getByRole('button', { name: 'Expand Information panel', exact: true }).click();
     await expect.poll(() => network.count(logPath), { timeout: 8000 }).toBeGreaterThan(hiddenBefore);

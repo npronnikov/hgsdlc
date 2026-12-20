@@ -20,7 +20,7 @@ import {
 } from '../model';
 import { useWorkerSelection, type WorkerSelection } from './useWorkerSelection';
 
-const DEFAULT_INTERVAL_SECONDS = 10;
+const DEFAULT_INTERVAL_SECONDS = 30;
 const STALE_AFTER_INTERVALS = 2;
 const NO_SAMPLES: ServerMetricSample[] = [];
 

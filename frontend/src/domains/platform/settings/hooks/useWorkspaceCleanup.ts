@@ -14,9 +14,9 @@ import {
 import type { RunPurgeResult, ServerStateSettings, WorkspaceCleanupStatus } from '../model';
 
 const DEFAULT_SERVER_STATE_SETTINGS: ServerStateSettings = {
-  workspace_retention_days_terminal: 3,
+  workspace_retention_days_terminal: 120,
   workspace_cleanup_cron: '0 0 3 * * *',
-  server_metric_interval_seconds: 10,
+  server_metric_interval_seconds: 30,
   server_metric_retention_days: 7,
   scheduler_history_retention_days: 7,
   assistant_chat_retention_days: 30,

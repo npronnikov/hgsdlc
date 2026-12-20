@@ -30,7 +30,7 @@ export function useSystemJobSchedules(worker?: ServerStateWorker, enabled = true
     } catch {
       if (!signal.aborted) setSnapshot((previous) => ({ request, lastSchedulerEntries: previous?.lastSchedulerEntries ?? [] }));
     }
-  }, [request], { enabled, intervalMs: 15_000 });
+  }, [request], { enabled, intervalMs: 30_000 });
 
   const current = snapshot?.request === request ? snapshot : undefined;
   return {

@@ -375,11 +375,11 @@ class SettingsControllerTest {
         mockMvc.perform(get("/api/settings/runtime")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(10))
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(30))
                 .andExpect(jsonPath("$.data.server_metric_retention_days").value(7));
 
         String payload = objectMapper.writeValueAsString(Map.of(
-                "server_metric_interval_seconds", 30,
+                "server_metric_interval_seconds", 10,
                 "server_metric_retention_days", 14
         ));
         mockMvc.perform(put("/api/settings/runtime")
@@ -387,7 +387,7 @@ class SettingsControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(30))
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(10))
                 .andExpect(jsonPath("$.data.server_metric_retention_days").value(14));
 
         String keepPayload = objectMapper.writeValueAsString(Map.of(
@@ -398,13 +398,13 @@ class SettingsControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(keepPayload))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(30))
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(10))
                 .andExpect(jsonPath("$.data.server_metric_retention_days").value(14));
 
         mockMvc.perform(get("/api/settings/runtime")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(30))
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(10))
                 .andExpect(jsonPath("$.data.server_metric_retention_days").value(14));
 
         String intervalTooSmall = objectMapper.writeValueAsString(Map.of(

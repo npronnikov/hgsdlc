@@ -448,7 +448,7 @@ export function useProductPipeline(): ProductPipelineState {
 
   useRunPolling((signal) => loadRunRuntime(activeRunId, { silent: true, signal }), [activeRunId, t, stream.scopeKey], {
     enabled: Boolean(activeRunId && isRunningFlow),
-    intervalMs: 2000,
+    intervalMs: 5000,
     repeat: !stream.ready && (activeRun?.status === undefined || isRunActive(activeRun?.status)),
   });
 

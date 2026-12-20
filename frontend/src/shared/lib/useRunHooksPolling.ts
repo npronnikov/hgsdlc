@@ -20,7 +20,7 @@ export interface RunHooksPollingResult<TRecord> {
 
 export function useRunHooksPolling<TRecord = unknown>(
   runId: string | null | undefined,
-  { enabled = true, poll = true, intervalMs = 5000 }: RunHooksPollingOptions = {},
+  { enabled = true, poll = true, intervalMs = 15000 }: RunHooksPollingOptions = {},
 ): RunHooksPollingResult<TRecord> {
   const [outboundRecords, setOutboundRecords] = useState<TRecord[]>([]);
   const [loading, setLoading] = useState(false);
