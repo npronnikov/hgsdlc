@@ -54,16 +54,16 @@ class WorkerMetricSampleRepositoryImplTest {
 
     @Test
     void schedulerPruningRemovesAtMostLimitRowsPerCallAndKeepsRecentSample() {
-        var current = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
+        var current = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class).minusDays(1);
         for (int i = 0; i < 8; i++) {
             insert(UUID.randomUUID(), current.minusDays(8).minusSeconds(8 - i), (double) i);
         }
         UUID kept = UUID.randomUUID();
-        insert(kept, current, 1.0);
-        assertThat(repository.deleteExpiredForScheduler(Instant.now(), 7, 3)).isEqualTo(3);
-        assertThat(repository.deleteExpiredForScheduler(Instant.now(), 7, 3)).isEqualTo(3);
-        assertThat(repository.deleteExpiredForScheduler(Instant.now(), 7, 3)).isEqualTo(2);
-        assertThat(repository.deleteExpiredForScheduler(Instant.now(), 7, 3)).isZero();
+        insert(kept, current.minusDays(7).plusSeconds(1), 1.0);
+        assertThat(repository.deleteExpiredForScheduler(current.toInstant(), 7, 3)).isEqualTo(3);
+        assertThat(repository.deleteExpiredForScheduler(current.toInstant(), 7, 3)).isEqualTo(3);
+        assertThat(repository.deleteExpiredForScheduler(current.toInstant(), 7, 3)).isEqualTo(2);
+        assertThat(repository.deleteExpiredForScheduler(current.toInstant(), 7, 3)).isZero();
         assertThat(jdbc.queryForList("SELECT id FROM worker_metric_samples", UUID.class)).containsExactly(kept);
     }
 

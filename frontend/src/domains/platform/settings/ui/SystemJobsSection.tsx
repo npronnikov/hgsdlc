@@ -6,7 +6,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useSystemJobSchedules } from '../hooks/useSystemJobSchedules';
 import { useWorkerSelection, type WorkerSelection } from '../hooks/useWorkerSelection';
 import {
-  isJobIssue, observeSystemJobs, systemJobGroups,
+  isJobIssue, observeSystemJobs, retiredSchedulerJobs, systemJobGroups,
   type JobParameterSource, type SystemJobGroup, type SystemJobRow, type SystemJobScope,
 } from '../model/systemJobs';
 import { SchedulerHistorySection } from './SchedulerHistorySection';
@@ -33,8 +33,9 @@ export function SystemJobsSection({ workerSelection }: { workerSelection?: Worke
   const workerId = workerSelection ? selection.selectedWorker?.worker_id : params.get('worker') ?? undefined;
   const selectedWorker = selection.workers.find((worker) => worker.worker_id === workerId);
   const scope: SystemJobScope = workerId ? { kind: 'worker', workerId } : { kind: controlPlane ? 'control-plane' : 'all' };
-  const view = workerSelection ? localView : params.get('view') === 'history' ? 'history' : 'catalog';
   const jobId = workerSelection ? localJob : params.get('job') ?? undefined;
+  const view = workerSelection ? localView
+    : params.get('view') === 'history' || (jobId && retiredSchedulerJobs.includes(jobId)) ? 'history' : 'catalog';
   const { schedules, lastSchedulerEntries, loading, failed } = useSystemJobSchedules(selectedWorker, view === 'catalog');
   const scheduler = schedules?.scheduler;
   const rows = observeSystemJobs(schedules, scope, loading);

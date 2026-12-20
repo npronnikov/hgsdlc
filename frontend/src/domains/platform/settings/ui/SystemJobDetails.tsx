@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Button, Card, Descriptions, Divider, Drawer, Space, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useWorkspaceCleanup } from '../hooks/useWorkspaceCleanup';
 import { schedulerParameters, type JobObservationState, type JobParameter, type SchedulerExecution,
   type SchedulerSchedule, type SystemJobRow, type SystemJobTiming } from '../model/systemJobs';
 import { DeliveryHistory, formatJobDuration, formatJobTime, JobTarget, SchedulerStateTag } from './SchedulerHistorySection';
@@ -18,7 +19,9 @@ export function JobObservationTag({ state }: { state: JobObservationState }) {
   </Tag>;
 }
 
-function Parameters({ parameters, role }: { parameters: JobParameter[]; role: string }) {
+function Parameters({ parameters, role, currentValues }: {
+  parameters: JobParameter[]; role: string; currentValues?: Record<string, number>;
+}) {
   const { t } = useTranslation();
   const [params] = useSearchParams();
   const maintenanceLink = (focus: string) => {
@@ -42,6 +45,12 @@ function Parameters({ parameters, role }: { parameters: JobParameter[]; role: st
           {parameter.defaultValue === 'jvmZone' ? t('settingsPage.jobs.jvmZone') : parameter.defaultValue}
           {parameter.unit && ' · ' + t(`settingsPage.jobs.units.${parameter.unit}`)}
         </Descriptions.Item>
+        {parameter.property && currentValues?.[parameter.property] != null && (
+          <Descriptions.Item label={t('settingsPage.jobs.currentValue')}>
+            {currentValues[parameter.property]}
+            {parameter.unit && ' · ' + t(`settingsPage.jobs.units.${parameter.unit}`)}
+          </Descriptions.Item>
+        )}
         <Descriptions.Item label={t('settingsPage.jobs.configurationRole')}>{role}</Descriptions.Item>
       </Descriptions>
       {parameter.sharedWith && <Typography.Paragraph type="secondary">
@@ -51,6 +60,14 @@ function Parameters({ parameters, role }: { parameters: JobParameter[]; role: st
       {!parameter.focus && <Typography.Text type="secondary">{t(`settingsPage.jobs.sourceHelp.${parameter.source}`)}</Typography.Text>}
     </Card>)}
   </Space>;
+}
+
+function SystemDataPruneParameters({ parameters, role }: { parameters: JobParameter[]; role: string }) {
+  const { settings, settingsLoaded } = useWorkspaceCleanup(true);
+  return <Parameters parameters={parameters} role={role} currentValues={settingsLoaded ? {
+    'runtime.server_metric_retention_days': settings.server_metric_retention_days,
+    'runtime.scheduler_history_retention_days': settings.scheduler_history_retention_days,
+  } : undefined} />;
 }
 
 export function SchedulerParametersDrawer({ onClose }: { onClose: () => void }) {
@@ -135,6 +152,7 @@ export function SystemJobDetails({ job, workerId, onClose, onHistory, onWorker }
   const { t } = useTranslation();
   const [deliveryId, setDeliveryId] = useState<string>();
   const [commonParameters, setCommonParameters] = useState(false);
+  const JobParameters = job.id === 'system-data-prune' ? SystemDataPruneParameters : Parameters;
   return <Drawer open onClose={onClose} title={jobName(job.id, t)} width="min(680px, 100vw)">
     <Typography.Paragraph type="secondary" copyable>{job.id}</Typography.Paragraph>
     {job.group !== 'unknown' && <Typography.Paragraph>{t(`settingsPage.jobs.entries.${job.id}.description`)}</Typography.Paragraph>}
@@ -155,7 +173,7 @@ export function SystemJobDetails({ job, workerId, onClose, onHistory, onWorker }
         : <Button onClick={() => onHistory(job.id, job.scope === 'worker' ? workerId : undefined)}>{t('settingsPage.jobs.history')}</Button>}
     </Space>
     <Divider orientation="left">{t('settingsPage.jobs.configuration')}</Divider>
-    {job.parameters.length ? <Parameters parameters={job.parameters}
+    {job.parameters.length ? <JobParameters parameters={job.parameters}
       role={t(job.mechanism === 'scheduler' ? 'settingsPage.jobs.scope.control-plane' : 'settingsPage.jobs.scope.worker')} />
       : <Typography.Paragraph>{t('settingsPage.jobs.unknownConfiguration')}</Typography.Paragraph>}
     {job.mechanism === 'scheduler' && <Button style={{ marginTop: 16 }} onClick={() => setCommonParameters(true)}>

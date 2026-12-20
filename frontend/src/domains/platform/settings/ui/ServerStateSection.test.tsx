@@ -266,9 +266,12 @@ describe('ServerStateSection', () => {
     const link = within(history).getByRole('link', { name: 'Schedule and job status' });
     const url = new URL(link.getAttribute('href')!, 'http://localhost');
     expect(url.searchParams.get('section')).toBe('background-jobs');
-    expect(url.searchParams.get('job')).toBe('scheduler-history-prune');
+    expect(url.searchParams.get('job')).toBe('system-data-prune');
     expect(url.searchParams.get('source')).toBe('project');
     expect(url.searchParams.has('focus')).toBe(false);
+    const metrics = document.getElementById('maintenance-metrics')!;
+    const metricsLink = within(metrics).getByRole('link', { name: 'System data cleanup job' });
+    expect(new URL(metricsLink.getAttribute('href')!, 'http://localhost').searchParams.get('job')).toBe('system-data-prune');
     expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/settings/runtime')).toBe(false);
   });
 
@@ -301,7 +304,7 @@ describe('ServerStateSection', () => {
         local: [{ name: 'workspace-cleanup-queue', timing: { intervalMillis: 30000 } }],
         scheduler: { running: true, databaseAvailable: true, entries: [
           { jobName: 'run-retention-purge', targetKind: 'GLOBAL', timing: { cron: '0 0 3 * * *', zone: 'Europe/Moscow' } },
-          { jobName: 'scheduler-history-prune', targetKind: 'GLOBAL', timing: { intervalMillis: 120_000, fixedRate: false } },
+          { jobName: 'system-data-prune', targetKind: 'GLOBAL', timing: { cron: '0 0 4 * * *', zone: 'Europe/Moscow' } },
           { jobName: 'assistant-chat-expiry', targetKind: 'GLOBAL', timing: { cron: '0 11 * * * *', zone: 'UTC' } },
         ] },
       };
@@ -315,7 +318,7 @@ describe('ServerStateSection', () => {
     expect(historyUrl.searchParams.get('job')).toBe('run-retention-purge');
     expect(historyUrl.searchParams.get('view')).toBe('history');
     expect(historyUrl.searchParams.has('worker')).toBe(false);
-    expect(screen.getByText('Observed schedule: 120 s after completion')).toBeInTheDocument();
+    expect(screen.getByText('Observed schedule: Daily at 04:00 (Europe/Moscow)')).toBeInTheDocument();
     expect(screen.getByText('Observed schedule: Hourly at HH:11 (UTC)')).toBeInTheDocument();
     expect(vi.mocked(apiRequest).mock.calls.map(([path]) => path).sort()).toEqual([
       '/runtime/workspace-cleanup/log', '/runtime/workspace-cleanup/queue', '/settings/jobs',

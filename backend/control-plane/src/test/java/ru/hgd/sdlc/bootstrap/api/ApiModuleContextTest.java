@@ -156,9 +156,9 @@ class ApiModuleContextTest {
                     .extracting(ScheduledJobHandler::job)
                     .containsExactlyInAnyOrder(SchedulerJobName.RUN_SCHEDULE_DISPATCH,
                             SchedulerJobName.CATALOG_PR_QUEUE, SchedulerJobName.ASSISTANT_CHAT_EXPIRY,
-                            SchedulerJobName.WORKER_METRIC_PRUNE, SchedulerJobName.IDEMPOTENCY_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
+                            SchedulerJobName.SYSTEM_DATA_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
                             SchedulerJobName.NOTIFICATION_DELIVERY, SchedulerJobName.SCHEDULER_WORKER_SYNC,
-                            SchedulerJobName.SCHEDULER_HISTORY_PRUNE, SchedulerJobName.RUN_RETENTION_PURGE);
+                            SchedulerJobName.RUN_RETENTION_PURGE);
             assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
             var loader = ApiApplication.class.getClassLoader();
             assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();

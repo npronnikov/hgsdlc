@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.auth;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import ru.hgd.sdlc.application.auth.SessionTokenHasher;
 import ru.hgd.sdlc.application.auth.port.in.WorkerSessionQuery;
 import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import ru.hgd.sdlc.domain.auth.User;
@@ -21,8 +22,8 @@ public final class WorkerSessionAuthenticator implements WorkerSessionQuery {
         if (token == null || token.isBlank()) {
             return null;
         }
-        // The worker can authenticate a presented session without listing bearer tokens.
-        UUID userId = jdbc.queryForObject("SELECT public.hgsdlc_worker_session_user(?)", UUID.class, token);
+        // The worker can authenticate a presented session without reading stored session hashes.
+        UUID userId = jdbc.queryForObject("SELECT public.hgsdlc_worker_session_user(?)", UUID.class, SessionTokenHasher.hash(token));
         return userId == null ? null : users.findById(userId).orElse(null);
     }
 }

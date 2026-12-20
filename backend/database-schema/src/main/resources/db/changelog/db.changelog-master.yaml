@@ -43,3 +43,7 @@ databaseChangeLog:
       file: db/changelog/157-run-read-state.sql
   - include:
       file: db/changelog/158-run-retention-purge.sql
+  - include:
+      file: db/changelog/159-auth-session-token-hash.sql
+  - include:
+      file: db/changelog/160-system-data-prune.sql

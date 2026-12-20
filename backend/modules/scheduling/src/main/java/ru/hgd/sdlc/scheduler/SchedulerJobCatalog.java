@@ -46,8 +46,7 @@ public final class SchedulerJobCatalog {
         fixed(SchedulerJobName.WORKER_EXTERNAL_GATE_POLL, () -> Duration.ZERO,
                 timing::externalGatePollInterval);
         cron(SchedulerJobName.ASSISTANT_CHAT_EXPIRY, SchedulerTimingDefaults.ASSISTANT_CHAT_EXPIRY);
-        cron(SchedulerJobName.WORKER_METRIC_PRUNE, SchedulerTimingDefaults.WORKER_METRIC_PRUNE);
-        cron(SchedulerJobName.IDEMPOTENCY_PRUNE, SchedulerTimingDefaults.IDEMPOTENCY_PRUNE);
+        cron(SchedulerJobName.SYSTEM_DATA_PRUNE, SchedulerTimingDefaults.SYSTEM_DATA_PRUNE);
         definitions.put(SchedulerJobName.RUN_RETENTION_PURGE, new SchedulerJobDefinition() {
             @Override public SchedulerJobName name() { return SchedulerJobName.RUN_RETENTION_PURGE; }
             @Override public Timing timing() { return Timing.cron(retentionCron.cron(), cronZone()); }
@@ -58,8 +57,6 @@ public final class SchedulerJobCatalog {
                 () -> configuredDelay("hgsdlc.notifications.delivery-interval", "10s"));
         fixed(SchedulerJobName.SCHEDULER_WORKER_SYNC, () -> Duration.ZERO,
                 () -> configuredDelay("hgsdlc.scheduler.worker-sync-interval", "10s"));
-        fixed(SchedulerJobName.SCHEDULER_HISTORY_PRUNE, () -> Duration.ofMinutes(1),
-                () -> configuredDelay("hgsdlc.scheduler.history-prune-interval", "1h"));
     }
 
     public SchedulerJobDefinition get(SchedulerJobName job) {

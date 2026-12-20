@@ -23,7 +23,6 @@ import ru.hgd.sdlc.application.scheduling.RunRetentionCronPolicy;
 import javax.sql.DataSource;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.EnumSet;
 import java.util.Set;
 import java.util.Map;
 import java.util.List;
@@ -33,6 +32,9 @@ import java.util.List;
 public class SchedulerRuntimeConfiguration {
     public record SchedulerJobSelection(Set<SchedulerJobName> jobs, Map<SchedulerJobName, Duration> initialDelays) {
         public SchedulerJobSelection {
+            if (jobs.stream().anyMatch(job -> !job.schedulable())) {
+                throw new IllegalArgumentException("Historical jobs cannot be scheduled");
+            }
             jobs = Set.copyOf(jobs);
             initialDelays = Map.copyOf(initialDelays);
         }
@@ -44,7 +46,7 @@ public class SchedulerRuntimeConfiguration {
 
     @Bean
     SchedulerJobSelection schedulerJobSelection() {
-        return new SchedulerJobSelection(EnumSet.allOf(SchedulerJobName.class));
+        return new SchedulerJobSelection(SchedulerJobName.schedulableJobs());
     }
 
     @Bean
@@ -113,23 +115,8 @@ public class SchedulerRuntimeConfiguration {
     }
 
     @Bean
-    ScheduledJobHandler schedulerHistoryPrune(SchedulerInvocationJournal journal, SchedulerHistoryRetentionPolicy retention,
-                                               ObjectProvider<SchedulerEngine> engine) {
-        return new ScheduledJobHandler() {
-            @Override public SchedulerJobName job() { return SchedulerJobName.SCHEDULER_HISTORY_PRUNE; }
-            @Override public SchedulerJobResult execute(Context context) {
-                int days = retention.retentionDays();
-                if (days < 1) throw new IllegalArgumentException("Invalid scheduler history retention");
-                engine.getObject().reconcileAdvancementMarkers();
-                var cutoff = Clock.systemUTC().instant().minus(Duration.ofDays(days));
-                long deleted = 0;
-                for (int batch = 0; batch < 10; batch++) {
-                    int count = context.transaction(() -> journal.pruneHistory(cutoff, 1000));
-                    deleted += count;
-                    if (count < 1000) break;
-                }
-                return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(deleted, 0, 0, 0));
-            }
-        };
+    SchedulerHistoryCleanup schedulerHistoryCleanup(SchedulerInvocationJournal journal, SchedulerHistoryRetentionPolicy retention,
+                                                    ObjectProvider<SchedulerEngine> engine) {
+        return new SchedulerHistoryCleanup(journal, retention, engine);
     }
 }

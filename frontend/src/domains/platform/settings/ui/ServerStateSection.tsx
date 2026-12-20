@@ -364,7 +364,7 @@ export function ServerStateSection({
           </Form.Item>
         </SettingRow>
         {jobLink('server-metric-sample', t('settingsPage.maintenance.metricSampleJob'))}
-        {jobLink('worker-metric-prune', t('settingsPage.maintenance.metricPruneJob'))}
+        {jobLink('system-data-prune', t('settingsPage.maintenance.systemDataPruneJob'))}
       </SettingSection>
       <SettingSection id="maintenance-history" title={t('settingsPage.maintenance.historyTitle')} desc={t('settingsPage.maintenance.historyDesc')}>
         <SettingRow label={t('settingsPage.maintenance.historyRetention')}>
@@ -374,8 +374,8 @@ export function ServerStateSection({
             <InputNumber aria-label={t('settingsPage.maintenance.historyRetention')} min={1} max={2147483647} precision={0} style={{ width: 120 }} />
           </Form.Item>
         </SettingRow>
-        {observedSchedule('scheduler-history-prune')}
-        {jobLink('scheduler-history-prune', t('settingsPage.maintenance.scheduleAndState'))}
+        {observedSchedule('system-data-prune')}
+        {jobLink('system-data-prune', t('settingsPage.maintenance.scheduleAndState'))}
       </SettingSection>
       <SettingSection id="maintenance-assistant" title={t('settingsPage.maintenance.assistantTitle')} desc={t('settingsPage.maintenance.assistantDesc')}>
         <SettingRow label={t('settingsPage.maintenance.assistantRetention')}>

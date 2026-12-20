@@ -204,12 +204,12 @@ class WorkerObservabilityPostgresTest {
         transaction.executeWithoutResult(status -> workerRepository(first).save(sample(Instant.EPOCH)));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM worker_metric_samples", Integer.class)).isEqualTo(3);
 
-        try (var api = startApi("--hgsdlc.scheduler.enabled=true", "--test.scheduler.jobs=worker-metric-prune")) {
+        try (var api = startApi("--hgsdlc.scheduler.enabled=true", "--test.scheduler.jobs=system-data-prune")) {
             api.getBean(ru.hgd.sdlc.application.settings.SystemSettingStore.class)
                     .updateServerMetricRetentionDays(7, "test");
             var journal = api.getBean(SchedulerInvocationJournal.class);
             var executor = api.getBean(SchedulerInvocationExecutor.class);
-            var task = SchedulerTaskData.create(SchedulerJobName.WORKER_METRIC_PRUNE, null, Instant.now());
+            var task = SchedulerTaskData.create(SchedulerJobName.SYSTEM_DATA_PRUNE, null, Instant.now());
             journal.createOrRead(task);
             var result = executor.execute(task.invocationId(), SchedulerTarget.global());
             assertThat(result.state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
@@ -234,15 +234,15 @@ class WorkerObservabilityPostgresTest {
                 VALUES (?, 'fresh', 'retention-test', 'hash', ?, ?, 201),
                        (?, 'pending', 'retention-test', 'hash', ?, NULL, NULL)
                 """, UUID.randomUUID(), now.minusDays(2), now.minusHours(23), UUID.randomUUID(), now.minusDays(4));
-        try (var apiA = startApi("--hgsdlc.scheduler.enabled=true", "--test.scheduler.jobs=idempotency-prune",
+        try (var apiA = startApi("--hgsdlc.scheduler.enabled=true", "--test.scheduler.jobs=system-data-prune",
                     "--hgsdlc.scheduler.polling-interval=1h");
-             var apiB = startApi("--hgsdlc.scheduler.enabled=true", "--test.scheduler.jobs=idempotency-prune",
+             var apiB = startApi("--hgsdlc.scheduler.enabled=true", "--test.scheduler.jobs=system-data-prune",
                     "--hgsdlc.scheduler.polling-interval=1h")) {
             var diagnostics = apiB.getBean(SchedulerDiagnosticsQuery.class);
             await().atMost(TIMEOUT).untilAsserted(() ->
                     assertThat(diagnostics.snapshot().entries()).anyMatch(entry ->
-                            entry.jobName().equals("idempotency-prune") && entry.instanceId().equals("global")));
-            var task = SchedulerTaskData.create(SchedulerJobName.IDEMPOTENCY_PRUNE, null, Instant.now());
+                            entry.jobName().equals("system-data-prune") && entry.instanceId().equals("global")));
+            var task = SchedulerTaskData.create(SchedulerJobName.SYSTEM_DATA_PRUNE, null, Instant.now());
             var journal = apiA.getBean(SchedulerInvocationJournal.class);
             var receipts = apiA.getBean(IdempotencyRepository.class);
             journal.createOrRead(task);
@@ -311,12 +311,12 @@ class WorkerObservabilityPostgresTest {
                     .isEqualTo(result);
             assertThat(operations.command(expiringRequest, () -> {}, () -> null,
                     ignored -> new OperationGateway.Response<>(201, "after-prune")).body()).isEqualTo("after-prune");
-            var next = SchedulerTaskData.create(SchedulerJobName.IDEMPOTENCY_PRUNE, null, Instant.now().plusSeconds(3600));
+            var next = SchedulerTaskData.create(SchedulerJobName.SYSTEM_DATA_PRUNE, null, Instant.now().plusSeconds(3600));
             apiB.getBean(SchedulerInvocationJournal.class).createOrRead(next);
             var repeated = apiB.getBean(SchedulerInvocationExecutor.class).execute(next.invocationId(), SchedulerTarget.global());
             assertThat(repeated.result().summary().processed()).isZero();
             jdbc.update("UPDATE idempotency_keys SET completed_at=? WHERE scope='retention-test' AND idempotency_key='active-replay'", cutoff);
-            var expired = SchedulerTaskData.create(SchedulerJobName.IDEMPOTENCY_PRUNE, null, Instant.now().plusSeconds(7200));
+            var expired = SchedulerTaskData.create(SchedulerJobName.SYSTEM_DATA_PRUNE, null, Instant.now().plusSeconds(7200));
             apiB.getBean(SchedulerInvocationJournal.class).createOrRead(expired);
             assertThat(apiB.getBean(SchedulerInvocationExecutor.class).execute(expired.invocationId(), SchedulerTarget.global())
                     .result().summary().processed()).isEqualTo(1);

@@ -183,7 +183,7 @@ class RunScheduleFailoverPostgresTest extends RuntimeIntegrationTestBase {
         // A completed calendar receipt may expire independently of the durable calendar cursor.
         jdbcTemplate.update("UPDATE idempotency_keys SET completed_at=now() - interval '25 hours' WHERE scope=?",
                 "run_schedule_cron:" + scheduleId);
-        var prune = SchedulerTaskData.create(SchedulerJobName.IDEMPOTENCY_PRUNE, null, Instant.now());
+        var prune = SchedulerTaskData.create(SchedulerJobName.SYSTEM_DATA_PRUNE, null, Instant.now());
         journal.createOrRead(prune);
         assertThat(executor.execute(prune.invocationId(), SchedulerTarget.global()).result().summary().processed()).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM idempotency_keys WHERE scope=?", Integer.class,

@@ -10,6 +10,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.TransactionException;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantChats;
+import ru.hgd.sdlc.application.auth.port.in.AuthSessionCleanup;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportPublication;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunQueries;
@@ -31,6 +32,7 @@ import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.webhook.port.in.NotificationDeliveryUseCase;
+import ru.hgd.sdlc.scheduler.SchedulerHistoryCleanup;
 
 import java.time.Duration;
 import java.util.function.Function;
@@ -40,8 +42,6 @@ import java.util.function.Function;
 @ConditionalOnProperty(name = "hgsdlc.scheduler.enabled", havingValue = "true")
 @Import({RoleRunScheduleConfiguration.class, RunScheduleDispatchJob.class})
 public class ApiSchedulerDomainConfiguration {
-    private static final int PRUNE_BATCH = 5000;
-    private static final int IDEMPOTENCY_PRUNE_BATCH = 1000;
 
     @Bean
     ScheduledJobHandler scheduledRunDispatch(RunScheduleDispatchJob dispatch, ScheduledRunWake wake) {
@@ -98,33 +98,9 @@ public class ApiSchedulerDomainConfiguration {
     }
 
     @Bean
-    ScheduledJobHandler scheduledMetricPrune(ServerMetricStore samples, ServerMetricSettings settings,
-            ClockPort clock) {
-        return new Handler(SchedulerJobName.WORKER_METRIC_PRUNE, invocation -> {
-            int retention = settings.readSchedule().retentionDays();
-            if (retention < 1) throw new IllegalArgumentException("Invalid metric retention");
-            long deleted = 0;
-            int count;
-            do {
-                count = invocation.transaction(() -> samples.deleteExpiredForScheduler(clock.now(), retention, PRUNE_BATCH));
-                deleted += count;
-            } while (count == PRUNE_BATCH);
-            return processed(deleted);
-        });
-    }
-
-    @Bean
-    ScheduledJobHandler scheduledIdempotencyPrune(IdempotencyRepository receipts) {
-        return new Handler(SchedulerJobName.IDEMPOTENCY_PRUNE, invocation -> {
-            var cutoff = receipts.databaseNow().minus(Duration.ofHours(24));
-            long deleted = 0;
-            int count;
-            do {
-                count = invocation.transaction(() -> receipts.deleteCompletedBefore(cutoff, IDEMPOTENCY_PRUNE_BATCH));
-                deleted += count;
-            } while (count == IDEMPOTENCY_PRUNE_BATCH);
-            return processed(deleted);
-        });
+    ScheduledJobHandler scheduledSystemDataPrune(AuthSessionCleanup sessions, ServerMetricStore samples,
+            ServerMetricSettings settings, IdempotencyRepository receipts, SchedulerHistoryCleanup history) {
+        return new SystemDataPruneHandler(sessions, samples, settings, receipts, history);
     }
 
     @Bean

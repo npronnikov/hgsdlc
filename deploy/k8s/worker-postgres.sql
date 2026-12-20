@@ -111,7 +111,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
   SELECT session.user_id
   FROM public.sessions AS session
-  WHERE session.token = worker_token AND session.expires_at >= statement_timestamp()
+  WHERE session.token_hash = worker_token AND session.expires_at >= statement_timestamp()
 $$;
 REVOKE ALL ON FUNCTION public.hgsdlc_worker_session_user(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.hgsdlc_worker_session_user(text) TO hgsdlc_worker;
@@ -181,7 +181,7 @@ BEGIN
   END IF;
   IF has_column_privilege('hgsdlc_worker', 'public.run_workers', 'recovery_confirmations_json', 'INSERT, UPDATE')
     OR has_table_privilege('hgsdlc_worker', 'public.run_workers', 'DELETE, TRUNCATE')
-    OR has_column_privilege('hgsdlc_worker', 'public.sessions', 'token', 'SELECT')
+    OR has_column_privilege('hgsdlc_worker', 'public.sessions', 'token_hash', 'SELECT')
     OR has_table_privilege('hgsdlc_worker', 'public.sessions', 'INSERT, UPDATE, DELETE, TRUNCATE')
     OR has_table_privilege('hgsdlc_worker', 'public.users', 'INSERT, UPDATE, DELETE, TRUNCATE')
     OR has_table_privilege('hgsdlc_worker', 'public.user_roles', 'INSERT, UPDATE, DELETE, TRUNCATE') THEN

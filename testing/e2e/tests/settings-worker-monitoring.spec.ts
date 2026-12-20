@@ -181,13 +181,14 @@ test('follows job and maintenance deep links in the dark theme on a narrow scree
     localStorage.setItem('hg-i18n-lang', 'en');
     localStorage.setItem('hg-theme-mode', 'dark');
   });
-  await page.goto('/#/settings?section=background-jobs&job=scheduler-history-prune');
+  await page.goto('/#/settings?section=background-jobs&job=system-data-prune');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  const task = page.getByRole('dialog', { name: 'Scheduler history cleanup', exact: true });
-  await expect(task.getByText('HGSDLC_SCHEDULER_HISTORY_PRUNE_INTERVAL', { exact: true })).toBeVisible();
+  const task = page.getByRole('dialog', { name: 'System data cleanup', exact: true });
+  await expect(task.getByText('0 0 4 * * * · Spring cron', { exact: true })).toBeVisible();
+  await expect(task.getByText('runtime.server_metric_retention_days', { exact: true })).toBeVisible();
   await expect(task.getByText('runtime.scheduler_history_retention_days', { exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-  await task.getByRole('link', { name: 'Open data maintenance', exact: true }).click();
+  await task.getByRole('link', { name: 'Open data maintenance', exact: true }).and(task.locator('a[href$="focus=history"]')).click();
   await expect(page).toHaveURL(/section=cleanup-metrics&focus=history$/);
   await expect(page.getByRole('heading', { name: 'Data Maintenance', exact: true })).toBeVisible();
   await expect(page.getByRole('spinbutton', { name: 'History retention, days' })).toBeVisible();

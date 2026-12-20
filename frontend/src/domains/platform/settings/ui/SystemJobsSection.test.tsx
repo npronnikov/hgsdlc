@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { getSchedulerHistory, getServerStateWorkers, getSystemJobSchedules } from '../api';
+import { getRuntimeSettings, getSchedulerHistory, getServerStateWorkers, getSystemJobSchedules } from '../api';
 import { SystemJobsSection } from './SystemJobsSection';
 
 vi.mock('../api', () => ({
@@ -9,6 +9,7 @@ vi.mock('../api', () => ({
   getServerStateWorkers: vi.fn(),
   getSchedulerHistory: vi.fn(),
   getSchedulerDeliveries: vi.fn(),
+  getRuntimeSettings: vi.fn(),
 }));
 
 beforeEach(() => {
@@ -31,6 +32,7 @@ it('renders all five groups and a shared deployment setting in task details', as
   expect(within(detail).getByText('Shared with Benchmark reports')).toBeInTheDocument();
   expect(within(detail).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   expect(getSchedulerHistory).not.toHaveBeenCalled();
+  expect(getRuntimeSettings).not.toHaveBeenCalled();
 });
 
 it('shows UI controls as navigation only, and does not present local execution history', async () => {
@@ -51,6 +53,31 @@ it('links the global retention job to maintenance and exposes history', async ()
   expect(within(detail).getByRole('button', { name: 'Scheduler history' })).toBeInTheDocument();
 });
 
+it('shows the common cleanup schedule and links to both retention policies', async () => {
+  vi.mocked(getRuntimeSettings).mockResolvedValue({
+    server_metric_retention_days: 19, scheduler_history_retention_days: 11,
+  });
+  render(<MemoryRouter initialEntries={['/settings?section=background-jobs&job=system-data-prune&source=project']}><SystemJobsSection /></MemoryRouter>);
+  const detail = await screen.findByRole('dialog', { name: 'System data cleanup' });
+  expect(within(detail).getByText(/0 0 4 \* \* \*/)).toBeInTheDocument();
+  expect(within(detail).getByText('auth.session-ttl-seconds')).toBeInTheDocument();
+  expect(within(detail).getByText('runtime.server_metric_retention_days')).toBeInTheDocument();
+  expect(within(detail).getByText('runtime.scheduler_history_retention_days')).toBeInTheDocument();
+  expect(await within(detail).findByText('19 · days')).toBeInTheDocument();
+  expect(within(detail).getByText('11 · days')).toBeInTheDocument();
+  expect(within(detail).getAllByText('Current value')).toHaveLength(2);
+  expect(within(detail).getAllByText('7 · days')).toHaveLength(2);
+  expect(getRuntimeSettings).toHaveBeenCalledTimes(1);
+  expect(within(detail).getByText('Command receipt retention')).toBeInTheDocument();
+  expect(within(detail).getByText(/24–48 hours/)).toBeInTheDocument();
+  expect(within(detail).queryByText('HGSDLC_SCHEDULER_HISTORY_PRUNE_INTERVAL')).not.toBeInTheDocument();
+  expect(within(detail).getAllByRole('link', { name: 'Open data maintenance' }).map((link) => link.getAttribute('href'))).toEqual([
+    '/settings?section=cleanup-metrics&source=project&focus=metrics',
+    '/settings?section=cleanup-metrics&source=project&focus=history',
+  ]);
+  expect(within(detail).getByRole('button', { name: 'Scheduler history' })).toBeInTheDocument();
+});
+
 it('shows exact internal DB key and filters by settings source and text', async () => {
   render(<MemoryRouter><SystemJobsSection /></MemoryRouter>);
   fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Configuration' }));
@@ -65,12 +92,31 @@ it('shows exact internal DB key and filters by settings source and text', async 
   expect(within(detail).queryByRole('link', { name: 'Open data maintenance' })).not.toBeInTheDocument();
 });
 
-it('can open history for a known Scheduler job without any registration in the current snapshot', async () => {
-  render(<MemoryRouter initialEntries={['/settings?section=background-jobs&job=worker-metric-prune&view=history']}><SystemJobsSection /></MemoryRouter>);
+it.each(['', '&view=history'])('opens retired jobs in history without an active registration (%s)', async (view) => {
+  vi.mocked(getSchedulerHistory).mockResolvedValueOnce({
+    offset: 0, limit: 25, enabled: true, hasMore: false, entries: [{
+      task: { jobName: 'worker-metric-prune', instanceId: 'global', invocationId: 'retired-invocation',
+        scheduledFor: '2026-12-19T04:00:00Z' },
+      target: { kind: 'GLOBAL', workerId: null, incarnationId: null },
+      state: 'DEFERRED', attemptGeneration: 1, startedAt: null, lastHeartbeatAt: null, leaseExpiresAt: null,
+      finishedAt: '2026-12-20T04:00:00Z', advancedAt: '2026-12-20T04:00:00Z',
+      result: { state: 'DEFERRED', code: 'JOB_RETIRED', summary: { processed: 0, created: 0, skipped: 0, failed: 0 } },
+    }],
+  });
+  render(<MemoryRouter initialEntries={['/settings?section=background-jobs&job=worker-metric-prune' + view]}><SystemJobsSection /></MemoryRouter>);
   await waitFor(() => expect(getSchedulerHistory).toHaveBeenLastCalledWith({
     offset: 0, limit: 25, jobName: 'worker-metric-prune',
   }, expect.any(AbortSignal)));
   expect(getSystemJobSchedules).not.toHaveBeenCalled();
+  const history = screen.getByRole('region', { name: 'Scheduler history' });
+  const retiredRow = await within(history).findByRole('row', { name: /Expired metric cleanup/ });
+  expect(retiredRow).toHaveTextContent('JOB_RETIRED');
+  expect(retiredRow).toHaveTextContent('Deferred');
+  fireEvent.mouseDown(within(history).getByRole('combobox', { name: 'Job' }));
+  fireEvent.click(await screen.findByText('Expired command receipt cleanup', { selector: '.ant-select-item-option-content' }));
+  await waitFor(() => expect(getSchedulerHistory).toHaveBeenLastCalledWith({
+    offset: 0, limit: 25, jobName: 'idempotency-prune',
+  }, expect.any(AbortSignal)));
 });
 
 it('preserves unknown job IDs from the server and handles an unobserved deep link', async () => {

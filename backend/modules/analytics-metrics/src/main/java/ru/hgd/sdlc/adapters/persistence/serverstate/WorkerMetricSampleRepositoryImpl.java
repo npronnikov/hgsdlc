@@ -152,11 +152,10 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricStore {
 
     @Override
     public int deleteExpiredForScheduler(Instant now, int retentionDays, int limit) {
-        var databaseNow = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
         return jdbc.update("""
                 DELETE FROM worker_metric_samples WHERE id IN (
                     SELECT id FROM worker_metric_samples WHERE captured_at < ? ORDER BY captured_at LIMIT ?
                 )
-                """, databaseNow.minusDays(retentionDays), limit);
+                """, now.atOffset(ZoneOffset.UTC).minusDays(retentionDays), limit);
     }
 }

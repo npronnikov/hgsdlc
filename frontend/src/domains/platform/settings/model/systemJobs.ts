@@ -194,13 +194,14 @@ export const systemJobCatalog: SystemJobDefinition[] = [
     ui('period', 'workspace_cleanup_cron', '0 0 3 * * *', 'cron', 'workspace'),
     ui('terminalRetention', 'workspace_retention_days_terminal', '3', 'days', 'workspace')),
   local('server-metric-sample', 'data', ui('period', 'server_metric_interval_seconds', '10', 'seconds', 'metrics'), initial('0')),
-  scheduled('worker-metric-prune', 'data', 'control-plane', fixed('period', '0 0 4 * * *', 'cron'),
-    ui('metricRetention', 'server_metric_retention_days', '7', 'days', 'metrics')),
-  scheduled('idempotency-prune', 'data', 'control-plane', fixed('period', '0 0 * * * *', 'cron'), fixed('receiptRetention', '24', 'hours')),
-  scheduled('scheduler-history-prune', 'data', 'control-plane',
-    deployment('hgsdlc.scheduler.history-prune-interval', 'HGSDLC_SCHEDULER_HISTORY_PRUNE_INTERVAL', '1h', 'duration'), initial('60'),
+  scheduled('system-data-prune', 'data', 'control-plane', fixed('period', '0 0 4 * * *', 'cron'),
+    { label: 'sessionTtl', source: 'deployment', property: 'auth.session-ttl-seconds', defaultValue: '86400', unit: 'seconds' },
+    ui('metricRetention', 'server_metric_retention_days', '7', 'days', 'metrics'),
+    fixed('receiptRetention', '24', 'hours'),
     ui('historyRetention', 'scheduler_history_retention_days', '7', 'days', 'history')),
 ];
+
+export const retiredSchedulerJobs = ['worker-metric-prune', 'idempotency-prune', 'scheduler-history-prune'];
 
 export type SystemJobScope = { kind: 'all' | 'control-plane' } | { kind: 'worker'; workerId: string };
 export type JobObservationState = 'loading' | 'unavailable' | 'disabled' | 'unregistered' | 'selectWorker' |
@@ -231,7 +232,8 @@ export function observeSystemJobs(snapshot: SystemJobSchedules | undefined, scop
     }))
     : (snapshot?.local ?? []).map((entry) => ({ ...entry, source: 'current-process' }));
   for (const entry of scheduler?.entries ?? []) {
-    if (!definitions.some((job) => job.id === entry.jobName && job.mechanism === 'scheduler')) {
+    if (!retiredSchedulerJobs.includes(entry.jobName)
+      && !definitions.some((job) => job.id === entry.jobName && job.mechanism === 'scheduler')) {
       definitions.push(scheduled(entry.jobName, 'unknown', entry.targetKind === 'GLOBAL' ? 'control-plane' : 'worker'));
     }
   }

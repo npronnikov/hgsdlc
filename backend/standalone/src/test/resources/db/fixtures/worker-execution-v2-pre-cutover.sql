@@ -8,6 +8,7 @@ INSERT INTO users (id, username, display_name, team_id, created_at) VALUES
 INSERT INTO user_roles (user_id, role) VALUES (pg_temp.fixture_id('user'), 'SYSTEM_ADMIN');
 INSERT INTO user_identity_links (id, user_id, issuer, subject, linked_at) VALUES
   (pg_temp.fixture_id('identity'), pg_temp.fixture_id('user'), 'https://id.invalid', 'migration-subject', now());
+-- Local sessions still use the historical raw token column and are reset by the full upgrade.
 INSERT INTO sessions (id, user_id, token, expires_at, created_at) VALUES
   (pg_temp.fixture_id('session'), pg_temp.fixture_id('user'), 'fixture-session', now() + interval '1 day', now());
 UPDATE auth_bootstrap_state SET status = 'CREATED', admin_user_id = pg_temp.fixture_id('user'), completed_at = now()

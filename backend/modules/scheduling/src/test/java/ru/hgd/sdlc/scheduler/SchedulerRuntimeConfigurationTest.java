@@ -38,6 +38,13 @@ class SchedulerRuntimeConfigurationTest {
         assertThat(configure(selection(jobs))).isNotNull();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"worker-metric-prune", "idempotency-prune", "scheduler-history-prune"})
+    void historicalJobNamesCannotBeSelected(String name) {
+        assertThatThrownBy(() -> selection(name)).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Historical jobs cannot be scheduled");
+    }
+
     @Test
     void missingRequiredGlobalHandlerRejectsProductionSelection() {
         var production = new SchedulerRuntimeConfiguration().schedulerJobSelection();

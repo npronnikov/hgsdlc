@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.auth;
 
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.auth.SessionTokenHasher;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.domain.auth.AuthSession;
 
@@ -16,17 +17,23 @@ public class AuthSessionRepositoryImpl implements AuthSessionRepository {
         this.users = users;
     }
     @Override
-    public AuthSession save(AuthSession session) {
+    public AuthSession save(AuthSession session, String rawToken) {
         var user = users.findById(session.getUser().getId()).orElseThrow();
-        return repository.save(AuthSessionPersistenceEntity.fromDomain(session, user)).toDomain();
+        return repository.save(AuthSessionPersistenceEntity.fromDomain(session, user, SessionTokenHasher.hash(rawToken))).toDomain();
     }
     @Override
     public Optional<AuthSession> findByToken(String token) {
-        return repository.findByToken(token).map(AuthSessionPersistenceEntity::toDomain);
+        if (token == null || token.isBlank()) {
+            return Optional.empty();
+        }
+        return repository.findByTokenHash(SessionTokenHasher.hash(token)).map(AuthSessionPersistenceEntity::toDomain);
     }
     @Override
     public Optional<AuthSession> findByTokenWithUser(String token) {
-        return repository.findByTokenWithUser(token).map(AuthSessionPersistenceEntity::toDomain);
+        if (token == null || token.isBlank()) {
+            return Optional.empty();
+        }
+        return repository.findByTokenHashWithUser(SessionTokenHasher.hash(token)).map(AuthSessionPersistenceEntity::toDomain);
     }
     @Override
     public void delete(AuthSession session) {
@@ -37,7 +44,7 @@ public class AuthSessionRepositoryImpl implements AuthSessionRepository {
         repository.deleteByUserId(userId);
     }
     @Override
-    public void deleteByExpiresAtBefore(Instant now) {
-        repository.deleteByExpiresAtBefore(now);
+    public int deleteExpired(Instant cutoff, int limit) {
+        return repository.deleteExpired(cutoff, limit);
     }
 }

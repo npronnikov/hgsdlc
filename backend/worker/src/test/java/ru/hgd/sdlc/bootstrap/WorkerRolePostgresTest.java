@@ -24,6 +24,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.auth.SessionTokenHasher;
+import ru.hgd.sdlc.application.auth.port.in.AuthSessionCleanup;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityController;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
@@ -178,6 +180,7 @@ class WorkerRolePostgresTest {
             assertThat(context.getBean(ServerMetricSamplerJob.class)).isNotNull();
             assertThat(context.getBeansOfType(SystemSettingStore.class)).isEmpty();
             assertThat(context.getBeansOfType(SettingsWriteOperations.class)).isEmpty();
+            assertThat(context.getBeansOfType(AuthSessionCleanup.class)).isEmpty();
             assertThat(context.getBeansOfType(WebhookUseCase.class)).isEmpty();
             assertThat(context.getBeansOfType(RunWebhookSelection.class)).hasSize(1);
             context.getBean(ServerMetricSamplerService.class).tick();
@@ -221,16 +224,20 @@ class WorkerRolePostgresTest {
                 VALUES (?, 'worker-role-observer', 'Worker role observer', 'ADMIN', TRUE, CURRENT_TIMESTAMP)
                 """, userId);
         controlJdbc.update("INSERT INTO user_roles (user_id, role) VALUES (?, 'ADMIN')", userId);
+        UUID sessionId = UUID.randomUUID();
+        String digest = SessionTokenHasher.hash(token);
         controlJdbc.update("""
-                INSERT INTO sessions (id, user_id, token, expires_at, created_at)
+                INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
                 VALUES (?, ?, ?, CURRENT_TIMESTAMP + interval '10 minutes', CURRENT_TIMESTAMP)
-                """, UUID.randomUUID(), userId, token);
+                """, sessionId, userId, digest);
 
         var denied = http.send(diskRequest(endpoint, owner, UUID.randomUUID().toString()),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(denied.statusCode()).isEqualTo(401);
         assertThat(denied.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).isEmpty();
         assertThat(mapper.readTree(denied.body()).at("/error/code").asText()).isEqualTo("unauthorized");
+        assertThat(http.send(diskRequest(endpoint, owner, digest), HttpResponse.BodyHandlers.ofString())
+                .statusCode()).isEqualTo(401);
 
         var response = http.send(diskRequest(endpoint, owner, token), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).isEqualTo(200);
@@ -256,6 +263,14 @@ class WorkerRolePostgresTest {
         assertThat(invalidVersionResponse.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).contains("1");
         assertThat(mapper.readTree(invalidVersionResponse.body()).at("/error/code").asText())
                 .isEqualTo("UNSUPPORTED_WORKER_PROTOCOL_VERSION");
+
+        controlJdbc.update("UPDATE sessions SET expires_at = CURRENT_TIMESTAMP - interval '1 minute' WHERE id = ?", sessionId);
+        assertThat(http.send(diskRequest(endpoint, owner, token), HttpResponse.BodyHandlers.ofString())
+                .statusCode()).isEqualTo(401);
+        controlJdbc.update("UPDATE sessions SET expires_at = CURRENT_TIMESTAMP + interval '1 minute' WHERE id = ?", sessionId);
+        controlJdbc.update("DELETE FROM sessions WHERE id = ?", sessionId);
+        assertThat(http.send(diskRequest(endpoint, owner, token), HttpResponse.BodyHandlers.ofString())
+                .statusCode()).isEqualTo(401);
     }
 
     private static HttpRequest diskRequest(URI endpoint, Identity owner, String token) {

@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.auth.command.LogoutCommand;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
 import ru.hgd.sdlc.application.auth.port.in.AuthCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
+import ru.hgd.sdlc.application.auth.port.in.AuthSessionCleanup;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.auth.result.LoginResult;
@@ -23,7 +24,7 @@ import java.util.UUID;
 
 @Conditional(IdentityCommandRoleCondition.class)
 @Service("authService")
-public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
+public class AuthService implements AuthCommandUseCase, AuthQueryUseCase, AuthSessionCleanup {
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private final UserRepository userRepository;
     private final AuthSessionRepository sessionRepository;
@@ -74,21 +75,27 @@ public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
             throw new AuthException("Invalid credentials");
         }
 
+        String rawToken = UUID.randomUUID().toString();
         Instant now = Instant.now();
         AuthSession session = AuthSession.builder()
                 .id(UUID.randomUUID())
                 .user(user)
-                .token(UUID.randomUUID().toString())
                 .createdAt(now)
                 .expiresAt(now.plusSeconds(properties.getSessionTtlSeconds()))
                 .build();
 
-        return new LoginResult(sessionRepository.save(session));
+        return new LoginResult(sessionRepository.save(session, rawToken), rawToken);
     }
 
     @Transactional(readOnly = true)
     public User authenticate(String token) {
         return IdentityAuthentication.authenticateSession(sessionRepository, token);
+    }
+
+    @Override
+    @Transactional
+    public int deleteExpired(Instant cutoff, int limit) {
+        return sessionRepository.deleteExpired(cutoff, limit);
     }
 
     @Transactional

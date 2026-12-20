@@ -4,7 +4,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useSchedulerDeliveries, useSchedulerHistory } from '../hooks/useSchedulerHistory';
-import { systemJobCatalog } from '../model/systemJobs';
+import { retiredSchedulerJobs, systemJobCatalog } from '../model/systemJobs';
 import { jobName, workerName } from './jobDisplay';
 import type { SchedulerDeliveryAttempt, SchedulerDeliveryOutcome, SchedulerExecution, SchedulerExecutionState, SchedulerHistoryFilter, SchedulerSchedule, SchedulerScheduleStatus, SchedulerTarget } from '../model/systemJobs';
 
@@ -102,6 +102,7 @@ export function SchedulerHistorySection({ schedules, workerIds, initialJob, init
   const { page, loading, failed } = useSchedulerHistory(filter);
   const jobs = [...new Set([
     ...systemJobCatalog.filter((job) => job.mechanism === 'scheduler').map((job) => job.id),
+    ...retiredSchedulerJobs,
     ...schedules.map((row) => row.jobName),
     ...(page?.entries.map((row) => row.task.jobName) ?? []),
     ...(filter.jobName ? [filter.jobName] : []),

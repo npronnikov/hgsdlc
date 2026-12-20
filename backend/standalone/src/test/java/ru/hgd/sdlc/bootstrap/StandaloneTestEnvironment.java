@@ -57,6 +57,11 @@ public class StandaloneTestEnvironment implements ApplicationContextInitializer<
                         "--catalog.seed.repo-url=");
     }
 
+    public static WorkerWorkspaceLease workspaceLease(ConfigurableApplicationContext context) {
+        var resources = context.getBeanProvider(WorkerProcessConfiguration.WorkerProcessResources.class).getIfAvailable();
+        return resources == null ? null : resources.lease();
+    }
+
     static WorkerProcessConfiguration.WorkerProcessResources processResources(Path workspace, String workerId) {
         var lease = mock(WorkerWorkspaceLease.class);
         var processes = mock(WorkerRunProcesses.class);

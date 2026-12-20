@@ -13,10 +13,16 @@ import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
+import ru.hgd.sdlc.application.auth.SessionTokenHasher;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.UUID;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
@@ -29,6 +35,9 @@ class AuthControllerTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @Test
     void loginMeLogoutFlow() throws Exception {
@@ -47,6 +56,10 @@ class AuthControllerTest {
                 .getContentAsString();
 
         String extracted = objectMapper.readTree(token).path("data").path("token").asText();
+        UUID.fromString(extracted);
+        String digest = SessionTokenHasher.hash(extracted);
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + digest))
+                .andExpect(status().isUnauthorized());
 
         mockMvc.perform(get("/api/auth/me")
                         .header("Authorization", "Bearer " + extracted))
@@ -80,6 +93,21 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/auth/me")
                         .header("Authorization", "Bearer " + extracted))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void expiredSessionTokenIsDeniedUntilItIsPruned() throws Exception {
+        String loginPayload = objectMapper.writeValueAsString(new LoginPayload("test", "test"));
+        String login = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON).content(loginPayload))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String token = objectMapper.readTree(login).path("data").path("token").asText();
+        String digest = SessionTokenHasher.hash(token);
+        jdbc.update("UPDATE sessions SET expires_at = ? WHERE token_hash = ?",
+                Timestamp.from(Instant.now().minusSeconds(1)), digest);
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+        jdbc.update("DELETE FROM sessions WHERE token_hash = ?", digest);
     }
 
     @Test

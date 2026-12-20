@@ -202,7 +202,8 @@ class RuntimeArchitectureTest {
     void legacyTimerRegistrationsAreAbsentFromSystemJobs() {
         Set<String> retired = Set.of("ASSISTANT_CHAT_EXPIRY", "RUN_SCHEDULE_DISPATCH", "PR_QUEUE",
                 "CATALOG_PR_QUEUE", "BENCHMARK_DISPATCH", "BENCHMARK_EVIDENCE", "BENCHMARK_JUDGE",
-                "WORKER_METRIC_PRUNE", "WORKER_EXTERNAL_GATE_POLL");
+                "WORKER_METRIC_PRUNE", "IDEMPOTENCY_PRUNE", "SCHEDULER_HISTORY_PRUNE",
+                "SYSTEM_DATA_PRUNE", "WORKER_EXTERNAL_GATE_POLL");
         var remaining = Arrays.stream(SystemJobs.class.getDeclaredFields())
                 .map(java.lang.reflect.Field::getName).filter(retired::contains).toList();
         assertTrue(remaining.isEmpty(), "Retired timer registrations: " + remaining);

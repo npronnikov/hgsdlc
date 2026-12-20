@@ -377,7 +377,7 @@ class WorkerSettingsPostgresTest {
             worker.refresh();
             assertThat(worker.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
                     .contains("server-metric-sample", "worker-heartbeat")
-                    .doesNotContain("worker-metric-prune");
+                    .doesNotContain("system-data-prune");
 
             var sampling = worker.getBean(ServerMetricSamplerJob.class);
             var oldInterval = Duration.ofSeconds(old.serverMetricIntervalSeconds()).toString();

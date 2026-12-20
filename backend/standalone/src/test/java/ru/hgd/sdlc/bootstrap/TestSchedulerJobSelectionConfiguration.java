@@ -10,14 +10,13 @@ import ru.hgd.sdlc.scheduler.SchedulerRuntimeConfiguration.SchedulerJobSelection
 
 import java.time.Duration;
 import java.util.EnumMap;
-import java.util.EnumSet;
 
 @TestConfiguration(proxyBeanMethods = false)
 public class TestSchedulerJobSelectionConfiguration {
     @Bean
     @Primary
     SchedulerJobSelection testSchedulerJobSelection(Environment environment) {
-        var jobs = EnumSet.allOf(SchedulerJobName.class);
+        var jobs = SchedulerJobName.schedulableJobs();
         String configured = environment.getProperty("test.scheduler.jobs");
         if (configured != null) {
             jobs.clear();

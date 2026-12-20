@@ -15,8 +15,6 @@ public class AuthSession {
 
     private User user;
 
-    private String token;
-
     private Instant expiresAt;
 
     private Instant createdAt;

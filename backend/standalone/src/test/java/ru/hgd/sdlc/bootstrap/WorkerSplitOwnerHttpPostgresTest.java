@@ -58,6 +58,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthCommandUseCase;
+import ru.hgd.sdlc.application.auth.port.in.AuthSessionCleanup;
 import ru.hgd.sdlc.application.webhook.port.in.WebhookUseCase;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -241,7 +242,12 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 "DELETE FROM subagents WHERE false",
                 "DELETE FROM scheduled_tasks WHERE false",
                 "DELETE FROM users WHERE false",
-                "SELECT token FROM sessions WHERE false")) {
+                "SELECT token_hash FROM sessions WHERE false",
+                "INSERT INTO sessions (id) SELECT id FROM sessions WHERE false",
+                "UPDATE sessions SET expires_at=CURRENT_TIMESTAMP WHERE false",
+                "DELETE FROM sessions WHERE false",
+                "DELETE FROM idempotency_keys WHERE false",
+                "DELETE FROM scheduler_job_executions WHERE false")) {
             assertDenied(restricted, forbidden);
         }
         var journal = new JdbcSchedulerInvocationJournal(jdbcTemplate,
@@ -289,6 +295,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 "--hgsdlc.scheduler.transport-key=" + schedulerKey)) {
             var owner = worker.identity();
             assertThat(worker.context().getBeansOfType(AuthCommandUseCase.class)).isEmpty();
+            assertThat(worker.context().getBeansOfType(AuthSessionCleanup.class)).isEmpty();
             assertThat(worker.context().getBeansOfType(ApiKeyCommandUseCase.class)).isEmpty();
             assertThat(worker.context().getBeansOfType(ExternalAdapterConfigService.class)).isEmpty();
             var apiKey = apiKeyCommands.createApiKey("Worker auth test", Instant.now().plusSeconds(120),
@@ -304,7 +311,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                     .isEqualTo("hgsdlc_worker");
             assertThat(worker.context().getBean(JobRegistry.class).registrations())
                     .extracting(jobRegistration -> jobRegistration.job().name()).doesNotContain("run-schedule-dispatch",
-                            "benchmark-judge", "assistant-chat-expiry", "worker-metric-prune", "catalog-pr-queue");
+                            "benchmark-judge", "assistant-chat-expiry", "system-data-prune", "catalog-pr-queue");
             worker.context().getBean("ownedWorkerTimers", ScheduledTaskRegistrar.class).destroy();
             UUID run = launch(token, project.getId(), flow.getCanonicalName());
             waitForRunStatus(run, Duration.ofSeconds(15), RunStatus.WAITING_GATE);

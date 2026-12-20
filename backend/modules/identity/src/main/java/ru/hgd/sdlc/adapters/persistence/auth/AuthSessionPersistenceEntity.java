@@ -21,8 +21,8 @@ public class AuthSessionPersistenceEntity {
     @JoinColumn(name = "user_id", nullable = false)
     private UserPersistenceEntity user;
 
-    @Column(nullable = false, unique = true, length = 255)
-    private String token;
+    @Column(name = "token_hash", nullable = false, unique = true, length = 64)
+    private String tokenHash;
 
     @Column(nullable = false)
     private Instant expiresAt;
@@ -30,18 +30,18 @@ public class AuthSessionPersistenceEntity {
     @Column(nullable = false)
     private Instant createdAt;
 
-    static AuthSessionPersistenceEntity fromDomain(AuthSession session, UserPersistenceEntity user) {
+    static AuthSessionPersistenceEntity fromDomain(AuthSession session, UserPersistenceEntity user, String tokenHash) {
         AuthSessionPersistenceEntity entity = new AuthSessionPersistenceEntity();
         entity.id = session.getId();
         entity.user = user;
-        entity.token = session.getToken();
+        entity.tokenHash = tokenHash;
         entity.expiresAt = session.getExpiresAt();
         entity.createdAt = session.getCreatedAt();
         return entity;
     }
 
     public AuthSession toDomain() {
-        return AuthSession.builder().id(id).user(user.toDomain()).token(token)
+        return AuthSession.builder().id(id).user(user.toDomain())
                 .expiresAt(expiresAt).createdAt(createdAt).build();
     }
 }

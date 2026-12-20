@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.assistant;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -20,6 +21,9 @@ import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnInput;
 import ru.hgd.sdlc.application.assistant.service.AssistantPromptBuilder;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
+import ru.hgd.sdlc.application.auth.SessionTokenHasher;
+import ru.hgd.sdlc.application.auth.command.LogoutCommand;
+import ru.hgd.sdlc.application.auth.port.in.AuthCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
@@ -35,6 +39,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -823,18 +828,28 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
     @Autowired
     private SystemSettingStore settings;
 
+    @Autowired
+    private AuthCommandUseCase auth;
+
+    private final List<UUID> insertedSessions = new ArrayList<>();
+
     @BeforeEach
     void setUp() {
         setUpAssistantTables("sweep-owner-");
-        jdbcTemplate.execute("DELETE FROM sessions WHERE token LIKE 'sweep-tok-%'");
         settings.updateAssistantChatRetentionDays(30, "test");
+    }
+
+    @AfterEach
+    void deleteInsertedSessions() {
+        insertedSessions.forEach(id -> jdbcTemplate.update("DELETE FROM sessions WHERE id = ?", id));
     }
 
     private UUID insertSession(String token, Instant expiresAt) {
         UUID sessionId = UUID.randomUUID();
         jdbcTemplate.update(
-                "INSERT INTO sessions (id, user_id, token, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
-                sessionId, ownerUserId, token, Timestamp.from(expiresAt), Timestamp.from(Instant.now()));
+                "INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+                sessionId, ownerUserId, SessionTokenHasher.hash(token), Timestamp.from(expiresAt), Timestamp.from(Instant.now()));
+        insertedSessions.add(sessionId);
         return sessionId;
     }
 
@@ -887,7 +902,7 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
         assistantChatService.sweepExpiredConversations();
         assertEquals(0, deletedCount(conversationId), "a live session keeps the chat");
 
-        jdbcTemplate.update("DELETE FROM sessions WHERE id = ?", sessionId); // logout revokes the session
+        auth.logout(new LogoutCommand(token));
         assistantChatService.sweepExpiredConversations();
 
         assertEquals(1, deletedCount(conversationId), "a revoked session soft-deletes its chats");

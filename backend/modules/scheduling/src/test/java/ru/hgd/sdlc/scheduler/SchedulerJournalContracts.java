@@ -17,7 +17,6 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.ZoneOffset;
 import java.time.Duration;
-import java.util.function.Supplier;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -241,22 +240,70 @@ abstract class SchedulerJournalContracts {
         ObjectProvider<SchedulerEngine> engineProvider = mock(ObjectProvider.class);
         when(engineProvider.getObject()).thenReturn(engine);
         var retention = new AtomicInteger(30);
-        var handler = new SchedulerRuntimeConfiguration().schedulerHistoryPrune(journal, retention::get, engineProvider);
-        var context = mock(ScheduledJobHandler.Context.class);
-        when(context.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+        var cleanup = new SchedulerRuntimeConfiguration().schedulerHistoryCleanup(journal, retention::get, engineProvider);
+        var now = Instant.now();
 
-        assertThat(handler.execute(context).summary().processed()).isEqualTo(1);
+        assertThat(cleanup.deleteBefore(cleanup.prepareCutoff(now), 1000)).isEqualTo(1);
         assertThat(journal.find(old)).isEmpty();
         assertThat(journal.find(middle)).isPresent();
 
         retention.set(7);
-        assertThat(handler.execute(context).summary().processed()).isEqualTo(1);
+        assertThat(cleanup.deleteBefore(cleanup.prepareCutoff(now), 1000)).isEqualTo(1);
         assertThat(journal.find(middle)).isEmpty();
         assertThat(journal.find(fresh)).isPresent();
         assertThat(journal.find(unadvanced)).isPresent();
         assertThat(journal.find(recentlyAdvanced)).isPresent();
         assertThat(journal.find(pending.invocationId())).isPresent();
         verify(engine, times(2)).reconcileAdvancementMarkers();
+    }
+
+    @Test void historySupportsDailyVolumesOverTenThousandAndRecoversAfterCommittedBatch() {
+        var now = Instant.now();
+        var old = Timestamp.from(now.minus(Duration.ofDays(10)));
+        var cutoff = now.minus(Duration.ofDays(7));
+        var entries = new java.util.ArrayList<Object[]>();
+        for (int i = 0; i < 10_251; i++) {
+            entries.add(new Object[]{UUID.randomUUID(), old, old, old});
+        }
+        jdbc.batchUpdate("""
+                INSERT INTO scheduler_job_executions(invocation_id, job_name, instance_id, scheduled_for,
+                    target_kind, state, finished_at, result_code, result_summary, advanced_at)
+                VALUES (?, 'scheduler-history-prune', 'global', ?, 'GLOBAL', 'SUCCEEDED',
+                        ?, 'OK', '{"processed":2,"created":0,"skipped":0,"failed":0}', ?)
+                """, entries);
+        var unadvanced = historyRecord(40, null);
+        var recentlyAdvanced = historyRecord(40, 2);
+        var fresh = historyRecord(2, 2);
+        var pending = task();
+        journal.createOrRead(pending);
+        var running = task();
+        journal.createOrRead(running);
+        journal.claim(running.invocationId(), GLOBAL, Duration.ofSeconds(30));
+
+        var prune = SchedulerTaskData.create(SchedulerJobName.SYSTEM_DATA_PRUNE, null, now);
+        journal.createOrRead(prune);
+        var interrupted = journal.claim(prune.invocationId(), GLOBAL, Duration.ofSeconds(20));
+        assertThat(journal.<Integer>inFence(interrupted.lease(), () -> journal.pruneHistory(cutoff, 1000))).isEqualTo(1000);
+        jdbc.update("UPDATE scheduler_job_executions SET lease_expires_at=? WHERE invocation_id=?",
+                Timestamp.from(now.minusSeconds(1)), prune.invocationId());
+        var recovered = journal.claim(prune.invocationId(), GLOBAL, Duration.ofSeconds(30)).lease();
+        assertThat(recovered.generation()).isEqualTo(2);
+        assertThatThrownBy(() -> journal.inFence(interrupted.lease(), () -> journal.pruneHistory(cutoff, 1000)))
+                .isInstanceOf(SchedulerLeaseLostException.class);
+
+        int count;
+        int deleted = 0;
+        do {
+            count = journal.inFence(recovered, () -> journal.pruneHistory(cutoff, 1000));
+            deleted += count;
+        } while (count == 1000);
+        assertThat(deleted).isEqualTo(9251);
+        assertThat(journal.pruneHistory(cutoff, 1000)).isZero();
+        assertThat(journal.executions(new SchedulerHistoryQueries.Filter(SchedulerJobName.SCHEDULER_HISTORY_PRUNE,
+                null, null, 0, 20))).isEmpty();
+        for (var protectedId : List.of(unadvanced, recentlyAdvanced, fresh, pending.invocationId(), running.invocationId())) {
+            assertThat(journal.find(protectedId)).isPresent();
+        }
     }
 
     private UUID historyRecord(int finishedDaysAgo, Integer advancedDaysAgo) {

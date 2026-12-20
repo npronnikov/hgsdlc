@@ -106,6 +106,7 @@ val postgresMigrationTests = listOf(
     "AiClarificationMigrationPostgresTest",
     "RunExecutionColumnCleanupPostgresTest",
     "ClusterConfigurationMigrationPostgresTest",
+    "AuthSessionTokenHashMigrationPostgresTest",
 )
 
 tasks.named<Test>("test") {

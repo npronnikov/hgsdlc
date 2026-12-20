@@ -21,14 +21,16 @@ class WorkerSessionAuthenticatorTest {
 
     @Test
     void exactSessionResolvesThroughTheRestrictedFunction() {
-        String bearer = UUID.randomUUID().toString();
+        String bearer = "abc";
+        String digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         UUID userId = UUID.randomUUID();
         User user = User.builder().id(userId).username("operator").build();
-        when(jdbc.queryForObject(LOOKUP, UUID.class, bearer)).thenReturn(userId);
+        when(jdbc.queryForObject(LOOKUP, UUID.class, digest)).thenReturn(userId);
         when(users.findById(userId)).thenReturn(Optional.of(user));
 
         assertThat(authenticator.authenticate(bearer)).isSameAs(user);
         assertThat(authenticator.authenticate(" " + bearer)).isNull();
+        assertThat(authenticator.authenticate(digest)).isNull();
     }
 
     @Test

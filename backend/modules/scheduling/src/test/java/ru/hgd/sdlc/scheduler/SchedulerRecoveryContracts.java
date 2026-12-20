@@ -15,7 +15,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -47,9 +46,8 @@ abstract class SchedulerRecoveryContracts extends SchedulerJournalContracts {
                 .withBean(SchedulerWorkerDelivery.class, () -> mock(SchedulerWorkerDelivery.class))
                 .withBean(RunRetentionCronPolicy.class, () -> () -> "0 0 3 * * *")
                 .withBean(SchedulerHistoryRetentionPolicy.class, () -> () -> 7);
-        for (var name : SchedulerJobName.values()) {
-            if (name.scope() == SchedulerJobName.Scope.GLOBAL && name != SchedulerJobName.SCHEDULER_WORKER_SYNC
-                    && name != SchedulerJobName.SCHEDULER_HISTORY_PRUNE) {
+        for (var name : SchedulerJobName.schedulableJobs()) {
+            if (name.scope() == SchedulerJobName.Scope.GLOBAL && name != SchedulerJobName.SCHEDULER_WORKER_SYNC) {
                 runner = runner.withBean(name.id(), ScheduledJobHandler.class, () -> {
                     var handler = mock(ScheduledJobHandler.class);
                     when(handler.job()).thenReturn(name);
@@ -61,7 +59,7 @@ abstract class SchedulerRecoveryContracts extends SchedulerJournalContracts {
             assertThat(context).hasNotFailed();
             var catalog = context.getBean(SchedulerJobCatalog.class);
             var engine = context.getBean(SchedulerEngine.class);
-            for (var name : SchedulerJobName.values()) {
+            for (var name : SchedulerJobName.schedulableJobs()) {
                 if (name.scope() == SchedulerJobName.Scope.GLOBAL) {
                     assertThat(engine.ensureScheduled(SchedulerTaskData.create(name, null,
                             catalog.get(name).firstDue(Instant.now())))).isTrue();
@@ -69,12 +67,12 @@ abstract class SchedulerRecoveryContracts extends SchedulerJournalContracts {
             }
             engine.reconcileWorkers(List.of("ready-worker"));
             assertThat(engine.schedules(null)).extracting(entry -> entry.task().job())
-                    .containsExactlyInAnyOrderElementsOf(EnumSet.allOf(SchedulerJobName.class));
+                    .containsExactlyInAnyOrderElementsOf(SchedulerJobName.schedulableJobs());
             assertThat(engine.schedules(null)).filteredOn(entry -> entry.task().job().scope() == SchedulerJobName.Scope.WORKER)
                     .allSatisfy(entry -> assertThat(entry.task().workerId()).isEqualTo("ready-worker"));
             assertThat(engine.schedules(null)).extracting(entry -> entry.task().job())
-                    .contains(SchedulerJobName.SCHEDULER_WORKER_SYNC, SchedulerJobName.WORKER_METRIC_PRUNE,
-                            SchedulerJobName.IDEMPOTENCY_PRUNE, SchedulerJobName.NOTIFICATION_DELIVERY);
+                    .contains(SchedulerJobName.SCHEDULER_WORKER_SYNC, SchedulerJobName.SYSTEM_DATA_PRUNE,
+                            SchedulerJobName.NOTIFICATION_DELIVERY);
         });
     }
 

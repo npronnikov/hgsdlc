@@ -8,7 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface AuthSessionRepository extends SessionIdentityQueries {
-    AuthSession save(AuthSession session);
+    AuthSession save(AuthSession session, String rawToken);
 
     /** Сессия с пользователем и ролями одним запросом: путь аутентификации
      *  вызывается на каждый HTTP-запрос, три ленивых SELECT'а — лишние раунды. */
@@ -19,5 +19,5 @@ public interface AuthSessionRepository extends SessionIdentityQueries {
     /** Все сессии пользователя: disable/delete/смена пароля отзывают входы немедленно. */
     void deleteByUserId(UUID userId);
 
-    void deleteByExpiresAtBefore(Instant now);
+    int deleteExpired(Instant cutoff, int limit);
 }

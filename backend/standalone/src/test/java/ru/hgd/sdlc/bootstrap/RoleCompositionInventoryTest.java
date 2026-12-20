@@ -207,9 +207,9 @@ class RoleCompositionInventoryTest {
         var jobs = EnumSet.noneOf(SchedulerJobName.class);
         if (globalScheduler) {
             jobs.addAll(EnumSet.of(SchedulerJobName.RUN_SCHEDULE_DISPATCH, SchedulerJobName.CATALOG_PR_QUEUE,
-                    SchedulerJobName.ASSISTANT_CHAT_EXPIRY, SchedulerJobName.WORKER_METRIC_PRUNE,
-                    SchedulerJobName.IDEMPOTENCY_PRUNE, SchedulerJobName.BENCHMARK_REPORT, SchedulerJobName.NOTIFICATION_DELIVERY,
-                    SchedulerJobName.SCHEDULER_WORKER_SYNC, SchedulerJobName.SCHEDULER_HISTORY_PRUNE, SchedulerJobName.RUN_RETENTION_PURGE));
+                    SchedulerJobName.ASSISTANT_CHAT_EXPIRY, SchedulerJobName.SYSTEM_DATA_PRUNE,
+                    SchedulerJobName.BENCHMARK_REPORT, SchedulerJobName.NOTIFICATION_DELIVERY,
+                    SchedulerJobName.SCHEDULER_WORKER_SYNC, SchedulerJobName.RUN_RETENTION_PURGE));
         }
         if (workerReceiver) {
             jobs.addAll(EnumSet.of(SchedulerJobName.PR_QUEUE, SchedulerJobName.BENCHMARK_DISPATCH,

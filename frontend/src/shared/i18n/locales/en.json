@@ -2835,6 +2835,10 @@
           "name": "Expired metric cleanup",
           "description": "Deletes worker samples older than the configured retention period."
         },
+        "system-data-prune": {
+          "name": "System data cleanup",
+          "description": "Deletes expired local sessions, old worker metrics, completed command receipts and eligible Scheduler history daily at 04:00 in the Scheduler time zone. Completed receipts are eligible after 24 hours and are typically retained for 24–48 hours."
+        },
         "idempotency-prune": {
           "name": "Expired command receipt cleanup",
           "description": "Deletes completed command receipts after 24 hours."
@@ -2876,6 +2880,7 @@
       "configurationRole": "Applies to",
       "property": "Property",
       "defaultValue": "Default",
+      "currentValue": "Current value",
       "jvmZone": "JVM time zone",
       "sharedParameter": "Shared with {{name}}",
       "openMaintenance": "Open data maintenance",
@@ -2932,6 +2937,7 @@
         "diskMinimum": "Minimum free disk space",
         "terminalRetention": "Terminal Run workspace retention",
         "activeRetention": "Other Run workspace retention",
+        "sessionTtl": "Local session lifetime",
         "metricRetention": "Metrics retention",
         "receiptRetention": "Command receipt retention",
         "historyRetention": "Scheduler history retention",
@@ -3147,7 +3153,7 @@
       "observedSchedule": "Observed schedule: {{schedule}}",
       "metricsDesc": "The collection and retention policy applies to all workers.",
       "metricSampleJob": "Metric sampling job",
-      "metricPruneJob": "Metric pruning job",
+      "systemDataPruneJob": "System data cleanup job",
       "historyTitle": "Scheduler history",
       "historyDesc": "The retention period applies to completed and advanced executions, including their delivery attempts. Active or unadvanced executions are retained.",
       "historyRetention": "History retention, days",

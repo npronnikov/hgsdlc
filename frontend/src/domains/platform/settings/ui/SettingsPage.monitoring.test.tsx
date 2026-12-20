@@ -348,22 +348,27 @@ describe('SettingsPage workers', () => {
     expect(workerApi.getSchedulerDeliveries).toHaveBeenCalledWith('invocation-a', 0, 25, expect.any(AbortSignal));
   });
 
-  it('shows global command receipt cleanup in the common catalog and serves the maintenance route', async () => {
+  it('shows global system data cleanup in the common catalog and serves the maintenance route', async () => {
     workerApi.getSystemJobSchedules.mockImplementation(async (workerId?: string) => ({
       local: [],
       worker: workerId ? { workerId, incarnationId: 'generation-a', value: [] } : null,
       scheduler: { running: true, databaseAvailable: true, entries: [{
-        jobName: 'idempotency-prune', instanceId: 'global', targetKind: 'GLOBAL', workerId: null,
-        incarnationId: null, timing: { cron: '0 0 * * * *', zone: 'UTC' }, status: 'SCHEDULED',
-        nextExecution: '2026-12-19T13:00:00Z', overdueMillis: 0,
+        jobName: 'system-data-prune', instanceId: 'global', targetKind: 'GLOBAL', workerId: null,
+        incarnationId: null, timing: { cron: '0 0 4 * * *', zone: 'UTC' }, status: 'SCHEDULED',
+        nextExecution: '2026-12-20T04:00:00Z', overdueMillis: 0,
       }] },
     }));
     workerApi.getSchedulerHistory.mockResolvedValue({ enabled: true, offset: 0, limit: 25, hasMore: false, entries: [] });
     render(<MemoryRouter initialEntries={['/settings?section=background-jobs']}><SettingsPage /></MemoryRouter>);
-    expect(await screen.findByRole('row', { name: /Expired command receipt cleanup/ })).toHaveTextContent('idempotency-prune');
+    const row = await screen.findByRole('row', { name: /System data cleanup/ });
+    expect(row).toHaveTextContent('system-data-prune');
+    expect(row).toHaveTextContent('Daily at 04:00 (UTC)');
+    for (const id of ['idempotency-prune', 'worker-metric-prune', 'scheduler-history-prune']) {
+      expect(screen.queryByText(id)).not.toBeInTheDocument();
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Data Maintenance' }));
     expect(screen.getByTestId('monitoring-panel')).toHaveTextContent('settings');
-    expect(screen.queryByText('idempotency-prune')).not.toBeInTheDocument();
+    expect(screen.queryByText('system-data-prune')).not.toBeInTheDocument();
   });
 
   it('hides the legacy worker leader when the directory reports embedded scheduling', async () => {

@@ -30,8 +30,7 @@ class SchedulerJobCatalogTest {
             "benchmark-judge,benchmark.judge-interval-ms,30,22",
             "benchmark-report,benchmark.judge-interval-ms,30,22",
             "notification-delivery,hgsdlc.notifications.delivery-interval,10,0",
-            "scheduler-worker-sync,hgsdlc.scheduler.worker-sync-interval,10,0",
-            "scheduler-history-prune,hgsdlc.scheduler.history-prune-interval,3600,60"
+            "scheduler-worker-sync,hgsdlc.scheduler.worker-sync-interval,10,0"
     })
     void usesCurrentRecurringPropertiesAndFixedFirstDelays(String id, String property, long interval, long initial) {
         var environment = new MockEnvironment();
@@ -48,12 +47,11 @@ class SchedulerJobCatalogTest {
     @Test void usesDeploymentEnvironmentOverridesForRecurringPeriods() {
         var environment = new MockEnvironment();
         environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource("deployment", Map.of(
-                "BENCHMARK_JUDGE_INTERVAL_MS", "23000", "HGSDLC_SCHEDULER_HISTORY_PRUNE_INTERVAL", "2h")));
+                "BENCHMARK_JUDGE_INTERVAL_MS", "23000")));
         var catalog = new SchedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)));
         var now = Instant.parse("2026-03-28T15:00:00Z");
         assertThat(catalog.get(SchedulerJobName.BENCHMARK_JUDGE).nextDue(now)).isEqualTo(now.plusSeconds(23));
         assertThat(catalog.get(SchedulerJobName.BENCHMARK_REPORT).nextDue(now)).isEqualTo(now.plusSeconds(23));
-        assertThat(catalog.get(SchedulerJobName.SCHEDULER_HISTORY_PRUNE).nextDue(now)).isEqualTo(now.plus(Duration.ofHours(2)));
     }
 
     @Test void testFixtureMayOverrideTheInitialDelayExplicitly() {
@@ -78,7 +76,7 @@ class SchedulerJobCatalogTest {
         var environment = new MockEnvironment().withProperty("hgsdlc.scheduler.zone", "Europe/Berlin");
         var catalog = new SchedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)));
         var after = Instant.parse("2026-03-28T15:00:00Z");
-        assertThat(catalog.get(SchedulerJobName.WORKER_METRIC_PRUNE).nextDue(after))
+        assertThat(catalog.get(SchedulerJobName.SYSTEM_DATA_PRUNE).nextDue(after))
                 .isEqualTo(Instant.parse("2026-03-29T02:00:00Z"));
         assertThat(catalog.get(SchedulerJobName.ASSISTANT_CHAT_EXPIRY).nextDue(after))
                 .isEqualTo(Instant.parse("2026-03-28T15:11:00Z"));
@@ -121,10 +119,12 @@ class SchedulerJobCatalogTest {
     }
 
     @Test
-    void workerMetricPruneFiresDailyAtFourInTheSchedulerZone() {
+    void systemDataPruneFiresDailyAtFourInTheSchedulerZone() {
         var environment = new MockEnvironment().withProperty("hgsdlc.scheduler.zone", "Europe/Moscow");
         var catalog = new SchedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)));
-        var job = catalog.get(SchedulerJobName.WORKER_METRIC_PRUNE);
+        var job = catalog.get(SchedulerJobName.SYSTEM_DATA_PRUNE);
+        assertThat(job.name().scope()).isEqualTo(SchedulerJobName.Scope.GLOBAL);
+        assertThat(job.timing().cron()).isEqualTo("0 0 4 * * *");
         var first = job.firstDue(Instant.parse("2026-12-16T00:00:00Z"));
         assertThat(first).isEqualTo(Instant.parse("2026-12-16T01:00:00Z"));
         assertThat(job.nextDue(first.plusMillis(100))).isEqualTo(Instant.parse("2026-12-17T01:00:00Z"));
@@ -157,15 +157,17 @@ class SchedulerJobCatalogTest {
         assertThat(old.appliedCron()).isNull();
     }
 
-    @Test
-    void idempotencyPruneRunsHourlyWithGlobalScope() {
-        var environment = new MockEnvironment().withProperty("hgsdlc.scheduler.zone", "UTC");
-        var catalog = new SchedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)));
-        var job = catalog.get(SchedulerJobName.IDEMPOTENCY_PRUNE);
-        assertThat(job.name().scope()).isEqualTo(SchedulerJobName.Scope.GLOBAL);
-        var first = job.firstDue(Instant.parse("2026-12-19T07:15:00Z"));
-        assertThat(first).isEqualTo(Instant.parse("2026-12-19T08:00:00Z"));
-        assertThat(job.nextDue(first.plusSeconds(5))).isEqualTo(Instant.parse("2026-12-19T09:00:00Z"));
+    @ParameterizedTest
+    @ValueSource(strings = {"worker-metric-prune", "idempotency-prune", "scheduler-history-prune"})
+    void retiredNamesRemainReadableButHaveNoActiveSchedule(String id) {
+        var catalog = new SchedulerJobCatalog(new MockEnvironment(), new SchedulerTimingDefaults(Duration.ofSeconds(30)));
+        var job = SchedulerJobName.of(id);
+        assertThat(job.id()).isEqualTo(id);
+        assertThat(job.scope()).isEqualTo(SchedulerJobName.Scope.GLOBAL);
+        assertThat(job.schedulable()).isFalse();
+        assertThat(SchedulerJobName.schedulableJobs()).doesNotContain(job);
+        assertThat(catalog.get(job)).isNull();
+        assertThat(SchedulerTaskData.create(job, null, Instant.now()).job()).isEqualTo(job);
     }
 
     @Test

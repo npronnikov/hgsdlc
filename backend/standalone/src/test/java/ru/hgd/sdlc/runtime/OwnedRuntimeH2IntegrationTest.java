@@ -65,7 +65,7 @@ class OwnedRuntimeH2IntegrationTest extends RuntimeIntegrationTestBase {
         assertThat(fixtureContext.getBean(JobRegistry.class).registrations()).extracting(entry -> entry.job().name())
                 .contains("worker-heartbeat", "worker-run-queue")
                 .doesNotContain("run-schedule-dispatch", "pr-queue", "catalog-pr-queue", "benchmark-dispatch",
-                        "benchmark-evidence", "benchmark-judge", "worker-external-gate-poll", "assistant-chat-expiry", "worker-metric-prune");
+                        "benchmark-evidence", "benchmark-judge", "worker-external-gate-poll", "assistant-chat-expiry", "system-data-prune");
         resetRuntimeData();
         var markers = jdbcTemplate.queryForList("SELECT setting_key, setting_value FROM system_settings WHERE setting_key LIKE '%worker_execution_v2%' ORDER BY setting_key");
         assertThat(markers).hasSize(3);

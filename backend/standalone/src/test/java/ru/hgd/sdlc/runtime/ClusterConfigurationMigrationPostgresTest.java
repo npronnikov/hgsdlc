@@ -64,12 +64,12 @@ class ClusterConfigurationMigrationPostgresTest {
             "external_gate_callback", "external_gate_exchange", "external_gate_execution", "failure_snapshot_operations",
             "gate_conversation_link", "gate_instances", "gate_review_comments", "gate_review_cycles", "gate_review_replies",
             "gate_review_slots", "idempotency_keys", "node_executions", "outbound_hook_record", "run_external_gate_binding",
-            "run_outbound_hook", "run_purge_audit", "run_repositories", "run_workspace_cleanup_log", "runs", "server_metric_samples");
+            "run_outbound_hook", "run_purge_audit", "run_repositories", "run_workspace_cleanup_log", "runs", "server_metric_samples", "sessions");
     private static final List<String> KEPT = List.of(
             "api_key_allowed_projects", "api_keys", "auth_bootstrap_state", "benchmark_baskets", "benchmarks",
             "external_adapter_config", "external_gate_secrets", "flows", "mcp_server_secrets", "mcp_server_settings",
             "outbound_hook", "project_launch_profile", "project_publication_templates", "project_repositories", "projects",
-            "publication_approvals", "publication_jobs", "publication_requests", "run_schedules", "scm_providers", "sessions",
+            "publication_approvals", "publication_jobs", "publication_requests", "run_schedules", "scm_providers",
             "skill_files", "skills", "subagents", "system_settings", "tags", "teams", "user_identity_links", "user_roles", "users");
     private static final List<String> ADDED = List.of(
             "run_workers", "run_input_files", "workspace_cleanup_jobs", "agent_model_catalog", "catalog_operation_lease",

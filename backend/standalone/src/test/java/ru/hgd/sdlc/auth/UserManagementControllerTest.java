@@ -4,6 +4,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -286,10 +287,43 @@ class UserManagementControllerTest {
         String username = "del." + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
 
         UUID userId = createUser(token, username);
+        String userToken = loginAs(username, "password123");
 
         mockMvc.perform(delete("/api/admin/users/{userId}", userId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void passwordChangeAndDisableRevokeAllExistingSessions() throws Exception {
+        String admin = loginAs("admin", "admin");
+        String username = "revoke." + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        UUID userId = createUser(admin, username);
+        String first = loginAs(username, "password123");
+        String second = loginAs(username, "password123");
+
+        mockMvc.perform(put("/api/admin/users/{userId}/password", userId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("password", "replacement123"))))
+                .andExpect(status().isNoContent());
+        for (String token : List.of(first, second)) {
+            mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isUnauthorized());
+        }
+        String current = loginAs(username, "replacement123");
+        mockMvc.perform(patch("/api/admin/users/{userId}", userId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("enabled", false))))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + current))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("username", username, "password", "replacement123"))))
+                .andExpect(status().isUnauthorized());
     }
 
     private UUID createUser(String token, String username) throws Exception {

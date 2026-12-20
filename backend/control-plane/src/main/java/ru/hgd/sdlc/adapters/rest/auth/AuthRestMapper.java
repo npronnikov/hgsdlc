@@ -27,7 +27,7 @@ public class AuthRestMapper {
     }
 
     public AuthResponse toAuthResponse(LoginResult result) {
-        return new AuthResponse(result.session().getToken(), toAuthUserResponse(result.session().getUser()));
+        return new AuthResponse(result.token(), toAuthUserResponse(result.session().getUser()));
     }
 
     public AuthUserResponse toAuthUserResponse(User user) {

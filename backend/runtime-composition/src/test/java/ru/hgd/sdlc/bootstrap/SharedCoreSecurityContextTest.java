@@ -82,7 +82,7 @@ class SharedCoreSecurityContextTest {
                 .build());
         var login = context.getBean(AuthCommandUseCase.class).login(new LoginCommand(username, password));
 
-        mvc.perform(get("/api/auth-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + login.session().getToken()))
+        mvc.perform(get("/api/auth-probe").header(HttpHeaders.AUTHORIZATION, "Bearer " + login.token()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.username").value(username));
     }
