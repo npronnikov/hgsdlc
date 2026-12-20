@@ -1,7 +1,9 @@
 package ru.hgd.sdlc.scheduler;
 
+import com.github.kagkarlsson.scheduler.task.schedule.Schedule;
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.support.CronExpression;
+import ru.hgd.sdlc.application.scheduling.RunRetentionCronPolicy;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerTimingDefaults;
 import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
@@ -17,6 +19,7 @@ import java.util.function.Supplier;
 public final class SchedulerJobCatalog {
     private final Environment environment;
     private final Map<SchedulerJobName, Duration> initialDelays;
+    private final RunRetentionCronPolicy retentionCron;
     private final Map<SchedulerJobName, SchedulerJobDefinition> definitions = new EnumMap<>(SchedulerJobName.class);
 
     public SchedulerJobCatalog(Environment environment, SchedulerTimingDefaults timing) {
@@ -25,8 +28,14 @@ public final class SchedulerJobCatalog {
 
     SchedulerJobCatalog(Environment environment, SchedulerTimingDefaults timing,
                         Map<SchedulerJobName, Duration> initialDelays) {
+        this(environment, timing, initialDelays, () -> "0 0 3 * * *");
+    }
+
+    SchedulerJobCatalog(Environment environment, SchedulerTimingDefaults timing,
+                        Map<SchedulerJobName, Duration> initialDelays, RunRetentionCronPolicy retentionCron) {
         this.environment = environment;
         this.initialDelays = Map.copyOf(initialDelays);
+        this.retentionCron = retentionCron;
         fixed(SchedulerJobName.RUN_SCHEDULE_DISPATCH, SchedulerTimingDefaults.RUN_SCHEDULE_DISPATCH);
         fixed(SchedulerJobName.PR_QUEUE, SchedulerTimingDefaults.PR_QUEUE);
         fixed(SchedulerJobName.CATALOG_PR_QUEUE, SchedulerTimingDefaults.CATALOG_PR_QUEUE);
@@ -39,6 +48,12 @@ public final class SchedulerJobCatalog {
         cron(SchedulerJobName.ASSISTANT_CHAT_EXPIRY, SchedulerTimingDefaults.ASSISTANT_CHAT_EXPIRY);
         cron(SchedulerJobName.WORKER_METRIC_PRUNE, SchedulerTimingDefaults.WORKER_METRIC_PRUNE);
         cron(SchedulerJobName.IDEMPOTENCY_PRUNE, SchedulerTimingDefaults.IDEMPOTENCY_PRUNE);
+        definitions.put(SchedulerJobName.RUN_RETENTION_PURGE, new SchedulerJobDefinition() {
+            @Override public SchedulerJobName name() { return SchedulerJobName.RUN_RETENTION_PURGE; }
+            @Override public Timing timing() { return Timing.cron(retentionCron.cron(), cronZone()); }
+            @Override public Instant firstDue(Instant now) { return nextDue(now); }
+            @Override public Instant nextDue(Instant completedAt) { return retentionSchedule(completedAt).due(); }
+        });
         fixed(SchedulerJobName.NOTIFICATION_DELIVERY, () -> Duration.ZERO,
                 () -> configuredDelay("hgsdlc.notifications.delivery-interval", "10s"));
         fixed(SchedulerJobName.SCHEDULER_WORKER_SYNC, () -> Duration.ZERO,
@@ -82,6 +97,21 @@ public final class SchedulerJobCatalog {
 
     private ZoneId cronZone() {
         return ZoneId.of(environment.getProperty("hgsdlc.scheduler.zone", ZoneId.systemDefault().getId()));
+    }
+
+    record RetentionSchedule(String cron, Instant due) {}
+
+    RetentionSchedule retentionSchedule(Instant after) {
+        String expression = retentionCron.cron();
+        ZonedDateTime cursor = ZonedDateTime.ofInstant(after, cronZone());
+        ZonedDateTime next;
+        try {
+            next = CronExpression.parse(expression).next(cursor);
+        } catch (IllegalArgumentException invalid) {
+            next = null;
+        }
+        // Existing settings may contain an expression with no future occurrence. Pause only this job.
+        return new RetentionSchedule(expression, next == null ? Schedule.NEVER : next.toInstant());
     }
 
     private void cron(SchedulerJobName name, String expression) {

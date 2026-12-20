@@ -86,6 +86,13 @@ public interface ExecutionRunRepository {
 
     List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt);
 
+    record RetentionCandidate(UUID id, Instant lastActivity) {}
+
+    List<RetentionCandidate> findRetentionCandidates(Instant cutoff, RetentionCandidate after, int limit);
+
+    /** Read again after acquiring the Run row lock. */
+    Instant findLastActivity(UUID runId);
+
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
 
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId, Pageable pageable);

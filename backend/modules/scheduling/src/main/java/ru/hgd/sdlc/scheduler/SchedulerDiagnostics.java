@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.scheduling.SchedulerDiagnosticsQuery;
 import ru.hgd.sdlc.application.scheduling.SchedulerExecution;
 import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
 import ru.hgd.sdlc.application.scheduling.SchedulerHistoryQueries;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -103,6 +104,9 @@ public final class SchedulerDiagnostics implements SchedulerDiagnosticsQuery {
     private static Status status(SchedulerScheduleQueries.Entry entry, SchedulerExecution last,
                                  boolean offline, Instant now) {
         if (offline) return Status.OFFLINE;
+        if (entry.paused() && entry.task().job() == SchedulerJobName.RUN_RETENTION_PURGE) {
+            return Status.FAILED;
+        }
         SchedulerExecution current = entry.execution();
         if (current != null) {
             if (current.state() == SchedulerExecutionState.RUNNING && current.leaseExpiresAt() != null

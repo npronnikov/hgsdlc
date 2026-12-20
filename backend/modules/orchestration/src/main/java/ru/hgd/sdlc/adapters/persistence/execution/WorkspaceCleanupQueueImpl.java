@@ -7,11 +7,16 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
+import ru.hgd.sdlc.application.execution.result.WorkspaceCleanupQueueStatus;
 
 import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -70,6 +75,47 @@ public class WorkspaceCleanupQueueImpl implements WorkspaceCleanupQueue {
                 WHERE worker_id = :worker %s
                 ORDER BY target_kind, target_key LIMIT :limit
                 """.formatted(filter), parameters, WorkspaceCleanupQueueImpl::row);
+    }
+
+    @Override
+    public List<WorkspaceCleanupQueueStatus> diagnostics() {
+        record Group(String workerId, String kind) {}
+        class Counts {
+            long pending;
+            long failed;
+            long unknownAge;
+            Instant oldest;
+            final List<String> errors = new ArrayList<>();
+        }
+        var groups = new LinkedHashMap<Group, Counts>();
+        jdbc.query("""
+                SELECT worker_id, target_kind, last_error, COUNT(*) AS pending,
+                    COUNT(*) - COUNT(enqueued_at) AS unknown_age, MIN(enqueued_at) AS oldest
+                FROM workspace_cleanup_jobs
+                GROUP BY worker_id, target_kind, last_error
+                ORDER BY worker_id, target_kind, last_error
+                """, Map.of(), rs -> {
+            var group = new Group(rs.getString("worker_id"), rs.getString("target_kind"));
+            var counts = groups.computeIfAbsent(group, ignored -> new Counts());
+            long pending = rs.getLong("pending");
+            counts.pending += pending;
+            counts.unknownAge += rs.getLong("unknown_age");
+            String error = rs.getString("last_error");
+            if (error != null) {
+                counts.failed += pending;
+                counts.errors.add(error);
+            }
+            OffsetDateTime oldest = rs.getObject("oldest", OffsetDateTime.class);
+            if (oldest != null && (counts.oldest == null || oldest.toInstant().isBefore(counts.oldest))) {
+                counts.oldest = oldest.toInstant();
+            }
+        });
+        return groups.entrySet().stream().map(entry -> {
+            var key = entry.getKey();
+            var counts = entry.getValue();
+            return new WorkspaceCleanupQueueStatus(key.workerId(), key.kind(), counts.pending, counts.failed,
+                    counts.unknownAge, counts.oldest, List.copyOf(counts.errors));
+        }).toList();
     }
 
     @Override

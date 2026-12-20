@@ -35,7 +35,7 @@ The Final Judge compares both results against the same task; only the challenger
 
 The summary shows the share of valid comparisons. It does not select a winner while any case lacks a valid comparison; a challenger `FAIL` in any case keeps the reference recommendation. The user's decision is recorded separately.
 
-You can cancel an active case or delete a finished run. A benchmark with active runs cannot be deleted. Source and candidate Runs remain protected from automatic cleanup; operators must explicitly include protected Runs in a manual purge to delete them.
+You can cancel an active case or delete a finished run. A benchmark with active runs cannot be deleted. Source and candidate Runs remain protected from automatic retention purge. Operators must explicitly include protected Runs in a manual purge after reviewing the preview.
 
 If the Challenger is a draft, do not edit or delete it until the run finishes: each candidate Run reads the current draft when created. Use a published version for repeatable comparisons.
 

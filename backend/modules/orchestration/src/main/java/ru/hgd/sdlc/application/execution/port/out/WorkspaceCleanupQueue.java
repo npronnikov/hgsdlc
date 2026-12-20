@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
+import ru.hgd.sdlc.application.execution.result.WorkspaceCleanupQueueStatus;
+
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
@@ -18,6 +20,8 @@ public interface WorkspaceCleanupQueue {
 
     /** Selects a bounded page in kind/key order for a single owner. */
     List<Job> pending(String workerId, Job after, int limit);
+
+    List<WorkspaceCleanupQueueStatus> diagnostics();
 
     Optional<Job> find(Job key);
 

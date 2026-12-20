@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.serverstate.service;
 
 import ru.hgd.sdlc.application.execution.port.in.RuntimeMonitoringQuery;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
+import ru.hgd.sdlc.application.execution.result.WorkspaceCleanupQueueStatus;
 import ru.hgd.sdlc.application.execution.service.WorkspaceCleanupLogViews;
 import ru.hgd.sdlc.application.execution.result.WorkspaceCleanupLogView;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -11,9 +13,13 @@ public class RuntimeMonitoringService implements RuntimeMonitoringQuery {
     private final WorkerLiveObservability live;
     private final WorkspaceCleanupLogViews cleanupLog;
 
-    public RuntimeMonitoringService(WorkerLiveObservability live, WorkspaceCleanupLogViews cleanupLog) {
+    private final WorkspaceCleanupQueue cleanupQueue;
+
+    public RuntimeMonitoringService(WorkerLiveObservability live, WorkspaceCleanupLogViews cleanupLog,
+            WorkspaceCleanupQueue cleanupQueue) {
         this.live = live;
         this.cleanupLog = cleanupLog;
+        this.cleanupQueue = cleanupQueue;
     }
 
     @Override
@@ -30,6 +36,11 @@ public class RuntimeMonitoringService implements RuntimeMonitoringQuery {
         }
         var measured = live.disk(workerId, authorization);
         return new WorkspaceCleanup(log, measured.value(), measured);
+    }
+
+    @Override
+    public List<WorkspaceCleanupQueueStatus> workspaceCleanupQueue() {
+        return cleanupQueue.diagnostics();
     }
 
     @Override

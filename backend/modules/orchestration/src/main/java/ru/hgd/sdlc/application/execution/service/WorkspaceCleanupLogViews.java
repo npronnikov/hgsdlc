@@ -14,7 +14,7 @@ public class WorkspaceCleanupLogViews {
     }
 
     public List<WorkspaceCleanupLogView> recent() {
-        return log.findTop100ByOrderByCleanedAtDescIdDesc().stream().map(entry -> view(entry, null)).toList();
+        return recentWithOwners(null);
     }
 
     public List<WorkspaceCleanupLogView> recentWithOwners(String workerId) {

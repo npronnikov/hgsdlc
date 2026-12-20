@@ -15,6 +15,7 @@ public enum SchedulerJobName {
     ASSISTANT_CHAT_EXPIRY("assistant-chat-expiry", Scope.GLOBAL),
     WORKER_METRIC_PRUNE("worker-metric-prune", Scope.GLOBAL),
     IDEMPOTENCY_PRUNE("idempotency-prune", Scope.GLOBAL),
+    RUN_RETENTION_PURGE("run-retention-purge", Scope.GLOBAL),
     NOTIFICATION_DELIVERY("notification-delivery", Scope.GLOBAL),
     SCHEDULER_WORKER_SYNC("scheduler-worker-sync", Scope.GLOBAL),
     SCHEDULER_HISTORY_PRUNE("scheduler-history-prune", Scope.GLOBAL);

@@ -222,7 +222,7 @@ Approval UI SHALL составлять одну instruction из дополни�
 Система SHALL предоставлять POST `/api/runtime/gates/{gateId}/review-comments/{commentId}/replies` с body, client_request_id и согласованным Idempotency-Key, без slot version. GET `/review-comments` SHALL сохранять существующий формат списка корней и добавлять к каждому упорядоченный массив replies. Ответ POST SHALL содержать сохранённый ответ с root comment id. Чтение и создание ответа SHALL использовать сохранённый корень без необходимости чтения текущего файла или workspace. Пустой body и некорректные keys SHALL отклоняться с `400`; прежние команды создания корневых комментариев SHALL сохранять контракт. Purge run SHALL удалять ответы вместе с комментариями.
 
 #### Scenario: Workspace file no longer exists
-- **WHEN** доступный пользователь читает обсуждение после удаления файла или cleanup workspace
+- **WHEN** доступный пользователь читает обсуждение после удаления файла или исторической файловой очистки workspace при сохранённой записи Run
 - **THEN** GET возвращает сохранённый snippet корня и все ответы без чтения Git
 
 #### Scenario: Old root creation request
@@ -230,7 +230,7 @@ Approval UI SHALL составлять одну instruction из дополни�
 - **THEN** создаётся обычный корень с пустым массивом replies
 
 #### Scenario: Run history is purged
-- **WHEN** выполняется окончательный purge run
+- **WHEN** выполняется ручной или автоматический полный purge Run
 - **THEN** его ответы удаляются согласованно с корнями без orphan records
 
 ### Requirement: Discussion text remains attributed evidence

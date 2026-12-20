@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
+import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunCheckoutPlan;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
@@ -24,13 +25,14 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 
 class OwnedRunWorkspacePreparationTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void ownerAttemptsLowDiskCleanupBeforePreparationAndToleratesItsFailure(boolean cleanupFails) {
+    void ownerPreparesOrFailsWorkspaceWithoutRunningCleanup(boolean diskFull) {
         var owner = new Identity("worker-1", UUID.randomUUID());
         var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.CREATED).currentNodeId("draft").build();
         var work = new RunWork(run.getId(), owner.workerId(), owner.incarnationId(), 0, "draft", null);
@@ -41,7 +43,6 @@ class OwnedRunWorkspacePreparationTest {
         var paths = mock(RunWorkspacePaths.class);
         var bootstrap = mock(RunWorkspaceBootstrap.class);
         var state = mock(OwnedRunWorkspaceTxService.class);
-        var reclaim = mock(Runnable.class);
         var plan = new RunCheckoutPlan(1, run.getId(), owner.workerId(), Map.of("main", "a".repeat(40)));
         var manifest = new RunWorkspaceManifest(1, plan, List.of(), Map.of());
         when(queue.findOwnedRun(owner, run.getId())).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(work, RunStatus.CREATED)));
@@ -52,17 +53,25 @@ class OwnedRunWorkspacePreparationTest {
         when(bootstrap.prepareCheckoutPlan(work, run)).thenReturn(plan);
         when(bootstrap.completeOwnedWorkspace(work, run, plan, List.of())).thenReturn(manifest);
         when(state.publishWorkspaceReady(work, manifest)).thenReturn(true);
-        if (cleanupFails) {
-            doThrow(new IllegalStateException("disk probe failed")).when(reclaim).run();
+        if (diskFull) {
+            doThrow(new NodeFailureException("CHECKOUT_FAILED", "No space left on device"))
+                    .when(bootstrap).checkoutFromPlan(work, run, plan);
         }
         var preparation = new OwnedRunWorkspacePreparation(queue, runs, inputs, new RunUserFilePreparation(),
-                files, paths, bootstrap, state, reclaim);
+                files, paths, bootstrap, state);
 
-        assertTrue(preparation.prepare(work));
-
-        var operations = inOrder(reclaim, bootstrap, state);
-        operations.verify(reclaim).run();
-        operations.verify(bootstrap).checkoutFromPlan(work, run, plan);
-        operations.verify(state).publishWorkspaceReady(work, manifest);
+        if (diskFull) {
+            assertFalse(preparation.prepare(work));
+            verify(bootstrap, times(3)).checkoutFromPlan(work, run, plan);
+            verify(state).failOwnedWorkspacePreparation(work, "CHECKOUT_FAILED", "No space left on device");
+            verify(state, never()).publishWorkspaceReady(any(), any());
+        } else {
+            assertTrue(preparation.prepare(work));
+            var operations = inOrder(bootstrap, state);
+            operations.verify(bootstrap).checkoutFromPlan(work, run, plan);
+            operations.verify(state).publishWorkspaceReady(work, manifest);
+        }
+        verify(runs).findById(run.getId());
+        verifyNoMoreInteractions(runs);
     }
 }

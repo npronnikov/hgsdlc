@@ -129,7 +129,7 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
         assertThat(fixtureContext.getBeansOfType(ScheduledJobHandler.class).values())
                 .filteredOn(handler -> handler.job() == SchedulerJobName.RUN_SCHEDULE_DISPATCH).hasSize(1);
         assertThat(fixtureContext.containsBean("workerWorkspaceCleanupJob")).isTrue();
-        assertThat(fixtureContext.containsBean("workerWorkspaceCleanupSchedule")).isTrue();
+        assertThat(fixtureContext.containsBean("workerWorkspaceCleanupSchedule")).isFalse();
         assertThat(fixtureContext.containsBean("workerWorkspaceCleanupExecutor")).isTrue();
         assertThat(fixtureContext.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())

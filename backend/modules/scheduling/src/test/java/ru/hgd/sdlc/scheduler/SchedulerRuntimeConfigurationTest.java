@@ -33,7 +33,7 @@ class SchedulerRuntimeConfigurationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"pr-queue,scheduler-worker-sync", "run-schedule-dispatch"})
+    @ValueSource(strings = {"pr-queue,scheduler-worker-sync", "run-schedule-dispatch", "run-retention-purge"})
     void validJobSelectionsCreateScheduler(String jobs) {
         assertThat(configure(selection(jobs))).isNotNull();
     }
@@ -56,12 +56,14 @@ class SchedulerRuntimeConfigurationTest {
         var configuration = new SchedulerRuntimeConfiguration();
         var environment = new MockEnvironment();
         var dataSource = new DriverManagerDataSource("jdbc:h2:mem:scheduler-config-" + UUID.randomUUID(), "sa", "");
-        var catalog = configuration.schedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)), selection);
+        var catalog = configuration.schedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)), selection, () -> "0 0 3 * * *");
         var sync = mock(ScheduledJobHandler.class);
         when(sync.job()).thenReturn(SchedulerJobName.SCHEDULER_WORKER_SYNC);
         var dispatch = mock(ScheduledJobHandler.class);
         when(dispatch.job()).thenReturn(SchedulerJobName.RUN_SCHEDULE_DISPATCH);
+        var purge = mock(ScheduledJobHandler.class);
+        when(purge.job()).thenReturn(SchedulerJobName.RUN_RETENTION_PURGE);
         return configuration.schedulerEngine(dataSource, mock(SchedulerInvocationJournal.class), catalog,
-                mock(SchedulerJobProcessor.class), environment, List.of(sync, dispatch), selection);
+                mock(SchedulerJobProcessor.class), environment, List.of(sync, dispatch, purge), selection);
     }
 }

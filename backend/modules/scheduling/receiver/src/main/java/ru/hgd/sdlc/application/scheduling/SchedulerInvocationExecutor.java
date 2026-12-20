@@ -2,6 +2,8 @@ package ru.hgd.sdlc.application.scheduling;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionException;
 
 import java.time.Duration;
 import java.util.Collection;
@@ -122,6 +124,12 @@ public final class SchedulerInvocationExecutor implements AutoCloseable {
             } catch (RuntimeException failed) {
                 log.warn("Scheduled job {} invocation {} failed ({})", claim.execution().task().jobName(), invocationId,
                         failed.getClass().getSimpleName());
+                if (handler.job() == SchedulerJobName.RUN_RETENTION_PURGE
+                        && (failed instanceof DataAccessException || failed instanceof TransactionException)) {
+                    // Its durable purge audit could not be read. Leave the invocation recoverable so the
+                    // next lease generation can report committed batches from that same invocation.
+                    throw failed;
+                }
                 result = SchedulerJobResult.failed("HANDLER_FAILED");
             }
             try {

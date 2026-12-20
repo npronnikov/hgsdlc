@@ -87,7 +87,10 @@ public final class JdbcSchedulerInvocationJournal implements SchedulerInvocation
     }
 
     private SchedulerExecution requireSameTask(SchedulerTaskData task, SchedulerExecution execution) {
-        if (!task.equals(execution.task())) {
+        // The applied cron belongs to the scheduling row, not to the accepted invocation's identity.
+        SchedulerTaskData identity = new SchedulerTaskData(task.version(), task.jobName(), task.instanceId(),
+                task.invocationId(), task.scheduledFor());
+        if (!identity.equals(execution.task())) {
             throw new IllegalArgumentException("Invocation ID already belongs to a different scheduled task");
         }
         return execution;

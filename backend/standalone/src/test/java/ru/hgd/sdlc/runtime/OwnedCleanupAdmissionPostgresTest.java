@@ -3,6 +3,8 @@ package ru.hgd.sdlc.runtime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,6 +19,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDeletionService;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
+import ru.hgd.sdlc.application.execution.port.in.RunPurgeUseCase;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
 import ru.hgd.sdlc.application.execution.service.RunCleanupTxService;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
@@ -29,6 +32,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -77,8 +82,9 @@ class OwnedCleanupAdmissionPostgresTest {
                 """, projectId, "Cleanup project " + projectId, teamId, providerId);
     }
 
-    @Test
-    void purgeExcludesPinsAndCommitsOnlyTheOwnerQueueAndMetadata() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void purgeExcludesPinsAndCommitsOnlyTheOwnerQueueAndMetadata(boolean automatic) throws Exception {
         Path ownerRoot = temp.resolve("run-owner");
         String owner = insertWorker(ownerRoot.toString(), "UNREACHABLE");
         UUID runId = UUID.randomUUID();
@@ -122,7 +128,12 @@ class OwnedCleanupAdmissionPostgresTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM run_purge_audit WHERE actor='operator'", Integer.class))
                 .isZero();
 
-        assertThat(cleanup.purgeRunsBefore(command)).isEqualTo(preview);
+        if (automatic) {
+            assertThat(cleanup.purgeExpired(before, UUID.randomUUID(), runner()))
+                    .isEqualTo(new RunPurgeUseCase.AgePurgeResult(1, 0, 0, false));
+        } else {
+            assertThat(cleanup.purgeRunsBefore(command)).isEqualTo(preview);
+        }
         assertThat(pendingFor(owner)).containsExactly(job);
         assertThat(runExists(runId)).isFalse();
         assertThat(runExists(pinned)).isTrue();
@@ -278,8 +289,9 @@ class OwnedCleanupAdmissionPostgresTest {
                 second + "/" + secondCase + "/2", secondRoot + "/benchmark-evidence/" + second + "/case-2"));
     }
 
-    @Test
-    void purgeDeletesRunGraphAndFinalizesRetiredAdapter() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void purgeDeletesRunGraphAndFinalizesRetiredAdapter(boolean automatic) throws Exception {
         Path ownerRoot = temp.resolve("graph-owner");
         String owner = insertWorker(ownerRoot.toString(), "UNREACHABLE");
         UUID runId = UUID.randomUUID();
@@ -307,6 +319,24 @@ class OwnedCleanupAdmissionPostgresTest {
                 INSERT INTO run_repositories(id,run_id,alias,repo_url,target_branch,work_branch,created_at,updated_at)
                 VALUES (?,?,'main','file:///unused','main','work',now(),now())
                 """, UUID.randomUUID(), runId);
+
+        jdbc.update("""
+                INSERT INTO run_input_files(run_id,source_id,file_no,file_name,content)
+                VALUES (?,?,0,'request.txt',?)
+                """, runId, runId, new byte[]{1, 2, 3});
+        UUID hook = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO outbound_hook(id,project_id,name,display_name,url,method,event,created_at)
+                VALUES (?,?,'retention','Retention','https://example.test','POST','run_completed',now())
+                """, hook, projectId);
+        jdbc.update("""
+                INSERT INTO notification_deliveries(id,run_id,hook_id,event,payload_json,created_at,next_attempt_at)
+                VALUES (?,?,?,'run_completed','{}',now(),now())
+                """, UUID.randomUUID(), runId, hook);
+        jdbc.update("""
+                INSERT INTO run_workspace_cleanup_log(id,run_id,cleaned_at,run_status,size_bytes,reason,triggered_by,worker_id)
+                VALUES (?,?,now(),'COMPLETED',123,'AGE','system',?)
+                """, UUID.randomUUID(), runId, owner);
 
         UUID user = UUID.randomUUID();
         UUID conversation = UUID.randomUUID();
@@ -352,15 +382,22 @@ class OwnedCleanupAdmissionPostgresTest {
         assertThat(pendingFor(owner)).isEmpty();
         assertThat(runExists(runId)).isTrue();
         for (String table : List.of("node_executions", "gate_instances", "audit_events", "artifact_versions",
-                "run_repositories", "run_external_gate_binding", "external_gate_execution", "external_gate_callback")) {
+                "run_repositories", "run_input_files", "notification_deliveries", "run_external_gate_binding",
+                "external_gate_execution", "external_gate_callback")) {
             assertThat(jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE run_id=?", Integer.class, runId))
                     .as(table).isPositive();
         }
 
-        assertThat(cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(before, false, "operator"))).isEqualTo(preview);
+        if (automatic) {
+            assertThat(cleanup.purgeExpired(Instant.now().plusSeconds(10), UUID.randomUUID(), runner()))
+                    .isEqualTo(new RunPurgeUseCase.AgePurgeResult(1, 0, 0, false));
+        } else {
+            assertThat(cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(before, false, "operator"))).isEqualTo(preview);
+        }
         assertThat(runExists(runId)).isFalse();
         for (String table : List.of("node_executions", "gate_instances", "audit_events", "artifact_versions",
-                "run_repositories", "run_external_gate_binding", "external_gate_execution", "external_gate_callback")) {
+                "run_repositories", "run_input_files", "notification_deliveries", "run_external_gate_binding",
+                "external_gate_execution", "external_gate_callback")) {
             assertThat(jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE run_id=?", Integer.class, runId))
                     .as(table).isZero();
         }
@@ -370,6 +407,8 @@ class OwnedCleanupAdmissionPostgresTest {
         assertThat(jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM assistant_conversations WHERE id=?", Boolean.class, conversation)).isTrue();
         assertThat(jdbc.queryForObject("SELECT content FROM assistant_chat_messages WHERE conversation_id=?", String.class, conversation))
                 .isEqualTo("history");
+        assertThat(jdbc.queryForObject("SELECT worker_id FROM run_workspace_cleanup_log WHERE run_id=?", String.class, runId))
+                .isEqualTo(owner);
         assertThat(pendingFor(owner)).containsExactlyInAnyOrder(
                 new CleanupJob(owner, "RUN", runId.toString(), runPath.toString()),
                 new CleanupJob(owner, "ASSISTANT_CONVERSATION", conversation.toString(),
@@ -444,6 +483,102 @@ class OwnedCleanupAdmissionPostgresTest {
         assertThat(jdbc.queryForObject("SELECT external_gate_retry_reserved_at IS NOT NULL FROM runs WHERE id=?", Boolean.class, runId)).isTrue();
         assertThat(pendingFor(owner)).isEmpty();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM run_purge_audit", Integer.class)).isZero();
+    }
+
+    @Test
+    void retentionContinuesAcrossPageBoundariesAfterInvalidPathAndKeepsRecentOrProtectedRuns() {
+        Path root = temp.resolve("retention-owner");
+        String owner = insertWorker(root.toString(), "UNREACHABLE");
+        Instant cutoff = Instant.parse("2026-02-01T00:00:00Z");
+        UUID foreignPath = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        insertRun(foreignPath, owner, temp.resolve("foreign/runs").resolve(foreignPath.toString()));
+        UUID eligible = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        insertRun(eligible, owner, root.resolve("runs").resolve(eligible.toString()));
+        jdbc.update("UPDATE runs SET cleared_at=created_at WHERE id=?", eligible);
+        for (int i = 0; i < 100; i++) {
+            UUID id = UUID.randomUUID();
+            insertRun(id, owner, root.resolve("runs").resolve(id.toString()));
+        }
+        UUID recent = UUID.randomUUID();
+        UUID boundary = UUID.randomUUID();
+        UUID auditActivity = UUID.randomUUID();
+        UUID reserved = UUID.randomUUID();
+        UUID protectedRun = UUID.randomUUID();
+        UUID waiting = UUID.randomUUID();
+        UUID crashed = UUID.randomUUID();
+        List<UUID> kept = List.of(recent, boundary, auditActivity, reserved, protectedRun, waiting, crashed);
+        for (UUID id : kept) insertRun(id, owner, root.resolve("runs").resolve(id.toString()));
+        jdbc.update("UPDATE runs SET finished_at=? WHERE id=?", java.sql.Timestamp.from(cutoff.plusSeconds(1)), recent);
+        jdbc.update("UPDATE runs SET finished_at=? WHERE id=?", java.sql.Timestamp.from(cutoff), boundary);
+        jdbc.update("""
+                INSERT INTO audit_events(id,run_id,sequence_no,event_type,event_time,actor_type,actor_id)
+                VALUES (?,?,1,'run_completed',?,'SYSTEM','runtime')
+                """, UUID.randomUUID(), auditActivity, java.sql.Timestamp.from(cutoff.plusSeconds(1)));
+        jdbc.update("UPDATE runs SET external_gate_retry_reserved_at=now() WHERE id=?", reserved);
+        jdbc.update("UPDATE runs SET benchmark_protected=true WHERE id=?", protectedRun);
+        jdbc.update("UPDATE runs SET status='WAITING_GATE' WHERE id=?", waiting);
+        jdbc.update("UPDATE runs SET status='CRASHED' WHERE id=?", crashed);
+
+        // The entire manual operation must fail before adding any jobs or deleting any rows.
+        assertThatThrownBy(() -> cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(cutoff, true, "operator")))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> cleanupTransactions.purgeRunData(List.of(eligible, foreignPath), Instant.now(), false, "operator"))
+                .isInstanceOf(ConflictException.class);
+        assertThat(runExists(eligible)).isTrue();
+        assertThat(pendingFor(owner)).isEmpty();
+
+        UUID invocation = UUID.randomUUID();
+        assertThat(cleanup.purgeExpired(cutoff, invocation, runner()))
+                .isEqualTo(new RunPurgeUseCase.AgePurgeResult(101, 0, 1, true));
+        assertThat(pendingFor(owner)).hasSize(101);
+        assertThat(runExists(eligible)).isFalse();
+        assertThat(runExists(foreignPath)).isTrue();
+        assertThat(kept).allMatch(this::runExists);
+        assertThat(cleanup.purgeExpired(cutoff, invocation, runner()))
+                .isEqualTo(new RunPurgeUseCase.AgePurgeResult(101, 0, 1, true));
+        assertThat(pendingFor(owner)).hasSize(101);
+    }
+
+    @Test
+    void retentionRechecksActivityAndRegistrationAndSkipsConcurrentDeletion() {
+        Path root = temp.resolve("retention-recheck");
+        String owner = insertWorker(root.toString(), "UNREACHABLE");
+        Path changedRoot = temp.resolve("retention-changed");
+        String changedOwner = insertWorker(changedRoot.toString(), "READY");
+        UUID recent = UUID.randomUUID();
+        UUID deleted = UUID.randomUUID();
+        UUID badRegistration = UUID.randomUUID();
+        insertRun(recent, owner, root.resolve("runs").resolve(recent.toString()));
+        insertRun(deleted, owner, root.resolve("runs").resolve(deleted.toString()));
+        insertRun(badRegistration, changedOwner, changedRoot.resolve("runs").resolve(badRegistration.toString()));
+        Instant cutoff = Instant.parse("2026-02-01T00:00:00Z");
+        var first = new AtomicBoolean(true);
+        var result = cleanup.purgeExpired(cutoff, UUID.randomUUID(), new RunPurgeUseCase.TransactionRunner() {
+            @Override
+            public <T> T transaction(Supplier<T> operation) {
+                if (first.getAndSet(false)) {
+                    jdbc.update("UPDATE runs SET finished_at=now() WHERE id=?", recent);
+                    cleanupTransactions.purgeRunData(List.of(deleted), Instant.now(), false, "operator");
+                    jdbc.update("UPDATE run_workers SET workspace_root=? WHERE worker_id=?", root.toString(), changedOwner);
+                }
+                return runner().transaction(operation);
+            }
+        });
+        assertThat(result).isEqualTo(new RunPurgeUseCase.AgePurgeResult(0, 2, 1, true));
+        assertThat(runExists(recent)).isTrue();
+        assertThat(runExists(badRegistration)).isTrue();
+        assertThat(runExists(deleted)).isFalse();
+        assertThat(pendingFor(owner)).hasSize(1);
+        assertThat(pendingFor(changedOwner)).isEmpty();
+    }
+
+    private RunPurgeUseCase.TransactionRunner runner() {
+        return new RunPurgeUseCase.TransactionRunner() {
+            @Override
+            public <T> T transaction(Supplier<T> operation) {
+                return new TransactionTemplate(transactions).execute(status -> operation.get());
+            }
+        };
     }
 
     private UUID insertAttempt(UUID runId, String nodeId, String nodeKind) {

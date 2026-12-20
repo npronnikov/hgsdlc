@@ -12,18 +12,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class WorkerWorkspaceCleanupJobTest {
     @Test
-    void wakesDuringADrainCoalesceAndStillRunTheDailyRetention() throws InterruptedException {
+    void wakesAndScheduledPollsDuringADrainCoalesce() throws InterruptedException {
         var local = new Identity("worker-0", UUID.randomUUID());
         var entered = new CountDownLatch(1);
         var finishFirstPass = new CountDownLatch(1);
-        var retention = new CountDownLatch(1);
+        var secondPass = new CountDownLatch(1);
         var passes = new AtomicInteger();
         try (var job = new WorkerWorkspaceCleanupJob(() -> local, () -> {
             if (passes.incrementAndGet() == 1) {
                 entered.countDown();
                 waitFor(finishFirstPass);
+            } else {
+                secondPass.countDown();
             }
-        }, retention::countDown)) {
+        })) {
             assertThat(job.wake(new Identity(local.workerId(), UUID.randomUUID()))).isFalse();
             assertThat(job.wake(local)).isTrue();
             assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
@@ -34,7 +36,7 @@ class WorkerWorkspaceCleanupJobTest {
             assertThat(passes).hasValue(1);
             finishFirstPass.countDown();
 
-            assertThat(retention.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(secondPass.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(passes).hasValue(2);
         }
     }

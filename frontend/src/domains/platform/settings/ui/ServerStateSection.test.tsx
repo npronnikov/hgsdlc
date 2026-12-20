@@ -89,6 +89,7 @@ describe('ServerStateSection', () => {
         return cleanupStatus;
       }
       if (path === '/runtime/workspace-cleanup/log') return cleanupStatus.log;
+      if (path === '/runtime/workspace-cleanup/queue') return [];
       if (path === '/settings/jobs') return { local: [], scheduler: null, worker: null };
       if (path === '/runtime/server-state/workers') return { selection_required: false, workers: [] };
       if (path.startsWith('/runtime/server-state/metrics')) {
@@ -98,14 +99,12 @@ describe('ServerStateSection', () => {
         return {};
       }
       if (path === '/runs/purge' && options?.method === 'POST') {
-        return { candidate_run_count: 2, workspace_directory_count: 2 };
+        return { candidate_run_count: 2, workspace_directory_count: 2, protected_run_count: 1 };
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
     vi.mocked(fetchRuntimeSettings).mockResolvedValue({
-      disk_min_free_gb: 10,
       workspace_retention_days_terminal: 7,
-      workspace_retention_days_active: 21,
       workspace_cleanup_cron: '0 0 13 * * *',
       server_metric_interval_seconds: 30,
       server_metric_retention_days: 14,
@@ -131,7 +130,7 @@ describe('ServerStateSection', () => {
     expect(screen.getByTestId(TESTIDS.serverState.windowSize)).toHaveTextContent('15 min');
     expect(screen.getByRole('button', { name: 'Next period' })).toBeDisabled();
     expect(screen.queryByText('Data may be outdated')).not.toBeInTheDocument();
-    expect(screen.queryByText('Workspace cleanup')).not.toBeInTheDocument();
+    expect(screen.queryByText('Historical workspace cleanup')).not.toBeInTheDocument();
     expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/runtime/workspace-cleanup')).toBe(false);
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete runs by date' })).not.toBeInTheDocument();
@@ -140,7 +139,7 @@ describe('ServerStateSection', () => {
   it('renders global cleanup data for a user who cannot edit settings', async () => {
     render(<ServerStateSection mode="cleanup" readOnly={true} />);
 
-    expect(await screen.findByText('Workspace cleanup')).toBeInTheDocument();
+    expect(await screen.findByText('Historical workspace cleanup')).toBeInTheDocument();
     expect(await screen.findByText('Free 1.5 GB of 32.0 GB')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'When' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Run' })).toBeInTheDocument();
@@ -155,7 +154,7 @@ describe('ServerStateSection', () => {
     expect(screen.getByText('5.0 GB')).toBeInTheDocument();
     expect(screen.getByText('Retention period expired')).toBeInTheDocument();
     expect(screen.getByText('Low free disk space')).toBeInTheDocument();
-    expect(screen.getByText('Cleanup log')).toBeInTheDocument();
+    expect(screen.getByText('Historical file cleanup log')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByTestId(TESTIDS.serverState.chart)).not.toBeInTheDocument();
     expect(vi.mocked(apiRequest).mock.calls.some(([path]) =>
@@ -163,34 +162,32 @@ describe('ServerStateSection', () => {
     )).toBe(false);
   });
 
-  it('saves all eight data-maintenance fields via PUT /settings/runtime', async () => {
+  it('saves all six data-maintenance fields via PUT /settings/runtime', async () => {
     const user = userEvent.setup();
     render(<ServerStateSection mode="settings" readOnly={false} />);
 
-    await screen.findByText('Workspaces');
+    await screen.findByText('Run deletion');
     expect(screen.queryByTestId(TESTIDS.serverState.chart)).not.toBeInTheDocument();
-    expect(await screen.findByText('Workspace cleanup log')).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Worker' })).toBeInTheDocument();
+    expect(await screen.findByText('Historical file cleanup log')).toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader', { name: 'Worker' })).toHaveLength(2);
     expect(await screen.findByText('worker-a')).toBeInTheDocument();
     expect(screen.getByText('worker-b')).toBeInTheDocument();
     expect(vi.mocked(apiRequest).mock.calls.filter(([path]) => path === '/runtime/workspace-cleanup/log')).toHaveLength(1);
     expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/runtime/workspace-cleanup')).toBe(false);
     const inputs = screen.getAllByRole('spinbutton');
     await waitFor(() => {
-      expect(inputs[0]).toHaveValue('10');
-      expect(inputs[1]).toHaveValue('7');
-      expect(inputs[2]).toHaveValue('21');
-      expect(inputs[3]).toHaveValue('30');
-      expect(inputs[4]).toHaveValue('14');
-      expect(inputs[5]).toHaveValue('21');
-      expect(inputs[6]).toHaveValue('45');
+      expect(inputs).toHaveLength(5);
+      expect(inputs[0]).toHaveValue('7');
+      expect(inputs[1]).toHaveValue('30');
+      expect(inputs[2]).toHaveValue('14');
+      expect(inputs[3]).toHaveValue('21');
+      expect(inputs[4]).toHaveValue('45');
     });
-    fireEvent.change(inputs[0]!, { target: { value: '5' } });
-    const cron = screen.getByRole('textbox', { name: 'Auto-cleanup schedule (cron)' });
+    const cron = screen.getByRole('textbox', { name: 'Automatic run deletion schedule (cron)' });
     expect(cron).toHaveValue('0 0 13 * * *');
     fireEvent.change(cron, { target: { value: '0 30 3 * * *' } });
-    fireEvent.change(inputs[5]!, { target: { value: '12' } });
-    fireEvent.change(inputs[6]!, { target: { value: '0' } });
+    fireEvent.change(inputs[3]!, { target: { value: '12' } });
+    fireEvent.change(inputs[4]!, { target: { value: '0' } });
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     const putCall = vi.mocked(apiRequest).mock.calls.find(
@@ -198,9 +195,7 @@ describe('ServerStateSection', () => {
     );
     expect(putCall).toBeTruthy();
     expect(JSON.parse(String(putCall?.[1]?.body))).toEqual({
-      disk_min_free_gb: 5,
       workspace_retention_days_terminal: 7,
-      workspace_retention_days_active: 21,
       workspace_cleanup_cron: '0 30 3 * * *',
       server_metric_interval_seconds: 30,
       server_metric_retention_days: 14,
@@ -208,6 +203,59 @@ describe('ServerStateSection', () => {
       assistant_chat_retention_days: 0,
     });
     expect(vi.mocked(fetchRuntimeSettings)).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[6, '7, 30, 90'], [7, '30, 90'], [29, '30, 90'], [30, '90'], [89, '90']])(
+    'confirms retention of %s days with affected periods %s', async (days, periods) => {
+      vi.mocked(fetchRuntimeSettings).mockResolvedValue({ workspace_retention_days_terminal: 3 });
+      const user = userEvent.setup();
+      render(<ServerStateSection mode="settings" readOnly={false} />);
+      expect(await screen.findByText(/Analytics uses runs over 7, 30 or 90 days/)).toBeInTheDocument();
+      const input = screen.getAllByRole('spinbutton')[0]!;
+      await waitFor(() => expect(input).toHaveValue('3'));
+      fireEvent.change(input, { target: { value: String(days) } });
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Insufficient history for analytics' });
+      expect(within(dialog).getByText(`Report periods longer than the selected retention (days): ${periods}.`)).toBeInTheDocument();
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(input).toHaveValue(String(days));
+      expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/settings/runtime')).toBe(false);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await user.click(within(await screen.findByRole('dialog', { name: 'Insufficient history for analytics' })).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/settings/runtime')).toBe(true));
+      const put = vi.mocked(apiRequest).mock.calls.find(([path]) => path === '/settings/runtime');
+      expect(JSON.parse(String(put?.[1]?.body)).workspace_retention_days_terminal).toBe(days);
+    },
+  );
+
+  it('saves 90-day retention without a confirmation', async () => {
+    const user = userEvent.setup();
+    render(<ServerStateSection mode="settings" readOnly={false} />);
+    const input = screen.getAllByRole('spinbutton')[0]!;
+    await waitFor(() => expect(input).toHaveValue('7'));
+    fireEvent.change(input, { target: { value: '90' } });
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/settings/runtime')).toBe(true));
+    expect(screen.queryByRole('dialog', { name: 'Insufficient history for analytics' })).not.toBeInTheDocument();
+  });
+
+  it('shows pending and failed physical deletions for an unavailable owner', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/runtime/workspace-cleanup/queue') return [{
+        worker_id: 'offline-owner', kind: 'RUN', pending: 3, failed: 1, unknown_age: 1,
+        oldest_enqueued_at: new Date().toISOString(), errors: ['writer still active'],
+      }];
+      if (path === '/runtime/workspace-cleanup/log') return cleanupStatus.log;
+      if (path === '/settings/jobs') return { local: [], scheduler: null, worker: null };
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    render(<ServerStateSection mode="settings" readOnly={true} />);
+    const row = await screen.findByRole('row', { name: /offline-owner/ });
+    expect(within(row).getByText('RUN')).toBeInTheDocument();
+    expect(within(row).getByText('3')).toBeInTheDocument();
+    expect(within(row).getByText('1')).toBeInTheDocument();
+    expect(within(row).getByText('Unknown age: 1')).toBeInTheDocument();
+    expect(within(row).getByText('writer still active')).toBeInTheDocument();
   });
 
   it('focuses the requested maintenance policy and links to the corresponding background job', async () => {
@@ -228,6 +276,7 @@ describe('ServerStateSection', () => {
     const user = userEvent.setup();
     vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
       if (path === '/runtime/workspace-cleanup/log') return cleanupStatus.log;
+      if (path === '/runtime/workspace-cleanup/queue') return [];
       if (path === '/settings/jobs') return { local: [], scheduler: null, worker: null };
       if (path === '/settings/runtime' && options?.method === 'PUT') throw new Error('settings unavailable');
       throw new Error(`Unexpected API path: ${path}`);
@@ -247,9 +296,11 @@ describe('ServerStateSection', () => {
   it('shows observed retention and workspace schedules without probing a remote worker', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path: string) => {
       if (path === '/runtime/workspace-cleanup/log') return cleanupStatus.log;
+      if (path === '/runtime/workspace-cleanup/queue') return [];
       if (path === '/settings/jobs') return {
-        local: [{ name: 'workspace-cleanup-queue', timing: { cron: '0 0 3 * * *', zone: 'Europe/Moscow' } }],
+        local: [{ name: 'workspace-cleanup-queue', timing: { intervalMillis: 30000 } }],
         scheduler: { running: true, databaseAvailable: true, entries: [
+          { jobName: 'run-retention-purge', targetKind: 'GLOBAL', timing: { cron: '0 0 3 * * *', zone: 'Europe/Moscow' } },
           { jobName: 'scheduler-history-prune', targetKind: 'GLOBAL', timing: { intervalMillis: 120_000, fixedRate: false } },
           { jobName: 'assistant-chat-expiry', targetKind: 'GLOBAL', timing: { cron: '0 11 * * * *', zone: 'UTC' } },
         ] },
@@ -259,10 +310,15 @@ describe('ServerStateSection', () => {
     render(<ServerStateSection mode="settings" readOnly={true} />);
 
     expect(await screen.findByText('Observed schedule: Daily at 03:00 (Europe/Moscow)')).toBeInTheDocument();
+    const retentionHistory = within(document.getElementById('maintenance-workspace')!).getByRole('link', { name: 'Scheduler history' });
+    const historyUrl = new URL(retentionHistory.getAttribute('href')!, 'http://localhost');
+    expect(historyUrl.searchParams.get('job')).toBe('run-retention-purge');
+    expect(historyUrl.searchParams.get('view')).toBe('history');
+    expect(historyUrl.searchParams.has('worker')).toBe(false);
     expect(screen.getByText('Observed schedule: 120 s after completion')).toBeInTheDocument();
     expect(screen.getByText('Observed schedule: Hourly at HH:11 (UTC)')).toBeInTheDocument();
     expect(vi.mocked(apiRequest).mock.calls.map(([path]) => path).sort()).toEqual([
-      '/runtime/workspace-cleanup/log', '/settings/jobs',
+      '/runtime/workspace-cleanup/log', '/runtime/workspace-cleanup/queue', '/settings/jobs',
     ]);
   });
 
@@ -309,7 +365,7 @@ describe('ServerStateSection', () => {
     const user = userEvent.setup();
     render(<ServerStateSection mode="settings" readOnly={false} />);
 
-    await screen.findByText('Workspaces');
+    await screen.findByText('Run deletion');
     const cleanupButton = screen.getByRole('button', { name: 'Delete runs by date' });
     expect(cleanupButton).toHaveClass('ant-btn-dangerous');
     expect(cleanupButton.closest('div')?.parentElement?.parentElement).toContainElement(screen.getByText('Manual deletion'));
@@ -318,11 +374,16 @@ describe('ServerStateSection', () => {
     expect(within(dialog).getByRole('button', { name: 'Delete runs' })).toBeDisabled();
     await user.click(within(dialog).getByRole('textbox', { name: 'Delete runs created through' }));
     await user.click(await screen.findByTitle(dayjs().subtract(1, 'day').format('YYYY-MM-DD')));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Delete runs' })).toBeEnabled());
     await user.click(within(dialog).getByRole('button', { name: 'Delete runs' }));
 
     await waitFor(() => expect(message.success).toHaveBeenCalledWith('Deleted 2 runs'));
+    const previewCall = vi.mocked(apiRequest).mock.calls.find(([path, options]) => path === '/runs/purge' && JSON.parse(String(options?.body)).dry_run);
+    expect(JSON.parse(String(previewCall?.[1]?.body))).toEqual({
+      delete_before: dayjs().startOf('day').toISOString(), dry_run: true, include_benchmark_runs: false,
+    });
     const postCall = vi.mocked(apiRequest).mock.calls.find(
-      ([path, options]) => path === '/runs/purge' && options?.method === 'POST',
+      ([path, options]) => path === '/runs/purge' && options?.method === 'POST' && !JSON.parse(String(options.body)).dry_run,
     );
     expect(postCall).toBeTruthy();
     expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
@@ -341,7 +402,7 @@ describe('ServerStateSection', () => {
     const user = userEvent.setup();
     render(<ServerStateSection mode="settings" readOnly={false} />);
 
-    await screen.findByText('Workspaces');
+    await screen.findByText('Run deletion');
     await user.click(screen.getByRole('button', { name: 'Delete runs by date' }));
 
     const dialog = screen.getByRole('dialog', { name: 'Delete runs' });
@@ -358,12 +419,15 @@ describe('ServerStateSection', () => {
     const dialog = screen.getByRole('dialog', { name: 'Delete runs' });
     const checkbox = within(dialog).getByRole('checkbox', { name: 'Also delete protected benchmark source and candidate runs' });
     expect(checkbox).not.toBeChecked();
-    await user.click(checkbox);
     await user.click(within(dialog).getByRole('textbox', { name: 'Delete runs created through' }));
     await user.click(await screen.findByTitle(dayjs().subtract(1, 'day').format('YYYY-MM-DD')));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Delete runs' })).toBeEnabled());
+    await user.click(checkbox);
+    await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.filter(([path, options]) => path === '/runs/purge' && JSON.parse(String(options?.body)).dry_run)).toHaveLength(2));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Delete runs' })).toBeEnabled());
     await user.click(within(dialog).getByRole('button', { name: 'Delete runs' }));
 
-    const postCall = vi.mocked(apiRequest).mock.calls.find(([path, options]) => path === '/runs/purge' && options?.method === 'POST');
+    const postCall = vi.mocked(apiRequest).mock.calls.find(([path, options]) => path === '/runs/purge' && options?.method === 'POST' && !JSON.parse(String(options.body)).dry_run);
     expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
       delete_before: dayjs().startOf('day').toISOString(),
       dry_run: false,
@@ -392,18 +456,21 @@ describe('ServerStateSection', () => {
     vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
       if (path === '/runtime/workspace-cleanup') return cleanupStatus;
       if (path === '/runtime/workspace-cleanup/log') return cleanupStatus.log;
+      if (path === '/runtime/workspace-cleanup/queue') return [];
       if (path === '/settings/jobs') return { local: [], scheduler: null, worker: null };
-      if (path === '/runs/purge' && options?.method === 'POST') return pendingPurge;
+      if (path === '/runs/purge' && options?.method === 'POST') return JSON.parse(String(options.body)).dry_run
+        ? { candidate_run_count: 1, workspace_directory_count: 1, protected_run_count: 0 } : pendingPurge;
       throw new Error(`Unexpected API path: ${path}`);
     });
     render(<ServerStateSection mode="settings" readOnly={false} />);
 
-    await screen.findByText('Workspaces');
+    await screen.findByText('Run deletion');
     await user.click(screen.getByRole('button', { name: 'Delete runs by date' }));
     const dialog = screen.getByRole('dialog', { name: 'Delete runs' });
     const dateInput = within(dialog).getByRole('textbox', { name: 'Delete runs created through' });
     await user.click(dateInput);
     await user.click(await screen.findByTitle(dayjs().subtract(1, 'day').format('YYYY-MM-DD')));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Delete runs' })).toBeEnabled());
     const submit = user.click(within(dialog).getByRole('button', { name: 'Delete runs' }));
     try {
       await waitFor(() => expect(dateInput).toBeDisabled());
@@ -417,7 +484,7 @@ describe('ServerStateSection', () => {
     const user = userEvent.setup();
     render(<ServerStateSection mode="settings" readOnly={false} />);
 
-    await screen.findByText('Workspaces');
+    await screen.findByText('Run deletion');
     await user.click(screen.getByRole('button', { name: 'Delete runs by date' }));
     const dialog = screen.getByRole('dialog', { name: 'Delete runs' });
     const dateInput = within(dialog).getByRole('textbox', { name: 'Delete runs created through' });
@@ -433,15 +500,17 @@ describe('ServerStateSection', () => {
     expect(screen.queryByRole('dialog', { name: 'Delete runs' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Delete runs by date' }));
     expect(within(screen.getByRole('dialog', { name: 'Delete runs' })).getByRole('button', { name: 'Delete runs' })).toBeDisabled();
-    expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/runs/purge')).toBe(false);
+    expect(vi.mocked(apiRequest).mock.calls.some(([path, options]) => path === '/runs/purge' && !JSON.parse(String(options?.body)).dry_run)).toBe(false);
   });
 
   it('shows an error toast and keeps the purge dialog open when deletion fails', async () => {
     const user = userEvent.setup();
     vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
       if (path === '/runtime/workspace-cleanup/log') return cleanupStatus.log;
+      if (path === '/runtime/workspace-cleanup/queue') return [];
       if (path === '/settings/jobs') return { local: [], scheduler: null, worker: null };
       if (path === '/runs/purge' && options?.method === 'POST') {
+        if (JSON.parse(String(options.body)).dry_run) return { candidate_run_count: 1, workspace_directory_count: 1, protected_run_count: 0 };
         throw new Error('network down');
       }
       if (path === '/runtime/workspace-cleanup') {
@@ -451,11 +520,12 @@ describe('ServerStateSection', () => {
     });
     render(<ServerStateSection mode="settings" readOnly={false} />);
 
-    await screen.findByText('Workspaces');
+    await screen.findByText('Run deletion');
     await user.click(screen.getByRole('button', { name: 'Delete runs by date' }));
     const dialog = screen.getByRole('dialog', { name: 'Delete runs' });
     await user.click(within(dialog).getByRole('textbox', { name: 'Delete runs created through' }));
     await user.click(await screen.findByTitle(dayjs().subtract(1, 'day').format('YYYY-MM-DD')));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Delete runs' })).toBeEnabled());
     await user.click(within(dialog).getByRole('button', { name: 'Delete runs' }));
 
     await waitFor(() => expect(message.errorFrom).toHaveBeenCalledWith(expect.any(Error), 'Failed to delete runs'));
@@ -472,7 +542,7 @@ describe('ServerStateSection', () => {
     });
     render(<ServerStateSection mode="cleanup" readOnly={false} />);
 
-    expect(await screen.findByText('Workspace cleanup')).toBeInTheDocument();
+    expect(await screen.findByText('Historical workspace cleanup')).toBeInTheDocument();
     await waitFor(() =>
       expect(message.errorFrom).toHaveBeenCalledWith(
         expect.any(Error),
@@ -485,7 +555,7 @@ describe('ServerStateSection', () => {
   it('disables settings controls in read-only mode without fetching status', async () => {
     render(<ServerStateSection mode="settings" readOnly={true} />);
 
-    expect(await screen.findByText('Workspaces')).toBeInTheDocument();
+    expect(await screen.findByText('Run deletion')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Delete runs by date' })).toBeDisabled();
     expect(await screen.findByText('worker-a')).toBeInTheDocument();

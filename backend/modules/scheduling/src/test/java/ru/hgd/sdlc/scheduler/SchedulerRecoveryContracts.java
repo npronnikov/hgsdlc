@@ -13,12 +13,16 @@ import ru.hgd.sdlc.application.scheduling.*;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
@@ -41,6 +45,7 @@ abstract class SchedulerRecoveryContracts extends SchedulerJournalContracts {
                 .withBean(SchedulerWorkerDirectory.class, () -> mock(SchedulerWorkerDirectory.class))
                 .withBean(SchedulerInvocationExecutor.class, () -> mock(SchedulerInvocationExecutor.class))
                 .withBean(SchedulerWorkerDelivery.class, () -> mock(SchedulerWorkerDelivery.class))
+                .withBean(RunRetentionCronPolicy.class, () -> () -> "0 0 3 * * *")
                 .withBean(SchedulerHistoryRetentionPolicy.class, () -> () -> 7);
         for (var name : SchedulerJobName.values()) {
             if (name.scope() == SchedulerJobName.Scope.GLOBAL && name != SchedulerJobName.SCHEDULER_WORKER_SYNC
@@ -129,6 +134,65 @@ abstract class SchedulerRecoveryContracts extends SchedulerJournalContracts {
             } finally {
                 a.stop();
                 b.stop();
+            }
+        }
+    }
+
+    @Test void retentionCronChangeCancelsUnclaimedWindowAndInvalidCronDoesNotBlockOtherJobs() {
+        var cron = new AtomicReference<>("0 0 0 31 2 *");
+        var dispatchCalls = new AtomicInteger();
+        var retentionCalls = new AtomicInteger();
+        ScheduledJobHandler purge = new ScheduledJobHandler() {
+            @Override public SchedulerJobName job() { return SchedulerJobName.RUN_RETENTION_PURGE; }
+            @Override public SchedulerJobResult execute(Context context) {
+                retentionCalls.incrementAndGet();
+                return SUCCESS;
+            }
+        };
+        ScheduledJobHandler dispatch = new ScheduledJobHandler() {
+            @Override public SchedulerJobName job() { return SchedulerJobName.RUN_SCHEDULE_DISPATCH; }
+            @Override public SchedulerJobResult execute(Context context) {
+                dispatchCalls.incrementAndGet();
+                return SUCCESS;
+            }
+        };
+        var env = new MockEnvironment().withProperty("hgsdlc.scheduler.zone", "UTC")
+                .withProperty("runtime.scheduler.run-schedules.dispatch-interval-ms", "60000");
+        var catalog = new SchedulerJobCatalog(env, new SchedulerTimingDefaults(Duration.ofSeconds(30)),
+                Map.of(SchedulerJobName.RUN_SCHEDULE_DISPATCH, Duration.ZERO), cron::get);
+        try (var receiver = new SchedulerInvocationExecutor(journal, List.of(purge, dispatch), Duration.ofSeconds(2), Duration.ofMillis(200))) {
+            var processor = new SchedulerJobProcessor(journal, receiver, mock(SchedulerWorkerDelivery.class), 3);
+            var config = new SchedulerEngine.Configuration(2, Duration.ofMillis(100), Duration.ofMillis(250), 4,
+                    Duration.ofMillis(150), Duration.ofSeconds(2));
+            var jobs = Set.of(purge.job(), dispatch.job());
+            var first = new SchedulerEngine(datasource, journal, catalog, processor, Clock.systemUTC(), jobs, config);
+            var second = new SchedulerEngine(datasource, journal, catalog, processor, Clock.systemUTC(), jobs, config);
+            first.start();
+            second.start();
+            try {
+                assertThat(first.schedules(purge.job()).getFirst().paused()).isTrue();
+                await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(dispatchCalls).hasValue(1));
+                var future = ZonedDateTime.now(ZoneOffset.UTC).plusSeconds(5);
+                cron.set("%d %d %d %d %d *".formatted(future.getSecond(), future.getMinute(), future.getHour(),
+                        future.getDayOfMonth(), future.getMonthValue()));
+                first.reconcileRetentionCron();
+                var previous = first.schedules(purge.job()).getFirst();
+                assertThat(previous.paused()).isFalse();
+                var later = future.plusDays(2);
+                cron.set("%d %d %d %d %d *".formatted(later.getSecond(), later.getMinute(), later.getHour(),
+                        later.getDayOfMonth(), later.getMonthValue()));
+                second.reconcileRetentionCron();
+                var changed = first.schedules(purge.job()).getFirst();
+                assertThat(changed.task().invocationId()).isNotEqualTo(previous.task().invocationId());
+                assertThat(changed.task().appliedCron()).isEqualTo(cron.get());
+                var cancelled = previous;
+                await().atMost(Duration.ofSeconds(8)).until(() -> Instant.now().isAfter(cancelled.nextExecution().plusMillis(500)));
+                assertThat(journal.find(cancelled.task().invocationId())).isEmpty();
+                assertThat(retentionCalls).hasValue(0);
+                assertThat(first.schedules(purge.job()).getFirst().task()).isEqualTo(changed.task());
+            } finally {
+                first.stop();
+                second.stop();
             }
         }
     }

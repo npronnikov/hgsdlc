@@ -80,7 +80,7 @@ class ApiRolePostgresTest {
                             SchedulerJobName.CATALOG_PR_QUEUE, SchedulerJobName.ASSISTANT_CHAT_EXPIRY,
                             SchedulerJobName.WORKER_METRIC_PRUNE, SchedulerJobName.IDEMPOTENCY_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
                             SchedulerJobName.NOTIFICATION_DELIVERY, SchedulerJobName.SCHEDULER_WORKER_SYNC,
-                            SchedulerJobName.SCHEDULER_HISTORY_PRUNE);
+                            SchedulerJobName.SCHEDULER_HISTORY_PRUNE, SchedulerJobName.RUN_RETENTION_PURGE);
             var http = new TestRestTemplate();
             var mapper = context.getBean(ObjectMapper.class);
             String base = "http://127.0.0.1:" + context.getWebServer().getPort();

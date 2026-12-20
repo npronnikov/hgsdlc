@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.scheduler;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -7,11 +9,13 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
+import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
 import ru.hgd.sdlc.application.scheduling.SchedulerTimingDefaults;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -124,6 +128,33 @@ class SchedulerJobCatalogTest {
         var first = job.firstDue(Instant.parse("2026-12-16T00:00:00Z"));
         assertThat(first).isEqualTo(Instant.parse("2026-12-16T01:00:00Z"));
         assertThat(job.nextDue(first.plusMillis(100))).isEqualTo(Instant.parse("2026-12-17T01:00:00Z"));
+    }
+
+    @Test
+    void runRetentionUsesCurrentSharedCronAndPausesImpossibleExpression() {
+        var cron = new AtomicReference<>("0 0 3 * * *");
+        var environment = new MockEnvironment().withProperty("hgsdlc.scheduler.zone", "Europe/Moscow");
+        var catalog = new SchedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)), Map.of(), cron::get);
+        var job = catalog.get(SchedulerJobName.RUN_RETENTION_PURGE);
+        var now = Instant.parse("2026-12-16T00:00:00Z");
+        assertThat(job.name().scope()).isEqualTo(SchedulerJobName.Scope.GLOBAL);
+        assertThat(job.firstDue(now)).isEqualTo(now.plus(Duration.ofDays(1)));
+        cron.set("0 30 5 * * *");
+        assertThat(job.nextDue(now)).isEqualTo(now.plus(Duration.ofMinutes(150)));
+        assertThat(job.timing().cron()).isEqualTo(cron.get());
+        cron.set("0 0 0 31 2 *");
+        assertThat(job.nextDue(now)).isEqualTo(com.github.kagkarlsson.scheduler.task.schedule.Schedule.NEVER);
+    }
+
+    @Test
+    void versionOneTaskPayloadWithoutAppliedCronRemainsReadable() throws Exception {
+        var old = new ObjectMapper().registerModule(new JavaTimeModule()).readValue("""
+                {"version":1,"jobName":"run-schedule-dispatch","instanceId":"global",
+                 "invocationId":"7e9009a6-c60a-4ac7-a2d7-39c860c17dfb","scheduledFor":"2026-12-16T00:00:00Z"}
+                """, SchedulerTaskData.class);
+        assertThat(old.job()).isEqualTo(SchedulerJobName.RUN_SCHEDULE_DISPATCH);
+        assertThat(old.scheduledFor()).isEqualTo(Instant.parse("2026-12-16T00:00:00Z"));
+        assertThat(old.appliedCron()).isNull();
     }
 
     @Test

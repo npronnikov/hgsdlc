@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -20,7 +19,6 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.util.List;
 import java.util.Optional;
 
-@Slf4j
 @RequiredArgsConstructor
 public class OwnedRunWorkspacePreparation {
     private static final int MAX_PREPARATION_ATTEMPTS = 3;
@@ -33,14 +31,12 @@ public class OwnedRunWorkspacePreparation {
     private final RunWorkspacePaths paths;
     private final RunWorkspaceBootstrap bootstrap;
     private final OwnedRunWorkspaceTxService state;
-    private final Runnable reclaimLowDisk;
 
     /** Executed with the dispatcher's writer registration and outside any mutation transaction. */
     public boolean prepare(RunWork work) {
         if (!isCurrentCreated(work)) {
             return false;
         }
-        reclaimLowDiskSpace();
         var run = runs.findById(work.runId()).orElseThrow();
         var launchInputs = inputs.findLaunchInputs(work.runId());
         RunWorkspaceManifest manifest;
@@ -103,14 +99,6 @@ public class OwnedRunWorkspacePreparation {
         var run = runs.findById(work.runId()).orElseThrow();
         if (run.getStartedAt() == null && work.attemptId() == null) {
             bootstrap.requireOwnedWorkspaceReady(work, run);
-        }
-    }
-
-    private void reclaimLowDiskSpace() {
-        try {
-            reclaimLowDisk.run();
-        } catch (RuntimeException failure) {
-            log.warn("owned_prelaunch_workspace_retention_failed", failure);
         }
     }
 

@@ -17,7 +17,6 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRunRecovery;
-import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
@@ -100,9 +99,8 @@ public class WorkerSettingsConfiguration {
 
     @Bean
     WorkerSettingsPolling workerSettingsPolling(WorkerRuntimeLifecycle lifecycle,
-            ObjectProvider<ServerMetricSamplerJob> metrics, ObjectProvider<WorkerWorkspaceCleanupSchedule> cleanup) {
+            ObjectProvider<ServerMetricSamplerJob> metrics) {
         return new WorkerSettingsPolling(lifecycle::refreshSettings, Map.of(
-                SystemJobs.SERVER_METRIC_SAMPLE.name(), () -> metrics.ifAvailable(ServerMetricSamplerJob::reschedule),
-                SystemJobs.WORKSPACE_CLEANUP_QUEUE.name(), () -> cleanup.ifAvailable(WorkerWorkspaceCleanupSchedule::reschedule)));
+                SystemJobs.SERVER_METRIC_SAMPLE.name(), () -> metrics.ifAvailable(ServerMetricSamplerJob::reschedule)));
     }
 }

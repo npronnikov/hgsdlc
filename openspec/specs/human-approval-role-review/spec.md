@@ -234,7 +234,7 @@ Start-review SHALL проверять expected_gate_version, review-decision —
 
 ### Requirement: Recoverable automatic outcome and cancellation
 
-Сохранённое полное единогласие SHALL оставаться воспроизводимым после сбоя до окончательного перехода. После восстановления система SHALL применить недоприменённый исход через ту же финальную оркестрацию, не требуя новых reviewer verdicts и не повторяя уже сохранённый transition. Cancelled gate/run SHALL NOT финализироваться или принимать review mutations. Очистка workspace SHALL сохранять историю, а окончательный purge run SHALL удалять её согласованно.
+Сохранённое полное единогласие SHALL оставаться воспроизводимым после сбоя до окончательного перехода. После восстановления система SHALL применить недоприменённый исход через ту же финальную оркестрацию, не требуя новых reviewer verdicts и не повторяя уже сохранённый transition. Cancelled gate/run SHALL NOT финализироваться или принимать review mutations. Для Run с историческим маркером файловой очистки `cleared_at` история SHALL оставаться доступной до полного purge. Ручной и автоматический purge SHALL удалять её согласованно со всеми данными Run.
 
 #### Scenario: Failure follows last persisted verdict
 - **WHEN** все matching verdicts сохранены, но сбой произошёл до применения итогового перехода

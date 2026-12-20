@@ -11,6 +11,10 @@ public final class RunStartFailure {
 
     private RunStartFailure() {}
 
+    public static Set<String> nonRecoverableCodes() {
+        return CODES;
+    }
+
     public static boolean isNonRecoverable(String errorCode) {
         return errorCode != null && CODES.contains(errorCode);
     }

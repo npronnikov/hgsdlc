@@ -2,24 +2,32 @@ package ru.hgd.sdlc.adapters.rest.analytics;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.execution.port.in.RunPurgeUseCase;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import java.time.Instant;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
@@ -68,6 +76,62 @@ class AnalyticsControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.summary.successful_runs_current").value(teamSummary.path("successful").asInt()))
                 .andExpect(jsonPath("$.data.summary.successful_runs_previous").value(teamSummary.path("previous_successful").asInt()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {7, 30, 90})
+    void manualAndRetentionPurgeReduceBothAnalyticsPeriodsAndRemovePurgedFacts(int days) throws Exception {
+        String period = days + "d";
+        var recent = saveRun(RunStatus.COMPLETED, end.minus(Duration.ofDays(1)), false, RunLaunchSource.RUN_CONSOLE, "recent@1");
+        var expiredCurrent = saveRun(RunStatus.COMPLETED, end.minus(Duration.ofDays(5)), false, RunLaunchSource.RUN_CONSOLE, "expired-current@1");
+        saveRun(RunStatus.COMPLETED, end.minus(Duration.ofDays(days + 2)), false, RunLaunchSource.RUN_CONSOLE, "expired-previous@1");
+        saveRun(RunStatus.COMPLETED, end.minus(Duration.ofDays(days + 5)), false, RunLaunchSource.RUN_CONSOLE, "manual-previous@1");
+        saveNodeInterval(expiredCurrent.getId(), "ai", expiredCurrent.getStartedAt(), expiredCurrent.getFinishedAt());
+        saveGateInterval(expiredCurrent.getId(), GateKind.HUMAN_INPUT, expiredCurrent.getStartedAt(), expiredCurrent.getFinishedAt());
+        saveAudit(expiredCurrent.getId(), AuditEvent.GATE_REWORK_REQUESTED);
+        jdbcTemplate.update("UPDATE audit_events SET event_time=? WHERE run_id=?", expiredCurrent.getFinishedAt(), expiredCurrent.getId());
+
+        assertPurgeAnalytics(period, 2, 2, 1, 4);
+        mockMvc.perform(post("/api/runs/purge")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(java.util.Map.of("delete_before", end.minus(Duration.ofDays(days + 3)).toString(), "dry_run", false))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.candidate_run_count").value(1));
+        assertPurgeAnalytics(period, 2, 1, 1, 3);
+
+        var useCase = fixtureContext.getBean(RunPurgeUseCase.class);
+        var template = new TransactionTemplate(fixtureContext.getBean(PlatformTransactionManager.class));
+        var outcome = useCase.purgeExpired(end.minus(Duration.ofDays(3)), UUID.randomUUID(), new RunPurgeUseCase.TransactionRunner() {
+            @Override public <T> T transaction(Supplier<T> operation) { return template.execute(status -> operation.get()); }
+        });
+        assertThat(outcome.processed()).isEqualTo(2);
+        assertThat(outcome.incomplete()).isFalse();
+        assertPurgeAnalytics(period, 1, 0, 0, 1);
+        mockMvc.perform(get("/api/analytics/members/runs").param("period", period)
+                        .param("team_id", project.getTeamId().toString()).param("project_id", project.getId().toString())
+                        .param("username", "anna").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.runs[*].id").value(org.hamcrest.Matchers.contains(recent.getId().toString())));
+    }
+
+    private void assertPurgeAnalytics(String period, int successful, int previousSuccessful, int retainedFacts, int flows) throws Exception {
+        mockMvc.perform(get("/api/analytics/teams").param("period", period).param("project_id", project.getId().toString())
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.summary.successful").value(successful))
+                .andExpect(jsonPath("$.data.summary.previous_successful").value(previousSuccessful))
+                .andExpect(jsonPath("$.data.summary.ai_node_count").value(retainedFacts))
+                .andExpect(jsonPath("$.data.summary.human_gate_count").value(retainedFacts))
+                .andExpect(jsonPath("$.data.summary.rework_count").value(retainedFacts));
+        mockMvc.perform(get("/api/analytics/projects/{id}/autonomy", project.getId()).param("period", period)
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.summary.successful_runs_current").value(successful))
+                .andExpect(jsonPath("$.data.summary.successful_runs_previous").value(previousSuccessful))
+                .andExpect(jsonPath("$.data.summary.delta_successful_runs").value(successful - previousSuccessful))
+                .andExpect(jsonPath("$.data.summary.input_gate_wait_minutes_total").value(retainedFacts))
+                .andExpect(jsonPath("$.data.flows.length()").value(flows));
     }
 
     @Test

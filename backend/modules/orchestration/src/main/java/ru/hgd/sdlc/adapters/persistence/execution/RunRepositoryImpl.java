@@ -17,8 +17,10 @@ import ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunStartFailure;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -188,6 +190,23 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     public List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt) {
         return repository.findByCreatedAtBeforeOrderByCreatedAtAsc(createdAt);
     }
+    @Override
+    public List<RetentionCandidate> findRetentionCandidates(Instant cutoff, RetentionCandidate after, int limit) {
+        return repository.findRetentionCandidates(cutoff, RunStartFailure.nonRecoverableCodes(), after != null,
+                after == null ? cutoff : after.lastActivity(), after == null ? new UUID(0, 0) : after.id(), limit)
+                .stream().map(row -> new RetentionCandidate(UUID.fromString(row.getRunId()), retentionInstant(row.getLastActivity()))).toList();
+    }
+
+    @Override
+    public Instant findLastActivity(UUID runId) {
+        return retentionInstant(repository.findLastActivity(runId));
+    }
+
+    // Hibernate exposes native TIMESTAMP WITH TIME ZONE as Instant in PostgreSQL and OffsetDateTime in H2.
+    private static Instant retentionInstant(Object activity) {
+        return activity instanceof OffsetDateTime time ? time.toInstant() : (Instant) activity;
+    }
+
     @Override
     public List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId) {
         return repository.findByProjectIdOrderByCreatedAtDesc(projectId);

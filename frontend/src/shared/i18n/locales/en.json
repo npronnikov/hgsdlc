@@ -2824,8 +2824,8 @@
           "description": "Closes chats when the sign-in session or chat retention period expires."
         },
         "workspace-cleanup-queue": {
-          "name": "Workspace cleanup",
-          "description": "Drains the deletion queue and cleans workspaces based on retention and free disk space."
+          "name": "Workspace deletion queue",
+          "description": "Deletes assigned directories and acknowledges completed jobs."
         },
         "server-metric-sample": {
           "name": "Metric collection",
@@ -2854,6 +2854,10 @@
         "scheduler-history-prune": {
           "name": "Scheduler history cleanup",
           "description": "Removes expired completed scheduler history."
+        },
+        "run-retention-purge": {
+          "name": "Run retention purge",
+          "description": "Globally deletes eligible runs and queues their workspace directories for deletion."
         }
       },
       "catalog": "Tasks",
@@ -2876,7 +2880,7 @@
       "sharedParameter": "Shared with {{name}}",
       "openMaintenance": "Open data maintenance",
       "unknownConfiguration": "Unknown configuration source",
-      "cleanupMandatory": "Workspace cleanup is a mandatory worker task. Its schedule and retention are configured in Data Maintenance.",
+      "cleanupMandatory": "Workers poll their durable deletion queue every 30 seconds.",
       "chatRetentionHelp": "A retention of 0 keeps chats by age. Session expiry is still checked.",
       "openWorkerScope": "View this worker",
       "openCatalog": "Open full background jobs catalog",
@@ -2959,7 +2963,7 @@
     "monitoringOverview": "Overview",
     "monitoringMetrics": "Metrics",
     "monitoringJobs": "Background jobs",
-    "monitoringCleanup": "Cleanup log",
+    "monitoringCleanup": "Historical file cleanup log",
     "monitoringLog": "Application logs",
     "sectionComingSoon": "{{section}} · coming soon",
     "repairCatalog": "Repair Catalog",
@@ -3113,21 +3117,17 @@
     "runFullRepair": "Run Full Repair",
     "pullRemote": "Pull Remote",
     "fullRepairDestructive": "Full Repair (destructive)",
-    "workspaceCleanup": "Workspace cleanup",
-    "workspaceCleanupDesc": "These policies apply to automatic cleanup of run working files on every worker by retention age and free disk space. Run records in the database and .hgsdlc are kept during automatic cleanup.",
+    "workspaceCleanup": "Historical workspace cleanup",
+    "workspaceCleanupDesc": "After the retention period expires, eligible terminal runs, audit events, logs, artifacts and entire workspaces are permanently deleted. Active and protected runs are excluded.",
     "diskFreeSpace": "Free {{free}} of {{total}}",
-    "diskMinFree": "Minimum free disk space",
-    "diskMinFreeHint": "When free space drops below this, the oldest run workspaces are removed (0 disables the check)",
-    "workspaceRetentionTerminal": "Workspace retention, days (terminal runs)",
-    "workspaceRetentionTerminalHint": "Completed, failed and cancelled runs are cleaned after this many days",
-    "workspaceRetentionActive": "Workspace retention, days (other runs)",
-    "workspaceRetentionActiveHint": "Active and gate-waiting runs are cleaned after this many days",
-    "workspaceCleanupCron": "Auto-cleanup schedule (cron)",
-    "workspaceCleanupCronHint": "Spring cron expression for the automatic workspace cleanup job",
+    "workspaceRetentionTerminal": "Terminal run retention, days",
+    "workspaceRetentionTerminalHint": "Counted from the last run activity (default: 3 days).",
+    "workspaceCleanupCron": "Automatic run deletion schedule (cron)",
+    "workspaceCleanupCronHint": "Spring cron expression in the Scheduler time zone.",
     "workspaceCleanupCronRequired": "Cron expression is required",
     "fieldRequired": "Field is required",
     "gigabytesShort": "GB",
-    "cleanupLog": "Cleanup log",
+    "cleanupLog": "Historical file cleanup log",
     "cleanupSelectedWorker": "This worker",
     "cleanupAllEntries": "All records",
     "cleanupUnknownWorker": "Unknown worker",
@@ -3139,9 +3139,9 @@
     "cleanupReasonLowSpace": "Low free disk space",
     "cleanupNow": "Delete runs by date",
     "maintenance": {
-      "workspaceTitle": "Workspaces",
+      "workspaceTitle": "Run deletion",
       "metricsTitle": "Metrics",
-      "logTitle": "Workspace cleanup log",
+      "logTitle": "Historical file cleanup log",
       "logDesc": "All workers",
       "scheduleAndState": "Schedule and job status",
       "observedSchedule": "Observed schedule: {{schedule}}",
@@ -3335,7 +3335,23 @@
     "logsTrimmedNote": "Showing the log tail ({{bytes}} trimmed) — older lines are unavailable.",
     "editKeyProjects": "Edit allowed projects",
     "apiKeyProjectsUpdated": "API key projects updated",
-    "editKeyProjectsTitle": "Edit projects for \"{{name}}\""
+    "editKeyProjectsTitle": "Edit projects for \"{{name}}\"",
+    "retentionAnalyticsHelp": "Analytics uses runs over 7, 30 or 90 days. For a complete report, retain runs for at least the selected period. Comparing with the previous period requires history for twice that period. Deleted runs are no longer included in analytics.",
+    "retentionAnalyticsTitle": "Insufficient history for analytics",
+    "retentionAffectedPeriods": "Report periods longer than the selected retention (days): {{periods}}.",
+    "purgeAnalyticsWarning": "Deleted runs will no longer be included in analytics reports.",
+    "purgePreview": "Eligible runs: {{runs}}. Workspace directories: {{directories}}. Protected runs: {{protected}}.",
+    "purgePreviewFailed": "Unable to preview deletion. Change the date or benchmark option to try again.",
+    "purgePreviewLoading": "Calculating eligible runs…",
+    "cleanupQueueTitle": "Pending workspace deletions",
+    "cleanupQueueDesc": "Each worker deletes its assigned directories every 30 seconds. Pending jobs persist while a worker is offline.",
+    "cleanupQueueKind": "Target type",
+    "cleanupQueuePending": "Pending",
+    "cleanupQueueFailed": "With errors",
+    "cleanupQueueAge": "Oldest pending age",
+    "cleanupQueueAgeHours": "{{count}} h",
+    "cleanupQueueUnknownAge": "Unknown age: {{count}}",
+    "cleanupQueueErrors": "Errors"
   },
   "audit": {
     "addRunIdAgent": "Add runId: /audit-agent?runId=...",

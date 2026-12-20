@@ -11,12 +11,10 @@ import {
   purgeRunsBefore,
   updateServerStateSettings,
 } from '../api';
-import type { ServerStateSettings, WorkspaceCleanupStatus } from '../model';
+import type { RunPurgeResult, ServerStateSettings, WorkspaceCleanupStatus } from '../model';
 
 const DEFAULT_SERVER_STATE_SETTINGS: ServerStateSettings = {
-  disk_min_free_gb: 10,
   workspace_retention_days_terminal: 3,
-  workspace_retention_days_active: 10,
   workspace_cleanup_cron: '0 0 3 * * *',
   server_metric_interval_seconds: 10,
   server_metric_retention_days: 7,
@@ -33,6 +31,7 @@ export interface UseWorkspaceCleanupResult {
   running: boolean;
   byteUnits: string[];
   saveSettings: (values: ServerStateSettings) => Promise<void>;
+  previewPurge: (deleteBefore: string, includeBenchmarkRuns: boolean) => Promise<RunPurgeResult>;
   triggerPurge: (deleteBefore: string, includeBenchmarkRuns?: boolean) => Promise<boolean>;
 }
 
@@ -79,16 +78,9 @@ export function useWorkspaceCleanup(skipStatus = false, skipSettings = false): U
       if (skipSettings) return;
       const runtimeSettings = await getRuntimeSettings();
       setSettings({
-        disk_min_free_gb: Number(
-          runtimeSettings?.disk_min_free_gb ?? DEFAULT_SERVER_STATE_SETTINGS.disk_min_free_gb,
-        ),
         workspace_retention_days_terminal: Number(
           runtimeSettings?.workspace_retention_days_terminal
             ?? DEFAULT_SERVER_STATE_SETTINGS.workspace_retention_days_terminal,
-        ),
-        workspace_retention_days_active: Number(
-          runtimeSettings?.workspace_retention_days_active
-            ?? DEFAULT_SERVER_STATE_SETTINGS.workspace_retention_days_active,
         ),
         workspace_cleanup_cron:
           runtimeSettings?.workspace_cleanup_cron
@@ -126,6 +118,7 @@ export function useWorkspaceCleanup(skipStatus = false, skipSettings = false): U
     setSaving(true);
     try {
       await updateServerStateSettings(values);
+      setSettings(values);
       message.success(t('settingsPage.settingsSaved'));
     } catch (err) {
       message.errorFrom(err as Error, t('settingsPage.failedSaveWorkspaceCleanup'));
@@ -133,6 +126,9 @@ export function useWorkspaceCleanup(skipStatus = false, skipSettings = false): U
       setSaving(false);
     }
   }, [t]);
+
+  const previewPurge = useCallback((deleteBefore: string, includeBenchmarkRuns: boolean) =>
+    purgeRunsBefore(deleteBefore, includeBenchmarkRuns, true), []);
 
   const triggerPurge = useCallback(async (deleteBefore: string, includeBenchmarkRuns = false): Promise<boolean> => {
     setRunning(true);
@@ -157,6 +153,7 @@ export function useWorkspaceCleanup(skipStatus = false, skipSettings = false): U
     running,
     byteUnits,
     saveSettings,
+    previewPurge,
     triggerPurge,
   };
 }

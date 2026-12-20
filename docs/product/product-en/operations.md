@@ -9,7 +9,7 @@ last_updated: 2026-09-25
 
 # Operating an installation
 
-Once the installation is ready, configure backups and working file retention. This gives your team a clear way to preserve data and resume work after a failure.
+Once the installation is ready, configure backups and Run retention. This gives your team a clear way to preserve data and resume work after a failure.
 
 ## What to preserve
 
@@ -30,6 +30,6 @@ Record the current version and make a backup before changing a server installati
 
 ## Disk usage and diagnostics
 
-Use the server status section to monitor resources and workspace retention. Cleanup frees disk space, but deleted files can no longer be viewed or published from that Run. Before cleanup, make sure any results you need are saved in Git or elsewhere.
+Monitor Worker resources and configure completed Run retention in Data Maintenance. Full purge irreversibly removes Run history, related database records and local files. Disk space is recovered after the owner processes its queue. Operators can delete Runs by date when disk space is low. Before purge, make sure any results you need are saved in Git or elsewhere.
 
 If an error occurs, open Run Console first: identify the problematic node and read its log and publication status. Retrying a node, recovering a Run, and retrying publication address different problems and are available depending on the run's state. The [action descriptions](capabilities/execution/run-lifecycle.md) help you choose the right one.

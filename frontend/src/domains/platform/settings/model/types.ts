@@ -66,9 +66,7 @@ export interface RuntimeSettingsData {
   agent_settings_json_enabled?: boolean | null;
   agent_settings_json_template?: string;
   agent_login_shell_enabled?: boolean;
-  disk_min_free_gb?: number;
   workspace_retention_days_terminal?: number;
-  workspace_retention_days_active?: number;
   workspace_cleanup_cron?: string;
   server_metric_interval_seconds?: number;
   server_metric_retention_days?: number;
@@ -264,6 +262,16 @@ export interface WorkspaceCleanupStatus extends WorkerMeasurement {
   disk: DiskSpaceInfo | null;
 }
 
+export interface WorkspaceCleanupQueueStatus {
+  worker_id: string;
+  kind: string;
+  pending: number;
+  failed: number;
+  unknown_age: number;
+  oldest_enqueued_at: string | null;
+  errors: string[];
+}
+
 export interface RunPurgeResult {
   candidate_run_count: number;
   workspace_directory_count: number;
@@ -272,9 +280,7 @@ export interface RunPurgeResult {
 
 /** Текущие значения «Настроек сервера» (PUT /settings/runtime отправляет только их). */
 export interface ServerStateSettings {
-  disk_min_free_gb: number;
   workspace_retention_days_terminal: number;
-  workspace_retention_days_active: number;
   workspace_cleanup_cron: string;
   server_metric_interval_seconds: number;
   server_metric_retention_days: number;

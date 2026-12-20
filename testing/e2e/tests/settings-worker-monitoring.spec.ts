@@ -84,8 +84,8 @@ test('switches workers from the table on a narrow screen and keeps offline histo
   await workerBDetails.getByRole('tab', { name: 'Overview', exact: true }).click();
   await expect(workerBDetails.getByText('Live disk space unavailable', { exact: true })).toBeVisible();
   await expect(workerBButton).toHaveAttribute('aria-pressed', 'true');
-  await workerBDetails.getByRole('tab', { name: 'Cleanup log', exact: true }).click();
-  await expect(workerBDetails.getByRole('heading', { name: 'Workspace cleanup', exact: true })).toBeVisible();
+  await workerBDetails.getByRole('tab', { name: 'Historical file cleanup log', exact: true }).click();
+  await expect(workerBDetails.getByRole('heading', { name: 'Historical workspace cleanup', exact: true })).toBeVisible();
   const logTab = workerBDetails.getByRole('tab', { name: 'Application logs', exact: true });
   await logTab.click();
   await expect(logTab).toHaveAttribute('aria-selected', 'true');
@@ -113,9 +113,11 @@ test('switches workers from the table on a narrow screen and keeps offline histo
   await expect(page).toHaveURL(/#\/settings\?section=workers$/);
   await page.getByRole('button', { name: 'Background Jobs', exact: true }).click();
   await expect(page).toHaveURL(/section=background-jobs$/);
-  await page.getByRole('button', { name: 'Workspace cleanup', exact: true }).click();
-  const workspace = page.getByRole('dialog', { name: 'Workspace cleanup', exact: true });
+  await page.getByRole('button', { name: 'Run retention purge', exact: true }).click();
+  const workspace = page.getByRole('dialog', { name: 'Run retention purge', exact: true });
   await expect(workspace.getByText('runtime.workspace_cleanup_cron', { exact: true })).toBeVisible();
+  await expect(workspace.getByText('runtime.disk_min_free_gb', { exact: true })).toHaveCount(0);
+  await expect(workspace.getByText('runtime.workspace_retention_days_active', { exact: true })).toHaveCount(0);
   await workspace.getByRole('link', { name: 'Open data maintenance', exact: true }).first().click();
   await expect(page).toHaveURL(/section=cleanup-metrics&focus=workspace$/);
   await expect(page.getByRole('heading', { name: 'Data Maintenance', exact: true })).toBeVisible();

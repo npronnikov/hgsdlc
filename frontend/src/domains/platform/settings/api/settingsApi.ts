@@ -22,6 +22,7 @@ import type {
   McpServerPreviewPayload,
   ServerStateSettings,
   WorkspaceCleanupStatus,
+  WorkspaceCleanupQueueStatus,
   WorkspaceCleanupLogEntry,
   RunPurgeResult,
   ServerStateMetrics,
@@ -326,6 +327,10 @@ export function getWorkspaceCleanupLog(workerId?: string, signal?: AbortSignal):
   return apiRequest<WorkspaceCleanupLogEntry[]>(workerPath('/runtime/workspace-cleanup/log', workerId), { signal });
 }
 
+export function getWorkspaceCleanupQueue(signal?: AbortSignal): Promise<WorkspaceCleanupQueueStatus[]> {
+  return apiRequest<WorkspaceCleanupQueueStatus[]>('/runtime/workspace-cleanup/queue', { signal });
+}
+
 function workerPath(path: string, workerId?: string): string {
   return workerId == null ? path : `${path}?${new URLSearchParams({ worker_id: workerId })}`;
 }
@@ -345,9 +350,7 @@ export function updateServerStateSettings(
   return apiRequest<RuntimeSettingsData>('/settings/runtime', {
     method: 'PUT',
     body: JSON.stringify({
-      disk_min_free_gb: payload.disk_min_free_gb,
       workspace_retention_days_terminal: payload.workspace_retention_days_terminal,
-      workspace_retention_days_active: payload.workspace_retention_days_active,
       workspace_cleanup_cron: payload.workspace_cleanup_cron,
       server_metric_interval_seconds: payload.server_metric_interval_seconds,
       server_metric_retention_days: payload.server_metric_retention_days,

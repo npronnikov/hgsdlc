@@ -177,6 +177,46 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
 
     List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt);
 
+    String LAST_ACTIVITY = """
+            GREATEST(r.created_at, r.queued_at, r.started_at, r.finished_at,
+                (SELECT MAX(a.event_time) FROM audit_events a WHERE a.run_id = r.id))
+            """;
+
+    // H2 exposes native UUID projections as byte arrays; select text for the result only.
+    interface RetentionRow {
+        String getRunId();
+        Object getLastActivity();
+    }
+
+    @Query(value = """
+            SELECT CAST(id AS VARCHAR) AS "runId", last_activity AS "lastActivity" FROM (
+                SELECT r.id, """ + LAST_ACTIVITY + """
+                    AS last_activity
+                FROM runs r
+                WHERE r.created_at < :cutoff AND NOT r.benchmark_protected
+                    AND r.external_gate_retry_reserved_at IS NULL
+                    AND (r.status IN ('COMPLETED', 'FAILED', 'CANCELLED') OR (r.status = 'CRASHED' AND (
+                        r.error_code IN (:nonRecoverableErrors) OR EXISTS (
+                            SELECT 1 FROM run_external_gate_binding b
+                            JOIN external_adapter_config a ON a.id = b.adapter_id
+                            WHERE b.run_id = r.id AND a.deleted_at IS NOT NULL))))
+                    AND NOT EXISTS (SELECT 1 FROM debug_continuations d
+                        WHERE d.run_id = r.id AND d.status <> 'COMMITTED')
+                    AND NOT EXISTS (SELECT 1 FROM failure_snapshot_operations s
+                        WHERE s.run_id = r.id AND s.has_unresolved_local_snapshot)
+            ) candidates
+            WHERE last_activity < :cutoff
+                AND (NOT :hasCursor OR (last_activity, id) > (:afterActivity, :afterId))
+            ORDER BY last_activity, id LIMIT :limit
+            """, nativeQuery = true)
+    List<RetentionRow> findRetentionCandidates(@Param("cutoff") Instant cutoff,
+            @Param("nonRecoverableErrors") Collection<String> nonRecoverableErrors,
+            @Param("hasCursor") boolean hasCursor, @Param("afterActivity") Instant afterActivity,
+            @Param("afterId") UUID afterId, @Param("limit") int limit);
+
+    @Query(value = "SELECT " + LAST_ACTIVITY + " FROM runs r WHERE r.id = :runId", nativeQuery = true)
+    Object findLastActivity(@Param("runId") UUID runId);
+
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
 
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId, Pageable pageable);

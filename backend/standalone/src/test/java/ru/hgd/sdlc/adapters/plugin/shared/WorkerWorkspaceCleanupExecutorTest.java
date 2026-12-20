@@ -7,11 +7,12 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
+import org.springframework.scheduling.config.TaskManagementConfigUtils;
+import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.TaskScheduler;
-import org.springframework.scheduling.Trigger;
-import org.springframework.scheduling.support.CronTrigger;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
@@ -26,8 +27,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
-import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
-import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -39,9 +38,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -102,48 +98,25 @@ class WorkerWorkspaceCleanupExecutorTest {
     }
 
     @Test
-    void replacesTheScheduledPassAfterRegistrationSucceeds() {
-        var scheduler = mock(TaskScheduler.class);
-        var callback = new AtomicReference<Runnable>();
-        var cron = new AtomicReference<>(WorkspaceRetentionSettings.DAILY_CLEANUP_CRON);
-        var original = mock(ScheduledFuture.class);
-        var replacement = mock(ScheduledFuture.class);
-        var retention = mock(Runnable.class);
-        when(scheduler.schedule(any(Runnable.class), any(Trigger.class)))
-                .thenAnswer(call -> {
-                    callback.set(call.getArgument(0));
-                    return original;
-                })
-                .thenThrow(new RejectedExecutionException())
-                .thenAnswer(call -> {
-                    callback.set(call.getArgument(0));
-                    assertThat(call.getArgument(1, CronTrigger.class).getExpression()).isEqualTo(cron.get());
-                    return replacement;
-                });
+    void startsTheFixedDelayPollWithoutAnHttpWake() {
         try (var context = new AnnotationConfigApplicationContext()) {
-            context.registerBean(WorkerWorkspaceCleanupJob.class,
-                    () -> new WorkerWorkspaceCleanupJob(session::identity, executor::poll, retention));
-            context.registerBean(WorkerWorkspaceCleanupSchedule.class, () -> new WorkerWorkspaceCleanupSchedule(
-                    cron::get, scheduler, context.getBean(WorkerWorkspaceCleanupJob.class)::scheduled));
+            context.registerBean(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME,
+                    ScheduledAnnotationBeanPostProcessor.class);
+            context.registerBean(JobRegistry.class, () -> new JobRegistry(context));
+            context.registerBean(WorkerWorkspaceCleanupJob.class, () -> {
+                var job = new WorkerWorkspaceCleanupJob(session::identity, executor::poll);
+                context.getBean(JobRegistry.class).fixedDelay(SystemJobs.WORKSPACE_CLEANUP_QUEUE, job::scheduled);
+                return job;
+            });
             context.refresh();
-            var schedule = context.getBean(WorkerWorkspaceCleanupSchedule.class);
-            assertThat(schedule.effectiveSchedule()).isEqualTo(WorkspaceRetentionSettings.DAILY_CLEANUP_CRON);
-            var obsoleteCallback = callback.get();
-
-            cron.set("0 30 3 * * *");
-            assertThat(schedule.reschedule()).isFalse();
-            assertThat(schedule.effectiveSchedule()).isEqualTo(WorkspaceRetentionSettings.DAILY_CLEANUP_CRON);
-            verify(original, never()).cancel(false);
-
-            assertThat(schedule.reschedule()).isTrue();
-            assertThat(schedule.effectiveSchedule()).isEqualTo(cron.get());
-            verify(original).cancel(false);
-            obsoleteCallback.run();
-            callback.get().run();
+            var schedule = context.getBean(JobRegistry.class).schedules().getFirst();
+            assertThat(schedule.name()).isEqualTo("workspace-cleanup-queue");
+            assertThat(schedule.timing().intervalMillis()).isEqualTo(30_000L);
+            assertThat(schedule.timing().initialDelayMillis()).isZero();
+            assertThat(schedule.timing().fixedRate()).isFalse();
+            assertThat(schedule.timing().cron()).isNull();
             verify(queue, timeout(3000).times(1)).pending(worker.workerId(), null, 32);
-            verify(retention, timeout(3000).times(1)).run();
         }
-        verify(replacement).cancel(false);
     }
 
     @Test

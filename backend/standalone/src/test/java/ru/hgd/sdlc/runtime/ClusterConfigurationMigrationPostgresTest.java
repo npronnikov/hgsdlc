@@ -133,6 +133,58 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     @Test
+    void runRetentionMigrationPreservesLegacyHistoryAndJobs() throws Exception {
+        var ds = database("run_retention");
+        migrateBefore(ds, "158-run-retention-purge.sql");
+        var jdbc = new JdbcTemplate(ds);
+        insertWorker(jdbc, "retention-owner", true);
+        UUID runId = UUID.randomUUID();
+        UUID missingRunId = UUID.randomUUID();
+        insertRun(jdbc, runId, "retention-owner");
+        jdbc.update("UPDATE runs SET cleared_at=now() WHERE id=?", runId);
+        for (UUID id : List.of(runId, missingRunId)) {
+            jdbc.update("""
+                    INSERT INTO run_workspace_cleanup_log(id,cleaned_at,run_id,run_status,size_bytes,reason,triggered_by)
+                    VALUES (?, now(), ?, 'COMPLETED', 10, 'AGE', 'system')
+                    """, UUID.randomUUID(), id);
+        }
+        jdbc.update("""
+                INSERT INTO workspace_cleanup_jobs(worker_id,target_kind,target_key,path,last_error)
+                VALUES ('retention-owner','RUN',?, '/fixture/old', 'offline')
+                """, missingRunId.toString());
+        jdbc.update("""
+                INSERT INTO run_purge_audit(id,actor,included_benchmark_runs,run_uuids_json,purged_at)
+                VALUES (?, 'admin', false, '[]', now())
+                """, UUID.randomUUID());
+        jdbc.update("""
+                INSERT INTO system_settings(setting_key,setting_value,updated_at,updated_by)
+                VALUES ('runtime.workspace_retention_days_terminal','13',now(),'admin'),
+                       ('runtime.workspace_cleanup_cron','0 0 7 * * *',now(),'admin')
+                """);
+
+        migrateRuntime(ds);
+
+        assertThat(setting(jdbc, "runtime.workspace_retention_days_terminal")).containsExactly("13");
+        assertThat(setting(jdbc, "runtime.workspace_cleanup_cron")).containsExactly("0 0 7 * * *");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM runs WHERE id=? AND cleared_at IS NOT NULL",
+                Integer.class, runId)).isOne();
+        assertThat(jdbc.queryForObject("SELECT worker_id FROM run_workspace_cleanup_log WHERE run_id=?",
+                String.class, runId)).isEqualTo("retention-owner");
+        assertThat(jdbc.queryForObject("SELECT worker_id FROM run_workspace_cleanup_log WHERE run_id=?",
+                String.class, missingRunId)).isNull();
+        assertThat(jdbc.queryForObject("SELECT scheduler_invocation_id FROM run_purge_audit", UUID.class)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM workspace_cleanup_jobs WHERE enqueued_at IS NULL AND last_error='offline'",
+                Integer.class)).isOne();
+        jdbc.update("""
+                INSERT INTO workspace_cleanup_jobs(worker_id,target_kind,target_key,path)
+                VALUES ('retention-owner','RUN',?, '/fixture/new')
+                """, runId.toString());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM workspace_cleanup_jobs WHERE enqueued_at IS NOT NULL",
+                Integer.class)).isOne();
+        assertIndex(jdbc, "idx_run_purge_audit_invocation", "INDEX", "(scheduler_invocation_id)");
+    }
+
+    @Test
     void actorReceiptMigrationPreservesHistoricalRowsAndOldReaderContract() throws Exception {
         var ds = database("receipt_actor");
         migrateBefore(ds, "155-idempotency-actor-user-id.sql");
@@ -867,7 +919,8 @@ class ClusterConfigurationMigrationPostgresTest {
                 "run_input_files.gate_id:uuid:YES", "run_input_files.file_name:varchar:NO:1024", "run_input_files.content:bytea:NO",
                 "workspace_cleanup_jobs.worker_id:varchar:NO:160", "workspace_cleanup_jobs.target_kind:varchar:NO:32",
                 "workspace_cleanup_jobs.target_key:varchar:NO:512", "workspace_cleanup_jobs.path:text:NO",
-                "workspace_cleanup_jobs.last_error:text:YES", "agent_model_catalog.profile_key:varchar:NO:255",
+                "workspace_cleanup_jobs.last_error:text:YES", "workspace_cleanup_jobs.enqueued_at:timestamptz:YES",
+                "agent_model_catalog.profile_key:varchar:NO:255",
                 "agent_model_catalog.catalog_revision:int8:NO", "agent_model_catalog.snapshot_json:text:YES",
                 "agent_model_catalog.refresh_json:text:YES", "agent_model_catalog.configuration_revision:int8:NO",
                 "run_read_revisions.run_id:uuid:NO", "run_read_revisions.project_id:uuid:NO",

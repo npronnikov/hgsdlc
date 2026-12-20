@@ -26,6 +26,9 @@ public class RunWorkspaceCleanupLogEntity {
     @Column(name = "run_id", nullable = false)
     private UUID runId;
 
+    @Column(name = "worker_id", length = 160)
+    private String workerId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "run_status", nullable = false, length = 32)
     private RunStatus runStatus;

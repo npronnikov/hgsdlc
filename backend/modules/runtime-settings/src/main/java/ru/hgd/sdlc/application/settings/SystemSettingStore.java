@@ -130,6 +130,10 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
         return workspaceRetention.getWorkspaceRetentionDaysTerminal();
     }
 
+    public String getWorkspaceCleanupCron() {
+        return workspaceRetention.getWorkspaceCleanupCron();
+    }
+
     public int getWorkspaceRetentionDaysActive() {
         return workspaceRetention.getWorkspaceRetentionDaysActive();
     }
@@ -357,7 +361,7 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
     }
 
     public SystemSetting updateWorkspaceCleanupCron(String cron, String actorId) {
-        String normalized = normalizer.normalizeWorkspaceCleanupCron(cron);
+        String normalized = normalizer.validateWorkspaceCleanupCronForScheduling(cron);
         return upsert(SettingsService.WORKSPACE_CLEANUP_CRON_KEY, normalized, actorId);
     }
 

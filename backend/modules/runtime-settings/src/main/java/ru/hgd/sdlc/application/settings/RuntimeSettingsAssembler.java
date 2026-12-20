@@ -388,9 +388,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
 
             systemSettingStore.advanceExecutionRevision(revision, actorId);
             SettingsService.RuntimeSettings updated = readRuntimeSettingsSnapshot();
-            if (!before.workspaceCleanupCron().equals(updated.workspaceCleanupCron())) {
-                eventPublisher.publishEvent(new WorkspaceCleanupScheduleChanged());
-            }
             boolean modelCatalogChanged = !modelCatalogBefore.equals(ModelCatalogFingerprint.from(updated));
             if (modelCatalogChanged) {
                 if (before.agentLoginShellEnabled() != updated.agentLoginShellEnabled()) {

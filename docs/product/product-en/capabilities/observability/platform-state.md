@@ -1,17 +1,17 @@
 ---
 key: capabilities/observability/platform-state
-title: Server status and working file cleanup
+title: Server status and Run deletion
 group: Observability
 order: 28
 status: implemented
-last_updated: 2026-10-31
+last_updated: 2026-12-20
 id: OBS-002
 domain: observability
 ---
 
-# Server status and working file cleanup
+# Server status and Run deletion
 
-Monitor server load and free disk space to spot resource shortages in time. This is also where you configure cleanup of Run working directories that no longer need to be retained.
+Monitor server load and free disk space to spot resource shortages in time. Data Maintenance configures complete deletion of Runs by retention period.
 
 ## Who can use it
 
@@ -19,25 +19,24 @@ Monitor server load and free disk space to spot resource shortages in time. This
 
 ## How it works
 
-1. Open Settings → Workers and select a worker in the table.
-2. Check CPU load, memory, disk space, and the ACP pool in the panel below the table.
-3. Open Server Settings to configure metric intervals, working directory retention periods, the cleanup schedule, and the minimum free space reserve.
-4. Check the rules for completed and active Runs separately. When space is low, cleanup starts with the oldest directories that match these rules.
-5. Review automatic working file cleanup in the cleanup log. To permanently delete old Runs, click **Clean up now** and choose a date no later than yesterday. Eligible Runs created through that date are deleted with their related database records and entire directories, including `.hgsdlc`. The application then shows the number of deleted Runs.
+1. Open Settings → Workers and select a worker in the table to inspect CPU, memory, disk space, and logs.
+2. Open Data Maintenance to set the retention period for completed Runs (3 days by default) and the cleanup cron. Retention starts at the last activity of each Run.
+3. Use Delete Runs by Date for manual deletion, including emergency disk space recovery. Choose a date no later than yesterday, review the preview, and confirm. Operators can explicitly include protected benchmark Runs.
+4. Check the global `run-retention-purge` job history for database deletion results. The cleanup queue shows pending jobs and errors by owner. A Worker processes its own queue upon startup and every 30 seconds. Previous file cleanup logs remain available separately.
 
 ## Retained data
 
-Automatic cleanup deletes Run working files. Run records, audit data, and `.hgsdlc` contents are retained; deleted code from the Workspace is no longer available. Manual purge by date deletes Run records and entire Run directories.
+Automatic and manual purge irreversibly remove eligible Run records, audit data, related database records, and entire Run directories, including logs, artifacts and `.hgsdlc`. Automatic purge preserves active and protected Runs.
 
 ## Things to consider
 
-- The retention period for completed Runs does not itself apply to active working directories: separate rules apply to them.
-- A deletion error is recorded and does not mark a Run as successfully completed.
-- Cleanup affects only working directories managed by the platform.
+- Run retention affects team analytics and project autonomy reports. Reports for 7, 30, or 90 days require retained history for that period; comparisons with the previous period require history for both periods. Purged Runs disappear from reports. Changing retention to less than 90 days requires confirmation.
+- Low disk space does not trigger deletion. Operators can delete old Runs by date to recover space.
+- Each directory is removed by its owning Worker. Pending jobs persist while a Worker is unavailable.
 
 ## Where to find it
 
-- In the application, open `/settings` and choose Server Settings or Workers.
+- In the application, open `/settings` and choose Data Maintenance or Workers.
 
 ## Further reading
 

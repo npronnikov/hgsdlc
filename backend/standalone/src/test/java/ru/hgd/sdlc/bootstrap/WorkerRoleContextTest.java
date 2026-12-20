@@ -77,7 +77,7 @@ class WorkerRoleContextTest {
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).isEmpty();
         assertThat(context.getBeansOfType(ScheduledJobHandler.class)).isEmpty();
         assertThat(context.containsBean("workerWorkspaceCleanupJob")).isTrue();
-        assertThat(context.containsBean("workerWorkspaceCleanupSchedule")).isTrue();
+        assertThat(context.containsBean("workerWorkspaceCleanupSchedule")).isFalse();
         assertThat(context.containsBean("workerWorkspaceCleanupExecutor")).isTrue();
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())

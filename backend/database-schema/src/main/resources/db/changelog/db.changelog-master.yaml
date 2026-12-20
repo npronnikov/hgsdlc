@@ -41,3 +41,5 @@ databaseChangeLog:
       file: db/changelog/156-benchmark-report-revision.sql
   - include:
       file: db/changelog/157-run-read-state.sql
+  - include:
+      file: db/changelog/158-run-retention-purge.sql

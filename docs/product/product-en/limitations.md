@@ -39,9 +39,9 @@ Task context, source code, and screen contents may be sent to the configured age
 
 ## History and file retention
 
-History includes Run states, node attempts, and Gate decisions. The audit trail does not record every user or agent action. After workspace cleanup, history is retained, but files removed from that workspace can no longer be viewed or published.
+History includes Run states, node attempts, and Gate decisions. The audit trail does not record every user or agent action. Full automatic or manual purge removes both Run history and local files. For historical Runs marked as partially cleaned, database history remains available until full purge.
 
-Publication and failure snapshots across multiple repositories can partially succeed. Check the result for each repository separately. A snapshot of a `FAILED` Run is saved on the remote `failure/<runId>` branch without changing regular publication. Normal age or low-space cleanup may discard an unpushed local snapshot; a branch already pushed remains in Git. See [details](capabilities/publication/run-result-publication.md).
+Publication and failure snapshots across multiple repositories can partially succeed. Check the result for each repository separately. A snapshot of a `FAILED` Run is saved on the remote `failure/<runId>` branch without changing regular publication. An unresolved local snapshot protects the Run from purge. A branch already pushed remains in Git after the Run is deleted. See [details](capabilities/publication/run-result-publication.md).
 
 ## Experimental features
 

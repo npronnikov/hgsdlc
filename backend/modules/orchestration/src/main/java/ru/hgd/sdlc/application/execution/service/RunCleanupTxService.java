@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.service;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -17,6 +18,7 @@ import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGatePurgeRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.project.port.in.ProjectRuntimeUpdates;
@@ -72,48 +74,68 @@ public class RunCleanupTxService {
      */
     @Transactional
     public void purgeRunData(List<UUID> runIds, Instant now, boolean includeBenchmarkRuns, String actor) {
-        Map<UUID, RunOwner> owners = runIds.isEmpty() ? Map.of() : lockOwnedPurgeScope(runIds);
+        purgeRunData(runIds, now, includeBenchmarkRuns, actor, null, null);
+    }
+
+    /** Joins the Scheduler's fenced transaction, and rechecks every candidate before mutation. */
+    @Transactional
+    public int purgeExpiredBatch(List<UUID> runIds, Instant now, Instant cutoff, UUID schedulerInvocationId) {
+        return purgeRunData(runIds, now, false, "system", cutoff, schedulerInvocationId);
+    }
+
+    private int purgeRunData(List<UUID> runIds, Instant now, boolean includeBenchmarkRuns, String actor,
+            Instant cutoff, UUID schedulerInvocationId) {
+        boolean automatic = schedulerInvocationId != null;
+        if (automatic) limitLockWait();
+        Map<UUID, RunOwner> owners = runIds.isEmpty() ? Map.of() : lockOwnedPurgeScope(runIds, automatic);
         List<RunEntity> lockedRuns = new ArrayList<>();
         // Candidate discovery is outside this transaction. Lock and recheck before
         // deleting anything so a concurrent Retry reservation cannot be bypassed.
         for (UUID runId : runIds.stream().sorted().toList()) {
-            var run = runRepository.findByIdForUpdate(runId)
-                    .orElseThrow(() -> new ConflictException("Run changed before purge: " + runId));
-            RunStatus status = run.getStatus();
-            boolean purgeable = status == RunStatus.COMPLETED || status == RunStatus.FAILED
-                    || status == RunStatus.CANCELLED
-                    || (status == RunStatus.CRASHED
-                        && (RunStartFailure.isNonRecoverable(run.getErrorCode())
-                            || externalGateBindingRepository.existsByRunIdAndDeletedAdapter(runId)));
-            if (!purgeable || run.getExternalGateRetryReservedAt() != null) {
+            var run = runRepository.findByIdForUpdate(runId).orElse(null);
+            if (run == null || !isPurgeable(run)) {
+                if (automatic) continue;
                 throw new ConflictException("Run changed before purge: " + runId);
             }
             if (run.isBenchmarkProtected() && !includeBenchmarkRuns) {
+                if (automatic) continue;
                 throw new ConflictException("Protected benchmark Run requires explicit operator purge: " + runId);
             }
+            if (automatic && !runRepository.findLastActivity(runId).isBefore(cutoff)) continue;
             lockedRuns.add(run);
         }
-        List<UUID> gateIds = List.of();
-        if (!runIds.isEmpty()) {
-            if (!owners.equals(readOwners(runIds))) {
-                throw new ConflictException("Run ownership changed before purge");
-            }
-            if (!pinnedRuns(runIds).isEmpty()) {
-                throw new ConflictException("Run has a pending debug continuation or unresolved failure snapshot");
-            }
+        if (!lockedRuns.isEmpty()) {
+            Map<UUID, RunOwner> currentOwners = readOwners(runIds);
+            Set<UUID> pinned = pinnedRuns(runIds);
+            List<RunEntity> eligible = new ArrayList<>();
             for (RunEntity run : lockedRuns) {
-                queue.enqueue(owners.get(run.getId()).workerId(), Kind.RUN, run.getId().toString(),
-                        storedWorkspacePath(run));
+                UUID runId = run.getId();
+                if (owners.get(runId) == null || !owners.get(runId).equals(currentOwners.get(runId))) {
+                    if (automatic) continue;
+                    throw new ConflictException("Run ownership changed before purge: " + runId);
+                }
+                if (pinned.contains(runId)) {
+                    if (automatic) continue;
+                    throw new ConflictException("Run has a pending debug continuation or unresolved failure snapshot: " + runId);
+                }
+                queue.enqueue(owners.get(runId).workerId(), Kind.RUN, runId.toString(), storedWorkspacePath(run));
+                eligible.add(run);
             }
-            gateIds = gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(runIds).stream()
-                    .map(GateInstanceEntity::getId).toList();
+            lockedRuns = eligible;
         }
+        runIds = lockedRuns.stream().map(RunEntity::getId).toList();
+        if (automatic && runIds.isEmpty()) return 0;
+        List<UUID> gateIds = runIds.isEmpty() ? List.of()
+                : gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(runIds).stream()
+                    .map(GateInstanceEntity::getId).toList();
         if (includeBenchmarkRuns) allowProtectedDeleteInCurrentPostgresTransaction();
         String idsJson = "[" + runIds.stream().map(id -> "\"" + id + "\"")
-                .collect(java.util.stream.Collectors.joining(",")) + "]";
-        jdbcTemplate.update("INSERT INTO run_purge_audit(id,actor,included_benchmark_runs,run_uuids_json,purged_at) VALUES(?,?,?,?,?)",
-                UUID.randomUUID(), actor == null || actor.isBlank() ? "system" : actor,
-                includeBenchmarkRuns, idsJson, java.sql.Timestamp.from(now));
+                .collect(Collectors.joining(",")) + "]";
+        jdbcTemplate.update("""
+                INSERT INTO run_purge_audit(id, actor, included_benchmark_runs, run_uuids_json, purged_at, scheduler_invocation_id)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, UUID.randomUUID(), actor == null || actor.isBlank() ? "system" : actor,
+                includeBenchmarkRuns, idsJson, java.sql.Timestamp.from(now), schedulerInvocationId);
         if (includeBenchmarkRuns) {
             for (UUID runId : runIds) {
                 jdbcTemplate.update("""
@@ -144,10 +166,30 @@ public class RunCleanupTxService {
         runRepositoryRepository.deleteByRunIdIn(runIds);
         runRepository.deleteByIdIn(runIds);
         externalGatePurgeRepository.finalizeDeletedAdapters();
-        if (!owners.isEmpty()) {
+        if (!runIds.isEmpty()) {
             events.publishEvent(new WorkspaceCleanupQueued(
-                    owners.values().stream().map(RunOwner::workerId).collect(Collectors.toSet())));
+                    lockedRuns.stream().map(run -> owners.get(run.getId()).workerId()).collect(Collectors.toSet())));
         }
+        return runIds.size();
+    }
+
+    // The audit stores arrays of quoted UUIDs only. Sum their lengths in SQL without loading past batches.
+    long countPurgedByInvocation(UUID invocationId) {
+        return jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(CASE WHEN run_uuids_json = '[]' THEN 0 ELSE
+                    LENGTH(run_uuids_json) - LENGTH(REPLACE(run_uuids_json, ',', '')) + 1 END), 0)
+                FROM run_purge_audit WHERE scheduler_invocation_id = ?
+                """, Long.class, invocationId);
+    }
+
+    /** Keep recoverable CRASHED Runs and Runs with a reserved external gate Retry. */
+    boolean isPurgeable(RunEntity run) {
+        if (run.getExternalGateRetryReservedAt() != null) return false;
+        RunStatus status = run.getStatus();
+        return status == RunStatus.COMPLETED || status == RunStatus.FAILED || status == RunStatus.CANCELLED
+                || (status == RunStatus.CRASHED
+                    && (RunStartFailure.isNonRecoverable(run.getErrorCode())
+                        || externalGateBindingRepository.existsByRunIdAndDeletedAdapter(run.getId())));
     }
 
     List<RunEntity> excludePinnedRuns(List<RunEntity> runs) {
@@ -158,25 +200,31 @@ public class RunCleanupTxService {
         return runs.stream().filter(run -> !pinned.contains(run.getId())).toList();
     }
 
-    static Path storedWorkspacePath(RunEntity run) {
+    Path storedWorkspacePath(RunEntity run) {
         String stored = run.getWorkspaceRoot();
-        if (stored != null && !stored.isBlank()) {
+        // The same lookup is used for preview and for the mutation, when the registry row is locked.
+        String registered = jdbcTemplate.queryForList("""
+                SELECT w.workspace_root FROM run_workers w JOIN runs r ON w.worker_id = r.worker_id WHERE r.id = ?
+                """, String.class, run.getId()).stream().findFirst().orElse(null);
+        if (stored != null && !stored.isBlank() && registered != null && !registered.isBlank()) {
             try {
                 Path path = Path.of(stored);
-                if (path.isAbsolute() && path.normalize().toString().equals(stored)
-                        && path.getFileName() != null && run.getId().toString().equals(path.getFileName().toString())) {
+                Path registeredRoot = Path.of(registered);
+                if (registeredRoot.isAbsolute() && registeredRoot.normalize().toString().equals(registered)
+                        && path.isAbsolute() && path.normalize().toString().equals(stored)
+                        && path.equals(RunWorkspaceRoot.resolve(registeredRoot, run.getId()))) {
                     return path;
                 }
             } catch (InvalidPathException invalid) {
                 throw new ConflictException("Invalid stored workspace for Run " + run.getId());
             }
         }
-        throw new ConflictException("Invalid stored workspace for Run " + run.getId());
+        throw new ConflictException("Stored workspace does not match owner registration for Run " + run.getId());
     }
 
-    private Map<UUID, RunOwner> lockOwnedPurgeScope(List<UUID> runIds) {
+    private Map<UUID, RunOwner> lockOwnedPurgeScope(List<UUID> runIds, boolean automatic) {
         Map<UUID, RunOwner> owners = readOwners(runIds);
-        if (!owners.keySet().containsAll(runIds)) {
+        if (!automatic && !owners.keySet().containsAll(runIds)) {
             throw new ConflictException("Run changed before purge");
         }
         Map<String, List<UUID>> parameters = Map.of("runIds", runIds);
@@ -215,6 +263,18 @@ public class RunCleanupTxService {
     }
 
     private record RunOwner(UUID runId, UUID projectId, UUID scheduleId, String workerId) {}
+
+    private void limitLockWait() {
+        jdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
+            // H2 already has a finite lock timeout. Use a transaction-local bound in PostgreSQL.
+            if ("PostgreSQL".equals(connection.getMetaData().getDatabaseProductName())) {
+                try (var statement = connection.createStatement()) {
+                    statement.execute("SET LOCAL lock_timeout = '5s'");
+                }
+            }
+            return null;
+        });
+    }
 
     private void allowProtectedDeleteInCurrentPostgresTransaction() {
         var connection = org.springframework.jdbc.datasource.DataSourceUtils.getConnection(dataSource);

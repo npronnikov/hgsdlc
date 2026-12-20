@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,6 +35,7 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -121,6 +123,52 @@ class WorkerWorkspaceCleanupPostgresTest {
             assertThat(Files.isDirectory(first.volume())).isTrue();
             assertThat(Files.isDirectory(second.volume())).isTrue();
         }
+    }
+
+    @Test
+    void pendingDiagnosticsReportOfflineOwnersLegacyAgeAndErrors() throws Exception {
+        Path volume = createVolume("queue-diagnostics");
+        String workerId;
+        List<Job> jobs;
+        try (var worker = startWorker(volume)) {
+            workerId = worker.workerId();
+            jobs = jobs(worker, UUID.randomUUID(), 1);
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                assertThat(queue.lockOwners(List.of(workerId))).isTrue();
+                jobs.forEach(this::enqueue);
+            });
+        }
+        var run = jobs.getFirst();
+        var legacy = jobs.get(1);
+        OffsetDateTime enqueuedAt = OffsetDateTime.now().minusDays(2).withNano(0);
+        jdbc.update("UPDATE workspace_cleanup_jobs SET enqueued_at=? WHERE worker_id=? AND target_key=?",
+                enqueuedAt, workerId, run.targetKey());
+        jdbc.update("UPDATE workspace_cleanup_jobs SET enqueued_at=NULL WHERE worker_id=? AND target_key=?",
+                workerId, legacy.targetKey());
+        queue.recordError(run, "Target process exit has not been confirmed");
+
+        assertThat(queue.diagnostics()).filteredOn(status -> status.workerId().equals(workerId)).hasSize(3)
+                .anySatisfy(status -> {
+                    assertThat(status.kind()).isEqualTo("RUN");
+                    assertThat(status.pending()).isOne();
+                    assertThat(status.failed()).isOne();
+                    assertThat(status.unknownAge()).isZero();
+                    assertThat(status.oldestEnqueuedAt()).isEqualTo(enqueuedAt.toInstant());
+                    assertThat(status.errors()).containsExactly("Target process exit has not been confirmed");
+                })
+                .anySatisfy(status -> {
+                    assertThat(status.kind()).isEqualTo("BENCHMARK_EVIDENCE");
+                    assertThat(status.pending()).isOne();
+                    assertThat(status.failed()).isZero();
+                    assertThat(status.unknownAge()).isOne();
+                    assertThat(status.oldestEnqueuedAt()).isNull();
+                })
+                .anySatisfy(status -> {
+                    assertThat(status.kind()).isEqualTo("ASSISTANT_CONVERSATION");
+                    assertThat(status.pending()).isOne();
+                    assertThat(status.oldestEnqueuedAt()).isNotNull();
+                });
+        jdbc.update("DELETE FROM workspace_cleanup_jobs WHERE worker_id=?", workerId);
     }
 
     private void enqueue(Job job) {

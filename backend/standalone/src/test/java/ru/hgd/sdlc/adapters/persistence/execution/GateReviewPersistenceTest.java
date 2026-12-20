@@ -16,16 +16,9 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.service.RunCleanupTxService;
-import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
-import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
-import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
-import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
-import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
+import ru.hgd.sdlc.application.execution.port.in.RunPurgeUseCase;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.auth.TeamRole;
@@ -39,17 +32,12 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
@@ -67,15 +55,7 @@ class GateReviewPersistenceTest extends RuntimeIntegrationTestBase {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired EntityManager entityManager;
     @Autowired RunCleanupTxService purge;
-    @Autowired WorkerRegistrationSession worker;
-    @Autowired WorkerRegistryRepository registry;
-    @Autowired RunActivityRegistry activities;
-    @Autowired WorkspaceRetentionSettings retentionSettings;
-    @Autowired DiskSpacePort disks;
-    @Autowired ClockPort clock;
-    @Autowired RunWorkspaceCleanupLogRepository cleanupLogs;
-    @Autowired RunChangeRecorder changes;
-    @Autowired SystemSettingStore settings;
+    @Autowired RunPurgeUseCase runPurge;
 
     private TransactionTemplate tx;
     private UUID runId;
@@ -455,51 +435,27 @@ class GateReviewPersistenceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void actualWorkspaceCleanupRetainsReviewHistory() throws Exception {
-        int retention = settings.getWorkspaceRetentionDaysTerminal();
-        int minDisk = settings.getDiskMinFreeGb();
+    void agePurgePreservesProtectedRunAndItsReviewHistory() throws Exception {
         RunEntity run = runs.findById(runId).orElseThrow();
         Path root = Path.of(run.getWorkspaceRoot());
         Files.createDirectories(root.resolve("main"));
         Path code = Files.writeString(root.resolve("main/code.java"), "old workspace");
         run.setFinishedAt(Instant.now().minus(10000, ChronoUnit.DAYS));
+        run.setBenchmarkProtected(true);
         runs.save(run);
-        // The native directory and writer-fence adapter has its own Linux coverage. Keep the
-        // current retention service, owner registration, claim transaction and persistence here.
-        var workspaceArea = mock(OwnedWorkspaceRetentionArea.class);
-        var directory = mock(OwnedWorkspaceRetentionArea.RunDirectory.class);
-        when(workspaceArea.root()).thenReturn(Path.of(worker.workspaceRoot()));
-        when(workspaceArea.mounted()).thenReturn(true);
-        when(workspaceArea.noNativeWriters(runId)).thenReturn(true);
-        when(workspaceArea.openRun(runId)).thenReturn(Optional.of(directory));
-        when(directory.hasContentsToDelete()).thenReturn(true);
-        when(directory.deleteContents(any())).thenAnswer(call -> {
-            assertTrue(call.<BooleanSupplier>getArgument(0).getAsBoolean());
-            long bytes = Files.size(code);
-            FileSystemUtils.deleteRecursively(root.resolve("main"));
-            return bytes;
-        });
-        var workspaceCleanup = new OwnedRunWorkspaceRetention(worker, registry, activities,
-                new OwnedWorkspaceRetentionStoreImpl(jdbc, changes), workspaceArea, retentionSettings,
-                disks, clock, cleanupLogs, transactionManager);
         GateReviewCycleEntity cycle = cycles.save(cycle());
         slots.save(slot(cycle.getId(), TeamRole.QA));
         comments.save(comment(UUID.randomUUID(), UUID.randomUUID(), time));
-        try {
-            settings.updateWorkspaceRetentionDaysTerminal(1, "test");
-            settings.updateDiskMinFreeGb(0, "test");
-            assertEquals(1, workspaceCleanup.cleanup("test", false).deletedRunCount());
-            assertFalse(Files.exists(root.resolve("main")));
-            assertNotNull(runs.findById(runId).orElseThrow().getClearedAt());
-            assertTrue(gates.findById(gateId).isPresent());
-            assertTrue(cycles.findByGateId(gateId).isPresent());
-            assertEquals(1, slots.findByCycleId(cycle.getId()).size());
-            assertEquals(1, comments.findByGateIdOrderByCreatedAtAscIdAsc(gateId).size());
-        } finally {
-            settings.updateWorkspaceRetentionDaysTerminal(retention, "test");
-            settings.updateDiskMinFreeGb(minDisk, "test");
-            jdbc.update("delete from run_workspace_cleanup_log where run_id = ?", runId);
-        }
+
+        runPurge.purgeExpired(Instant.now().minus(1, ChronoUnit.DAYS), UUID.randomUUID(), java.util.function.Supplier::get);
+
+        assertTrue(Files.exists(code));
+        assertNull(runs.findById(runId).orElseThrow().getClearedAt());
+        assertTrue(gates.findById(gateId).isPresent());
+        assertTrue(cycles.findByGateId(gateId).isPresent());
+        assertEquals(1, slots.findByCycleId(cycle.getId()).size());
+        assertEquals(1, comments.findByGateIdOrderByCreatedAtAscIdAsc(gateId).size());
+        assertEquals(0, jdbc.queryForObject("select count(*) from workspace_cleanup_jobs where target_key=?", Integer.class, runId.toString()));
     }
 
     private void saveVerdict(UUID slotId, UUID ownerId, String username) {

@@ -67,7 +67,7 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
-import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceRoot;
@@ -114,7 +114,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     private RunWorkspaceCleanupLogJpaRepository cleanupLogJpaRepository;
 
     @Autowired
-    private OwnedRunWorkspaceRetention ownerRetention;
+    private RunWorkspaceCleanupLogRepository cleanupLogs;
 
     @Autowired
     private RunCreationUseCase runCreation;
@@ -3021,6 +3021,15 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         assertEquals(1L, jdbcTemplate.queryForObject("""
                 SELECT count(*) FROM workspace_cleanup_jobs WHERE worker_id=? AND target_kind='RUN' AND target_key=? AND path=?
                 """, Long.class, worker.identity().workerId(), oldRun.getId().toString(), oldWorkspace.toString()));
+        mockMvc.perform(get("/api/runtime/workspace-cleanup/queue")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].worker_id").value(worker.identity().workerId()))
+                .andExpect(jsonPath("$.data[0].kind").value("RUN"))
+                .andExpect(jsonPath("$.data[0].pending").value(1))
+                .andExpect(jsonPath("$.data[0].failed").value(0))
+                .andExpect(jsonPath("$.data[0].unknown_age").value(0))
+                .andExpect(jsonPath("$.data[0].oldest_enqueued_at").isString());
         org.mockito.Mockito.doCallRealMethod().when(cleanupExecutor).poll();
         cleanupExecutor.poll();
         assertOwnerRunCleanupResult(oldRun.getId(), oldWorkspace);
@@ -3060,6 +3069,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .reason(WorkspaceCleanupReason.AGE)
                 .triggeredBy("test")
                 .build());
+        jdbcTemplate.update("UPDATE run_workspace_cleanup_log SET worker_id=? WHERE run_id=?",
+                worker.identity().workerId(), cleanedRun.getId());
 
         mockMvc.perform(get("/api/runtime/workspace-cleanup")
                         .param("worker_id", worker.identity().workerId())
@@ -3077,6 +3088,30 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void historicalCleanupLogRemainsVisibleByOwnerAfterFullPurge() throws Exception {
+        RunEntity run = persistRun("ctrl-historical-cleanup", Instant.now().minus(Duration.ofDays(10)));
+        cleanupLogJpaRepository.save(RunWorkspaceCleanupLogEntity.builder().id(UUID.randomUUID())
+                .cleanedAt(Instant.now().minus(Duration.ofDays(4))).runId(run.getId()).runStatus(RunStatus.COMPLETED)
+                .sizeBytes(256L).reason(WorkspaceCleanupReason.LOW_SPACE).triggeredBy("legacy").build());
+        jdbcTemplate.update("UPDATE run_workspace_cleanup_log SET worker_id=? WHERE run_id=?",
+                worker.identity().workerId(), run.getId());
+        mockMvc.perform(post("/api/runs/purge")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("delete_before",
+                                Instant.now().minus(Duration.ofDays(2)).toString()))))
+                .andExpect(status().isOk());
+        assertTrue(runRepository.findById(run.getId()).isEmpty());
+
+        mockMvc.perform(get("/api/runtime/workspace-cleanup/log")
+                        .param("worker_id", worker.identity().workerId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].run_id").value(run.getId().toString()))
+                .andExpect(jsonPath("$.data[0].worker_id").value(worker.identity().workerId()));
+    }
+
+    @Test
     void workspaceCleanupStatusReturnsGlobalLogAndDiskForTeamUser() throws Exception {
         var team = createTeam("cleanup-team");
         String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
@@ -3090,6 +3125,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .reason(WorkspaceCleanupReason.AGE)
                 .triggeredBy("system")
                 .build());
+        jdbcTemplate.update("UPDATE run_workspace_cleanup_log SET worker_id=? WHERE run_id=?",
+                worker.identity().workerId(), otherTeamRun.getId());
 
         mockMvc.perform(get("/api/runtime/workspace-cleanup")
                         .param("worker_id", worker.identity().workerId())
@@ -3122,10 +3159,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                     .sizeBytes(1L).reason(WorkspaceCleanupReason.AGE).triggeredBy("test").build());
         }
 
-        var result = ownerRetention.cleanup("operator", false);
-
-        Assertions.assertEquals(0, result.deletedRunCount());
-        Assertions.assertEquals(0L, result.bytesFreed());
+        cleanupLogs.deleteByCleanedAtBefore(now.minus(Duration.ofDays(90)));
         Assertions.assertEquals(java.util.Set.of(freshOrphan, uncleared.getId()),
                 cleanupLogJpaRepository.findTop100ByOrderByCleanedAtDescIdDesc().stream()
                         .map(RunWorkspaceCleanupLogEntity::getRunId).collect(java.util.stream.Collectors.toSet()));

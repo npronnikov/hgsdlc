@@ -30,6 +30,7 @@ export {
   deleteMcpServer,
   getWorkspaceCleanupStatus,
   getWorkspaceCleanupLog,
+  getWorkspaceCleanupQueue,
   purgeRunsBefore,
   updateServerStateSettings,
   getServerStateMetrics,

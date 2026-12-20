@@ -3,7 +3,6 @@ package ru.hgd.sdlc.bootstrap.scheduling;
 import ru.hgd.sdlc.application.scheduling.SchedulerTimingDefaults;
 import org.springframework.core.env.Environment;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.application.settings.WorkspaceRetentionSettings;
 
 import java.time.Duration;
 
@@ -15,9 +14,8 @@ public final class SystemJobs {
     // Повторяет отложенную очистку ресурсов процессов ACP. Раз в минуту, первый вызов через минуту.
     public static final FixedDelay ACP_DEFERRED_CLEANUP = springDelay("acp-deferred-cleanup", "60000", "60000");
 
-    // Разбирает очередь удаления и очищает workspace по сроку хранения. По умолчанию ежедневно в 03:00.
-    public static final Job WORKSPACE_CLEANUP_QUEUE = new Job("workspace-cleanup-queue", SPRING,
-            "database cron " + WorkspaceRetentionSettings.WORKSPACE_CLEANUP_CRON_KEY);
+    // Разбирает очередь полного удаления workspace. Первый вызов сразу, затем каждые 30 с.
+    public static final FixedDelay WORKSPACE_CLEANUP_QUEUE = springDelay("workspace-cleanup-queue", "30000", "0");
 
     // Записывает загрузку CPU и память. Первый замер сразу, затем по умолчанию каждые 10 с по fixed rate из БД.
     public static final Job SERVER_METRIC_SAMPLE = new Job("server-metric-sample", SPRING,

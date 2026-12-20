@@ -6,12 +6,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.mock.env.MockEnvironment;
 import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
 import ru.hgd.sdlc.application.scheduling.*;
 
 import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.ZoneOffset;
 import java.time.Duration;
 import java.util.function.Supplier;
 import java.time.Instant;
@@ -20,6 +24,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.Map;
+import java.util.Set;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.*;
@@ -65,6 +72,85 @@ abstract class SchedulerJournalContracts {
 
     SchedulerTaskData task() {
         return SchedulerTaskData.create(SchedulerJobName.RUN_SCHEDULE_DISPATCH, null, Instant.now());
+    }
+
+    @Test void dynamicRetentionReconcilesUnclaimedWindowsAndPreservesAcceptedInvocation() throws Exception {
+        var cron = new AtomicReference<>("0 0 3 * * *");
+        var now = Instant.parse("2026-12-16T00:00:00Z");
+        var job = SchedulerJobName.RUN_RETENTION_PURGE;
+        var catalog = new SchedulerJobCatalog(new MockEnvironment().withProperty("hgsdlc.scheduler.zone", "UTC"),
+                new SchedulerTimingDefaults(Duration.ofSeconds(30)), Map.of(), cron::get);
+        SchedulerEngine first = new SchedulerEngine(datasource, journal, catalog, mock(SchedulerJobProcessor.class),
+                Clock.fixed(now, ZoneOffset.UTC), Set.of(job), SchedulerEngine.Configuration.defaults());
+        SchedulerEngine second = new SchedulerEngine(datasource, journal, catalog, mock(SchedulerJobProcessor.class),
+                Clock.fixed(now, ZoneOffset.UTC), Set.of(job), SchedulerEngine.Configuration.defaults());
+        first.reconcileRetentionCron();
+        var original = first.schedules(job).getFirst();
+        assertThat(original.nextExecution()).isEqualTo(now.plus(Duration.ofHours(3)));
+        cron.set("0 30 5 * * *");
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(first::reconcileRetentionCron);
+            var b = pool.submit(second::reconcileRetentionCron);
+            a.get(5, TimeUnit.SECONDS);
+            b.get(5, TimeUnit.SECONDS);
+        }
+        var changed = first.schedules(job).getFirst();
+        assertThat(changed.task().invocationId()).isNotEqualTo(original.task().invocationId());
+        assertThat(changed.task().appliedCron()).isEqualTo(cron.get());
+        assertThat(changed.nextExecution()).isEqualTo(changed.task().scheduledFor())
+                .isEqualTo(now.plus(Duration.ofMinutes(330)));
+        assertThat(jdbc.queryForObject("SELECT execution_time FROM scheduled_tasks WHERE task_name=?", Timestamp.class, job.id()).toInstant())
+                .isEqualTo(changed.nextExecution());
+        second.reconcileRetentionCron();
+        assertThat(second.schedules(job).getFirst().task()).isEqualTo(changed.task());
+        assertThat(journal.find(original.task().invocationId())).isEmpty();
+
+        cron.set("0 0 0 31 2 *");
+        first.reconcileRetentionCron();
+        assertThat(first.schedules(job).getFirst().paused()).isTrue();
+        var directory = mock(SchedulerWorkerDirectory.class);
+        when(directory.workers()).thenReturn(List.of());
+        var paused = new SchedulerDiagnostics(second, catalog, journal, directory, jdbc, Clock.fixed(now, ZoneOffset.UTC))
+                .snapshot().entries().getFirst();
+        assertThat(paused.status()).isEqualTo(SchedulerDiagnosticsQuery.Status.FAILED);
+        assertThat(paused.nextExecution()).isNull();
+
+        cron.set("0 0 4 * * *");
+        second.reconcileRetentionCron();
+        var resumed = first.schedules(job).getFirst();
+        assertThat(resumed.paused()).isFalse();
+        assertThat(resumed.nextExecution()).isEqualTo(now.plus(Duration.ofHours(4)));
+        journal.createOrRead(resumed.task());
+        journal.claim(resumed.task().invocationId(), GLOBAL, Duration.ofMinutes(1));
+        cron.set("0 0 6 * * *");
+        first.reconcileRetentionCron();
+        assertThat(first.schedules(job).getFirst().task()).isEqualTo(resumed.task());
+    }
+
+    @Test void retentionAuditUnavailableRetainsTheInvocationForLeaseRecovery() {
+        var task = SchedulerTaskData.create(SchedulerJobName.RUN_RETENTION_PURGE, null, Instant.now(), "0 0 3 * * *");
+        journal.createOrRead(task);
+        var calls = new AtomicInteger();
+        ScheduledJobHandler handler = new ScheduledJobHandler() {
+            @Override public SchedulerJobName job() { return SchedulerJobName.RUN_RETENTION_PURGE; }
+            @Override public SchedulerJobResult execute(Context context) {
+                if (calls.incrementAndGet() == 1) {
+                    context.transaction(() -> jdbc.update("INSERT INTO business_effects VALUES (?)", task.invocationId()));
+                    throw new DataAccessResourceFailureException("simulated audit read failure");
+                }
+                return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(
+                        jdbc.queryForObject("SELECT count(*) FROM business_effects WHERE id=?", Long.class, task.invocationId()),
+                        0, 0, 0));
+            }
+        };
+        try (var receiver = new SchedulerInvocationExecutor(journal, List.of(handler), Duration.ofMillis(600), Duration.ofMillis(100))) {
+            assertThatThrownBy(() -> receiver.execute(task.invocationId(), GLOBAL)).isInstanceOf(DataAccessResourceFailureException.class);
+            assertThat(journal.find(task.invocationId()).orElseThrow().state()).isEqualTo(SchedulerExecutionState.RUNNING);
+            await().atMost(Duration.ofSeconds(4)).until(() -> !journal.hasActiveLease(task.invocationId()));
+            var completed = receiver.execute(task.invocationId(), GLOBAL);
+            assertThat(completed.attemptGeneration()).isEqualTo(2);
+            assertThat(completed.result().summary().processed()).isOne();
+        }
     }
 
     @Test void concurrentCreationAndAdmissionOnlyOneGeneration() throws Exception {

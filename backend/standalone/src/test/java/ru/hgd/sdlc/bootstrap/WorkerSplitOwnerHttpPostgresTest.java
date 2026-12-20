@@ -38,6 +38,9 @@ import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerHttpProtocol;
 import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
 import ru.hgd.sdlc.adapters.internal.scheduler.SchedulerWorkerAdmissionAdapter;
 import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
+import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
+import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerTarget;
 import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
@@ -52,8 +55,6 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
-import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
-import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthCommandUseCase;
@@ -86,6 +87,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -473,7 +475,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void settingsUpdateRefreshesTheWorkerCleanupScheduleOverHttpWithoutPolling() throws Exception {
+    void settingsUpdateLeavesTheWorkerCleanupPollAtFixedDelay() throws Exception {
         String remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(tempDir.resolve("api-workspace"), remote);
         String token = loginOverHttp("admin", "admin");
@@ -482,19 +484,18 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
 
         try (var worker = startWorker("cleanup-schedule-worker", false)) {
             worker.context().getBean("ownedWorkerTimers", ScheduledTaskRegistrar.class).destroy();
-            worker.context().getBean(WorkerSettingsPolling.class).close();
-            var schedule = worker.context().getBean(WorkerWorkspaceCleanupSchedule.class);
-            assertThat(schedule.effectiveSchedule()).isEqualTo(original);
-
-            var stale = Map.of("worker_id", worker.identity().workerId(), "incarnation_id", UUID.randomUUID());
-            assertThat(request(port(worker.context()), "POST", WorkerWorkspaceCleanupWakeRequest.SCHEDULE_REFRESH_PATH,
-                    token, stale, null).statusCode()).isEqualTo(409);
+            var jobs = worker.context().getBean(JobRegistry.class);
+            var schedule = jobs.schedules().stream().filter(job -> job.name().equals("workspace-cleanup-queue")).findFirst().orElseThrow().timing();
+            assertThat(schedule.intervalMillis()).isEqualTo(30_000L);
+            assertThat(schedule.initialDelayMillis()).isZero();
+            assertThat(schedule.fixedRate()).isFalse();
+            assertThat(schedule.cron()).isNull();
 
             String updated = "0 30 3 * * *";
             assertThat(request("PUT", "/api/settings/runtime", token,
                     Map.of("workspace_cleanup_cron", updated), null).statusCode()).isEqualTo(200);
-            await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
-                    assertThat(schedule.effectiveSchedule()).isEqualTo(updated));
+            assertThat(jobs.schedules().stream().filter(job -> job.name().equals("workspace-cleanup-queue"))
+                    .findFirst().orElseThrow().timing()).isEqualTo(schedule);
         } finally {
             assertThat(request("PUT", "/api/settings/runtime", token,
                     Map.of("workspace_cleanup_cron", original), null).statusCode()).isEqualTo(200);
@@ -502,7 +503,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void purgeWakesTheWorkspaceOwnerAndTheDailyPassRetriesALostSignal() throws Exception {
+    void purgeWakesTheWorkspaceOwnerAndTheLocalPollRetriesALostSignal() throws Exception {
         String remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(tempDir.resolve("api-workspace"), remote);
         var project = createProject(remote);
@@ -533,13 +534,114 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                         "http://127.0.0.1:" + unresponsive.getLocalPort(), identity.workerId());
                 routes.refresh();
                 purgeOldRun(token, second);
-                assertThat(cleanupError(second)).isNull();
-
-                worker.context().getBean(WorkerWorkspaceCleanupJob.class).scheduled();
-                await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                await().atMost(Duration.ofSeconds(40)).untilAsserted(() ->
                         assertThat(cleanupError(second)).contains("writers"));
             }
         }
+    }
+
+    @Test
+    void agePurgeCommitsOnceAcrossTwoApisAndOfflineOwnerCompletesAfterRestart() throws Exception {
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("api-retention-workspace"), remote);
+        var project = createProject(remote);
+        var flow = createPublishedFlow("split-age-purge",
+                waitingInputFlow().replace("split-http", "split-age-purge"), "prepare");
+        String token = loginOverHttp("admin", "admin");
+        var oldSettings = data(request("GET", "/api/settings/runtime", token, null, null), 200);
+        // Keep real recurring scheduling outside the test window; both receivers compete for a persisted invocation.
+        String cron = "0 0 0 1 1 *";
+        setting("runtime.workspace_cleanup_cron", cron);
+        setting("runtime.workspace_retention_days_terminal", "3");
+        try (var first = startWorker("retention-first", false)) {
+            UUID firstRun = cancelledRunWithWorkspace(token, project.getId(), flow.getCanonicalName(), first);
+            Path firstPath = first.root().resolve("runs").resolve(firstRun.toString());
+            Files.writeString(Files.createDirectories(firstPath.resolve(".hgsdlc")).resolve("legacy-marker"), "keep until purge");
+            assertThat(registry.beginDrain(first.identity())).isTrue();
+            routes.refresh();
+
+            try (var second = startWorker("retention-second", false)) {
+                UUID secondRun = cancelledRunWithWorkspace(token, project.getId(), flow.getCanonicalName(), second);
+                Path secondPath = second.root().resolve("runs").resolve(secondRun.toString());
+                Files.writeString(Files.createDirectories(secondPath.resolve(".hgsdlc")).resolve("purge-marker"), "delete");
+                // Age only the isolated test Runs, including their latest audit event.
+                for (UUID runId : List.of(firstRun, secondRun)) {
+                    jdbcTemplate.update("""
+                            UPDATE runs SET created_at='2000-01-01',queued_at='2000-01-01',
+                                started_at='2000-01-01',finished_at='2000-01-01' WHERE id=?
+                            """, runId);
+                    jdbcTemplate.update("UPDATE audit_events SET event_time='2000-01-01' WHERE run_id=?", runId);
+                }
+                jdbcTemplate.update("UPDATE runs SET cleared_at='2000-01-02' WHERE id=?", firstRun);
+                UUID firstVolumeId = UUID.fromString(Files.readString(first.root().resolve(".hgsdlc-volume-id")));
+                first.close();
+
+                try (var apiA = startApiReplica(true); var apiB = startApiReplica(true)) {
+                    var journal = apiA.getBean(SchedulerInvocationJournal.class);
+                    var task = SchedulerTaskData.create(SchedulerJobName.RUN_RETENTION_PURGE, null,
+                            Instant.parse("2001-01-01T00:00:00Z"), cron);
+                    var target = SchedulerTarget.global();
+                    journal.createOrRead(task);
+                    var a = apiA.getBean(SchedulerInvocationExecutor.class);
+                    var b = apiB.getBean(SchedulerInvocationExecutor.class);
+                    var barrier = new CyclicBarrier(2);
+                    try (var pool = Executors.newFixedThreadPool(2)) {
+                        var firstCall = pool.submit(() -> {
+                            barrier.await(10, TimeUnit.SECONDS);
+                            return a.execute(task.invocationId(), target);
+                        });
+                        var secondCall = pool.submit(() -> {
+                            barrier.await(10, TimeUnit.SECONDS);
+                            return b.execute(task.invocationId(), target);
+                        });
+                        firstCall.get(20, TimeUnit.SECONDS);
+                        secondCall.get(20, TimeUnit.SECONDS);
+                    }
+                    var completed = journal.find(task.invocationId()).orElseThrow();
+                    assertThat(completed.attemptGeneration()).isOne();
+                    assertThat(completed.result()).isEqualTo(
+                            SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(2, 0, 0, 0)));
+                    assertThat(jdbcTemplate.queryForList(
+                            "SELECT id FROM runs WHERE id IN (?,?)", UUID.class, firstRun, secondRun)).isEmpty();
+                    assertThat(jdbcTemplate.queryForList(
+                            "SELECT run_uuids_json FROM run_purge_audit WHERE scheduler_invocation_id=? AND actor='system'",
+                            String.class, task.invocationId())).singleElement().satisfies(json ->
+                            assertThat(json).contains(firstRun.toString(), secondRun.toString()));
+                    assertThat(firstPath.resolve(".hgsdlc/legacy-marker")).exists();
+                    assertThat(jdbcTemplate.queryForObject("""
+                            SELECT count(*) FROM workspace_cleanup_jobs WHERE worker_id=? AND target_kind='RUN' AND target_key=?
+                            """, Integer.class, first.identity().workerId(), firstRun.toString())).isOne();
+
+                    assertWorkerLocalCleanup(secondRun, secondPath, second.root());
+                    try (var replacement = startWorker(first.identity().workerId(), first.root(), firstVolumeId, false)) {
+                        assertThat(replacement.identity().incarnationId()).isNotEqualTo(first.identity().incarnationId());
+                        assertWorkerLocalCleanup(firstRun, firstPath, replacement.root());
+                    }
+                }
+            }
+        } finally {
+            setting("runtime.workspace_cleanup_cron", oldSettings.path("workspace_cleanup_cron").asText());
+            setting("runtime.workspace_retention_days_terminal", oldSettings.path("workspace_retention_days_terminal").asText());
+        }
+    }
+
+    private void assertWorkerLocalCleanup(UUID runId, Path workspacePath, Path ownerRoot) throws IOException {
+        boolean secureOperations;
+        try (var directory = Files.newDirectoryStream(ownerRoot)) {
+            secureOperations = directory instanceof SecureDirectoryStream<?>;
+        }
+        await().atMost(Duration.ofSeconds(40)).untilAsserted(() -> {
+            var errors = jdbcTemplate.queryForList("""
+                    SELECT last_error FROM workspace_cleanup_jobs WHERE target_kind='RUN' AND target_key=?
+                    """, String.class, runId.toString());
+            if (secureOperations) {
+                assertThat(workspacePath).doesNotExist();
+                assertThat(errors).isEmpty();
+            } else {
+                assertThat(workspacePath).exists();
+                assertThat(errors).containsExactly("Cleanup could not verify or remove the target (IOException)");
+            }
+        });
     }
 
     private RunActivityRegistry.Permit holdCleanup(RunActivityRegistry activities, UUID run) {
@@ -1070,14 +1172,24 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ConfigurableApplicationContext startApiReplica() {
-        return StandaloneTestEnvironment.application(ApiApplication.class)
-                .run("--server.address=127.0.0.1", "--server.port=0",
-                        "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
-                        "--spring.datasource.username=" + POSTGRES.getUsername(),
-                        "--spring.datasource.password=" + POSTGRES.getPassword(),
-                        "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                        "--hgsdlc.application.role=api",
-                        "--hgsdlc.worker.execution-profile-key=split-http");
+        return startApiReplica(false);
+    }
+
+    private ConfigurableApplicationContext startApiReplica(boolean retentionScheduler) {
+        var application = StandaloneTestEnvironment.application(ApiApplication.class);
+        var args = new ArrayList<>(List.of("--server.address=127.0.0.1", "--server.port=0",
+                "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                "--spring.datasource.username=" + POSTGRES.getUsername(),
+                "--spring.datasource.password=" + POSTGRES.getPassword(),
+                "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
+                "--hgsdlc.application.role=api",
+                "--hgsdlc.worker.execution-profile-key=split-http"));
+        if (retentionScheduler) {
+            application.sources(TestSchedulerJobSelectionConfiguration.class);
+            args.add("--hgsdlc.scheduler.enabled=true");
+            args.add("--test.scheduler.jobs=run-retention-purge");
+        }
+        return application.run(args.toArray(String[]::new));
     }
 
     private void assertReplicaRun(int replicaPort, String token, UUID runId, String content) throws Exception {

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.settings;
 
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -56,6 +57,34 @@ class SettingsRestMapperTest {
         Assertions.assertEquals(30, response.assistantChatRetentionDays());
         Assertions.assertEquals("qwen3-coder-plus", response.defaultCodingModel());
         Assertions.assertTrue(response.runEventsEnabled());
+    }
+
+    @Test
+    void deprecatedMaintenanceFieldsRemainCompatibleWithOldAndNewClients() throws Exception {
+        var json = JsonMapper.builder().findAndAddModules().build();
+        var registry = Mockito.mock(ScmProviderRegistry.class);
+        Mockito.when(registry.availableProviders()).thenReturn(List.of());
+        var mapper = new SettingsRestMapper(registry, new RuntimeRetryProperties());
+        var legacy = json.readValue("""
+                {"disk_min_free_gb": 20, "workspace_retention_days_active": 11,
+                 "workspace_retention_days_terminal": 30, "workspace_cleanup_cron": "0 0 4 * * *"}
+                """, SettingsController.RuntimeSettingsRequest.class);
+        var command = mapper.toUpdateRuntimeSettingsCommand(legacy, "operator", null);
+        Assertions.assertEquals(20, command.diskMinFreeGb());
+        Assertions.assertEquals(11, command.workspaceRetentionDaysActive());
+        Assertions.assertEquals(30, command.workspaceRetentionDaysTerminal());
+        Assertions.assertEquals("0 0 4 * * *", command.workspaceCleanupCron());
+        var current = json.readValue("""
+                {"workspace_retention_days_terminal": 90, "workspace_cleanup_cron": "0 0 5 * * *"}
+                """, SettingsController.RuntimeSettingsRequest.class);
+        var currentCommand = mapper.toUpdateRuntimeSettingsCommand(current, "operator", null);
+        Assertions.assertNull(currentCommand.diskMinFreeGb());
+        Assertions.assertNull(currentCommand.workspaceRetentionDaysActive());
+        Assertions.assertEquals(90, currentCommand.workspaceRetentionDaysTerminal());
+        var response = json.valueToTree(mapper.toRuntimeSettingsResponse(runtimeSettings()));
+        Assertions.assertEquals(10, response.path("disk_min_free_gb").asInt());
+        Assertions.assertEquals(10, response.path("workspace_retention_days_active").asInt());
+        Assertions.assertEquals(3, response.path("workspace_retention_days_terminal").asInt());
     }
 
     private SettingsService.RuntimeSettings runtimeSettings() {

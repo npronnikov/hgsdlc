@@ -150,7 +150,7 @@ describe('SettingsPage workers', () => {
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Metrics' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Background jobs' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Cleanup log' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Historical file cleanup log' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Application logs' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('monitoring-panel')).not.toBeInTheDocument();
 
@@ -158,7 +158,7 @@ describe('SettingsPage workers', () => {
     expect(screen.getByTestId('monitoring-panel')).toHaveTextContent('memory');
     expect(screen.getByRole('region', { name: 'worker-a' })).not.toHaveTextContent('/worker/a');
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Cleanup log' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Historical file cleanup log' }));
     expect(screen.getByTestId('monitoring-panel')).toHaveTextContent('cleanup');
   });
 
@@ -198,7 +198,7 @@ describe('SettingsPage workers', () => {
     const diskSignal = workerApi.getWorkspaceCleanupStatus.mock.calls.at(-1)?.[1] as AbortSignal;
     const acpSignal = workerApi.getAcpStatus.mock.calls.at(-1)?.[1] as AbortSignal;
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Cleanup log' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Historical file cleanup log' }));
     await waitFor(() => expect(diskSignal.aborted && acpSignal.aborted).toBe(true));
     workerApi.getWorkspaceCleanupStatus.mockClear();
     workerApi.getAcpStatus.mockClear();

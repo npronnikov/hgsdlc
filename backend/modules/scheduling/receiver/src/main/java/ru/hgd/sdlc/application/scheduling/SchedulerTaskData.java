@@ -7,7 +7,10 @@ import java.util.UUID;
 
 /** JSON persisted alongside the next db-scheduler execution. Revival retains this business invocation. */
 public record SchedulerTaskData(int version, String jobName, String instanceId, UUID invocationId,
-                                Instant scheduledFor) {
+                                Instant scheduledFor, String appliedCron) {
+    public SchedulerTaskData(int version, String jobName, String instanceId, UUID invocationId, Instant scheduledFor) {
+        this(version, jobName, instanceId, invocationId, scheduledFor, null);
+    }
     public SchedulerTaskData {
         if (version != 1) {
             throw new IllegalArgumentException("Unsupported scheduled task data version: " + version);
@@ -25,6 +28,10 @@ public record SchedulerTaskData(int version, String jobName, String instanceId, 
 
     public static SchedulerTaskData create(SchedulerJobName job, String workerId, Instant due) {
         return new SchedulerTaskData(1, job.id(), job.instanceId(workerId), UUID.randomUUID(), due);
+    }
+
+    public static SchedulerTaskData create(SchedulerJobName job, String workerId, Instant due, String appliedCron) {
+        return new SchedulerTaskData(1, job.id(), job.instanceId(workerId), UUID.randomUUID(), due, appliedCron);
     }
 
     public SchedulerJobName job() {

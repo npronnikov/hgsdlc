@@ -1,9 +1,12 @@
 package ru.hgd.sdlc.application.settings;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Locale;
 
 @Component
@@ -29,6 +32,9 @@ public class SettingsNormalizer implements PromptLanguagePolicy {
     private static final int MIN_SERVER_METRIC_RETENTION_DAYS = 1;
     private static final int MAX_SERVER_METRIC_RETENTION_DAYS = 90;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
+
+    @Value("${hgsdlc.scheduler.zone:}")
+    private String schedulerZone = "";
 
     public String normalizeBranch(String branch) {
         if (branch == null || branch.isBlank()) {
@@ -246,6 +252,15 @@ public class SettingsNormalizer implements PromptLanguagePolicy {
             throw new ValidationException("Invalid workspace_cleanup_cron: " + trimmed);
         }
         return trimmed;
+    }
+
+    public String validateWorkspaceCleanupCronForScheduling(String cron) {
+        String normalized = normalizeWorkspaceCleanupCron(cron);
+        ZoneId zone = schedulerZone.isBlank() ? ZoneId.systemDefault() : ZoneId.of(schedulerZone);
+        if (CronExpression.parse(normalized).next(ZonedDateTime.now(zone)) == null) {
+            throw new ValidationException("workspace_cleanup_cron has no future execution date");
+        }
+        return normalized;
     }
 
     public String resolveWorkspaceCleanupCron(String cron) {

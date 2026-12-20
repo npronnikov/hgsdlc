@@ -17,9 +17,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
-import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
-import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
 import ru.hgd.sdlc.application.scheduling.SchedulerTaskData;
@@ -36,7 +34,6 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SecureDirectoryStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -68,7 +65,6 @@ class GateRoleReviewRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     @Autowired SchedulerInvocationJournal journal;
     @Autowired SchedulerInvocationExecutor scheduler;
     @Autowired RunCleanupService purge;
-    @Autowired OwnedRunWorkspaceRetention cleanup;
     @Autowired WorkerWorkspaceCleanupExecutor cleanupExecutor;
     Project project;
     String operator;
@@ -206,7 +202,7 @@ class GateRoleReviewRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void cancelAndWorkspaceCleanupRetainHistoryUntilExplicitPurgeDeletesReviewChildren() throws Exception {
+    void cancelRetainsHistoryUntilAgePurgeDeletesReviewChildren() throws Exception {
         launch(false, true);
         start("APPROVE");
         var receipt = comment(qa, "QA", "survives cleanup");
@@ -223,23 +219,11 @@ class GateRoleReviewRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         Instant old = Instant.now().minus(Duration.ofDays(3650));
         jdbcTemplate.update("update runs set created_at=?, started_at=?, queued_at=?, finished_at=? where id=?", old, old, old, old, runId);
         jdbcTemplate.update("update audit_events set event_time=? where run_id=?", old, runId);
-        boolean secureOperations;
-        try (var directory = Files.newDirectoryStream(workspace.getParent().getParent())) {
-            secureOperations = directory instanceof SecureDirectoryStream<?>;
-        }
-        var result = cleanup.cleanup("acceptance", false);
-        if (secureOperations) {
-            assertEquals(1, result.deletedRunCount());
-            assertFalse(Files.exists(workspace.resolve("main/README.md")));
-            assertNotNull(runRepository.findById(runId).orElseThrow().getClearedAt());
-        } else {
-            assertEquals(0, result.deletedRunCount());
-            assertTrue(Files.exists(workspace.resolve("main/README.md")));
-            assertNull(runRepository.findById(runId).orElseThrow().getClearedAt());
-        }
         assertEquals(accepted, read(qa, "review-comments").get(0));
         assertEquals(cancelled.path("cycle"), read(qa, "review").path("cycle"));
-        purge.purgeRunsBefore(new PurgeRunsBeforeCommand(Instant.now(), false, "acceptance"));
+        var result = purge.purgeExpired(Instant.now().minus(Duration.ofDays(1)), UUID.randomUUID(),
+                java.util.function.Supplier::get);
+        assertEquals(1, result.processed());
         assertTrue(runRepository.findById(runId).isEmpty());
         cleanupExecutor.poll();
         assertOwnerRunCleanupResult(runId, workspace);

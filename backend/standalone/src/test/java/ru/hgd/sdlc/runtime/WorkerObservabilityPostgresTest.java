@@ -26,7 +26,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.WorkerMetricOwnerFence;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
-import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspaceRetention;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.scheduling.SchedulerDiagnosticsQuery;
@@ -112,7 +112,7 @@ class WorkerObservabilityPostgresTest {
 
         try (var api = startApi("--spring.liquibase.enabled=false", "--hgsdlc.worker.execution-profile-key=local")) {
             assertThat(api.getBeansOfType(SpringLiquibase.class)).isEmpty();
-            assertThat(api.getBeansOfType(OwnedRunWorkspaceRetention.class)).isEmpty();
+            assertThat(api.getBeansOfType(WorkerWorkspaceCleanupExecutor.class)).isEmpty();
             var metrics = api.getBean(ServerMetricStore.class);
             var history = metrics.findHistory("worker-1", captured.toInstant().minusSeconds(1),
                     captured.toInstant().plusSeconds(1), 10);

@@ -30,7 +30,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupSchedule;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsChangedEvent;
@@ -366,8 +365,7 @@ class WorkerSettingsPostgresTest {
                     .serverMetricSamplerJob(mock(ServerMetricSamplerService.class), systemSettings, scheduler,
                             worker.getBeanProvider(WorkerSettingsPolling.class), worker.getBean(JobRegistry.class)));
             worker.registerBean(WorkerSettingsPolling.class, () -> new WorkerSettingsConfiguration()
-                    .workerSettingsPolling(lifecycle, worker.getBeanProvider(ServerMetricSamplerJob.class),
-                            worker.getBeanProvider(WorkerWorkspaceCleanupSchedule.class)));
+                    .workerSettingsPolling(lifecycle, worker.getBeanProvider(ServerMetricSamplerJob.class)));
             var timerSettings = mock(SettingsRepository.class);
             when(timerSettings.findById("runtime.worker.heartbeat-interval"))
                     .thenReturn(Optional.of(SystemSetting.builder().settingValue("25ms").build()));

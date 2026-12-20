@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.execution.result.WorkspaceCleanupLogView;
+import ru.hgd.sdlc.application.execution.result.WorkspaceCleanupQueueStatus;
 
 import java.util.List;
 
@@ -55,6 +56,12 @@ final class RuntimeMonitoringRestMapper {
                 entry.triggeredBy(),
                 entry.workerId()
         );
+    }
+
+    static RuntimeMonitoringController.WorkspaceCleanupQueueResponse toWorkspaceCleanupQueueResponse(
+            WorkspaceCleanupQueueStatus status) {
+        return new RuntimeMonitoringController.WorkspaceCleanupQueueResponse(status.workerId(), status.kind(),
+                status.pending(), status.failed(), status.unknownAge(), status.oldestEnqueuedAt(), status.errors());
     }
 
     private static RuntimeMonitoringController.DiskSpaceResponse toDiskSpaceResponse(DiskSpaceInfo diskSpace) {

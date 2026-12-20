@@ -6,16 +6,22 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.TransactionException;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantChats;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportPublication;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunQueries;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
+import ru.hgd.sdlc.application.execution.port.in.RunPurgeUseCase;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.publication.PublicationPrPollService;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
+import ru.hgd.sdlc.application.scheduling.RunRetentionCronPolicy;
 import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
+import ru.hgd.sdlc.application.scheduling.SchedulerExecutionState;
 import ru.hgd.sdlc.application.scheduling.SchedulerHistoryRetentionPolicy;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
@@ -54,6 +60,35 @@ public class ApiSchedulerDomainConfiguration {
     @Bean
     SchedulerHistoryRetentionPolicy schedulerHistoryRetentionPolicy(SystemSettingStore settings) {
         return settings::getSchedulerHistoryRetentionDays;
+    }
+
+    @Bean
+    RunRetentionCronPolicy runRetentionCronPolicy(SystemSettingStore settings) {
+        return settings::getWorkspaceCleanupCron;
+    }
+
+    @Bean
+    ScheduledJobHandler scheduledRunRetentionPurge(RunPurgeUseCase purge, SystemSettingStore settings,
+            RunWorkspaceCleanupLogRepository historicalLogs, ClockPort clock) {
+        return new Handler(SchedulerJobName.RUN_RETENTION_PURGE, invocation -> {
+            int retention = settings.getWorkspaceRetentionDaysTerminal();
+            var cutoff = invocation.task().scheduledFor().minus(Duration.ofDays(retention));
+            var result = purge.purgeExpired(cutoff, invocation.task().invocationId(), invocation::transaction);
+            var summary = new SchedulerJobResult.Summary(result.processed(), 0, result.skipped(), result.failed());
+            try {
+                invocation.transaction(() -> {
+                    historicalLogs.deleteByCleanedAtBefore(clock.now().minus(Duration.ofDays(90)));
+                    return null;
+                });
+            } catch (DataAccessException | TransactionException historyFailure) {
+                // The durable count is already available even if pruning the historical file log fails.
+                return new SchedulerJobResult(SchedulerExecutionState.FAILED, "PURGE_HISTORY_PRUNE_FAILED",
+                        new SchedulerJobResult.Summary(result.processed(), 0, result.skipped(), result.failed() + 1));
+            }
+            return result.incomplete()
+                    ? new SchedulerJobResult(SchedulerExecutionState.FAILED, "PURGE_INCOMPLETE", summary)
+                    : SchedulerJobResult.succeeded(summary);
+        });
     }
 
     @Bean

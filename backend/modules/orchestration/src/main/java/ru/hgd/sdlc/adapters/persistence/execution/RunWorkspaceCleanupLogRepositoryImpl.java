@@ -42,14 +42,13 @@ public class RunWorkspaceCleanupLogRepositoryImpl implements RunWorkspaceCleanup
         var parameters = new MapSqlParameterSource("legacyOwner", WorkerRegistryRepository.LEGACY_HISTORY_OWNER);
         var filter = "";
         if (workerId != null) {
-            filter = "WHERE r.worker_id = :workerId AND r.worker_id <> :legacyOwner";
+            filter = "WHERE l.worker_id = :workerId AND l.worker_id <> :legacyOwner";
             parameters.addValue("workerId", workerId);
         }
         return jdbc.query("""
                 SELECT l.id, l.run_id, l.run_status, l.cleaned_at, l.size_bytes, l.reason, l.triggered_by,
-                    NULLIF(r.worker_id, :legacyOwner) AS worker_id
+                    NULLIF(l.worker_id, :legacyOwner) AS worker_id
                 FROM run_workspace_cleanup_log l
-                LEFT JOIN runs r ON r.id = l.run_id
                 %s
                 ORDER BY l.cleaned_at DESC, l.id DESC LIMIT 100
                 """.formatted(filter), parameters, (row, index) -> new WithOwner(

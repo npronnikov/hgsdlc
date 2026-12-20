@@ -158,7 +158,7 @@ class ApiModuleContextTest {
                             SchedulerJobName.CATALOG_PR_QUEUE, SchedulerJobName.ASSISTANT_CHAT_EXPIRY,
                             SchedulerJobName.WORKER_METRIC_PRUNE, SchedulerJobName.IDEMPOTENCY_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
                             SchedulerJobName.NOTIFICATION_DELIVERY, SchedulerJobName.SCHEDULER_WORKER_SYNC,
-                            SchedulerJobName.SCHEDULER_HISTORY_PRUNE);
+                            SchedulerJobName.SCHEDULER_HISTORY_PRUNE, SchedulerJobName.RUN_RETENTION_PURGE);
             assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
             var loader = ApiApplication.class.getClassLoader();
             assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();
@@ -776,6 +776,7 @@ class ApiModuleContextTest {
         UUID missingRunId = UUID.randomUUID();
         logs.saveAll(List.of(runId, missingRunId).stream()
                 .map(id -> RunWorkspaceCleanupLogEntity.builder().id(UUID.randomUUID()).runId(id)
+                        .workerId(id.equals(runId) ? workerId : null)
                         .runStatus(RunStatus.CANCELLED).cleanedAt(Instant.now()).sizeBytes(512)
                         .reason(WorkspaceCleanupReason.AGE).triggeredBy("system").build())
                 .toList());

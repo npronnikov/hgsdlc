@@ -15,11 +15,13 @@ import type { Dayjs } from 'dayjs';
 import { HeaderActionsPortal } from '@app/shell';
 import { StatusTag, TESTIDS } from '@shared/index';
 import { useServerStateMetrics, useWorkspaceCleanup } from '../hooks';
+import { useWorkspaceCleanupQueue } from '../hooks/useWorkspaceCleanupQueue';
 import { useWorkspaceCleanupLog } from '../hooks/useWorkspaceCleanupLog';
 import { useSystemJobSchedules } from '../hooks/useSystemJobSchedules';
 import type { WorkerSelection } from '../hooks/useWorkerSelection';
 import { formatBytes } from '../lib';
 import type {
+  RunPurgeResult,
   ServerStateSettings,
   ServerStateWindowMinutes,
   WorkspaceCleanupLogEntry,
@@ -64,6 +66,7 @@ export function ServerStateSection({
     running,
     byteUnits,
     saveSettings,
+    previewPurge,
     triggerPurge,
   } = useWorkspaceCleanup(mode !== 'cleanup' || scopedCleanup, !isMaintenance);
   const { schedules } = useSystemJobSchedules(undefined, isMaintenance);
@@ -88,6 +91,29 @@ export function ServerStateSection({
   const [purgeOpen, setPurgeOpen] = useState(false);
   const [purgeDate, setPurgeDate] = useState<Dayjs | null>(null);
   const [includeBenchmarkRuns, setIncludeBenchmarkRuns] = useState(false);
+  const [retentionConfirmation, setRetentionConfirmation] = useState<ServerStateSettings>();
+  const [preview, setPreview] = useState<{ key: string; result?: RunPurgeResult; failed?: boolean }>();
+  const [queueRevision, setQueueRevision] = useState(0);
+  const queue = useWorkspaceCleanupQueue(isMaintenance, queueRevision);
+  const deleteBefore = purgeOpen && purgeDate && !purgeDate.isAfter(dayjs().subtract(1, 'day'), 'day')
+    ? purgeDate.add(1, 'day').startOf('day').toISOString() : undefined;
+  const previewKey = deleteBefore ? JSON.stringify([deleteBefore, includeBenchmarkRuns]) : undefined;
+  const currentPreview = preview && preview.key === previewKey ? preview : undefined;
+  const affectedPeriods = [7, 30, 90].filter((days) => retentionConfirmation && days > retentionConfirmation.workspace_retention_days_terminal);
+
+  useEffect(() => {
+    if (!deleteBefore || !previewKey) {
+      setPreview(undefined);
+      return;
+    }
+    let cancelled = false;
+    setPreview(undefined);
+    void previewPurge(deleteBefore, includeBenchmarkRuns).then(
+      (result) => { if (!cancelled) setPreview({ key: previewKey, result }); },
+      () => { if (!cancelled) setPreview({ key: previewKey, failed: true }); },
+    );
+    return () => { cancelled = true; };
+  }, [deleteBefore, includeBenchmarkRuns, previewKey, previewPurge]);
 
   useEffect(() => {
     if (!isMaintenance || !focus || !['workspace', 'metrics', 'history', 'assistant'].includes(focus)) return;
@@ -101,6 +127,7 @@ export function ServerStateSection({
     for (const param of ['focus', 'job', 'worker', 'view']) next.delete(param);
     next.set('section', 'background-jobs');
     next.set('job', job);
+    if (job === 'run-retention-purge') next.set('view', 'history');
     return <Link to={{ pathname: '/settings', search: next.toString() }}>{label}</Link>;
   };
 
@@ -109,18 +136,17 @@ export function ServerStateSection({
     const schedulerTiming = scheduler?.running && scheduler.databaseAvailable
       ? scheduler.entries.find((entry) => entry.jobName === job && entry.targetKind === 'GLOBAL')?.timing
       : undefined;
-    const timing = job === 'workspace-cleanup-queue'
-      ? schedules?.local.find((entry) => entry.name === job)?.timing
-      : schedulerTiming;
+    const timing = schedulerTiming;
     return <Text type="secondary">{t('settingsPage.maintenance.observedSchedule', {
       schedule: formatTiming(timing, new Intl.NumberFormat(i18n.resolvedLanguage), t),
     })}</Text>;
   };
 
   const handlePurge = async (): Promise<void> => {
-    if (readOnly || !purgeDate || purgeDate.isAfter(dayjs().subtract(1, 'day'), 'day')) return;
-    const deleted = await triggerPurge(purgeDate.add(1, 'day').startOf('day').toISOString(), includeBenchmarkRuns);
+    if (readOnly || !deleteBefore || !currentPreview?.result) return;
+    const deleted = await triggerPurge(deleteBefore, includeBenchmarkRuns);
     if (deleted) {
+      setQueueRevision((revision) => revision + 1);
       setPurgeOpen(false);
       setPurgeDate(null);
       setIncludeBenchmarkRuns(false);
@@ -140,7 +166,12 @@ export function ServerStateSection({
     if (readOnly || !settingsLoaded) return;
     try {
       const values = await form.validateFields();
-      await saveSettings(values);
+      if (values.workspace_retention_days_terminal !== settings.workspace_retention_days_terminal
+        && values.workspace_retention_days_terminal < 90) {
+        setRetentionConfirmation(values);
+      } else {
+        await saveSettings(values);
+      }
       // при открытии мониторинга poll прочитает сохранённый интервал
     } catch {
       // validation error
@@ -278,22 +309,6 @@ export function ServerStateSection({
         title={t('settingsPage.maintenance.workspaceTitle')}
         desc={t('settingsPage.workspaceCleanupDesc')}
       >
-        <SettingRow label={t('settingsPage.diskMinFree')} hint={t('settingsPage.diskMinFreeHint')}>
-          <Form.Item
-            name="disk_min_free_gb"
-            noStyle
-            rules={[{ required: true, message: t('settingsPage.fieldRequired') }]}
-          >
-            <InputNumber
-              min={0}
-              max={1024}
-              precision={0}
-              style={{ width: 140 }}
-              suffix={t('settingsPage.gigabytesShort')}
-              placeholder="10"
-            />
-          </Form.Item>
-        </SettingRow>
         <SettingRow
           label={t('settingsPage.workspaceRetentionTerminal')}
           hint={t('settingsPage.workspaceRetentionTerminalHint')}
@@ -303,21 +318,11 @@ export function ServerStateSection({
             noStyle
             rules={[{ required: true, message: t('settingsPage.fieldRequired') }]}
           >
-            <InputNumber min={1} max={3650} precision={0} style={{ width: 120 }} placeholder="3" />
+            <InputNumber aria-label={t('settingsPage.workspaceRetentionTerminal')} min={1} max={3650} precision={0} style={{ width: 120 }} placeholder="3" />
           </Form.Item>
         </SettingRow>
-        <SettingRow
-          label={t('settingsPage.workspaceRetentionActive')}
-          hint={t('settingsPage.workspaceRetentionActiveHint')}
-        >
-          <Form.Item
-            name="workspace_retention_days_active"
-            noStyle
-            rules={[{ required: true, message: t('settingsPage.fieldRequired') }]}
-          >
-            <InputNumber min={1} max={3650} precision={0} style={{ width: 120 }} placeholder="10" />
-          </Form.Item>
-        </SettingRow>
+        <Alert style={{ marginBottom: 12 }} type={settings.workspace_retention_days_terminal < 90 ? 'warning' : 'info'}
+          showIcon message={t('settingsPage.retentionAnalyticsHelp')} />
         <SettingRow
           label={t('settingsPage.workspaceCleanupCron')}
           hint={t('settingsPage.workspaceCleanupCronHint')}
@@ -330,8 +335,8 @@ export function ServerStateSection({
             <Input aria-label={t('settingsPage.workspaceCleanupCron')} style={{ width: 200 }} placeholder="0 0 3 * * *" />
           </Form.Item>
         </SettingRow>
-        {observedSchedule('workspace-cleanup-queue')}
-        {jobLink('workspace-cleanup-queue', t('settingsPage.maintenance.scheduleAndState'))}
+        {observedSchedule('run-retention-purge')}
+        {jobLink('run-retention-purge', t('settingsPage.jobs.history'))}
       </SettingSection>
       <SettingSection id="maintenance-metrics" title={t('settingsPage.maintenance.metricsTitle')} desc={t('settingsPage.maintenance.metricsDesc')}>
         <SettingRow
@@ -384,6 +389,20 @@ export function ServerStateSection({
         {jobLink('assistant-chat-expiry', t('settingsPage.maintenance.scheduleAndState'))}
       </SettingSection>
       </Form>}
+      {isMaintenance && <Modal
+        title={t('settingsPage.retentionAnalyticsTitle')}
+        open={retentionConfirmation != null}
+        onCancel={() => setRetentionConfirmation(undefined)}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        onOk={() => {
+          if (retentionConfirmation) void saveSettings(retentionConfirmation);
+          setRetentionConfirmation(undefined);
+        }}
+      >
+        <p>{t('settingsPage.retentionAnalyticsHelp')}</p>
+        <p>{t('settingsPage.retentionAffectedPeriods', { periods: affectedPeriods.join(', ') })}</p>
+      </Modal>}
       {mode === 'settings' && <Modal
         title={t('settingsPage.purgeRunsTitle')}
         open={purgeOpen}
@@ -396,7 +415,7 @@ export function ServerStateSection({
         }}
         onOk={() => void handlePurge()}
         okText={t('settingsPage.purgeRunsConfirm')}
-        okButtonProps={{ danger: true, disabled: readOnly || !purgeDate || purgeDate.isAfter(dayjs().subtract(1, 'day'), 'day') }}
+        okButtonProps={{ danger: true, disabled: readOnly || !currentPreview?.result }}
         confirmLoading={running}
         cancelButtonProps={{ disabled: running }}
         closable={!running}
@@ -404,6 +423,7 @@ export function ServerStateSection({
         destroyOnHidden
       >
         <p>{t('settingsPage.purgeRunsWarning')}</p>
+        <p>{t('settingsPage.purgeAnalyticsWarning')}</p>
         <label htmlFor="purge-runs-date" style={{ display: 'block', marginBottom: 8 }}>
           {t('settingsPage.purgeRunsDate')}
         </label>
@@ -421,7 +441,30 @@ export function ServerStateSection({
             {t('settingsPage.includeBenchmarkRuns')}
           </Checkbox>
         </div>
+        {deleteBefore && <div style={{ marginTop: 16 }}>
+          {currentPreview?.result ? <Alert type="info" message={t('settingsPage.purgePreview', {
+            runs: currentPreview.result.candidate_run_count,
+            directories: currentPreview.result.workspace_directory_count,
+            protected: currentPreview.result.protected_run_count,
+          })} /> : <Alert type={currentPreview?.failed ? 'error' : 'info'}
+            message={t(currentPreview?.failed ? 'settingsPage.purgePreviewFailed' : 'settingsPage.purgePreviewLoading')} />}
+        </div>}
       </Modal>}
+      {isMaintenance && <SettingSection title={t('settingsPage.cleanupQueueTitle')} desc={t('settingsPage.cleanupQueueDesc')}>
+        {queue.failed && <Alert type="error" message={t('settingsPage.failedLoadWorkspaceCleanup')} />}
+        <Table size="small" scroll={{ x: 760 }} rowKey={(row) => JSON.stringify([row.worker_id, row.kind])} dataSource={queue.entries} pagination={{ pageSize: 10 }}
+          columns={[
+            { title: t('settingsPage.serverState.workerColumn'), dataIndex: 'worker_id' },
+            { title: t('settingsPage.cleanupQueueKind'), dataIndex: 'kind' },
+            { title: t('settingsPage.cleanupQueuePending'), dataIndex: 'pending' },
+            { title: t('settingsPage.cleanupQueueFailed'), dataIndex: 'failed' },
+            { title: t('settingsPage.cleanupQueueAge'), render: (_, row) => <>
+              {row.oldest_enqueued_at && t('settingsPage.cleanupQueueAgeHours', { count: Math.max(0, dayjs().diff(dayjs(row.oldest_enqueued_at), 'hour')) })}
+              {row.unknown_age > 0 && <div>{t('settingsPage.cleanupQueueUnknownAge', { count: row.unknown_age })}</div>}
+            </> },
+            { title: t('settingsPage.cleanupQueueErrors'), render: (_, row) => row.errors.join(', ') },
+          ]} />
+      </SettingSection>}
       {(mode === 'cleanup' || isMaintenance) && <SettingSection
         title={t(isMaintenance ? 'settingsPage.maintenance.logTitle' : 'settingsPage.workspaceCleanup')}
         desc={isMaintenance ? t('settingsPage.maintenance.logDesc') : undefined}

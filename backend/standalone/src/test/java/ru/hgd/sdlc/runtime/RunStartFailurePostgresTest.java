@@ -385,16 +385,22 @@ class RunStartFailurePostgresTest extends RuntimeIntegrationTestBase {
         }
     }
 
-    @Test
-    void startFailureCanBePurgedAndTransactionalRecheckRejectsAChangedCandidate() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void startFailureCanBePurgedAndTransactionalRecheckRejectsAChangedCandidate(boolean automatic) {
         var run = create();
         doThrow(new ValidationException("mandatory file failed")).when(workspaceFs).writeAtomicFile(any(), any());
         assertFalse(preparation.prepare(fence(owner, run)));
         assertStartFailed(run, "WORKSPACE_PREPARATION_FAILED");
         Path root = Path.of(run.getWorkspaceRoot());
         assertTrue(Files.exists(root));
-        assertEquals(1, cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(Instant.now().plusSeconds(1), false, "test"))
-                .candidateRunCount());
+        if (automatic) {
+            assertEquals(1, cleanup.purgeExpired(Instant.now().plusSeconds(1), UUID.randomUUID(), java.util.function.Supplier::get)
+                    .processed());
+        } else {
+            assertEquals(1, cleanup.purgeRunsBefore(new PurgeRunsBeforeCommand(Instant.now().plusSeconds(1), false, "test"))
+                    .candidateRunCount());
+        }
         assertTrue(runRepository.findById(run.getId()).isEmpty());
         assertTrue(Files.exists(root));
         assertEquals(root.toString(), jdbcTemplate.queryForObject("""

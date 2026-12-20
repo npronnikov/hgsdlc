@@ -62,6 +62,23 @@ public class RuntimeMonitoringController {
                 .toList();
     }
 
+    @GetMapping("/workspace-cleanup/queue")
+    public List<WorkspaceCleanupQueueResponse> getWorkspaceCleanupQueue(@AuthenticationPrincipal User user) {
+        authorizationService.requireSettingsView(user);
+        return monitoring.workspaceCleanupQueue().stream()
+                .map(RuntimeMonitoringRestMapper::toWorkspaceCleanupQueueResponse).toList();
+    }
+
+    public record WorkspaceCleanupQueueResponse(
+            @JsonProperty("worker_id") String workerId,
+            @JsonProperty("kind") String kind,
+            @JsonProperty("pending") long pending,
+            @JsonProperty("failed") long failed,
+            @JsonProperty("unknown_age") long unknownAge,
+            @JsonProperty("oldest_enqueued_at") Instant oldestEnqueuedAt,
+            @JsonProperty("errors") List<String> errors
+    ) {}
+
     public record AcpRuntimeStatusResponse(
             @JsonProperty("max_live_processes") int maxLiveProcesses,
             @JsonProperty("live_processes") int liveProcesses,

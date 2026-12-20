@@ -2,23 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { observeSystemJobs, systemJobCatalog, type SystemJobSchedules } from './systemJobs';
 
 describe('system job catalog', () => {
-  it('covers the 14 scheduler jobs and five local jobs once with their actual sources', () => {
+  it('covers the 15 scheduler jobs and five local jobs once with their actual sources', () => {
     expect(systemJobCatalog.filter((job) => job.mechanism === 'scheduler').map((job) => job.id).sort()).toEqual([
       'assistant-chat-expiry', 'benchmark-dispatch', 'benchmark-evidence', 'benchmark-judge', 'benchmark-report',
-      'catalog-pr-queue', 'idempotency-prune', 'notification-delivery', 'pr-queue', 'run-schedule-dispatch',
+      'catalog-pr-queue', 'idempotency-prune', 'notification-delivery', 'pr-queue', 'run-retention-purge', 'run-schedule-dispatch',
       'scheduler-history-prune', 'scheduler-worker-sync', 'worker-external-gate-poll', 'worker-metric-prune',
     ]);
     expect(systemJobCatalog.filter((job) => job.mechanism === 'local').map((job) => job.id).sort()).toEqual([
       'acp-deferred-cleanup', 'server-metric-sample', 'worker-heartbeat', 'worker-run-queue', 'workspace-cleanup-queue',
     ]);
-    expect(new Set(systemJobCatalog.map((job) => job.id)).size).toBe(19);
+    expect(new Set(systemJobCatalog.map((job) => job.id)).size).toBe(20);
     const lookup = (id: string) => systemJobCatalog.find((job) => job.id === id);
     expect(lookup('benchmark-report')).toMatchObject({ scope: 'control-plane', group: 'benchmarks' });
     expect(lookup('benchmark-judge')?.parameters[0]).toMatchObject({
       source: 'deployment', env: 'BENCHMARK_JUDGE_INTERVAL_MS', sharedWith: 'benchmark-report',
     });
     expect(lookup('worker-heartbeat')?.parameters[0]).toMatchObject({ source: 'database', property: 'runtime.worker.heartbeat-interval' });
-    expect(lookup('workspace-cleanup-queue')?.parameters.every((parameter) => parameter.focus === 'workspace')).toBe(true);
+    expect(lookup('run-retention-purge')).toMatchObject({ scope: 'control-plane', mechanism: 'scheduler' });
+    expect(lookup('workspace-cleanup-queue')?.parameters.every((parameter) => parameter.source === 'fixed')).toBe(true);
     expect(lookup('scheduler-history-prune')?.parameters).toContainEqual(expect.objectContaining({
       property: 'runtime.scheduler_history_retention_days', source: 'ui', focus: 'history',
     }));

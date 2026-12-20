@@ -336,6 +336,17 @@ class SettingsServiceTest {
     }
 
     @Test
+    void retentionCronRejectsExpressionWithoutFutureDateButCanReadLegacyValue() {
+        var normalizer = new SettingsNormalizer();
+        String impossible = "0 0 0 31 2 *";
+        Assertions.assertEquals(impossible, normalizer.resolveWorkspaceCleanupCron(impossible));
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> normalizer.validateWorkspaceCleanupCronForScheduling(impossible));
+        Assertions.assertEquals("0 0 3 * * *",
+                normalizer.validateWorkspaceCleanupCronForScheduling("0 0 3 * * *"));
+    }
+
+    @Test
     void serverMetricSettingsDefaultPersistKeepAndValidate() {
         Map<String, SystemSetting> storage = new HashMap<>();
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);

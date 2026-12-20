@@ -116,6 +116,6 @@ Run Console и Flow Debugger используют общую авторизов�
 
 ### Параметры системных таймеров
 
-Scheduler использует действующие первичные recurring-свойства и фиксированные начальные задержки. Worker читает `runtime.worker.heartbeat-interval` и `runtime.worker.queue-poll-interval` из общей БД с defaults 60 и 30 секунд. Устаревшие aliases удалены. Очистка workspace регистрируется у каждого Worker.
+Scheduler использует действующие первичные recurring-свойства и фиксированные начальные задержки. Worker читает `runtime.worker.heartbeat-interval` и `runtime.worker.queue-poll-interval` из общей БД с defaults 60 и 30 секунд. Устаревшие aliases удалены. Выбор кандидатов для автоматического полного удаления Run выполняет глобальное задание Control Plane `run-retention-purge`. Worker раз в 30 секунд опрашивает собственную очередь `workspace-cleanup-queue` для физического удаления каталогов.
 
 История Scheduler и чаты ассистента используют ключи `runtime.scheduler_history_retention_days` и `runtime.assistant_chat_retention_days` в общей БД с defaults 7 и 30 дней. Политики меняются в разделе «Обслуживание данных». Удалённые deployment-свойства не читаются.

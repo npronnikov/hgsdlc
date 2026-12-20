@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
 import ru.hgd.sdlc.application.scheduling.SchedulerWorkerDelivery;
+import ru.hgd.sdlc.application.scheduling.RunRetentionCronPolicy;
 
 import javax.sql.DataSource;
 import java.time.Clock;
@@ -48,8 +49,8 @@ public class SchedulerRuntimeConfiguration {
 
     @Bean
     SchedulerJobCatalog schedulerJobCatalog(Environment environment, SchedulerTimingDefaults timing,
-                                            SchedulerJobSelection selection) {
-        return new SchedulerJobCatalog(environment, timing, selection.initialDelays());
+                                            SchedulerJobSelection selection, RunRetentionCronPolicy retentionCron) {
+        return new SchedulerJobCatalog(environment, timing, selection.initialDelays(), retentionCron);
     }
 
     @Bean
@@ -105,6 +106,7 @@ public class SchedulerRuntimeConfiguration {
                         .filter(SchedulerWorkerDirectory.Worker::ready)
                         .map(SchedulerWorkerDirectory.Worker::workerId).toList();
                 engine.getObject().reconcileWorkers(ready);
+                engine.getObject().reconcileRetentionCron();
                 return SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(ready.size(), 0, 0, 0));
             }
         };

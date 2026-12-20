@@ -10,31 +10,28 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 
-/** Serializes scheduled maintenance and coalesces signals to drain the durable queue. */
+/** Serializes queue polls and coalesces signals to drain the durable queue. */
 public final class WorkerWorkspaceCleanupJob implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(WorkerWorkspaceCleanupJob.class);
 
     private final Supplier<Identity> localIdentity;
     private final Runnable queue;
-    private final Runnable retention;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("workspace-cleanup").factory());
     private boolean running;
     private boolean queueRequested;
-    private boolean retentionRequested;
 
-    public WorkerWorkspaceCleanupJob(Supplier<Identity> localIdentity, Runnable queue, Runnable retention) {
+    public WorkerWorkspaceCleanupJob(Supplier<Identity> localIdentity, Runnable queue) {
         this.localIdentity = localIdentity;
         this.queue = queue;
-        this.retention = retention;
     }
 
     public void scheduled() {
-        request(true);
+        request();
     }
 
     public boolean wake(Identity target) {
-        return target.equals(localIdentity.get()) && request(false);
+        return target.equals(localIdentity.get()) && request();
     }
 
     @TransactionalEventListener
@@ -45,12 +42,11 @@ public final class WorkerWorkspaceCleanupJob implements AutoCloseable {
         }
     }
 
-    private synchronized boolean request(boolean runRetention) {
+    private synchronized boolean request() {
         if (executor.isShutdown()) {
             return false;
         }
         queueRequested = true;
-        retentionRequested |= runRetention;
         if (!running) {
             running = true;
             executor.execute(this::drain);
@@ -60,28 +56,18 @@ public final class WorkerWorkspaceCleanupJob implements AutoCloseable {
 
     private void drain() {
         while (true) {
-            boolean runRetention;
             synchronized (this) {
                 if (!queueRequested || executor.isShutdown()) {
                     running = false;
                     return;
                 }
                 queueRequested = false;
-                runRetention = retentionRequested;
-                retentionRequested = false;
             }
-            run("queue", queue);
-            if (runRetention && !Thread.currentThread().isInterrupted()) {
-                run("retention", retention);
+            try {
+                queue.run();
+            } catch (RuntimeException failure) {
+                log.warn("workspace_cleanup_failed", failure);
             }
-        }
-    }
-
-    private void run(String phase, Runnable work) {
-        try {
-            work.run();
-        } catch (RuntimeException failure) {
-            log.warn("workspace_cleanup_failed phase={}", phase, failure);
         }
     }
 
