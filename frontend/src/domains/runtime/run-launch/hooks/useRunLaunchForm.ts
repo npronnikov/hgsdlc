@@ -166,8 +166,10 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     const project = projects.find((item) => item.id === selectedProjectId);
     if (project) {
       const aliases = defaultRepositoryAliasesForFlow(project);
-      form.setFieldValue('repository_aliases', aliases);
-      form.setFieldValue('flow_repository_alias', aliases[0]);
+      // Ant Design can mistake shared validation metadata for a circular reference
+      // when setFieldValue follows setFieldsValue on the same field.
+      form.setFieldsValue({ repository_aliases: aliases, flow_repository_alias: aliases[0] });
+      // Replace the override map entirely, since setFieldsValue merges objects.
       form.setFieldValue('repository_branch_overrides', {});
     }
   }, [selectedProjectId, projects, form]);
@@ -177,7 +179,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     const selectedMode = (publishModeOptions || []).find((item) => item.value === publishModeValue);
     const nextPublishMode = getFirstEnabledPublishMode(publishModeOptions);
     if ((!publishModeValue || !selectedMode || selectedMode.enabled === false) && nextPublishMode) {
-      form.setFieldValue('publish_mode', nextPublishMode);
+      form.setFieldsValue({ publish_mode: nextPublishMode });
     }
   }, [form, publishModeOptions, publishModeValue]);
 
@@ -212,8 +214,10 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
         const flowAliases = extractFlowRepositoryAliases(flowDetails);
         const project = projects.find((item) => item.id === projectIdValue);
         const selectedRepositoryAliases = defaultRepositoryAliasesForFlow(project);
-        form.setFieldValue('repository_aliases', selectedRepositoryAliases);
-        form.setFieldValue('flow_repository_alias', selectedRepositoryAliases[0]);
+        form.setFieldsValue({
+          repository_aliases: selectedRepositoryAliases,
+          flow_repository_alias: selectedRepositoryAliases[0],
+        });
         setRepositoryAliasMapping(
           buildDefaultRepositoryAliasMapping(flowAliases, selectedRepositoryAliases),
         );
@@ -380,17 +384,16 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
   // ───────── form-side handlers ─────────
   const handleProjectChange = (value: string): void => {
     setSelectedProjectId(value);
-    form.setFieldValue('project_id', value);
     // Биндинги внешних гейтов привязаны к команде проекта: после смены проекта
     // (в т.ч. префилл из retry-рана) прошлый выбор чужой команды невалиден
-    form.setFieldValue('external_gate_bindings', undefined);
+    form.setFieldsValue({ project_id: value, external_gate_bindings: undefined });
   };
 
   const handleFlowChange = (value: string): void => {
     setSelectedFlowId(value);
     const flow = flows.find((item) => item.flow_id === value);
     setSelectedFlowCanonical(flow?.canonical_name || null);
-    form.setFieldValue('flow_id', value);
+    form.setFieldsValue({ flow_id: value });
   };
 
   const handleRepositoryAliasesChange = (aliases: string[]): void => {
@@ -403,11 +406,11 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
       }),
     );
     if (!Array.isArray(aliases) || aliases.length === 0) {
-      form.setFieldValue('flow_repository_alias', undefined);
+      form.setFieldsValue({ flow_repository_alias: undefined });
       return;
     }
     if (!aliases.includes(form.getFieldValue('flow_repository_alias'))) {
-      form.setFieldValue('flow_repository_alias', aliases[0]);
+      form.setFieldsValue({ flow_repository_alias: aliases[0] });
     }
   };
 

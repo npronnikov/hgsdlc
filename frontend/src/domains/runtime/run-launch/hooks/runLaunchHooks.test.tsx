@@ -986,6 +986,27 @@ describe('useRunLaunchPrefill composed with useRunLaunchForm', () => {
   });
 
   it.each([
+    { path: '/run-launch', aliases: ['main', 'api'] },
+    { path: '/run-launch?retryRunId=run-1', aliases: ['main'] },
+  ])('initializes repository fields at $path without a circular reference warning', async ({ path, aliases }) => {
+    const consoleError = vi.spyOn(console, 'error');
+    try {
+      const holder: VmHolder = { current: null };
+      render(
+        <MemoryRouter initialEntries={[path]}>
+          <ComposedProbe holder={holder} />
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => expect(holder.current?.selectedRepositoryAliasesValue).toEqual(aliases));
+      expect(holder.current?.form.getFieldValue('flow_repository_alias')).toBe('main');
+      expect(consoleError).not.toHaveBeenCalledWith('Warning: Warning: There may be circular references');
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it.each([
     ['env_fields: [{key: TEAM, title: Team}]\n', ['TEAM']],
     ['', ['TEAM']],
   ])('keeps flow inputs with and without display metadata: %s', async (declarations, expected) => {

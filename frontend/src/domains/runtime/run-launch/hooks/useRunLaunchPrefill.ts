@@ -106,10 +106,12 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
       const selectedAliases = (prefill.repository_aliases || []).filter((alias) => currentAliases.has(alias));
       if (selectedAliases.length > 0) {
         handleRepositoryAliasesChange(selectedAliases);
-        form.setFieldValue('repository_aliases', selectedAliases);
-        if (prefill.flow_repository_alias && selectedAliases.includes(prefill.flow_repository_alias)) {
-          form.setFieldValue('flow_repository_alias', prefill.flow_repository_alias);
-        }
+        form.setFieldsValue({
+          repository_aliases: selectedAliases,
+          ...(prefill.flow_repository_alias && selectedAliases.includes(prefill.flow_repository_alias)
+            ? { flow_repository_alias: prefill.flow_repository_alias }
+            : {}),
+        });
         const overrides = Object.fromEntries(
           Object.entries(prefill.repository_branch_overrides || {})
             .filter(([alias]) => selectedAliases.includes(alias)),
