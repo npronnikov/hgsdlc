@@ -1,0 +1,184 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: acceptance-tools
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: acceptance-tools
+  template:
+    metadata:
+      labels:
+        app: acceptance-tools
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp
+          image: hgsdlc-worker-v2/worker-runtime:dev
+          imagePullPolicy: Never
+          command: [node, --preserve-symlinks-main, --preserve-symlinks, /tools/mcp/http-server.js]
+          env:
+            - name: MCP_HTTP_HOST
+              value: 0.0.0.0
+            - name: MCP_HTTP_PORT
+              value: "3333"
+            - name: MCP_HTTP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: acceptance-tools
+                  key: mcp-token
+            - name: HGSDLC_BASE_URL
+              value: http://backend:8080
+            - name: HGSDLC_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: acceptance-tools
+                  key: hgsdlc-token
+                  optional: true
+          ports:
+            - name: mcp
+              containerPort: 3333
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+        - name: polling
+          image: hgsdlc-worker-v2/worker-runtime:dev
+          imagePullPolicy: Never
+          command: [node, --preserve-symlinks-main, --preserve-symlinks, /tools/jenkins/server.js]
+          env:
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: "8089"
+            - name: PUBLIC_URL
+              value: http://acceptance-tools:8089
+            - name: EMULATOR_MODE
+              value: polling
+            - name: MODE
+              value: sequence
+            - name: ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: acceptance-jenkins-admin
+                  key: token
+          ports:
+            - name: polling
+              containerPort: 8089
+          readinessProbe:
+            tcpSocket:
+              port: polling
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+      volumes:
+        - name: tools
+          configMap:
+            name: acceptance-tools
+            items:
+              - key: jenkins.js
+                path: jenkins/server.js
+              - key: parameters.mjs
+                path: lib/request-parameters.mjs
+              - key: mcp-http.js
+                path: mcp/http-server.js
+              - key: mcp-server.js
+                path: mcp/server.js
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: acceptance-callback
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: acceptance-callback
+  template:
+    metadata:
+      labels:
+        app: acceptance-callback
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: callback
+          image: hgsdlc-worker-v2/worker-runtime:dev
+          imagePullPolicy: Never
+          command: [node, --preserve-symlinks-main, --preserve-symlinks, /tools/jenkins/server.js]
+          env:
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: "8090"
+            - name: PUBLIC_URL
+              value: http://acceptance-callback:8090
+            - name: EMULATOR_MODE
+              value: callback
+            - name: MODE
+              value: success
+            - name: HGSDLC_CALLBACK_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: acceptance-callback
+                  key: callback-token
+                  optional: true
+            - name: ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: acceptance-jenkins-admin
+                  key: token
+          ports:
+            - name: callback
+              containerPort: 8090
+          readinessProbe:
+            tcpSocket:
+              port: callback
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+      volumes:
+        - name: tools
+          configMap:
+            name: acceptance-tools
+            items:
+              - key: jenkins.js
+                path: jenkins/server.js
+              - key: parameters.mjs
+                path: lib/request-parameters.mjs

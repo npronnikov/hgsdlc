@@ -3,12 +3,14 @@ set -euo pipefail
 
 usage() {
   cat <<EOF
-Usage: $0 {kubernetes|compose} STATE_DIRECTORY [--skip-build]
+Usage: $0 {kubernetes|compose} STATE_DIRECTORY [--skip-build] [--with-test-tools]
 
 Install the local split stack on Docker Desktop and create two test users.
 Use a new private state directory for each empty database. Keep it with the
 database for retries and to retrieve test_admin and test_configurator passwords.
 Set QWEN_SETTINGS_FILE before the first run to configure a model provider.
+Use --with-test-tools in Kubernetes to start the demo MCP server and Jenkins
+polling/callback emulators and configure the internal callback base URL.
 EOF
 }
 
@@ -16,13 +18,28 @@ if [[ ${1:-} == --help ]]; then
   usage
   exit
 fi
-[[ $# == 2 || ($# == 3 && $3 == --skip-build) ]] || { usage >&2; exit 2; }
+[[ $# -ge 2 ]] || { usage >&2; exit 2; }
 mode=$1
 [[ "$mode" == kubernetes || "$mode" == compose ]] || { usage >&2; exit 2; }
+state_path=$2
+shift 2
+skip_build=false
+with_test_tools=false
+for option in "$@"; do
+  case "$option" in
+    --skip-build) skip_build=true ;;
+    --with-test-tools) with_test_tools=true ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+if [[ "$with_test_tools" == true && "$mode" != kubernetes ]]; then
+  echo '--with-test-tools is available only in Kubernetes mode' >&2
+  exit 2
+fi
 
 umask 077
-mkdir -p -- "$2"
-state_dir=$(cd -- "$2" && pwd -P)
+mkdir -p -- "$state_path"
+state_dir=$(cd -- "$state_path" && pwd -P)
 chmod 700 "$state_dir"
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
@@ -187,13 +204,20 @@ install_kubernetes() {
   forward_frontend
   wait_for_frontend
   login "$admin_user" "$session_dir/admin-header"
-  apply_kubernetes deploy/k8s
+  if [[ "$with_test_tools" == true ]]; then
+    apply_kubernetes deploy/k8s-tools/platform
+  else
+    apply_kubernetes deploy/k8s
+  fi
   app_kube rollout status deployment/hgsdlc-api --timeout=240s
   if [[ ! -f "$state_dir/bootstrap-complete" ]]; then
     app_kube delete secret hgsdlc-initial-admin
     touch "$state_dir/bootstrap-complete"
   fi
   app_kube rollout status statefulset/hgsdlc-worker --timeout=240s
+  if [[ "$with_test_tools" == true ]]; then
+    bash deploy/k8s-tools/start.sh docker-desktop hgsdlc "hgsdlc-worker-v2/worker-runtime:$revision"
+  fi
 }
 
 install_compose() {
@@ -230,7 +254,7 @@ verify_installation() {
 }
 
 prepare_config
-if [[ ${3:-} != --skip-build ]]; then
+if [[ "$skip_build" == false ]]; then
   build_start=$SECONDS
   services=(backend worker-1)
   if [[ "$mode" == compose ]]; then
