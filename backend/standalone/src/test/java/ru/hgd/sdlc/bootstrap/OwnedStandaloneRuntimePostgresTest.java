@@ -25,7 +25,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpDeferredCleanup;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.rest.benchmark.BenchmarkCommandController;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
@@ -231,10 +231,10 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         assertThat(context.getBeansOfType(ServerMetricSamplerJob.class)).hasSize(1);
         assertThat(context.containsBean("acpCapacityScheduler")).isFalse();
         assertThat(context.getBeansOfType(AcpProcessManager.class)).hasSize(1);
-        assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
+        assertThat(context.getBeansOfType(AcpDeferredCleanup.class)).hasSize(1);
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
-                .containsExactlyInAnyOrder("acp-process-sweep", "acp-deferred-cleanup",
+                .containsExactlyInAnyOrder("acp-deferred-cleanup",
                         "server-metric-sample", "workspace-cleanup-queue", "worker-heartbeat", "worker-run-queue")
                 .doesNotContain("api-key-cleanup", "worker-stale-heartbeat-sweep", "worker-route-refresh",
                         "worker-external-gate-queue", "run-workspace-retention", "worker-operator-shutdown",

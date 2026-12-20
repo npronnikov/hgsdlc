@@ -62,8 +62,6 @@ class SettingsRestMapperTest {
                 "qwen",
                 "qwen3-coder-plus",
                 900,
-                1800,
-                180,
                 4,
                 2,
                 1,

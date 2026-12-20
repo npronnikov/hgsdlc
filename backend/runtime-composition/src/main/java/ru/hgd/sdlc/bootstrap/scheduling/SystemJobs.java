@@ -12,9 +12,6 @@ public final class SystemJobs {
     private static final String SPRING = "taskScheduler";
     public static final String WORKER_TIMERS = "owned-worker-timer";
 
-    // Убирает завершившиеся или слишком долго простаивающие процессы ACP. Сразу при запуске таймера, затем раз в минуту.
-    public static final FixedDelay ACP_PROCESS_SWEEP = springDelay("acp-process-sweep", "60000", "0");
-
     // Повторяет отложенную очистку ресурсов процессов ACP. Раз в минуту, первый вызов через минуту.
     public static final FixedDelay ACP_DEFERRED_CLEANUP = springDelay("acp-deferred-cleanup", "60000", "60000");
 

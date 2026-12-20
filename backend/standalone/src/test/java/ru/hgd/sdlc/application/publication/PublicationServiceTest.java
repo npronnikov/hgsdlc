@@ -901,8 +901,6 @@ class PublicationServiceTest {
                 "codex",
                 null,
                 60,
-                1800,
-                180,
                 4,
                 2,
                 1,

@@ -13,7 +13,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpDeferredCleanup;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
@@ -78,10 +78,10 @@ class WorkerRoleContextTest {
         assertThat(context.getBeansOfType(ScheduledJobHandler.class)).isEmpty();
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
-                .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep",
+                .containsExactlyInAnyOrder("acp-deferred-cleanup",
                         "server-metric-sample", "workspace-cleanup-queue",
                         "worker-heartbeat", "worker-run-queue");
-        for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpProcessSweeper.class,
+        for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpDeferredCleanup.class,
                 AcpRuntimeAdapter.class, AssistantAcpAdapter.class, AssistantAcpSessionStore.class,
                 GateConversationAcpAdapter.class, GateAskService.class, OwnedAcpAttemptStart.class,
                 OwnedStepTransitions.class, DebugContinuationService.class, OwnedBenchmarkDispatcher.class,

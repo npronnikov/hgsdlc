@@ -110,26 +110,6 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
         return repository.findById(SettingsService.AI_TIMEOUT_SECONDS_KEY);
     }
 
-    public int getAcpIdleTimeoutSeconds() {
-        return normalizer.resolveAcpIdleTimeoutSeconds(
-                repository.findById(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY)
-                        .map(SystemSetting::getSettingValue)
-                        .orElse(null)
-        );
-    }
-
-    public Optional<SystemSetting> getAcpIdleTimeoutSecondsSetting() {
-        return repository.findById(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY);
-    }
-
-    public int getAcpGateIdleTimeoutSeconds() {
-        return operationalSettings.getAcpGateIdleTimeoutSeconds();
-    }
-
-    public Optional<SystemSetting> getAcpGateIdleTimeoutSecondsSetting() {
-        return repository.findById(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY);
-    }
-
     public int getAcpMaxLiveProcesses() {
         return repository.findById(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY)
                 .map(SystemSetting::getSettingValue)
@@ -326,16 +306,6 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
     public SystemSetting updateAiTimeoutSeconds(int aiTimeoutSeconds, String actorId) {
         validateAiTimeoutSeconds(aiTimeoutSeconds);
         return upsert(SettingsService.AI_TIMEOUT_SECONDS_KEY, String.valueOf(aiTimeoutSeconds), actorId);
-    }
-
-    public SystemSetting updateAcpIdleTimeoutSeconds(int idleTimeoutSeconds, String actorId) {
-        int normalized = normalizer.normalizeAcpIdleTimeoutSeconds(idleTimeoutSeconds);
-        return upsert(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY, String.valueOf(normalized), actorId);
-    }
-
-    public SystemSetting updateAcpGateIdleTimeoutSeconds(int idleTimeoutSeconds, String actorId) {
-        int normalized = normalizer.normalizeAcpGateIdleTimeoutSeconds(idleTimeoutSeconds);
-        return upsert(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY, String.valueOf(normalized), actorId);
     }
 
     public SystemSetting updateAcpMaxLiveProcesses(int maxLiveProcesses, String actorId) {

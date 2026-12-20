@@ -72,7 +72,6 @@ export function defaultSettingsFormValues(agent: string): import('../model').Set
   return {
     coding_agent: agent,
     ai_timeout_seconds: 900,
-    acp_idle_timeout_seconds: 1800,
     acp_max_live_processes: 4,
     assistant_max_sessions: 2,
     benchmark_max_sessions: 1,
@@ -113,7 +112,6 @@ export function runtimeDataToFormValues(
     coding_agent: agent,
     default_coding_model: data?.default_coding_model || undefined,
     ai_timeout_seconds: data?.ai_timeout_seconds ?? 900,
-    acp_idle_timeout_seconds: data?.acp_idle_timeout_seconds ?? 1800,
     acp_max_live_processes: data?.acp_max_live_processes ?? 4,
     assistant_max_sessions: data?.assistant_max_sessions ?? 2,
     benchmark_max_sessions: data?.benchmark_max_sessions ?? 1,

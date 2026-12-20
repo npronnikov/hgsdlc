@@ -57,8 +57,9 @@ class AcpProcessLauncherTest {
         Assertions.assertEquals(workspace.toString(), builder.environment().get("HGSDLC_ACP_WORKSPACE_ROOT"));
     }
 
-    @Test
-    void stopCapturesDescendantsBeforeClosingConnection() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void stopCapturesDescendantsBeforeClosingConnection(boolean closeFails) {
         AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
         AcpProcessLauncher launcher = new AcpProcessLauncher(settingsService, new ObjectMapper());
         Process process = Mockito.mock(Process.class);
@@ -69,6 +70,9 @@ class AcpProcessLauncherTest {
         Mockito.when(parent.descendants()).thenReturn(Stream.of(child));
         Mockito.doAnswer(invocation -> {
             Mockito.when(parent.descendants()).thenReturn(Stream.empty());
+            if (closeFails) {
+                throw new IllegalStateException("transport cleanup failed");
+            }
             return null;
         }).when(connection).close();
 
@@ -77,6 +81,22 @@ class AcpProcessLauncherTest {
         Mockito.verify(connection).close();
         Mockito.verify(child).destroy();
         Mockito.verify(parent).destroy();
+    }
+
+    @Test
+    void managedStopConfirmsExitEvenWhenTransportCleanupFails() throws Exception {
+        var owner = Mockito.mock(WorkerRunProcesses.class);
+        var process = Mockito.mock(Process.class);
+        var connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(owner.manages(process)).thenReturn(true);
+        Mockito.doThrow(new IllegalStateException("transport cleanup failed")).when(connection).closeTransport();
+        var launcher = new AcpProcessLauncher(Mockito.mock(AcpProcessSettings.class), new ObjectMapper(), owner);
+
+        launcher.stop(new AcpProcessLauncher.StartedAcpProcess("agent", process, connection));
+
+        var order = Mockito.inOrder(owner, connection);
+        order.verify(owner).stopAndConfirm(process, Duration.ofSeconds(10));
+        order.verify(connection).closeTransport();
     }
 
     @Test
@@ -175,9 +195,10 @@ class AcpProcessLauncherTest {
         }
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     @Timeout(10)
-    void deferredCleanupWaitsForProofAndRetriesWithoutClosingTransportEarly() throws Exception {
+    void deferredCleanupWaitsForProofAndRetriesWithoutClosingTransportEarly(boolean unexpectedStopFailure) throws Exception {
         try (var peer = managedPeer("ready")) {
             var stopped = new AtomicBoolean();
             Mockito.doAnswer(call -> {
@@ -185,6 +206,9 @@ class AcpProcessLauncherTest {
                     peer.real.destroy();
                     Assertions.assertTrue(peer.real.waitFor(2, TimeUnit.SECONDS));
                     return null;
+                }
+                if (unexpectedStopFailure) {
+                    throw new IllegalStateException("stop operation failed");
                 }
                 throw new IOException("missing exit proof");
             }).when(peer.owner).stopAndConfirm(Mockito.eq(peer.process), Mockito.any());

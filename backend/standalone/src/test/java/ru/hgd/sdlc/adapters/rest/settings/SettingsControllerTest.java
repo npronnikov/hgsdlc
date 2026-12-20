@@ -119,7 +119,7 @@ class SettingsControllerTest {
         start.await();
         try {
             settingsService.updateRuntimeSettings(new ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand(
-                    null, null, null, null, null, null, null, assistant, benchmark,
+                    null, null, null, null, null, assistant, benchmark,
                     null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test"));
             return true;
         } catch (ru.hgd.sdlc.domain.shared.ValidationException | org.springframework.dao.DataAccessException expected) {
@@ -165,6 +165,19 @@ class SettingsControllerTest {
                 org.junit.jupiter.api.Assertions.assertEquals(8, applicationTaskExecutor.getMaxPoolSize());
             });
         }
+    }
+
+    @Test
+    void legacyAcpIdleTimeoutRequestFieldsAreIgnored() throws Exception {
+        String token = loginAsAdmin();
+
+        mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"acp_idle_timeout_seconds\":0,\"acp_gate_idle_timeout_seconds\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.acp_idle_timeout_seconds").doesNotExist())
+                .andExpect(jsonPath("$.data.acp_gate_idle_timeout_seconds").doesNotExist())
+                .andExpect(jsonPath("$.data.ai_timeout_seconds").exists());
     }
 
     @Test

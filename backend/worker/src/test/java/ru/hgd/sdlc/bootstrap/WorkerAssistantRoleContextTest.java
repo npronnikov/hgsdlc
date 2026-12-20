@@ -22,7 +22,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerModelCatalogController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerModelCatalogRequest;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerTakeoverController;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpDeferredCleanup;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
@@ -143,7 +143,7 @@ class WorkerAssistantRoleContextTest {
             assertThat(context.getBean(JobRegistry.class).registrations())
                     .extracting(registration -> registration.job().name())
                     .containsExactlyInAnyOrder("workspace-cleanup-queue", "server-metric-sample",
-                            "worker-heartbeat", "worker-run-queue", "acp-process-sweep",
+                            "worker-heartbeat", "worker-run-queue",
                             "acp-deferred-cleanup");
             assertThat(context.getBeansOfType(WorkerRuntimeLifecycle.class)).hasSize(1);
             assertThat(context.getBeansOfType(WorkerRegistrationSession.class)).hasSize(1);
@@ -187,7 +187,7 @@ class WorkerAssistantRoleContextTest {
                 assertThat(context.containsBean("workerDrainRoute")).isTrue();
             }
             assertThat(context.getBeansOfType(AcpProcessManager.class)).hasSize(1);
-            assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
+            assertThat(context.getBeansOfType(AcpDeferredCleanup.class)).hasSize(1);
             assertThat(context.getBean(WorkerTakeoverController.class)).isNotNull();
             assertThat(context.getBean(HumanTakeoverTxService.class)).isNotNull();
 

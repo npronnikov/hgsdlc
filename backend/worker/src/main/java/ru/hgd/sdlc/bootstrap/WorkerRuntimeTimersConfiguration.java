@@ -7,7 +7,8 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpDeferredCleanup;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
@@ -32,8 +33,8 @@ public class WorkerRuntimeTimersConfiguration {
     }
 
     @Bean
-    AcpProcessSweeper acpProcessSweeper(AcpProcessManager processManager, OperationalSettingsReader settings) {
-        return new AcpProcessSweeper(processManager, settings::getAcpGateIdleTimeoutSeconds);
+    AcpDeferredCleanup acpDeferredCleanup(AcpProcessLauncher launcher, AcpProcessManager processManager) {
+        return new AcpDeferredCleanup(launcher, processManager);
     }
 
     @Bean

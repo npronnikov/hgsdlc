@@ -120,7 +120,6 @@ export const backgroundJobs = [
   { id: 'benchmark-evidence', location: 'worker' },
   { id: 'benchmark-judge', location: 'workerAndLeader' },
   { id: 'worker-heartbeat', location: 'worker' },
-  { id: 'acp-process-sweep', location: 'worker' },
   { id: 'acp-deferred-cleanup', location: 'worker' },
   { id: 'assistant-chat-expiry', location: 'apiAndWorker' },
 ] as const;

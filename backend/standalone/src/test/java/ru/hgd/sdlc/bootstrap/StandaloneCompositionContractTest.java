@@ -12,7 +12,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpDeferredCleanup;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.StubAcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.StubCodingAgentModelCatalogAdapter;
@@ -128,7 +128,7 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
                 .filteredOn(handler -> handler.job() == SchedulerJobName.RUN_SCHEDULE_DISPATCH).hasSize(1);
         assertThat(fixtureContext.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
-                .containsExactlyInAnyOrder("acp-process-sweep", "acp-deferred-cleanup",
+                .containsExactlyInAnyOrder("acp-deferred-cleanup",
                         "server-metric-sample", "workspace-cleanup-queue", "worker-heartbeat", "worker-run-queue");
         assertThat(fixtureContext.getBeansOfType(RunEventPublisher.class)).hasSize(1);
         assertThat(fixtureContext.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
@@ -136,7 +136,7 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
 
     @Test
     void registersOneOfEachOwnedExecutionService() {
-        for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpProcessSweeper.class,
+        for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpDeferredCleanup.class,
                 AcpRuntimeAdapter.class, AssistantAcpAdapter.class, AssistantAcpSessionStore.class,
                 GateConversationAcpAdapter.class, GateAskService.class, OwnedAcpAttemptStart.class,
                 OwnedStepTransitions.class, DebugContinuationService.class, OwnedBenchmarkDispatcher.class,

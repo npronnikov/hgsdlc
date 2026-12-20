@@ -7,7 +7,7 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 import java.util.List;
 import java.util.stream.Collectors;
 
-/** Read-only settings needed for owner-local process sweeping and metric sampling. */
+/** Read-only settings needed for metric sampling. */
 public class OperationalSettingsReader {
     private final WorkerSettingQueries repository;
     private final SettingsNormalizer normalizer;
@@ -15,12 +15,6 @@ public class OperationalSettingsReader {
     public OperationalSettingsReader(WorkerSettingQueries repository, SettingsNormalizer normalizer) {
         this.repository = repository;
         this.normalizer = normalizer;
-    }
-
-    public int getAcpGateIdleTimeoutSeconds() {
-        return normalizer.resolveAcpGateIdleTimeoutSeconds(
-                repository.findById(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY)
-                        .map(SystemSetting::getSettingValue).orElse(null));
     }
 
     public ServerMetricSettings.Schedule readMetricSchedule() {

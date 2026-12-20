@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.settings;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 
@@ -204,13 +205,12 @@ public class SettingsController {
 
     // ---- Request / Response types ----
 
+    @JsonIgnoreProperties({"acp_idle_timeout_seconds", "acp_gate_idle_timeout_seconds"})
     public record RuntimeSettingsRequest(
             @JsonProperty("workspace_root") String workspaceRoot,
             @JsonProperty("coding_agent") String codingAgent,
             @JsonProperty("default_coding_model") String defaultCodingModel,
             @JsonProperty("ai_timeout_seconds") Integer aiTimeoutSeconds,
-            @JsonProperty("acp_idle_timeout_seconds") Integer acpIdleTimeoutSeconds,
-            @JsonProperty("acp_gate_idle_timeout_seconds") Integer acpGateIdleTimeoutSeconds,
             @JsonProperty("acp_max_live_processes") Integer acpMaxLiveProcesses,
             @JsonProperty("assistant_max_sessions") Integer assistantMaxSessions,
             @JsonProperty("benchmark_max_sessions") Integer benchmarkMaxSessions,
@@ -238,8 +238,6 @@ public class SettingsController {
             @JsonProperty("coding_agent") String codingAgent,
             @JsonProperty("default_coding_model") String defaultCodingModel,
             @JsonProperty("ai_timeout_seconds") int aiTimeoutSeconds,
-            @JsonProperty("acp_idle_timeout_seconds") int acpIdleTimeoutSeconds,
-            @JsonProperty("acp_gate_idle_timeout_seconds") int acpGateIdleTimeoutSeconds,
             @JsonProperty("acp_max_live_processes") int acpMaxLiveProcesses,
             @JsonProperty("assistant_max_sessions") int assistantMaxSessions,
             @JsonProperty("benchmark_max_sessions") int benchmarkMaxSessions,

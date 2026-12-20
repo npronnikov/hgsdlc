@@ -51,8 +51,6 @@ public enum RunStatus {
     private static final List<RunStatus> GATE_WAIT_STATUSES = List.of(
             WAITING_GATE,
             HUMAN_TAKEOVER,
-            // AcpProcessSweeper подвешивает простаивающего агента и на ожидании
-            // внешнего гейта — ран вернётся в тот же процесс после резолюции
             WAITING_EXTERNAL_GATE
     );
     private static final List<RunStatus> WORKSPACE_BUSY_STATUSES = List.of(

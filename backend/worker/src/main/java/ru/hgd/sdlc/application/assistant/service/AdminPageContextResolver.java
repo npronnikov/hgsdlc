@@ -60,7 +60,6 @@ public class AdminPageContextResolver implements PageContextResolver {
         root.put("codingAgent", s.codingAgent());
         root.put("promptLanguage", s.promptLanguage());
         root.put("aiTimeoutSeconds", s.aiTimeoutSeconds());
-        root.put("acpIdleTimeoutSeconds", s.acpIdleTimeoutSeconds());
         root.put("acpMaxLiveProcesses", s.acpMaxLiveProcesses());
         root.put("assistantMaxSessions", s.assistantMaxSessions());
         root.put("assistantCharsPerToken", s.assistantCharsPerToken());

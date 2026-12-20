@@ -11,8 +11,6 @@ Runtime settings:
 - `runtime.agent_launch_command.<agent>`: ACP server startup command for the selected agent.
 - `runtime.ai_timeout_seconds`: deadline for the AI attempt, including the prompt,
   child completion, status queries and parent finalization.
-- `runtime.acp_idle_timeout_seconds`: idle timeout outside gate waits.
-- `runtime.acp_gate_idle_timeout_seconds`: idle timeout during gate waits and human takeover.
 - `runtime.acp_max_live_processes`: maximum live ACP processes per worker shared by Runs, Assistant and benchmarks. Model discovery has one additional temporary process slot per worker.
 
 Each worker manages its own ACP processes. A Run uses the pool of its assigned
@@ -24,6 +22,10 @@ A Run tick can reuse an ACP process for adjacent compatible AI nodes. Before a
 shell attempt, the worker confirms the exit of the ACP tree and checks its Run
 admission again before preparing the checkpoint. Each tick confirms all native
 processes it started before releasing its workspace writer registration.
+The worker uses exact launch tickets to confirm exit and releases the ACP
+registration after that confirmation. Failures to persist diagnostic process
+state do not retain confirmed process slots. The `acp-deferred-cleanup` job
+retries outstanding cleanup, including Final Judge slot releases.
 Assistant and Gate conversations acquire a process for one request and confirm
 its termination before releasing the turn. Assistant restores conversation
 history from the database, and a Gate request targeting an existing AI session

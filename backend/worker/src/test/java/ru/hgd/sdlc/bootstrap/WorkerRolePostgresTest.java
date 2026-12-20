@@ -171,7 +171,7 @@ class WorkerRolePostgresTest {
             assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);
             assertThat(context.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
             assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
-                    .containsExactlyInAnyOrder("acp-deferred-cleanup", "acp-process-sweep",
+                    .containsExactlyInAnyOrder("acp-deferred-cleanup",
                             "server-metric-sample", "worker-heartbeat", "worker-run-queue", "workspace-cleanup-queue");
             assertThat(context.getBean(LocalWorkerObservability.class)).isNotNull();
             assertThat(context.getBean(WorkerObservabilityController.class)).isNotNull();
@@ -393,6 +393,12 @@ class WorkerRolePostgresTest {
         assertThat(context.getBeansOfType(BenchmarkReportQueries.class)).hasSize(1);
         assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
                 .noneMatch(handler -> handler.job() == SchedulerJobName.BENCHMARK_REPORT);
+        assertThat(jdbc.queryForObject("""
+                SELECT has_column_privilege('hgsdlc_worker', 'benchmark_runs', 'report_checked_resource_version', 'UPDATE')
+                """, Boolean.class)).isFalse();
+        assertThat(jdbc.queryForObject("""
+                SELECT has_column_privilege('hgsdlc_worker', 'benchmark_runs', 'resource_version', 'UPDATE')
+                """, Boolean.class)).isTrue();
         // The Control Plane publishes against the same business DB through a fenced global invocation.
         var controlDataSource = new DriverManagerDataSource(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
         var controlTransactions = new DataSourceTransactionManager(controlDataSource);
@@ -416,8 +422,10 @@ class WorkerRolePostgresTest {
             for (int attempt = 0; attempt < 2; attempt++) {
                 var task = SchedulerTaskData.create(SchedulerJobName.BENCHMARK_REPORT, null, Instant.now());
                 controlJournal.createOrRead(task);
-                assertThat(controlExecutor.execute(task.invocationId(), SchedulerTarget.global()).state())
-                        .isEqualTo(SchedulerExecutionState.SUCCEEDED);
+                var execution = controlExecutor.execute(task.invocationId(), SchedulerTarget.global());
+                assertThat(execution.state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
+                assertThat(execution.result().summary()).isEqualTo(attempt == 0
+                        ? new SchedulerJobResult.Summary(2, 2, 0, 0) : SchedulerJobResult.Summary.EMPTY);
             }
         }
 
@@ -434,6 +442,9 @@ class WorkerRolePostgresTest {
                 SELECT version_no FROM benchmark_comparison_snapshots
                 WHERE benchmark_run_id IN (?, ?) ORDER BY benchmark_run_id
                 """, Integer.class, unavailableRun, comparableRun)).containsExactly(1, 1);
+        assertThat(context.getBean(JdbcTemplate.class).queryForList("""
+                SELECT report_checked_resource_version=resource_version FROM benchmark_runs WHERE id IN (?, ?)
+                """, Boolean.class, unavailableRun, comparableRun)).containsExactly(true, true);
     }
 
     private static UUID createBenchmarkSource(ServletWebServerApplicationContext context, WorkerRegistrationSession session,

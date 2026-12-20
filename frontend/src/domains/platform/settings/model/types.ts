@@ -53,7 +53,6 @@ export interface RuntimeSettingsData {
   coding_agent?: string;
   default_coding_model?: string | null;
   ai_timeout_seconds?: number;
-  acp_idle_timeout_seconds?: number;
   acp_max_live_processes?: number;
   assistant_max_sessions?: number;
   benchmark_max_sessions?: number;
@@ -91,7 +90,6 @@ export interface SettingsFormValues {
   coding_agent: string;
   default_coding_model?: string;
   ai_timeout_seconds: number;
-  acp_idle_timeout_seconds: number;
   acp_max_live_processes: number;
   assistant_max_sessions: number;
   benchmark_max_sessions: number;

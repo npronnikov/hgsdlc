@@ -36,8 +36,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = AgentTemplateLoader.AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX;
     public static final String AGENT_LOGIN_SHELL_ENABLED_KEY = "runtime.agent_login_shell_enabled";
     public static final String AI_TIMEOUT_SECONDS_KEY = WorkerExecutionSettings.AI_TIMEOUT_SECONDS_KEY;
-    public static final String ACP_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_idle_timeout_seconds";
-    public static final String ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_gate_idle_timeout_seconds";
     public static final String ACP_MAX_LIVE_PROCESSES_KEY = AcpCapacityLimits.ACP_MAX_LIVE_PROCESSES_KEY;
     public static final String BENCHMARK_MAX_SESSIONS_KEY = AcpCapacityLimits.BENCHMARK_MAX_SESSIONS_KEY;
     public static final String ASSISTANT_MAX_SESSIONS_KEY = AcpCapacityLimits.ASSISTANT_MAX_SESSIONS_KEY;
@@ -103,8 +101,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.codingAgent(),
                 command.defaultCodingModel(),
                 command.aiTimeoutSeconds(),
-                command.acpIdleTimeoutSeconds(),
-                command.acpGateIdleTimeoutSeconds(),
                 command.acpMaxLiveProcesses(),
                 command.assistantMaxSessions(),
                 command.benchmarkMaxSessions(),
@@ -219,22 +215,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
 
     public Optional<SystemSetting> getAiTimeoutSecondsSetting() {
         return systemSettingStore.getAiTimeoutSecondsSetting();
-    }
-
-    public int getAcpIdleTimeoutSeconds() {
-        return systemSettingStore.getAcpIdleTimeoutSeconds();
-    }
-
-    public Optional<SystemSetting> getAcpIdleTimeoutSecondsSetting() {
-        return systemSettingStore.getAcpIdleTimeoutSecondsSetting();
-    }
-
-    public int getAcpGateIdleTimeoutSeconds() {
-        return systemSettingStore.getAcpGateIdleTimeoutSeconds();
-    }
-
-    public Optional<SystemSetting> getAcpGateIdleTimeoutSecondsSetting() {
-        return systemSettingStore.getAcpGateIdleTimeoutSecondsSetting();
     }
 
     public int getAcpMaxLiveProcesses() {
@@ -365,8 +345,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 null,
                 null,
                 null,
-                null,
-                null,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -399,8 +377,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 null,
                 null,
                 null,
-                null,
-                null,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -416,44 +392,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String codingAgent,
             String defaultCodingModel,
             int aiTimeoutSeconds,
-            Integer acpIdleTimeoutSeconds,
-            Integer acpMaxLiveProcesses,
-            Boolean allowParallelRuns,
-            String promptLanguage,
-            String agentLaunchCommand,
-            String agentSettingsJson,
-            Boolean agentSettingsJsonEnabled,
-            Boolean agentLoginShellEnabled,
-            String actorId
-    ) {
-        return updateRuntimeSettings(
-                workspaceRoot,
-                codingAgent,
-                defaultCodingModel,
-                aiTimeoutSeconds,
-                acpIdleTimeoutSeconds,
-                null,
-                acpMaxLiveProcesses,
-                null,
-                null,
-                null,
-                allowParallelRuns,
-                promptLanguage,
-                agentLaunchCommand,
-                agentSettingsJson,
-                agentSettingsJsonEnabled,
-                agentLoginShellEnabled,
-                actorId
-        );
-    }
-
-    public RuntimeSettings updateRuntimeSettings(
-            String workspaceRoot,
-            String codingAgent,
-            String defaultCodingModel,
-            int aiTimeoutSeconds,
-            Integer acpIdleTimeoutSeconds,
-            Integer acpGateIdleTimeoutSeconds,
             Integer acpMaxLiveProcesses,
             Integer assistantMaxSessions,
             Integer assistantCharsPerToken,
@@ -471,8 +409,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 codingAgent,
                 defaultCodingModel,
                 aiTimeoutSeconds,
-                acpIdleTimeoutSeconds,
-                acpGateIdleTimeoutSeconds,
                 acpMaxLiveProcesses,
                 assistantMaxSessions,
                 assistantCharsPerToken,
@@ -524,8 +460,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String codingAgent,
             String defaultCodingModel,
             int aiTimeoutSeconds,
-            int acpIdleTimeoutSeconds,
-            int acpGateIdleTimeoutSeconds,
             int acpMaxLiveProcesses,
             int assistantMaxSessions,
             int benchmarkMaxSessions,

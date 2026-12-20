@@ -121,6 +121,7 @@ class WorkerBenchmarkReportPostgresTest {
         }
 
         assertThat(publishedVersions()).containsExactly(1);
+        assertThat(checkedVersion()).isEqualTo(resourceVersion());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_recommendations WHERE benchmark_run_id=?",
                 Integer.class, runId)).isEqualTo(1);
         var report = reports.get(runId);
@@ -137,13 +138,18 @@ class WorkerBenchmarkReportPostgresTest {
         try (var executor = Executors.newSingleThreadExecutor()) {
             Future<?> comparison = transaction.execute(ignored -> {
                 jdbc.queryForObject("SELECT id FROM benchmark_runs WHERE id=? FOR UPDATE", UUID.class, runId);
-                jdbc.update("UPDATE benchmark_runs SET status='RUNNING' WHERE id=?", runId);
-                return startBlockedComparison(executor);
+                jdbc.update("UPDATE benchmark_runs SET status='RUNNING', resource_version=resource_version+1 WHERE id=?", runId);
+                return startBlockedComparison(executor, () ->
+                        assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(1, 0, 1, 0)));
             });
             comparison.get(10, TimeUnit.SECONDS);
         }
 
         assertThat(publishedVersions()).isEmpty();
+        assertThat(checkedVersion()).isNull();
+        transaction.executeWithoutResult(ignored -> BenchmarkRunCompletion.finishParentIfTerminal(jdbc, runId));
+        assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(1, 1, 0, 0));
+        assertThat(checkedVersion()).isEqualTo(resourceVersion());
     }
 
     @Test
@@ -162,14 +168,117 @@ class WorkerBenchmarkReportPostgresTest {
             start.countDown();
             for (var task : tasks) assertThat(task.get(20, TimeUnit.SECONDS).state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
             assertThat(publishedVersions()).containsExactly(1);
+            long firstVersion = resourceVersion();
+            assertThat(checkedVersion()).isEqualTo(firstVersion);
             assertThat(reports().get(runId).summary().path("coverage").asDouble()).isEqualTo(1.0);
-            addAttempt(secondEvaluation, 2, "INVALID", "schema", 0);
+            var unchanged = scheduledReport(journal);
+            assertThat(executor.execute(unchanged.invocationId(), SchedulerTarget.global()).result().summary())
+                    .isEqualTo(SchedulerJobResult.Summary.EMPTY);
+            finishRetry(() -> addAttempt(secondEvaluation, 2, "INVALID", "schema", 0));
+            assertThat(resourceVersion()).isEqualTo(firstVersion + 2);
+            assertThat(checkedVersion()).isEqualTo(firstVersion);
             var next = scheduledReport(journal);
             assertThat(executor.execute(next.invocationId(), SchedulerTarget.global()).state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
             assertThat(executor.execute(next.invocationId(), SchedulerTarget.global()).state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
         }
         assertThat(publishedVersions()).containsExactly(1, 2);
+        assertThat(checkedVersion()).isEqualTo(resourceVersion());
         assertThat(reports().get(runId).summary().path("coverage").asDouble()).isEqualTo(0.5);
+    }
+
+    @Test
+    void checksLegacyHistoryOnceWithoutCreatingAnotherSnapshot() {
+        compare();
+        UUID recommendation = recommendation();
+        var decisions = new BenchmarkRecommendationDecision(jdbc);
+        transaction.executeWithoutResult(ignored -> decisions.decide(recommendation, "RECOMMEND", "keep choice", "user"));
+        long version = resourceVersion();
+        jdbc.update("UPDATE benchmark_runs SET report_checked_resource_version=NULL WHERE id=?", runId);
+
+        assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(1, 0, 1, 0));
+        assertThat(checkedVersion()).isEqualTo(version);
+        assertThat(resourceVersion()).isEqualTo(version);
+        assertThat(publishedVersions()).containsExactly(1);
+        assertThat(recommendation()).isEqualTo(recommendation);
+        assertThat(reports().get(runId).decisions()).hasSize(1);
+        assertThat(reports().publishFenced(ignored -> {
+            throw new AssertionError("Checked report must not enter the publication fence");
+        })).isEqualTo(new BenchmarkReportPublication.PublicationSummary(0, 0, 0, 0));
+    }
+
+    @Test
+    void rechecksCandidateAfterAnotherPublisherMarksTheVersion() {
+        var summary = reports().publishFenced(operation -> {
+            compare();
+            return transaction.execute(ignored -> operation.getAsBoolean());
+        });
+        assertThat(summary).isEqualTo(new BenchmarkReportPublication.PublicationSummary(1, 0, 1, 0));
+        assertThat(publishedVersions()).containsExactly(1);
+        assertThat(checkedVersion()).isEqualTo(resourceVersion());
+    }
+
+    @Test
+    void newValidAttemptPublishesAndUnchangedRevisionOnlyAdvancesMarker() {
+        assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(1, 1, 0, 0));
+        finishRetry(() -> addAttempt(secondEvaluation, 2, "VALID", "schema", 80));
+        assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(1, 1, 0, 0));
+        assertThat(reports().get(runId).summary().path("challenger").path("correctness").asDouble()).isEqualTo(82.5);
+        long version = resourceVersion();
+        finishRetry(() -> {});
+        assertThat(checkedVersion()).isEqualTo(version);
+        assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(1, 0, 1, 0));
+        assertThat(checkedVersion()).isEqualTo(version + 2);
+        assertThat(resourceVersion()).isEqualTo(version + 2);
+        assertThat(publishedVersions()).containsExactly(1, 2);
+    }
+
+    @Test
+    void paginationContinuesAfterFailureAndRetriesOnlyUncheckedRevision() {
+        jdbc.update("""
+                INSERT INTO benchmark_runs(id,benchmark_id,project_id,basket_id,reference_flow,challenger_flow,
+                    comparison_mode,gate_mode,status,config_json,created_by,created_at)
+                SELECT gen_random_uuid(),benchmark_id,project_id,basket_id,reference_flow,challenger_flow,
+                    comparison_mode,gate_mode,status,config_json,created_by,created_at
+                FROM benchmark_runs CROSS JOIN generate_series(1,101) WHERE id=?
+                """, runId);
+        UUID broken = jdbc.queryForObject("""
+                SELECT id FROM benchmark_runs WHERE status='COMPLETED' ORDER BY id LIMIT 1
+                """, UUID.class);
+        jdbc.update("UPDATE benchmark_runs SET config_json='invalid' WHERE id=?", broken);
+
+        assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(102, 101, 0, 1));
+        assertThat(jdbc.queryForList("""
+                SELECT id FROM benchmark_runs WHERE status='COMPLETED' AND report_checked_resource_version IS NULL
+                """, UUID.class)).containsExactly(broken);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_comparison_snapshots WHERE benchmark_run_id=?",
+                Integer.class, broken)).isZero();
+        jdbc.update("UPDATE benchmark_runs SET config_json='{}' WHERE id=?", broken);
+        assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(1, 1, 0, 0));
+        assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(0, 0, 0, 0));
+    }
+
+    @Test
+    void pendingSelectionUsesPartialIndexWithLargeCheckedHistory() {
+        transaction.executeWithoutResult(status -> {
+            jdbc.update("""
+                    INSERT INTO benchmark_runs(id,benchmark_id,project_id,basket_id,reference_flow,challenger_flow,
+                        comparison_mode,gate_mode,status,config_json,created_by,created_at,resource_version,
+                        report_checked_resource_version)
+                    SELECT gen_random_uuid(),benchmark_id,project_id,basket_id,reference_flow,challenger_flow,
+                        comparison_mode,gate_mode,status,config_json,created_by,created_at,resource_version,resource_version
+                    FROM benchmark_runs CROSS JOIN generate_series(1,10000) WHERE id=?
+                    """, runId);
+            jdbc.execute("ANALYZE benchmark_runs");
+            var plan = jdbc.queryForList("""
+                    EXPLAIN (ANALYZE, BUFFERS)
+                    SELECT id FROM benchmark_runs WHERE status='COMPLETED'
+                      AND (report_checked_resource_version IS NULL OR report_checked_resource_version <> resource_version)
+                      AND id>?
+                    ORDER BY id LIMIT 100
+                    """, String.class, new UUID(0, 0));
+            assertThat(String.join("\n", plan)).contains("idx_benchmark_report_pending");
+            status.setRollbackOnly();
+        });
     }
 
     @Test
@@ -185,10 +294,14 @@ class WorkerBenchmarkReportPostgresTest {
         assertThatThrownBy(() -> reports().publishFenced(operation -> journal.inFence(old, operation::getAsBoolean)))
                 .isInstanceOf(SchedulerLeaseLostException.class);
         assertThat(publishedVersions()).isEmpty();
+        assertThat(checkedVersion()).isNull();
         reports().publishFenced(operation -> journal.inFence(next, operation::getAsBoolean));
         assertThat(publishedVersions()).containsExactly(1);
+        assertThat(checkedVersion()).isEqualTo(resourceVersion());
+        finishRetry(() -> {});
         assertThatThrownBy(() -> reports().publishFenced(operation -> journal.inFence(old, operation::getAsBoolean)))
                 .isInstanceOf(SchedulerLeaseLostException.class);
+        assertThat(checkedVersion()).isLessThan(resourceVersion());
     }
 
     @Test
@@ -222,8 +335,11 @@ class WorkerBenchmarkReportPostgresTest {
             assertThat(publishedVersions()).containsExactly(1);
             reports().publishFenced(operation -> journal.inFence(replacement.lease(), operation::getAsBoolean));
             assertThat(publishedVersions()).containsExactly(1);
+            assertThat(checkedVersion()).isEqualTo(resourceVersion());
+            finishRetry(() -> {});
             assertThatThrownBy(() -> reports().publishFenced(operation -> journal.inFence(first, operation::getAsBoolean)))
                     .isInstanceOf(SchedulerLeaseLostException.class);
+            assertThat(checkedVersion()).isLessThan(resourceVersion());
         }
     }
 
@@ -336,8 +452,29 @@ class WorkerBenchmarkReportPostgresTest {
         jdbc.update("UPDATE benchmark_evaluations SET schema_hash='schema-a' WHERE id=?", firstEvaluation);
         jdbc.update("UPDATE benchmark_evaluations SET schema_hash='schema-b' WHERE id=?", secondEvaluation);
         assertThatThrownBy(this::compare).isInstanceOf(ConflictException.class);
+        assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(1, 0, 0, 1));
+        assertThat(checkedVersion()).isNull();
         assertThat(publishedVersions()).isEmpty();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_recommendations WHERE benchmark_run_id=?", Integer.class, runId)).isZero();
+    }
+
+    @Test
+    void rollbackOfReportMarkerAlsoRollsBackSnapshotAndRecommendation() {
+        jdbc.execute("""
+                ALTER TABLE benchmark_runs ADD CONSTRAINT test_report_marker_failure
+                CHECK (report_checked_resource_version IS NULL OR status <> 'COMPLETED') NOT VALID
+                """);
+        try {
+            assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(1, 0, 0, 1));
+            assertThat(checkedVersion()).isNull();
+            assertThat(publishedVersions()).isEmpty();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM benchmark_recommendations WHERE benchmark_run_id=?",
+                    Integer.class, runId)).isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE benchmark_runs DROP CONSTRAINT test_report_marker_failure");
+        }
+        assertThat(publish()).isEqualTo(new BenchmarkReportPublication.PublicationSummary(1, 1, 0, 0));
+        assertThat(checkedVersion()).isEqualTo(resourceVersion());
     }
 
     @Test
@@ -470,6 +607,28 @@ class WorkerBenchmarkReportPostgresTest {
 
     private void compare() {
         transaction.executeWithoutResult(ignored -> reports().compareIfChanged(runId));
+    }
+
+    private BenchmarkReportPublication.PublicationSummary publish() {
+        return reports().publishFenced(operation -> transaction.execute(ignored -> operation.getAsBoolean()));
+    }
+
+    private long resourceVersion() {
+        return jdbc.queryForObject("SELECT resource_version FROM benchmark_runs WHERE id=?", Long.class, runId);
+    }
+
+    private Long checkedVersion() {
+        return jdbc.queryForObject("SELECT report_checked_resource_version FROM benchmark_runs WHERE id=?", Long.class, runId);
+    }
+
+    private void finishRetry(Runnable attempts) {
+        transaction.executeWithoutResult(ignored -> {
+            jdbc.update("""
+                    UPDATE benchmark_runs SET status='RUNNING', finished_at=NULL, resource_version=resource_version+1 WHERE id=?
+                    """, runId);
+            attempts.run();
+            BenchmarkRunCompletion.finishParentIfTerminal(jdbc, runId);
+        });
     }
 
     private UUID recommendation() {

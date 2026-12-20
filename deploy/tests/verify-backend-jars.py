@@ -22,6 +22,7 @@ CHANGELOGS = {
     "153-scheduler-journal.sql",
     "154-notification-deliveries.sql",
     "155-idempotency-actor-user-id.sql",
+    "156-benchmark-report-revision.sql",
 }
 EVENT_STREAM_IMPLEMENTATION = {
     "eventstream/RunEventFeed.class",
@@ -35,7 +36,7 @@ WORKER_IMPLEMENTATION = {
     "adapters/internal/worker/WorkerObservabilityController.class",
     "adapters/plugin/shared/WorkerRunProcesses.class",
     "adapters/plugin/agent/acp/AcpProcessManager.class",
-    "adapters/plugin/agent/acp/AcpProcessSweeper.class",
+    "adapters/plugin/agent/acp/AcpDeferredCleanup.class",
     "bootstrap/WorkerRuntimeLifecycle.class",
     "adapters/plugin/assistant/AssistantAcpAdapter.class",
     "adapters/plugin/assistant/AssistantAcpSessionStore.class",
@@ -80,6 +81,7 @@ RETIRED_RUNTIME_TYPES = {
     "WorkerRuntimeConfiguration",
     "AcpCapacityScheduler",
     "AcpCodingAgentModelCatalogAdapter",
+    "AcpProcessSweeper",
     "AiNodeExecutionService$LegacyTransitions",
     "AiNodeExecutor",
     "BenchmarkDispatcher",

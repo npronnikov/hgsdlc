@@ -2849,10 +2849,6 @@
           "name": "Worker heartbeat",
           "description": "Updates the worker activity timestamp and requests a settings refresh."
         },
-        "acp-process-sweep": {
-          "name": "ACP process sweep",
-          "description": "Releases resources for exited ACP processes and processes that have been idle too long."
-        },
         "acp-deferred-cleanup": {
           "name": "ACP cleanup retry",
           "description": "Retries deferred cleanup of ACP process resources."
@@ -2932,8 +2928,6 @@
     "benchmarkLiveSessionsTitle": "Occupied benchmark ACP slots: candidates and judges, including launch reservations",
     "aiTimeout": "AI timeout",
     "aiTimeoutHint": "Maximum wait time for AI node and command execution (seconds)",
-    "acpIdleTimeout": "ACP idle timeout",
-    "acpIdleTimeoutHint": "Seconds to keep an idle ACP process alive while a run waits at a human gate",
     "acpLiveProcessLimit": "ACP live process limit",
     "acpLiveProcessLimitHint": "Maximum ACP places on one worker, including reserved places for processes starting up",
     "acpLiveStatus": "{{live}}/{{max}} live",

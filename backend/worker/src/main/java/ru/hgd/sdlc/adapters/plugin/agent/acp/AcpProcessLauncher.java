@@ -211,14 +211,10 @@ public class AcpProcessLauncher {
                 ? List.of()
                 : captureProcessTree(process.toHandle());
         try {
-            if (connection != null) {
-                AcpStderrLogWriter.write(stderrDumpPath, connection.takeStderrTail());
-            }
+            dumpStderr(started, stderrDumpPath);
         } finally {
             terminateCapturedProcessTree(processTree);
-            if (connection != null) {
-                connection.close();
-            }
+            closeUnmanagedConnection(connection);
         }
     }
 
@@ -242,20 +238,25 @@ public class AcpProcessLauncher {
         } catch (AcpRuntimeException failure) {
             throw new ManagedStopUnconfirmed(started, failure);
         }
+        dumpStderr(started, stderrDumpPath);
         try {
-            dumpStderr(started, stderrDumpPath);
-        } finally {
             if (started.connection() != null) {
                 started.connection().closeTransport();
             } else {
                 closeManagedPipes(started.process());
             }
+        } catch (RuntimeException failure) {
+            log.warn("Failed to close ACP transport after confirmed exit", failure);
         }
     }
 
     private void dumpStderr(StartedAcpProcess started, Path stderrDumpPath) {
         if (stderrDumpPath != null && started.connection() != null) {
-            AcpStderrLogWriter.write(stderrDumpPath, started.connection().takeStderrTail());
+            try {
+                AcpStderrLogWriter.write(stderrDumpPath, started.connection().takeStderrTail());
+            } catch (RuntimeException failure) {
+                log.warn("Failed to dump ACP stderr during cleanup", failure);
+            }
         }
     }
 
@@ -264,11 +265,19 @@ public class AcpProcessLauncher {
                 ? List.of()
                 : captureProcessTree(process.toHandle());
         try {
-            if (connection != null) {
-                connection.close();
-            }
+            closeUnmanagedConnection(connection);
         } finally {
             terminateCapturedProcessTree(processTree);
+        }
+    }
+
+    private void closeUnmanagedConnection(AcpClientSideConnection connection) {
+        if (connection != null) {
+            try {
+                connection.close();
+            } catch (RuntimeException failure) {
+                log.warn("Failed to close unmanaged ACP connection during cleanup", failure);
+            }
         }
     }
 
@@ -383,7 +392,7 @@ public class AcpProcessLauncher {
         } catch (InterruptedException stopped) {
             interrupted = true;
             throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", "ACP process group stop was interrupted");
-        } catch (IOException failure) {
+        } catch (IOException | RuntimeException failure) {
             var unconfirmed = new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED",
                     "ACP process exit could not be verified");
             unconfirmed.initCause(failure);

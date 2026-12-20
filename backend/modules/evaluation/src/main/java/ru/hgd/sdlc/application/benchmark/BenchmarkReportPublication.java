@@ -22,6 +22,11 @@ import java.util.function.BooleanSupplier;
 
 public class BenchmarkReportPublication extends BenchmarkReportQueries {
     private static final Logger log = LoggerFactory.getLogger(BenchmarkReportPublication.class);
+    private static final int PUBLICATION_PAGE_SIZE = 100;
+    private static final String PENDING_REPORTS = """
+            SELECT id FROM benchmark_runs WHERE status='COMPLETED'
+              AND (report_checked_resource_version IS NULL OR report_checked_resource_version <> resource_version)
+            """;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final BenchmarkRunQueries runs;
@@ -36,6 +41,7 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
 
     record RecommendationChoice(String flow, String reason) {}
     private record PreviousComparison(String evaluationIdsJson, UUID recommendationId, String recommendedFlow) {}
+    private record ReportRevision(String status, long resourceVersion, Long checkedVersion) {}
 
     @FunctionalInterface
     public interface PublicationFence {
@@ -51,44 +57,73 @@ public class BenchmarkReportPublication extends BenchmarkReportQueries {
     }
 
     public PublicationSummary publishFenced(PublicationFence fence) {
-        List<UUID> completed = jdbc.query("SELECT id FROM benchmark_runs WHERE status='COMPLETED' ORDER BY id",
-                (rs, row) -> rs.getObject(1, UUID.class));
+        long processed = 0;
         long created = 0;
         long skipped = 0;
         long failed = 0;
-        for (UUID id : completed) {
-            try {
-                if (fence.commit(() -> {
-                    try {
-                        return compareCurrentReport(id);
-                    } catch (RuntimeException problem) {
-                        throw new ReportFailure(problem);
+        UUID afterId = null;
+        while (true) {
+            List<UUID> pending = afterId == null
+                    ? jdbc.query(PENDING_REPORTS + " ORDER BY id LIMIT ?", (rs, row) -> rs.getObject(1, UUID.class),
+                            PUBLICATION_PAGE_SIZE)
+                    : jdbc.query(PENDING_REPORTS + " AND id>? ORDER BY id LIMIT ?", (rs, row) -> rs.getObject(1, UUID.class),
+                            afterId, PUBLICATION_PAGE_SIZE);
+            for (UUID id : pending) {
+                processed++;
+                try {
+                    if (fence.commit(() -> {
+                        try {
+                            return checkReport(id, true);
+                        } catch (RuntimeException problem) {
+                            throw new ReportFailure(problem);
+                        }
+                    })) {
+                        created++;
+                    } else {
+                        skipped++;
                     }
-                })) {
-                    created++;
-                } else {
-                    skipped++;
+                } catch (ReportFailure problem) {
+                    failed++;
+                    log.error("benchmark_comparison_failed run_id={}", id, problem.getCause());
                 }
-            } catch (ReportFailure problem) {
-                failed++;
-                log.error("benchmark_comparison_failed run_id={}", id, problem.getCause());
+                afterId = id;
             }
+            if (pending.size() < PUBLICATION_PAGE_SIZE) break;
         }
-        return new PublicationSummary(completed.size(), created, skipped, failed);
+        return new PublicationSummary(processed, created, skipped, failed);
     }
 
     @Transactional
     public void compareIfChanged(UUID runId) {
-        compareCurrentReport(runId);
+        checkReport(runId, false);
+    }
+
+    private boolean checkReport(UUID runId, boolean pendingOnly) {
+        // Serialize version allocation with other publishers and benchmark run status changes.
+        List<ReportRevision> revisions = jdbc.query("""
+                SELECT status, resource_version, report_checked_resource_version
+                FROM benchmark_runs WHERE id=? FOR UPDATE
+                """, (rs, row) -> new ReportRevision(rs.getString(1), rs.getLong(2), rs.getObject(3, Long.class)), runId);
+        if (revisions.isEmpty()) {
+            if (pendingOnly) return false;
+            throw new NotFoundException("Benchmark Run not found: " + runId);
+        }
+        ReportRevision revision = revisions.getFirst();
+        if (!"COMPLETED".equals(revision.status())) return false;
+        if (pendingOnly && Objects.equals(revision.checkedVersion(), revision.resourceVersion())) return false;
+
+        boolean created = compareCurrentReport(runId);
+        int updated = jdbc.update("""
+                UPDATE benchmark_runs SET report_checked_resource_version=?
+                WHERE id=? AND status='COMPLETED' AND resource_version=?
+                """, revision.resourceVersion(), runId, revision.resourceVersion());
+        if (updated != 1) {
+            throw new IllegalStateException("Benchmark Run revision changed during report publication: " + runId);
+        }
+        return created;
     }
 
     private boolean compareCurrentReport(UUID runId) {
-        // Serialize version allocation with other publishers and benchmark run status changes.
-        List<String> statuses = jdbc.query("SELECT status FROM benchmark_runs WHERE id=? FOR UPDATE",
-                (rs, row) -> rs.getString(1), runId);
-        if (statuses.isEmpty()) throw new NotFoundException("Benchmark Run not found: " + runId);
-        if (!"COMPLETED".equals(statuses.getFirst())) return false;
-
         var run = runs.get(runId);
         List<Evaluation> latest = jdbc.query("""
                 SELECT e.id, e.run_case_id, e.attempt_no, e.status, e.schema_hash,

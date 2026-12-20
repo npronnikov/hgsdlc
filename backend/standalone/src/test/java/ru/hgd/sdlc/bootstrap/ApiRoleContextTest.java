@@ -20,7 +20,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpDeferredCleanup;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
@@ -110,7 +110,7 @@ class ApiRoleContextTest {
         assertThat(context.containsBean("acpCapacityScheduler")).isFalse();
         assertThat(context.getBeansOfType(OwnedRunStartupRecovery.class)).isEmpty();
         assertThat(context.getBeansOfType(WorkerRegistrationSession.class)).isEmpty();
-        for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpProcessSweeper.class,
+        for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpDeferredCleanup.class,
                 AcpRuntimeAdapter.class, AssistantAcpAdapter.class, AssistantAcpSessionStore.class,
                 GateConversationAcpAdapter.class, GateAskService.class, OwnedAcpAttemptStart.class,
                 OwnedStepTransitions.class, DebugContinuationService.class, OwnedBenchmarkDispatcher.class,

@@ -38,7 +38,7 @@ class JobRegistryTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.register(SchedulingConfiguration.class);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("short delays", Map.of(
-                    "test.acp-sweep.interval-ms", "20", "test.acp-sweep.initial-delay-ms", "300")));
+                    "test.acp-cleanup.interval-ms", "20", "test.acp-cleanup.initial-delay-ms", "300")));
             context.registerBean("taskScheduler", ThreadPoolTaskScheduler.class, () -> {
                 var scheduler = new ThreadPoolTaskScheduler();
                 scheduler.setThreadNamePrefix("system-job-test-");
@@ -46,9 +46,9 @@ class JobRegistryTest {
             });
             context.registerBean(JobRegistry.class, () -> {
                 var jobs = new JobRegistry(context);
-                var sweep = new SystemJobs.FixedDelay(SystemJobs.ACP_PROCESS_SWEEP.job(),
-                        "${test.acp-sweep.interval-ms}", "${test.acp-sweep.initial-delay-ms}");
-                jobs.fixedDelay(sweep, () -> {
+                var cleanup = new SystemJobs.FixedDelay(SystemJobs.ACP_DEFERRED_CLEANUP.job(),
+                        "${test.acp-cleanup.interval-ms}", "${test.acp-cleanup.initial-delay-ms}");
+                jobs.fixedDelay(cleanup, () -> {
                     attempts.incrementAndGet();
                     if (entered.getCount() != 0) {
                         entered.countDown();
@@ -83,8 +83,8 @@ class JobRegistryTest {
     void detectsDuplicateNamesAcrossExecutors() {
         try (var context = new AnnotationConfigApplicationContext()) {
             var jobs = new JobRegistry(context);
-            jobs.fixedDelay(SystemJobs.ACP_PROCESS_SWEEP, () -> {});
-            var duplicate = SystemJobs.ACP_PROCESS_SWEEP.job().onExecutor("dedicated");
+            jobs.fixedDelay(SystemJobs.ACP_DEFERRED_CLEANUP, () -> {});
+            var duplicate = SystemJobs.ACP_DEFERRED_CLEANUP.job().onExecutor("dedicated");
             var timing = Timing.fixedDelay(Duration.ofSeconds(30), null);
             assertThrows(IllegalStateException.class, () -> jobs.track(duplicate, () -> timing));
             jobs.close();
@@ -109,7 +109,7 @@ class JobRegistryTest {
             context.registerBean("taskScheduler", TaskScheduler.class, () -> scheduler);
             context.registerBean(JobRegistry.class, () -> {
                 var jobs = new JobRegistry(context);
-                jobs.fixedDelay(SystemJobs.ACP_PROCESS_SWEEP, invocations::incrementAndGet);
+                jobs.fixedDelay(SystemJobs.ACP_DEFERRED_CLEANUP, invocations::incrementAndGet);
                 return jobs;
             });
             context.refresh();

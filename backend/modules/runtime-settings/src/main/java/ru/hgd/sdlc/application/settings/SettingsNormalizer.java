@@ -15,10 +15,6 @@ public class SettingsNormalizer implements PromptLanguagePolicy {
     private static final String DEFAULT_CATALOG_GITHUB_API_BASE_URL = "https://api.github.com";
     public static final String DEFAULT_LOCAL_GIT_USERNAME = ru.hgd.sdlc.application.settings.port.out.CatalogRuntimeSettingsReader.DEFAULT_LOCAL_GIT_USERNAME;
     public static final String DEFAULT_LOCAL_GIT_EMAIL = ru.hgd.sdlc.application.settings.port.out.CatalogRuntimeSettingsReader.DEFAULT_LOCAL_GIT_EMAIL;
-    private static final int DEFAULT_ACP_IDLE_TIMEOUT_SECONDS = 1800;
-    private static final int DEFAULT_ACP_GATE_IDLE_TIMEOUT_SECONDS = 180;
-    private static final int MIN_ACP_IDLE_TIMEOUT_SECONDS = 30;
-    private static final int MAX_ACP_IDLE_TIMEOUT_SECONDS = 86400;
     private static final int DEFAULT_DISK_MIN_FREE_GB = 10;
     private static final int MIN_DISK_MIN_FREE_GB = 0;
     private static final int MAX_DISK_MIN_FREE_GB = 1024;
@@ -116,51 +112,6 @@ public class SettingsNormalizer implements PromptLanguagePolicy {
             throw new ValidationException("prompt_language must be en or ru");
         }
         return normalized;
-    }
-
-    public int normalizeAcpIdleTimeoutSeconds(int idleTimeoutSeconds) {
-        return normalizeAcpTimeoutSeconds("acp_idle_timeout_seconds", idleTimeoutSeconds);
-    }
-
-    public int normalizeAcpGateIdleTimeoutSeconds(int idleTimeoutSeconds) {
-        return normalizeAcpTimeoutSeconds("acp_gate_idle_timeout_seconds", idleTimeoutSeconds);
-    }
-
-    public int resolveAcpIdleTimeoutSeconds(String idleTimeoutSeconds) {
-        return resolveAcpTimeoutSeconds(
-                "acp_idle_timeout_seconds",
-                idleTimeoutSeconds,
-                DEFAULT_ACP_IDLE_TIMEOUT_SECONDS
-        );
-    }
-
-    public int resolveAcpGateIdleTimeoutSeconds(String idleTimeoutSeconds) {
-        return resolveAcpTimeoutSeconds(
-                "acp_gate_idle_timeout_seconds",
-                idleTimeoutSeconds,
-                DEFAULT_ACP_GATE_IDLE_TIMEOUT_SECONDS
-        );
-    }
-
-    private int resolveAcpTimeoutSeconds(String fieldName, String idleTimeoutSeconds, int defaultValue) {
-        if (idleTimeoutSeconds == null || idleTimeoutSeconds.isBlank()) {
-            return defaultValue;
-        }
-        try {
-            return normalizeAcpTimeoutSeconds(fieldName, Integer.parseInt(idleTimeoutSeconds.trim()));
-        } catch (NumberFormatException ex) {
-            throw new ValidationException(fieldName + " must be an integer");
-        }
-    }
-
-    private int normalizeAcpTimeoutSeconds(String fieldName, int idleTimeoutSeconds) {
-        if (idleTimeoutSeconds < MIN_ACP_IDLE_TIMEOUT_SECONDS) {
-            throw new ValidationException(fieldName + " must be at least " + MIN_ACP_IDLE_TIMEOUT_SECONDS);
-        }
-        if (idleTimeoutSeconds > MAX_ACP_IDLE_TIMEOUT_SECONDS) {
-            throw new ValidationException(fieldName + " must not exceed " + MAX_ACP_IDLE_TIMEOUT_SECONDS);
-        }
-        return idleTimeoutSeconds;
     }
 
     public int normalizeDiskMinFreeGb(int diskMinFreeGb) {

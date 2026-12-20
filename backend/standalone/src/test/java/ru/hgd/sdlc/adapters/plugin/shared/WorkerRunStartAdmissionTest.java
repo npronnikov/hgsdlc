@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
-import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpDeferredCleanup;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
@@ -372,11 +372,11 @@ class WorkerRunStartAdmissionTest {
             var workspace = mock(RunWorkspacePaths.class);
             Path judgeRoot = Files.createDirectory(volume.resolve("judge"));
             when(workspace.resolveRunRoot(judgeRoot.toString(), caseId)).thenReturn(judgeRoot);
+            var launcher = new AcpProcessLauncher(settings, mapper, processes);
             var manager = new AcpProcessManager(settings, workspace, mock(WorkerRunProcessState.class), mapper,
-                    mock(org.springframework.context.ApplicationEventPublisher.class),
-                    new AcpProcessLauncher(settings, mapper, processes));
+                    mock(org.springframework.context.ApplicationEventPublisher.class), launcher);
             var judge = new BenchmarkJudgeAcpTurn(new AcpRuntimeAdapter(manager, settings, mapper));
-            var sweeper = new AcpProcessSweeper(manager, () -> 60);
+            var cleanup = new AcpDeferredCleanup(launcher, manager);
             var request = new BenchmarkJudgeAcpTurn.Request(caseId, 1, "qwen", "fixture-model", "Judge fixture",
                     judgeRoot, judgeRoot.resolve("prompt.txt"), judgeRoot.resolve("stdout.jsonl"),
                     judgeRoot.resolve("stderr.txt"), List.of());
@@ -394,7 +394,7 @@ class WorkerRunStartAdmissionTest {
                 assertFalse(manager.reserveBenchmarkSlot(UUID.randomUUID()));
 
                 exitConfirmed.set(true);
-                sweeper.sweepStaleProcesses();
+                cleanup.retry();
                 verify(platform).stopAndConfirm(any(), any());
                 assertEquals(1, store.readAll().size());
                 assertEquals(1, manager.benchmarkLiveCount());
@@ -402,7 +402,7 @@ class WorkerRunStartAdmissionTest {
             assertThrows(RunStoppingException.class, () -> processes.activities().enterWriter(caseId));
             assertFalse(manager.reserveBenchmarkSlot(caseId));
 
-            sweeper.sweepStaleProcesses();
+            cleanup.retry();
 
             verify(platform, times(2)).stopAndConfirm(any(), any());
             assertTrue(store.readAll().isEmpty());

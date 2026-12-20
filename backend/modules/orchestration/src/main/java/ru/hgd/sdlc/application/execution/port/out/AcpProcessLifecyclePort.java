@@ -27,8 +27,6 @@ public interface AcpProcessLifecyclePort {
 
     void stop(UUID runId, String reason);
 
-    void suspendIdle(UUID runId);
-
     /**
      * Terminate a leftover agent process and persist pid=null + {@code resultStatus} on a
      * FRESH read of the run row. The caller must NOT save its own snapshot afterwards —

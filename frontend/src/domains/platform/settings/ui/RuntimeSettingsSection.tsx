@@ -122,11 +122,6 @@ export function RuntimeSettingsSection({
             <InputNumber min={10} max={14400} style={{ width: 120 }} placeholder="900" />
           </Form.Item>
         </SettingRow>
-        <SettingRow label={t('settingsPage.acpIdleTimeout')} hint={t('settingsPage.acpIdleTimeoutHint')}>
-          <Form.Item name="acp_idle_timeout_seconds" noStyle>
-            <InputNumber min={30} max={86400} style={{ width: 120 }} placeholder="1800" />
-          </Form.Item>
-        </SettingRow>
         <SettingRow label={t('settingsPage.allowParallelRuns')} hint={t('settingsPage.allowParallelRunsHint')}>
           <Form.Item name="allow_parallel_runs" noStyle valuePropName="checked">
             <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />

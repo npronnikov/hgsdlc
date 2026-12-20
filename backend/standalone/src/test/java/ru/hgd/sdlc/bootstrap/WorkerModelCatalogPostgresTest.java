@@ -449,7 +449,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                 .isInstanceOf(IllegalTransactionStateException.class);
         assertThat(catalogConfiguration(current)).isEqualTo(beforeCatalog);
 
-        var command = new UpdateRuntimeSettingsCommand(null, "qwen", null, null, null, null, null,
+        var command = new UpdateRuntimeSettingsCommand(null, "qwen", null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null,
                 updatedCommand, null, null, null, null, null, "test");
         var failure = new IllegalStateException("injected failure after model catalog invalidation");

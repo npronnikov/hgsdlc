@@ -174,8 +174,9 @@ class ManagedWorkerExecutionTest {
         }
     }
 
-    @Test
-    void taskExitReleasesTheExactAcpSlotAfterItsNativeTreeStops() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void taskExitReleasesTheExactAcpSlotAfterItsNativeTreeStops(boolean telemetryFails) throws Exception {
         Path volume = temp.toRealPath();
         UUID instanceId = UUID.randomUUID();
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
@@ -206,10 +207,15 @@ class ManagedWorkerExecutionTest {
                     assertEquals(1, manager.liveCount());
                     assertEquals(1, tickets.readAll().size());
                     assertTrue(agent.process().isAlive());
+                    if (telemetryFails) {
+                        when(runs.findById(run.getId())).thenThrow(new IllegalStateException("database unavailable"));
+                    }
                 }
                 assertStopped(volume.resolve("task-child.pid"));
                 assertTrue(tickets.readAll().isEmpty());
                 assertEquals(0, manager.liveCount());
+                assertEquals("stopped", mapper.readTree(volume.resolve(".hgsdlc/acp/process.json").toFile())
+                        .path("status").asText());
                 manager.stop(run.getId(), "already stopped");
                 org.mockito.Mockito.verify(events).publishEvent(
                         org.mockito.ArgumentMatchers.isA(ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent.class));

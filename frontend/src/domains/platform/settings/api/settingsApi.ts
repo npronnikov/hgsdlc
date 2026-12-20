@@ -125,7 +125,6 @@ export function updateRuntimeSettings(payload: Partial<SettingsFormValues>): Pro
     // '' — явная очистка дефолта (allowClear даёт undefined, null на бэкенде = «не менять»)
     default_coding_model: payload.default_coding_model ?? '',
     ai_timeout_seconds: payload.ai_timeout_seconds,
-    acp_idle_timeout_seconds: payload.acp_idle_timeout_seconds,
     acp_max_live_processes: payload.acp_max_live_processes,
     assistant_max_sessions: payload.assistant_max_sessions,
     benchmark_max_sessions: payload.benchmark_max_sessions,

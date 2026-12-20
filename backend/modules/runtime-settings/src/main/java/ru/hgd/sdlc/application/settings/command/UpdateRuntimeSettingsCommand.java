@@ -5,8 +5,6 @@ public record UpdateRuntimeSettingsCommand(
         String codingAgent,
         String defaultCodingModel,
         Integer aiTimeoutSeconds,
-        Integer acpIdleTimeoutSeconds,
-        Integer acpGateIdleTimeoutSeconds,
         Integer acpMaxLiveProcesses,
         Integer assistantMaxSessions,
         Integer benchmarkMaxSessions,

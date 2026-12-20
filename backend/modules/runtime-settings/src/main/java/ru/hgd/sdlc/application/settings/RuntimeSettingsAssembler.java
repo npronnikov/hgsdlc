@@ -107,8 +107,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                 codingAgent,
                 normalizer.normalizeDefaultCodingModel(str(all, SettingsService.DEFAULT_CODING_MODEL_KEY, null)),
                 intOr(all, SettingsService.AI_TIMEOUT_SECONDS_KEY, 900),
-                normalizer.resolveAcpIdleTimeoutSeconds(str(all, SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY, null)),
-                normalizer.resolveAcpGateIdleTimeoutSeconds(str(all, SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY, null)),
                 intOr(all, SettingsService.ACP_MAX_LIVE_PROCESSES_KEY, 4),
                 intOr(all, SettingsService.ASSISTANT_MAX_SESSIONS_KEY, 2),
                 AcpCapacityLimits.from(all).benchmark(),
@@ -168,8 +166,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
             String codingAgent,
             String defaultCodingModel,
             int aiTimeoutSeconds,
-            Integer acpIdleTimeoutSeconds,
-            Integer acpGateIdleTimeoutSeconds,
             Integer acpMaxLiveProcesses,
             Integer assistantMaxSessions,
             Integer assistantCharsPerToken,
@@ -187,8 +183,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                 codingAgent,
                 defaultCodingModel,
                 aiTimeoutSeconds,
-                acpIdleTimeoutSeconds,
-                acpGateIdleTimeoutSeconds,
                 acpMaxLiveProcesses,
                 assistantMaxSessions,
                 null,
@@ -219,8 +213,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
             String codingAgent,
             String defaultCodingModel,
             Integer aiTimeoutSeconds,
-            Integer acpIdleTimeoutSeconds,
-            Integer acpGateIdleTimeoutSeconds,
             Integer acpMaxLiveProcesses,
             Integer assistantMaxSessions,
             Integer benchmarkMaxSessions,
@@ -273,16 +265,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                     ? aiTimeoutSeconds
                     : systemSettingStore.getAiTimeoutSeconds();
             SystemSetting aiTimeoutSetting = systemSettingStore.updateAiTimeoutSeconds(resolvedAiTimeoutSeconds, actorId);
-            int normalizedAcpIdleTimeoutSeconds = acpIdleTimeoutSeconds != null
-                    ? acpIdleTimeoutSeconds
-                    : systemSettingStore.getAcpIdleTimeoutSeconds();
-            SystemSetting acpIdleTimeoutSetting = systemSettingStore.updateAcpIdleTimeoutSeconds(
-                    normalizedAcpIdleTimeoutSeconds, actorId);
-            int normalizedAcpGateIdleTimeoutSeconds = acpGateIdleTimeoutSeconds != null
-                    ? acpGateIdleTimeoutSeconds
-                    : systemSettingStore.getAcpGateIdleTimeoutSeconds();
-            SystemSetting acpGateIdleTimeoutSetting = systemSettingStore.updateAcpGateIdleTimeoutSeconds(
-                    normalizedAcpGateIdleTimeoutSeconds, actorId);
             int normalizedAcpMaxLiveProcesses = acpMaxLiveProcesses != null
                     ? acpMaxLiveProcesses
                     : systemSettingStore.getAcpMaxLiveProcesses();
@@ -382,7 +364,7 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
 
             systemSettingStore.latestOf(
                     workspaceSetting, codingAgentSetting, defaultCodingModelSetting, aiTimeoutSetting,
-                    acpIdleTimeoutSetting, acpGateIdleTimeoutSetting, acpMaxLiveProcessesSetting,
+                    acpMaxLiveProcessesSetting,
                     assistantMaxSessionsSetting, assistantCharsPerTokenSetting, assistantStalenessMarginTokensSetting,
                     assistantTurnTimeoutSetting,
                     diskMinFreeGbSetting, workspaceRetentionDaysTerminalSetting, workspaceRetentionDaysActiveSetting,

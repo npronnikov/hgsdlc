@@ -426,53 +426,35 @@ class AcpProcessManagerTest {
     }
 
     @Test
-    void sweeperSuspendsIdleGateProcessWithoutChangingRunStatus() throws Exception {
-        AcpProcessSettings settingsService = Mockito.mock(AcpProcessSettings.class);
-        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        AcpProcessManager manager = new AcpProcessManager(
-                settingsService,
-                runWorkspacePaths,
-                new WorkerRunProcessStateService(runRepository),
-                new ObjectMapper()
-        );
+    void confirmedStopReleasesSlotEvenWhenDiagnosticWriteFails() throws Exception {
+        var settings = Mockito.mock(AcpProcessSettings.class);
+        Mockito.when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(1, 0, 0));
+        var events = Mockito.mock(ApplicationEventPublisher.class);
+        var launcher = Mockito.mock(AcpProcessLauncher.class);
+        var runs = Mockito.mock(ExecutionRunRepository.class);
+        var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class),
+                new WorkerRunProcessStateService(runs), new ObjectMapper(), events, launcher);
         UUID runId = UUID.randomUUID();
         Process process = Mockito.mock(Process.class);
-        ProcessHandle parent = Mockito.mock(ProcessHandle.class);
-        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
         Mockito.when(process.isAlive()).thenReturn(true);
-        Mockito.when(process.pid()).thenReturn(1001L);
-        Mockito.when(process.toHandle()).thenReturn(parent);
-        Mockito.when(parent.pid()).thenReturn(1001L);
-        Mockito.when(parent.descendants()).thenReturn(Stream.empty());
-        Mockito.when(parent.isAlive()).thenReturn(true, false);
-        putProcess(manager, new AcpRunProcess(
-                runId,
-                "qwen",
-                "qwen --acp",
-                process,
-                connection,
-                Path.of("/tmp/run-a"),
-                Instant.EPOCH,
-                new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.EPOCH)
-        ));
-        RunEntity run = RunEntity.builder()
-                .id(runId)
-                .status(RunStatus.WAITING_GATE)
-                .acpProcessPid(1001L)
-                .acpProcessStatus(AcpProcessStatus.IDLE)
-                .build();
-        Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(run));
-        AcpProcessSweeper sweeper = new AcpProcessSweeper(manager, () -> 30);
+        var entry = new AcpRunProcess(runId, "qwen", "qwen --acp", process,
+                Mockito.mock(AcpClientSideConnection.class), tempDir, Instant.EPOCH,
+                new AcpRunProcess.State(AcpProcessStatus.ACTIVE, Instant.EPOCH));
+        putProcess(manager, entry);
+        Mockito.when(runs.findById(runId)).thenThrow(new IllegalStateException("database unavailable"));
+        Assertions.assertEquals(1, manager.liveCount());
 
-        sweeper.sweepStaleProcesses();
+        manager.stop(runId, "before shell");
+        manager.stop(runId, "already stopped");
 
-        Assertions.assertEquals(RunStatus.WAITING_GATE, run.getStatus());
-        Assertions.assertEquals(AcpProcessStatus.SUSPENDED, run.getAcpProcessStatus());
-        Assertions.assertNull(run.getAcpProcessPid());
-        Mockito.verify(connection).close();
-        Mockito.verify(parent).destroy();
-        Mockito.verify(runRepository).save(run);
+        Assertions.assertEquals(0, manager.liveCount());
+        Assertions.assertTrue(manager.snapshot().processes().isEmpty());
+        Mockito.verify(launcher).stop(Mockito.any());
+        Mockito.verify(events).publishEvent(Mockito.isA(AcpSlotFreedEvent.class));
+        UUID nextRunId = UUID.randomUUID();
+        Mockito.when(runs.findById(nextRunId)).thenReturn(Optional.of(
+                RunEntity.builder().id(nextRunId).status(RunStatus.QUEUED).build()));
+        Assertions.assertTrue(manager.reserveRunSlot(nextRunId));
     }
 
     @Test
