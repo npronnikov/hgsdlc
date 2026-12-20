@@ -159,7 +159,9 @@ class WorkerSettingsPollingTest {
 
     private void registerHeartbeat(AnnotationConfigApplicationContext context) {
         context.registerBean(ScheduledTaskRegistrar.class, () -> {
-            var schedule = new WorkerRuntimeSchedule(key -> Optional.empty(), new JobRegistry(context), Duration.ofMillis(25));
+            var schedule = new WorkerRuntimeSchedule(key -> "runtime.worker.heartbeat-interval".equals(key)
+                    ? Optional.of(SystemSetting.builder().settingValue("25ms").build()) : Optional.empty(),
+                    new JobRegistry(context));
             return schedule.createTasks(mock(WorkerRegistrationSession.class), mock(OwnedRunDispatcher.class),
                     context.getBean(WorkerSettingsPolling.class)::requestRefresh, () -> {}, () -> {});
         });

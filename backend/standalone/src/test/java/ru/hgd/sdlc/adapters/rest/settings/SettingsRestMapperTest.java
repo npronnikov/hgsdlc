@@ -52,6 +52,8 @@ class SettingsRestMapperTest {
         Assertions.assertEquals("0 0 3 * * *", response.workspaceCleanupCron());
         Assertions.assertEquals(10, response.serverMetricIntervalSeconds());
         Assertions.assertEquals(7, response.serverMetricRetentionDays());
+        Assertions.assertEquals(7, response.schedulerHistoryRetentionDays());
+        Assertions.assertEquals(30, response.assistantChatRetentionDays());
         Assertions.assertEquals("qwen3-coder-plus", response.defaultCodingModel());
         Assertions.assertTrue(response.runEventsEnabled());
     }
@@ -74,6 +76,8 @@ class SettingsRestMapperTest {
                 "0 0 3 * * *",
                 10,
                 7,
+                7,
+                30,
                 false,
                 true,
                 "ru",

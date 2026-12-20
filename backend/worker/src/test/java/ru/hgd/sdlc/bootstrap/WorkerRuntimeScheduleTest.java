@@ -9,7 +9,6 @@ import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.bootstrap.scheduling.SystemJobs;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
-import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -37,7 +36,7 @@ class WorkerRuntimeScheduleTest {
                     return Optional.of(SystemSetting.builder().settingValue("10ms").build());
                 }
                 return Optional.empty();
-            }, new JobRegistry(context), Duration.ofMinutes(1));
+            }, new JobRegistry(context));
             context.registerBean(ScheduledTaskRegistrar.class, () -> schedule.createTasks(
                     mock(WorkerRegistrationSession.class), dispatcher, () -> {}, () -> {}, () -> {}));
             context.registerBean("tasksScheduledDuringInitialization", Boolean.class,

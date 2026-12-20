@@ -2,11 +2,18 @@ package ru.hgd.sdlc.scheduler;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.LifecycleProcessor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
+
+import javax.sql.DataSource;
 import ru.hgd.sdlc.application.scheduling.*;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -15,8 +22,57 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 abstract class SchedulerRecoveryContracts extends SchedulerJournalContracts {
+    @Test void productionRegistersAllJobsEvenWhenOldOrTestSelectionPropertiesArePresent() {
+        // Register actual production beans but do not execute any business jobs in this fixture.
+        var runner = new ApplicationContextRunner()
+                .withUserConfiguration(SchedulerRuntimeConfiguration.class)
+                .withPropertyValues("hgsdlc.scheduler.enabled=true", "hgsdlc.application.role=api",
+                        "spring.profiles.active=test", "hgsdlc.scheduler.jobs=run-schedule-dispatch",
+                        "HGSDLC_SCHEDULER_JOBS=notification-delivery", "test.scheduler.jobs=idempotency-prune")
+                .withBean("lifecycleProcessor", LifecycleProcessor.class, () -> mock(LifecycleProcessor.class))
+                .withBean(DataSource.class, () -> datasource, definition -> definition.setDestroyMethodName(""))
+                .withBean(JdbcTemplate.class, () -> jdbc)
+                .withBean(SchedulerTimingDefaults.class, () -> new SchedulerTimingDefaults(Duration.ofSeconds(30)))
+                .withBean(JdbcSchedulerInvocationJournal.class, () -> journal)
+                .withBean(SchedulerWorkerDirectory.class, () -> mock(SchedulerWorkerDirectory.class))
+                .withBean(SchedulerInvocationExecutor.class, () -> mock(SchedulerInvocationExecutor.class))
+                .withBean(SchedulerWorkerDelivery.class, () -> mock(SchedulerWorkerDelivery.class))
+                .withBean(SchedulerHistoryRetentionPolicy.class, () -> () -> 7);
+        for (var name : SchedulerJobName.values()) {
+            if (name.scope() == SchedulerJobName.Scope.GLOBAL && name != SchedulerJobName.SCHEDULER_WORKER_SYNC
+                    && name != SchedulerJobName.SCHEDULER_HISTORY_PRUNE) {
+                runner = runner.withBean(name.id(), ScheduledJobHandler.class, () -> {
+                    var handler = mock(ScheduledJobHandler.class);
+                    when(handler.job()).thenReturn(name);
+                    return handler;
+                });
+            }
+        }
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            var catalog = context.getBean(SchedulerJobCatalog.class);
+            var engine = context.getBean(SchedulerEngine.class);
+            for (var name : SchedulerJobName.values()) {
+                if (name.scope() == SchedulerJobName.Scope.GLOBAL) {
+                    assertThat(engine.ensureScheduled(SchedulerTaskData.create(name, null,
+                            catalog.get(name).firstDue(Instant.now())))).isTrue();
+                }
+            }
+            engine.reconcileWorkers(List.of("ready-worker"));
+            assertThat(engine.schedules(null)).extracting(entry -> entry.task().job())
+                    .containsExactlyInAnyOrderElementsOf(EnumSet.allOf(SchedulerJobName.class));
+            assertThat(engine.schedules(null)).filteredOn(entry -> entry.task().job().scope() == SchedulerJobName.Scope.WORKER)
+                    .allSatisfy(entry -> assertThat(entry.task().workerId()).isEqualTo("ready-worker"));
+            assertThat(engine.schedules(null)).extracting(entry -> entry.task().job())
+                    .contains(SchedulerJobName.SCHEDULER_WORKER_SYNC, SchedulerJobName.WORKER_METRIC_PRUNE,
+                            SchedulerJobName.IDEMPOTENCY_PRUNE, SchedulerJobName.NOTIFICATION_DELIVERY);
+        });
+    }
+
     @Test void twoEnginesAdvanceCommittedResultWithoutRepeatingBusinessHandler() {
         var original = task();
         journal.createOrRead(original);

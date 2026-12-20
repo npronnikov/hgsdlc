@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -21,8 +20,6 @@ import ru.hgd.sdlc.application.settings.OperationalSettingsReader;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
-
-import java.time.Duration;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional(RuntimeRole.class)
@@ -46,8 +43,8 @@ public class WorkerRuntimeTimersConfiguration {
     ScheduledTaskRegistrar ownedWorkerTimers(WorkerSettingQueries settings,
             WorkerRegistrationSession session, OwnedRunDispatcher dispatcher,
             WorkerRuntimeLifecycle lifecycle, ObjectProvider<WorkerModelDiscovery> models, WorkerSettingsPolling polling,
-            @Value("${hgsdlc.worker.settings-poll-interval:60s}") Duration legacySettingsInterval, JobRegistry jobs) {
-        return new WorkerRuntimeSchedule(settings::findById, jobs, legacySettingsInterval)
+            JobRegistry jobs) {
+        return new WorkerRuntimeSchedule(settings::findById, jobs)
                 .createTasks(session, dispatcher, polling::requestRefresh,
                         lifecycle::pollOperatorShutdown, () -> models.ifAvailable(WorkerModelDiscovery::wake));
     }

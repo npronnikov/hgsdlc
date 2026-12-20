@@ -261,7 +261,7 @@ class WorkerRuntimeCompositionTest {
             var timers = new WorkerRuntimeTimersConfiguration().ownedWorkerTimers(mock(SettingsRepository.class),
                     mock(WorkerRegistrationSession.class), dispatcher, lifecycle,
                     context.getBeanProvider(WorkerModelDiscovery.class), mock(WorkerSettingsPolling.class),
-                    Duration.ofSeconds(60), new JobRegistry(context));
+                    new JobRegistry(context));
             try {
                 assertThat(timers.getFixedDelayTaskList()).isEmpty();
                 assertThat(timers.getTriggerTaskList()).hasSize(2);

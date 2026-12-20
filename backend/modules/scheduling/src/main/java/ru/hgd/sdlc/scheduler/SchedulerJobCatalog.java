@@ -16,10 +16,17 @@ import java.util.function.Supplier;
 
 public final class SchedulerJobCatalog {
     private final Environment environment;
+    private final Map<SchedulerJobName, Duration> initialDelays;
     private final Map<SchedulerJobName, SchedulerJobDefinition> definitions = new EnumMap<>(SchedulerJobName.class);
 
     public SchedulerJobCatalog(Environment environment, SchedulerTimingDefaults timing) {
+        this(environment, timing, Map.of());
+    }
+
+    SchedulerJobCatalog(Environment environment, SchedulerTimingDefaults timing,
+                        Map<SchedulerJobName, Duration> initialDelays) {
         this.environment = environment;
+        this.initialDelays = Map.copyOf(initialDelays);
         fixed(SchedulerJobName.RUN_SCHEDULE_DISPATCH, SchedulerTimingDefaults.RUN_SCHEDULE_DISPATCH);
         fixed(SchedulerJobName.PR_QUEUE, SchedulerTimingDefaults.PR_QUEUE);
         fixed(SchedulerJobName.CATALOG_PR_QUEUE, SchedulerTimingDefaults.CATALOG_PR_QUEUE);
@@ -49,18 +56,17 @@ public final class SchedulerJobCatalog {
     }
 
     private void fixed(SchedulerJobName name, SchedulerTimingDefaults.FixedDelay source) {
-        fixed(name, () -> {
-            String value = environment.resolveRequiredPlaceholders(source.initialDelay());
-            return value.isBlank() ? Duration.ZERO : SchedulerTimingDefaults.parseDuration(value);
-        }, () -> SchedulerTimingDefaults.parseDuration(environment.resolveRequiredPlaceholders(source.interval())));
+        fixed(name, source::initialDelay,
+                () -> SchedulerTimingDefaults.parseDuration(environment.resolveRequiredPlaceholders(source.interval())));
     }
 
     private void fixed(SchedulerJobName name, Supplier<Duration> initialDelay, Supplier<Duration> interval) {
+        Duration firstDelay = initialDelays.getOrDefault(name, initialDelay.get());
         definitions.put(name, new SchedulerJobDefinition() {
             @Override public SchedulerJobName name() { return name; }
-            @Override public Timing timing() { return Timing.fixedDelay(interval.get(), initialDelay.get()); }
+            @Override public Timing timing() { return Timing.fixedDelay(interval.get(), firstDelay); }
             @Override public Instant firstDue(Instant now) {
-                Duration delay = initialDelay.get();
+                Duration delay = firstDelay;
                 if (delay.isNegative()) throw new IllegalArgumentException("Initial delay cannot be negative");
                 return now.plus(delay);
             }

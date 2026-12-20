@@ -4,7 +4,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
-import ru.hgd.sdlc.application.assistant.service.AssistantChatProperties;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantPromptBuilder;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
@@ -73,7 +72,7 @@ class AssistantConversationLocksRetainedLeakReproTest {
                 mock(AssistantChatMessageRepository.class),
                 mock(AssistantPromptBuilder.class),
                 mock(AuthSessionRepository.class),
-                new AssistantChatProperties(),
+                () -> 30,
                 mock(AssistantProposalService.class),
                 mock(AssistantConversationOwnerStore.class),
                 mock(AssistantConversationCleanup.class));

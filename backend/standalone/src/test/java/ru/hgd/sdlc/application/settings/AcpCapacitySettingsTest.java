@@ -41,7 +41,7 @@ class AcpCapacitySettingsTest {
 
     UpdateRuntimeSettingsCommand limits(Integer total, Integer assistant, Integer benchmark) {
         return new UpdateRuntimeSettingsCommand(null, null, null, null, total, assistant, benchmark,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test");
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test");
     }
 
     @Test

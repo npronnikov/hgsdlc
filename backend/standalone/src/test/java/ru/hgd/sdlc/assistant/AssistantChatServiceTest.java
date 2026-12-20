@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
-import ru.hgd.sdlc.application.assistant.service.AssistantChatProperties;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnInput;
 import ru.hgd.sdlc.application.assistant.service.AssistantPromptBuilder;
@@ -64,7 +64,7 @@ class AssistantChatServiceTest {
     private AssistantChatMessageRepository chatMessageRepository;
     private AssistantPromptBuilder promptBuilder;
     private AuthSessionRepository authSessionRepository;
-    private AssistantChatProperties chatProperties;
+    private int retentionDays;
     private AssistantProposalService assistantProposalService;
     private AssistantChatService service;
     private AssistantConversationOwnerStore owners;
@@ -77,7 +77,7 @@ class AssistantChatServiceTest {
         chatMessageRepository = mock(AssistantChatMessageRepository.class);
         promptBuilder = mock(AssistantPromptBuilder.class);
         authSessionRepository = mock(AuthSessionRepository.class);
-        chatProperties = new AssistantChatProperties();
+        retentionDays = 30;
         assistantProposalService = mock(AssistantProposalService.class);
         // Pass through the rendered text for persistence-focused tests.
         when(assistantProposalService.renderBlocks(any()))
@@ -88,7 +88,7 @@ class AssistantChatServiceTest {
         cleanup = mock(AssistantConversationCleanup.class);
         when(cleanup.expire(any(), any())).thenReturn(new AssistantConversationCleanup.Expired(0, 0));
         service = new AssistantChatService(
-                conversationRepository, chatMessageRepository, promptBuilder, authSessionRepository, chatProperties,
+                conversationRepository, chatMessageRepository, promptBuilder, authSessionRepository, () -> retentionDays,
                 assistantProposalService, owners, cleanup);
     }
 
@@ -611,7 +611,7 @@ class AssistantChatServiceTest {
 
     @Test
     void sweepRetentionDisabledAtZeroDays() {
-        chatProperties.setRetentionDays(0);
+        retentionDays = 0;
 
         service.sweepExpiredConversations();
 
@@ -821,13 +821,13 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
     private AssistantChatService assistantChatService;
 
     @Autowired
-    private AssistantChatProperties chatProperties;
+    private SystemSettingStore settings;
 
     @BeforeEach
     void setUp() {
         setUpAssistantTables("sweep-owner-");
         jdbcTemplate.execute("DELETE FROM sessions WHERE token LIKE 'sweep-tok-%'");
-        chatProperties.setRetentionDays(30);
+        settings.updateAssistantChatRetentionDays(30, "test");
     }
 
     private UUID insertSession(String token, Instant expiresAt) {
@@ -936,11 +936,12 @@ class AssistantConversationLifecycleSweepTest extends AssistantChatIntegrationTe
         UUID stale = assistantChatService.createConversation(ownerUserId, null, null).getId();
         jdbcTemplate.update("UPDATE assistant_conversations SET updated_at = ? WHERE id = ?",
                 Timestamp.from(Instant.now().minus(400, ChronoUnit.DAYS)), stale);
-        chatProperties.setRetentionDays(0);
+        settings.updateAssistantChatRetentionDays(0, "test");
 
         assistantChatService.sweepExpiredConversations();
 
         assertEquals(0, deletedCount(stale), "retention-days=0 = keep forever");
+        settings.updateAssistantChatRetentionDays(30, "test");
     }
 }
 

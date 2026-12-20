@@ -50,6 +50,7 @@ export function SettingsPage(): JSX.Element {
   const isReadOnlyMcpSettings = !canEditMcpSettings(user);
   const showRuntimeSettings = activeSection === 'execution';
   const showWorkers = activeSection === 'workers';
+  const showObservability = activeSection === 'background-jobs' || activeSection === 'cleanup-metrics';
   const workerSelection = useWorkerSelection(showWorkers || showRuntimeSettings);
   const settings = useSettings(isReadOnlySettings);
   const {
@@ -142,7 +143,7 @@ export function SettingsPage(): JSX.Element {
         )}
       </HeaderActionsPortal>
 
-      <div className={showWorkers ? 'settings-body settings-workers' : 'settings-body'}>
+      <div className={`settings-body${showWorkers ? ' settings-workers' : showObservability ? ' settings-observability' : ''}`}>
         <nav className="settings-subnav">
           {SETTINGS_SECTIONS.map(({ key, titleKey }) => (
             <button
@@ -153,6 +154,9 @@ export function SettingsPage(): JSX.Element {
               onClick={() => {
                 if (requestedSection === key) return;
                 const nextParams = new URLSearchParams(searchParams);
+                for (const param of ['job', 'worker', 'view', 'focus']) {
+                  nextParams.delete(param);
+                }
                 nextParams.set('section', key);
                 setSearchParams(nextParams);
               }}
@@ -235,10 +239,7 @@ export function SettingsPage(): JSX.Element {
           {activeSection === 'background-jobs' && <SystemJobsSection />}
 
           {!loading && activeSection === 'cleanup-metrics' && (
-            <>
-              <ServerStateSection mode="settings" readOnly={isReadOnlySettings} />
-              <SystemJobsSection cleanupAndMetrics />
-            </>
+            <ServerStateSection mode="settings" readOnly={isReadOnlySettings} />
           )}
 
           {showWorkers && !loading && (

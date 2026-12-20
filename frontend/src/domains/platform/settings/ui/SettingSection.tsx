@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 export { SettingRow } from '@shared/ui/SettingRow';
 
 interface SettingSectionProps {
+  id?: string;
   title: string;
   desc?: string;
   children: ReactNode;
@@ -14,9 +15,11 @@ interface SettingSectionProps {
   extra?: ReactNode;
 }
 
-export function SettingSection({ title, desc, children, last, extra }: SettingSectionProps): JSX.Element {
+export function SettingSection({ id, title, desc, children, last, extra }: SettingSectionProps): JSX.Element {
   return (
     <div
+      id={id}
+      tabIndex={id ? -1 : undefined}
       style={{
         marginBottom: last ? 0 : 28,
         paddingBottom: last ? 0 : 24,

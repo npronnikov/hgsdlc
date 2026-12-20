@@ -16,11 +16,13 @@ import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.publication.PublicationPrPollService;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.ScheduledRunWake;
+import ru.hgd.sdlc.application.scheduling.SchedulerHistoryRetentionPolicy;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
 import ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException;
 import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.webhook.port.in.NotificationDeliveryUseCase;
 
@@ -47,6 +49,11 @@ public class ApiSchedulerDomainConfiguration {
             if (!invocation.ownsLease()) throw new SchedulerLeaseLostException();
             return processed(publications.pollPrMergeStatus());
         });
+    }
+
+    @Bean
+    SchedulerHistoryRetentionPolicy schedulerHistoryRetentionPolicy(SystemSettingStore settings) {
+        return settings::getSchedulerHistoryRetentionDays;
     }
 
     @Bean

@@ -23,6 +23,19 @@ class RuntimeSettingsAssemblerTest {
     }
 
     @Test
+    void retentionPolicyUpdatesDoNotInvalidateTheModelCatalog() {
+        var before = runtimeSettings("model-a", "codex-acp");
+        Mockito.when(before.schedulerHistoryRetentionDays()).thenReturn(7);
+        Mockito.when(before.assistantChatRetentionDays()).thenReturn(30);
+        var after = runtimeSettings("model-a", "codex-acp");
+        Mockito.when(after.schedulerHistoryRetentionDays()).thenReturn(45);
+        Mockito.when(after.assistantChatRetentionDays()).thenReturn(0);
+
+        Assertions.assertEquals(RuntimeSettingsAssembler.ModelCatalogFingerprint.from(before),
+                RuntimeSettingsAssembler.ModelCatalogFingerprint.from(after));
+    }
+
+    @Test
     void runPublishModeEnumExposesCodeAndLabel() {
         Assertions.assertAll(
                 () -> Assertions.assertEquals("branch", ru.hgd.sdlc.domain.execution.RunPublishMode.BRANCH.apiValue()),

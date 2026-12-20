@@ -374,9 +374,8 @@ SELECT to_regclass('public.rules') AS legacy_rules_table;
 - Установите и проверьте `opencode acp`, если выбран coding agent OpenCode.
 - Для агентов, работающих через ACP, проверьте model discovery, idle timeouts и
   `acp_max_live_processes`.
-- Если стандартные интервалы планировщика не подходят, задайте
-  `RUN_SCHEDULE_DISPATCH_INTERVAL_MS` и
-  `RUN_SCHEDULE_DISPATCH_INITIAL_DELAY_MS`.
+- Если стандартная периодичность диспетчера календаря не подходит, задайте
+  `RUN_SCHEDULE_DISPATCH_INTERVAL_MS`.
 - Если политика retry отличается от стандартной, переопределите
   `runtime.retryable-node-error-codes` в конфигурации Spring.
 

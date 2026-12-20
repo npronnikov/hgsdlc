@@ -16,6 +16,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
 import java.nio.file.Path;
 import java.sql.Timestamp;
@@ -31,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 @SpringBootTest(classes = ApiApplication.class, properties = {
         "hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=false",
-        "hgsdlc.worker.execution-profile-key=cleanup-test", "assistant.chat.retention-days=1"
+        "hgsdlc.worker.execution-profile-key=cleanup-test"
 })
 class AssistantCleanupProducerPostgresTest {
     @Container
@@ -48,6 +49,7 @@ class AssistantCleanupProducerPostgresTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired AssistantChatService chats;
     @Autowired GateChatStore gates;
+    @Autowired SystemSettingStore settings;
     @Autowired PlatformTransactionManager transactions;
 
     private UUID user;
@@ -55,6 +57,7 @@ class AssistantCleanupProducerPostgresTest {
 
     @BeforeEach
     void seedOwner() {
+        settings.updateAssistantChatRetentionDays(1, "test");
         user = UUID.randomUUID();
         owner = "chat-owner-" + user;
         jdbc.update("INSERT INTO users (id, username, display_name, created_at) VALUES (?, ?, 'Cleanup test', now())",
@@ -103,6 +106,26 @@ class AssistantCleanupProducerPostgresTest {
         assertThat(pending(oldGate)).isEmpty();
         assertThat(deleted(unplaced)).isTrue();
         assertThat(pending(unplaced)).isEmpty();
+    }
+
+    @Test
+    void updatedRetentionIsReadOnNextSweepWithoutDisablingAuthExpiry() {
+        assertThat(settings.getAssistantChatRetentionDays()).isEqualTo(1);
+        var now = Instant.now();
+        var auth = conversation(owner, "ASSISTANT", UUID.randomUUID(), now);
+        var retention = conversation(owner, "ASSISTANT", null, now.minus(2, ChronoUnit.DAYS));
+        try {
+            settings.updateAssistantChatRetentionDays(0, "test");
+            chats.sweepExpiredConversations();
+            assertThat(deleted(auth)).isTrue();
+            assertThat(deleted(retention)).isFalse();
+
+            settings.updateAssistantChatRetentionDays(1, "test");
+            chats.sweepExpiredConversations();
+            assertThat(deleted(retention)).isTrue();
+        } finally {
+            settings.updateAssistantChatRetentionDays(1, "test");
+        }
     }
 
     @Test

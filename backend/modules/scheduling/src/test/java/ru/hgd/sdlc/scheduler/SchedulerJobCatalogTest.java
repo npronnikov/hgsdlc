@@ -3,26 +3,61 @@ package ru.hgd.sdlc.scheduler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerTimingDefaults;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class SchedulerJobCatalogTest {
-    @Test void preservesLegacySettingsAndUsesLatestFixedDelayAfterCompletion() {
-        var environment = new MockEnvironment().withProperty("runtime.pr-state-poll-interval-ms", "12000");
+    @ParameterizedTest
+    @CsvSource({
+            "run-schedule-dispatch,runtime.scheduler.run-schedules.dispatch-interval-ms,30,10",
+            "pr-queue,runtime.pr-queue.interval-ms,30,20",
+            "catalog-pr-queue,runtime.pr-queue.interval-ms,30,20",
+            "benchmark-dispatch,benchmark.dispatch-interval-ms,60,15",
+            "benchmark-evidence,benchmark.evidence-interval-ms,30,18",
+            "benchmark-judge,benchmark.judge-interval-ms,30,22",
+            "benchmark-report,benchmark.judge-interval-ms,30,22",
+            "notification-delivery,hgsdlc.notifications.delivery-interval,10,0",
+            "scheduler-worker-sync,hgsdlc.scheduler.worker-sync-interval,10,0",
+            "scheduler-history-prune,hgsdlc.scheduler.history-prune-interval,3600,60"
+    })
+    void usesCurrentRecurringPropertiesAndFixedFirstDelays(String id, String property, long interval, long initial) {
+        var environment = new MockEnvironment();
         var catalog = new SchedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)));
         var now = Instant.parse("2026-03-28T15:00:00Z");
-        var queue = catalog.get(SchedulerJobName.PR_QUEUE);
-        assertThat(queue.firstDue(now)).isEqualTo(now.plusSeconds(20));
-        assertThat(queue.nextDue(now)).isEqualTo(now.plusSeconds(12));
-        environment.setProperty("runtime.pr-queue.interval-ms", "5000");
-        assertThat(queue.nextDue(now)).isEqualTo(now.plusSeconds(5));
-        assertThat(catalog.get(SchedulerJobName.BENCHMARK_REPORT).firstDue(now)).isEqualTo(now.plusSeconds(22));
+        var definition = catalog.get(SchedulerJobName.of(id));
+        assertThat(definition.firstDue(now)).isEqualTo(now.plusSeconds(initial));
+        assertThat(definition.nextDue(now)).isEqualTo(now.plusSeconds(interval));
+        environment.setProperty(property, "1234");
+        assertThat(definition.nextDue(now)).isEqualTo(now.plusMillis(1234));
+        assertThat(definition.firstDue(now)).isEqualTo(now.plusSeconds(initial));
+    }
+
+    @Test void usesDeploymentEnvironmentOverridesForRecurringPeriods() {
+        var environment = new MockEnvironment();
+        environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource("deployment", Map.of(
+                "BENCHMARK_JUDGE_INTERVAL_MS", "23000", "HGSDLC_SCHEDULER_HISTORY_PRUNE_INTERVAL", "2h")));
+        var catalog = new SchedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)));
+        var now = Instant.parse("2026-03-28T15:00:00Z");
+        assertThat(catalog.get(SchedulerJobName.BENCHMARK_JUDGE).nextDue(now)).isEqualTo(now.plusSeconds(23));
+        assertThat(catalog.get(SchedulerJobName.BENCHMARK_REPORT).nextDue(now)).isEqualTo(now.plusSeconds(23));
+        assertThat(catalog.get(SchedulerJobName.SCHEDULER_HISTORY_PRUNE).nextDue(now)).isEqualTo(now.plus(Duration.ofHours(2)));
+    }
+
+    @Test void testFixtureMayOverrideTheInitialDelayExplicitly() {
+        var catalog = new SchedulerJobCatalog(new MockEnvironment(), new SchedulerTimingDefaults(Duration.ofSeconds(30)),
+                Map.of(SchedulerJobName.RUN_SCHEDULE_DISPATCH, Duration.ZERO));
+        var now = Instant.parse("2026-03-28T15:00:00Z");
+        assertThat(catalog.get(SchedulerJobName.RUN_SCHEDULE_DISPATCH).firstDue(now)).isEqualTo(now);
+        assertThat(catalog.get(SchedulerJobName.RUN_SCHEDULE_DISPATCH).nextDue(now)).isEqualTo(now.plusSeconds(30));
     }
 
     @ParameterizedTest
@@ -46,21 +81,29 @@ class SchedulerJobCatalogTest {
     }
 
     @Test
-    void calendarDelayUsesLegacyKeysOnlyWhenPrimaryKeysAreAbsent() {
-        var environment = new MockEnvironment();
+    void removedRecurringAliasesAndInitialDelayPropertiesAreIgnored() {
+        var environment = new MockEnvironment()
+                .withProperty("runtime.schedule.dispatch-interval-ms", "130")
+                .withProperty("runtime.schedule.dispatch-initial-delay-ms", "120")
+                .withProperty("runtime.pr-state-poll-interval-ms", "130")
+                .withProperty("runtime.pr-state-poll-initial-delay-ms", "120")
+                .withProperty("runtime.scheduler.run-schedules.dispatch-initial-delay-ms", "120")
+                .withProperty("runtime.pr-queue.initial-delay-ms", "120")
+                .withProperty("benchmark.dispatch-initial-delay-ms", "120")
+                .withProperty("benchmark.evidence-initial-delay-ms", "120")
+                .withProperty("benchmark.judge-initial-delay-ms", "120");
         var catalog = new SchedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)));
-        var definition = catalog.get(SchedulerJobName.RUN_SCHEDULE_DISPATCH);
         var now = Instant.parse("2026-03-28T15:00:00Z");
-        assertThat(definition.nextDue(now)).isEqualTo(now.plusSeconds(30));
-        assertThat(definition.firstDue(now)).isEqualTo(now.plusSeconds(10));
-        environment.setProperty("runtime.schedule.dispatch-interval-ms", "130");
-        environment.setProperty("runtime.schedule.dispatch-initial-delay-ms", "120");
-        assertThat(definition.nextDue(now)).isEqualTo(now.plusMillis(130));
-        assertThat(definition.firstDue(now)).isEqualTo(now.plusMillis(120));
-        environment.setProperty("runtime.scheduler.run-schedules.dispatch-interval-ms", "50");
-        environment.setProperty("runtime.scheduler.run-schedules.dispatch-initial-delay-ms", "20");
-        assertThat(definition.nextDue(now)).isEqualTo(now.plusMillis(50));
-        assertThat(definition.firstDue(now)).isEqualTo(now.plusMillis(20));
+        assertThat(catalog.get(SchedulerJobName.RUN_SCHEDULE_DISPATCH).nextDue(now)).isEqualTo(now.plusSeconds(30));
+        assertThat(catalog.get(SchedulerJobName.PR_QUEUE).nextDue(now)).isEqualTo(now.plusSeconds(30));
+        assertThat(catalog.get(SchedulerJobName.CATALOG_PR_QUEUE).nextDue(now)).isEqualTo(now.plusSeconds(30));
+        assertThat(catalog.get(SchedulerJobName.RUN_SCHEDULE_DISPATCH).firstDue(now)).isEqualTo(now.plusSeconds(10));
+        assertThat(catalog.get(SchedulerJobName.PR_QUEUE).firstDue(now)).isEqualTo(now.plusSeconds(20));
+        assertThat(catalog.get(SchedulerJobName.CATALOG_PR_QUEUE).firstDue(now)).isEqualTo(now.plusSeconds(20));
+        assertThat(catalog.get(SchedulerJobName.BENCHMARK_DISPATCH).firstDue(now)).isEqualTo(now.plusSeconds(15));
+        assertThat(catalog.get(SchedulerJobName.BENCHMARK_EVIDENCE).firstDue(now)).isEqualTo(now.plusSeconds(18));
+        assertThat(catalog.get(SchedulerJobName.BENCHMARK_JUDGE).firstDue(now)).isEqualTo(now.plusSeconds(22));
+        assertThat(catalog.get(SchedulerJobName.BENCHMARK_REPORT).firstDue(now)).isEqualTo(now.plusSeconds(22));
     }
 
     @Test

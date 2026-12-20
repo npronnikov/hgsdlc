@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import ru.hgd.sdlc.bootstrap.TestSchedulerJobSelectionConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,13 +55,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Real launch/scheduler, HTTP/security, H2 and local Git; no live SCM or external AI. */
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.scheduler.enabled=true",
-        "hgsdlc.scheduler.jobs=run-schedule-dispatch"
+        "test.scheduler.jobs=run-schedule-dispatch"
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
-@Import(RuntimeIntegrationTestConfig.class)
+@Import({RuntimeIntegrationTestConfig.class, TestSchedulerJobSelectionConfiguration.class})
 class GateRoleReviewRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     @Autowired RunScheduleJpaRepository schedules;
     @Autowired OwnedRunScheduleState calendar;

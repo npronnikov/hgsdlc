@@ -913,6 +913,8 @@ class PublicationServiceTest {
                 "0 0 * * * *",
                 10,
                 7,
+                7,
+                30,
                 true,
                 false,
                 "en",

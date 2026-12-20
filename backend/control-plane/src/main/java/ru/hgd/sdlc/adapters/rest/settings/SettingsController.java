@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.rest.settings;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 
 import org.springframework.http.HttpHeaders;
@@ -223,6 +224,10 @@ public class SettingsController {
             @JsonProperty("workspace_cleanup_cron") String workspaceCleanupCron,
             @JsonProperty("server_metric_interval_seconds") Integer serverMetricIntervalSeconds,
             @JsonProperty("server_metric_retention_days") Integer serverMetricRetentionDays,
+            @JsonProperty("scheduler_history_retention_days")
+            @JsonDeserialize(using = RetentionDaysDeserializer.class) Integer schedulerHistoryRetentionDays,
+            @JsonProperty("assistant_chat_retention_days")
+            @JsonDeserialize(using = RetentionDaysDeserializer.class) Integer assistantChatRetentionDays,
             @JsonProperty("allow_parallel_runs") Boolean allowParallelRuns,
             @JsonProperty("run_events_enabled") Boolean runEventsEnabled,
             @JsonProperty("prompt_language") String promptLanguage,
@@ -250,6 +255,8 @@ public class SettingsController {
             @JsonProperty("workspace_cleanup_cron") String workspaceCleanupCron,
             @JsonProperty("server_metric_interval_seconds") int serverMetricIntervalSeconds,
             @JsonProperty("server_metric_retention_days") int serverMetricRetentionDays,
+            @JsonProperty("scheduler_history_retention_days") int schedulerHistoryRetentionDays,
+            @JsonProperty("assistant_chat_retention_days") int assistantChatRetentionDays,
             @JsonProperty("allow_parallel_runs") boolean allowParallelRuns,
             @JsonProperty("run_events_enabled") boolean runEventsEnabled,
             @JsonProperty("prompt_language") String promptLanguage,

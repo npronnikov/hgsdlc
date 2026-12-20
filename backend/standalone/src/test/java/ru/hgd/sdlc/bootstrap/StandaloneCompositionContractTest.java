@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import org.springframework.context.annotation.Import;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -87,12 +88,13 @@ import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@Import(TestSchedulerJobSelectionConfiguration.class)
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=standalone",
-        "hgsdlc.scheduler.enabled=true", "hgsdlc.scheduler.jobs=run-schedule-dispatch",
+        "hgsdlc.application.role=standalone", "hgsdlc.worker.cleanup-enabled=false", "HGSDLC_WORKER_CLEANUP_ENABLED=false",
+        "hgsdlc.scheduler.enabled=true", "test.scheduler.jobs=run-schedule-dispatch",
         "hgsdlc.scheduler.polling-interval=100ms",
         "runtime.scheduler.run-schedules.dispatch-interval-ms=200",
-        "runtime.scheduler.run-schedules.dispatch-initial-delay-ms=0"
+        "test.scheduler.calendar-initial-delay=0ms"
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -126,6 +128,9 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
         assertThat(fixtureContext.getBean(SchedulerWorkerDelivery.class)).isInstanceOf(LocalSchedulerWorkerDelivery.class);
         assertThat(fixtureContext.getBeansOfType(ScheduledJobHandler.class).values())
                 .filteredOn(handler -> handler.job() == SchedulerJobName.RUN_SCHEDULE_DISPATCH).hasSize(1);
+        assertThat(fixtureContext.containsBean("workerWorkspaceCleanupJob")).isTrue();
+        assertThat(fixtureContext.containsBean("workerWorkspaceCleanupSchedule")).isTrue();
+        assertThat(fixtureContext.containsBean("workerWorkspaceCleanupExecutor")).isTrue();
         assertThat(fixtureContext.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
                 .containsExactlyInAnyOrder("acp-deferred-cleanup",

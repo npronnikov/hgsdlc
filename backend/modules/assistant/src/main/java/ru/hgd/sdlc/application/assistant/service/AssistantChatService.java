@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantChats;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantChatRetentionPolicy;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantPromptConstruction;
@@ -63,7 +64,7 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
     private final AssistantChatMessageRepository chatMessageRepository;
     private final AssistantPromptConstruction assistantPromptBuilder;
     private final SessionIdentityQueries authSessionRepository;
-    private final AssistantChatProperties chatProperties;
+    private final AssistantChatRetentionPolicy retentionPolicy;
     private final AssistantProposalService assistantProposalService;
     private final AssistantConversationOwnerStore conversationOwners;
     private final AssistantConversationCleanup ownedCleanup;
@@ -78,14 +79,14 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
 
     public AssistantChatService(AssistantConversationRepository conversationRepository,
             AssistantChatMessageRepository chatMessageRepository, @Nullable AssistantPromptConstruction assistantPromptBuilder,
-            SessionIdentityQueries authSessionRepository, AssistantChatProperties chatProperties,
+            SessionIdentityQueries authSessionRepository, AssistantChatRetentionPolicy retentionPolicy,
             AssistantProposalService assistantProposalService, AssistantConversationOwnerStore conversationOwners,
             AssistantConversationCleanup ownedCleanup) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.assistantPromptBuilder = assistantPromptBuilder;
         this.authSessionRepository = authSessionRepository;
-        this.chatProperties = chatProperties;
+        this.retentionPolicy = retentionPolicy;
         this.assistantProposalService = assistantProposalService;
         this.conversationOwners = conversationOwners;
         this.ownedCleanup = ownedCleanup;
@@ -189,8 +190,8 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
     @Transactional
     public int sweepExpiredConversations() {
         Instant now = Instant.now();
-        Instant cutoff = chatProperties.getRetentionDays() > 0
-                ? now.minus(Duration.ofDays(chatProperties.getRetentionDays())) : null;
+        int days = retentionPolicy.retentionDays();
+        Instant cutoff = days > 0 ? now.minus(Duration.ofDays(days)) : null;
         var removed = ownedCleanup.expire(now, cutoff);
         int bySession = removed.bySession();
         int byRetention = removed.byRetention();

@@ -31,16 +31,17 @@ catalog:
     repo-url: https://git.example.com/test-owner/test-repo.git
     default-branch: main
 
-benchmark:
-  # В тестах с включённым Scheduler его отдельные jobs запускаются управляемо.
-  dispatch-initial-delay-ms: 86400000
+# Эти initial delays читает только явно импортируемая TestSchedulerJobSelectionConfiguration.
+test:
+  scheduler:
+    benchmark-dispatch-initial-delay: 24h
+    calendar-initial-delay: 1h
 
 runtime:
   # Интеграционные тесты Scheduler явно включают нужный job и задают интервал.
   scheduler:
     run-schedules:
       dispatch-interval-ms: 3600000
-      dispatch-initial-delay-ms: 3600000
   external-gate:
     # Только для изолированных тестовых БД; не использовать для реальных секретов.
     secret-store-encryption-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

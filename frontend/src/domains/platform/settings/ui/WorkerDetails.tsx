@@ -5,6 +5,7 @@ import type { WorkerSelection } from '../hooks/useWorkerSelection';
 import type { ServerStateWorker } from '../model';
 import { AppLogsSection } from './AppLogsSection';
 import { ServerStateSection } from './ServerStateSection';
+import { SystemJobsSection } from './SystemJobsSection';
 import { WorkerRecoveryControl, WorkerRecoveryHistory } from './WorkerRecoveryControl';
 import { WorkerShutdownControl } from './WorkerShutdownControl';
 import { WorkerOverview, getWorkerStatus } from './WorkerTabs';
@@ -16,11 +17,15 @@ interface WorkerDetailsProps {
   monacoTheme: string;
 }
 
+function WorkerOverviewPanel({ worker, selection, readOnly }: Pick<WorkerDetailsProps, 'worker' | 'selection' | 'readOnly'>) {
+  const acpStatus = useWorkerAcpStatus(selection, !readOnly);
+  const disk = useWorkerDiskSpace(selection, true);
+  return <WorkerOverview worker={worker} acpStatus={acpStatus} disk={disk ?? null} showPools={!readOnly} />;
+}
+
 export function WorkerDetails({ worker, selection, readOnly, monacoTheme }: WorkerDetailsProps): JSX.Element {
   const { t, i18n } = useTranslation();
   const canViewAppLogs = !readOnly;
-  const acpStatus = useWorkerAcpStatus(selection, canViewAppLogs);
-  const disk = useWorkerDiskSpace(selection, true);
   const { badge, labelKey } = getWorkerStatus(worker);
   const workerName = worker.worker_id === 'worker_solo'
     ? t('settingsPage.serverState.workerSolo') : worker.worker_id;
@@ -68,23 +73,28 @@ export function WorkerDetails({ worker, selection, readOnly, monacoTheme }: Work
           {
             key: 'overview',
             label: t('settingsPage.monitoringOverview'),
-            children: <WorkerOverview worker={worker} acpStatus={acpStatus} disk={disk ?? null} showPools={canViewAppLogs} />,
+            children: <WorkerOverviewPanel worker={worker} selection={selection} readOnly={readOnly} />,
           },
           {
             key: 'memory',
             label: t('settingsPage.monitoringMetrics'),
             children: <ServerStateSection mode="memory" readOnly={readOnly} workerSelection={selection} />,
           },
-          ...(canViewAppLogs ? [{
-            key: 'log',
-            label: t('settingsPage.monitoringLog'),
-            children: <AppLogsSection monacoTheme={monacoTheme} workerSelection={selection} />,
-          }] : []),
+          {
+            key: 'jobs',
+            label: t('settingsPage.monitoringJobs'),
+            children: <SystemJobsSection workerSelection={selection} />,
+          },
           {
             key: 'cleanup',
             label: t('settingsPage.monitoringCleanup'),
             children: <ServerStateSection key={worker.worker_id} mode="cleanup" readOnly={readOnly} workerSelection={selection} />,
           },
+          ...(canViewAppLogs ? [{
+            key: 'log',
+            label: t('settingsPage.monitoringLog'),
+            children: <AppLogsSection monacoTheme={monacoTheme} workerSelection={selection} />,
+          }] : []),
           {
             key: 'recovery',
             label: t('settingsPage.serverState.workerRecovery.history'),

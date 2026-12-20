@@ -1,191 +1,185 @@
-import { Alert, Space, Table, Tag, Typography } from 'antd';
+import { useState } from 'react';
+import { Alert, Button, Input, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useSystemJobSchedules } from '../hooks/useSystemJobSchedules';
-import { useWorkerSelection } from '../hooks/useWorkerSelection';
-import { backgroundJobs, cleanupAndMetricJobs, type SchedulerSchedule, type SystemJobTiming } from '../model/systemJobs';
-import { formatJobDuration, formatJobTime, JobTarget, SchedulerHistorySection, SchedulerStateTag } from './SchedulerHistorySection';
-import { WorkerTabs } from './WorkerTabs';
+import { useWorkerSelection, type WorkerSelection } from '../hooks/useWorkerSelection';
+import {
+  isJobIssue, observeSystemJobs, systemJobGroups,
+  type JobParameterSource, type SystemJobGroup, type SystemJobRow, type SystemJobScope,
+} from '../model/systemJobs';
+import { SchedulerHistorySection } from './SchedulerHistorySection';
+import { formatTiming, jobName, workerName } from './jobDisplay';
+import { JobObservationTag, SchedulerParametersDrawer, SystemJobDetails } from './SystemJobDetails';
 
-type Job = (typeof backgroundJobs)[number] | (typeof cleanupAndMetricJobs)[number];
+const parameterSources: JobParameterSource[] = ['ui', 'deployment', 'database', 'fixed'];
 
-export function SystemJobsSection({ cleanupAndMetrics = false }: { cleanupAndMetrics?: boolean }): JSX.Element {
+export function SystemJobsSection({ workerSelection }: { workerSelection?: WorkerSelection }): JSX.Element {
   const { t, i18n } = useTranslation();
-  const selection = useWorkerSelection(true);
-  const { schedules, loading, failed } = useSystemJobSchedules(selection);
-  const jobs: readonly Job[] = cleanupAndMetrics ? cleanupAndMetricJobs : backgroundJobs;
+  const [params, setParams] = useSearchParams();
+  const directory = useWorkerSelection(!workerSelection);
+  const selection = workerSelection ?? directory;
+  const [controlPlane, setControlPlane] = useState(false);
+  const [localView, setLocalView] = useState('catalog');
+  const [localJob, setLocalJob] = useState<string>();
+  const [detailKey, setDetailKey] = useState<string>();
+  const [localHistoryJob, setLocalHistoryJob] = useState<string>();
+  const [group, setGroup] = useState<SystemJobGroup>();
+  const [source, setSource] = useState<JobParameterSource>();
+  const [issuesOnly, setIssuesOnly] = useState(false);
+  const [search, setSearch] = useState('');
+  const [showParameters, setShowParameters] = useState(false);
+  const workerId = workerSelection ? selection.selectedWorker?.worker_id : params.get('worker') ?? undefined;
+  const selectedWorker = selection.workers.find((worker) => worker.worker_id === workerId);
+  const scope: SystemJobScope = workerId ? { kind: 'worker', workerId } : { kind: controlPlane ? 'control-plane' : 'all' };
+  const view = workerSelection ? localView : params.get('view') === 'history' ? 'history' : 'catalog';
+  const jobId = workerSelection ? localJob : params.get('job') ?? undefined;
+  const { schedules, lastSchedulerEntries, loading, failed } = useSystemJobSchedules(selectedWorker, view === 'catalog');
   const scheduler = schedules?.scheduler;
-  const localTimings = new Map(schedules?.local.map(({ name, timing }) => [name, timing]));
-  const workerTimings = new Map(schedules?.worker?.value.map(({ name, timing }) => [name, timing]));
-  const workerUnavailable = !loading && selection.workerSelectionRequired && !schedules?.worker;
-  const locale = i18n.resolvedLanguage;
-  const numbers = new Intl.NumberFormat(locale);
-  const localJobs = scheduler ? jobs.filter(({ id }) => localTimings.has(id) || workerTimings.has(id)) : jobs;
-  const cleanupIds = new Set<string>([...cleanupAndMetricJobs.map(({ id }) => id), 'scheduler-history-prune']);
-  const schedulerJobs = scheduler?.entries.filter((entry) => cleanupIds.has(entry.jobName) === cleanupAndMetrics
-    && (!selection.workerSelectionRequired || entry.workerId == null || entry.workerId === selection.selectedWorker?.worker_id)) ?? [];
+  const rows = observeSystemJobs(schedules, scope, loading);
+  const visibleRows = rows.filter((row) => (!group || row.group === group)
+    && (!source || row.parameters.some((parameter) => parameter.source === source))
+    && (!issuesOnly || isJobIssue(row))
+    && (!search || (jobName(row.id, t) + ' ' + row.id).toLocaleLowerCase().includes(search.toLocaleLowerCase())));
+  const selectedJob = rows.find((row) => row.id === jobId && row.key === detailKey) ?? rows.find((row) => row.id === jobId);
+  const numbers = new Intl.NumberFormat(i18n.resolvedLanguage);
+  const updateRoute = (update: Record<string, string | undefined>) => {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(update)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next);
+  };
+  const showJob = (row?: SystemJobRow) => {
+    setDetailKey(row?.key);
+    if (workerSelection) setLocalJob(row?.id);
+    else updateRoute({ job: row?.id, view: undefined });
+  };
+  const showHistory = (job?: string, worker?: string) => {
+    if (workerSelection) {
+      setLocalHistoryJob(job);
+      setLocalJob(undefined);
+      setLocalView('history');
+    } else updateRoute({ view: 'history', job, worker });
+  };
+  const changeView = (value: string) => {
+    if (workerSelection) {
+      setLocalView(value);
+      setLocalJob(undefined);
+      setLocalHistoryJob(undefined);
+    } else if (value === 'history') showHistory(undefined, workerId);
+    else updateRoute({ view: undefined, job: undefined });
+  };
+  const changeScope = (value: string) => {
+    setControlPlane(value === 'control-plane');
+    updateRoute({ worker: value.startsWith('worker:') ? value.slice('worker:'.length) : undefined, job: undefined });
+  };
+  const scopeValue = workerId ? 'worker:' + workerId : scope.kind;
+  const workerOptions = [...new Set([...selection.workers.map((worker) => worker.worker_id), ...(workerId ? [workerId] : [])])];
+  // History can include completed jobs and retired workers that have no active schedule.
+  const historyJob = workerSelection ? localHistoryJob : jobId;
+  const workerUnavailable = workerId && !loading && !schedules?.worker;
+  const catalogLink = new URLSearchParams(params);
+  catalogLink.set('section', 'background-jobs');
+  catalogLink.delete('job');
+  catalogLink.delete('view');
+  catalogLink.delete('focus');
+  if (workerId) catalogLink.set('worker', workerId);
 
-  const columns: ColumnsType<Job> = [
-    {
-      title: t('settingsPage.jobs.timer'),
-      key: 'name',
-      render: (_, { id }) => (
-        <>
-          <Typography.Text strong>{t(`settingsPage.jobs.entries.${id}.name`)}</Typography.Text>
-          <br />
-          <Typography.Text type="secondary">{id}</Typography.Text>
-        </>
-      ),
-    },
-    {
-      title: t('settingsPage.jobs.behavior'),
-      key: 'description',
-      render: (_, { id }) => t(`settingsPage.jobs.entries.${id}.description`),
-    },
-    {
-      title: t('settingsPage.jobs.frequency'),
-      key: 'schedule',
-      render: (_, { id }) => {
-        const local = localTimings.get(id);
-        const worker = workerTimings.get(id);
-        const interval = formatTiming(worker ?? local, numbers, t);
-        if (worker && local) {
-          const apiInterval = formatTiming(local, numbers, t);
-          if (apiInterval !== interval) {
-            return <>
-              {t('settingsPage.jobs.apiInterval', { interval: apiInterval })}
-              <br />
-              {t('settingsPage.jobs.workerInterval', { interval })}
-            </>;
-          }
-        }
-        return interval;
-      },
-    },
-    {
-      title: t('settingsPage.jobs.execution'),
-      key: 'execution',
-      render: (_, { id, location }) => {
-        if (!scheduler) return t(`settingsPage.jobs.locations.${location}`);
-        if (workerTimings.has(id) || location === 'worker') return t('settingsPage.jobs.workerTimer');
-        return t('settingsPage.jobs.controlPlaneTimer');
-      },
-    },
+  const columns: ColumnsType<SystemJobRow> = [
+    { title: t('settingsPage.jobs.timer'), key: 'name', width: 220, render: (_, row) => <>
+      <Button type="link" className="system-jobs-name" onClick={() => showJob(row)}>{jobName(row.id, t)}</Button>
+      <Typography.Text type="secondary" className="system-jobs-id">{row.id}</Typography.Text>
+    </> },
+    { title: t('settingsPage.jobs.execution'), key: 'mechanism', width: 175, render: (_, row) => <>
+      <div>{t(`settingsPage.jobs.scope.${row.scope}`)}</div>
+      <Typography.Text type="secondary">{t(`settingsPage.jobs.mechanism.${row.mechanism}`)}</Typography.Text>
+      {row.scope === 'worker' && row.mechanism === 'scheduler' && <div>
+        <Typography.Text type="secondary">{t('settingsPage.jobs.instanceCount', { count: row.schedulerEntries.length })}</Typography.Text>
+      </div>}
+    </> },
+    { title: t('settingsPage.jobs.frequency'), key: 'timing', width: 175, render: (_, row) => {
+      const observed = row.mechanism === 'scheduler' ? row.schedulerEntries : row.localEntries;
+      const timings = [...new Set(observed.map((entry) => formatTiming(entry.timing, numbers, t)))];
+      if (timings.length > 1) return <Button type="link" size="small" onClick={() => showJob(row)}>{t('settingsPage.jobs.differentTimings')}</Button>;
+      if (timings.length === 1) return <>
+        {timings[0]}
+        {row.localEntries.some((entry) => entry.source === 'current-process') && <div>
+          <Typography.Text type="secondary">{t('settingsPage.jobs.scope.current-process')}</Typography.Text>
+        </div>}
+      </>;
+      const period = row.parameters.find((parameter) => parameter.label === 'period');
+      return period ? <Typography.Text type="secondary">{t('settingsPage.jobs.defaultValue')} · {period.defaultValue} {period.unit && t(`settingsPage.jobs.units.${period.unit}`)}</Typography.Text> : '—';
+    } },
+    { title: t('settingsPage.jobs.jobState'), key: 'status', width: 175, render: (_, row) => <Space size={[2, 4]} wrap>
+      {row.states.map((state) => <JobObservationTag key={state} state={state} />)}
+      {row.schedulerEntries.some((entry) => entry.overdueMillis > 0) && <Tag color="warning">{t('settingsPage.jobs.overdueLabel')}</Tag>}
+    </Space> },
+    { title: t('settingsPage.jobs.configuration'), key: 'source', width: 160, render: (_, row) => {
+      const sources = [...new Set(row.parameters.map((parameter) => parameter.source))];
+      return sources.length ? sources.map((value) => <div key={value}>{t(`settingsPage.jobs.sources.${value}`)}</div>) : <>{t('settingsPage.jobs.unknownConfiguration')}</>;
+    } },
   ];
 
-  const schedulerColumns: ColumnsType<SchedulerSchedule> = [
-    {
-      title: t('settingsPage.jobs.timer'),
-      key: 'name',
-      render: (_, entry) => <>
-        <Typography.Text strong>{t(`settingsPage.jobs.schedulerEntries.${entry.jobName}.name`, { defaultValue: t(`settingsPage.jobs.entries.${entry.jobName}.name`, { defaultValue: entry.jobName }) })}</Typography.Text>
-        <div><Typography.Text type="secondary" title={t(`settingsPage.jobs.schedulerEntries.${entry.jobName}.description`, { defaultValue: t(`settingsPage.jobs.entries.${entry.jobName}.description`, { defaultValue: entry.jobName }) })}>{entry.jobName}</Typography.Text></div>
-      </>,
-    },
-    {
-      title: t('settingsPage.jobs.frequency'),
-      key: 'frequency',
-      render: (_, entry) => formatTiming(entry.timing, numbers, t),
-    },
-    {
-      title: t('settingsPage.jobs.target'),
-      key: 'target',
-      render: (_, entry) => <JobTarget target={{ kind: entry.targetKind, workerId: entry.workerId, incarnationId: entry.incarnationId }} />,
-    },
-    {
-      title: t('settingsPage.jobs.jobState'),
-      key: 'state',
-      render: (_, entry) => <>
-        <SchedulerStateTag state={entry.status} />
-        {entry.pickedBy && <div><Typography.Text type="secondary" title={entry.pickedBy}>{t('settingsPage.jobs.pickedBy', { instance: entry.pickedBy.slice(0, 15) })}</Typography.Text></div>}
-      </>,
-    },
-    {
-      title: t('settingsPage.jobs.nextDue'),
-      key: 'next',
-      render: (_, entry) => <>
-        {formatJobTime(entry.nextExecution, locale)}
-        {entry.overdueMillis > 0 && <div><Typography.Text type="warning">{t('settingsPage.jobs.overdue', { seconds: numbers.format(Math.ceil(entry.overdueMillis / 1000)) })}</Typography.Text></div>}
-      </>,
-    },
-    {
-      title: t('settingsPage.jobs.lastResult'),
-      key: 'last',
-      render: (_, entry) => {
-        const last = entry.lastExecution;
-        if (!last) return '—';
-        return <>
-          <SchedulerStateTag state={last.state} />
-          <div>{formatJobTime(last.finishedAt, locale)}</div>
-          <Typography.Text type="secondary">{formatJobDuration(last.startedAt, last.finishedAt, locale, t)} · {last.result?.code}</Typography.Text>
-        </>;
-      },
-    },
-    {
-      title: t('settingsPage.jobs.deliveryState'),
-      key: 'delivery',
-      render: (_, entry) => entry.latestDelivery ? <>
-        <SchedulerStateTag state={entry.latestDelivery.outcome} />
-        {entry.latestDelivery.httpStatus && <Typography.Text>HTTP {entry.latestDelivery.httpStatus}</Typography.Text>}
-        <div><Typography.Text type="secondary">{entry.latestDelivery.errorCode || formatJobTime(entry.latestDelivery.sentAt, locale)}</Typography.Text></div>
-      </> : '—',
-    },
-  ];
+  const catalog = <>
+    <Space align="center" wrap className="system-jobs-health">
+      <Typography.Text strong>{t('settingsPage.jobs.schedulerPlanner')}</Typography.Text>
+      <Tag color={scheduler?.running && scheduler.databaseAvailable ? 'success' : scheduler ? 'error' : 'default'}>
+        {t(scheduler?.running && scheduler.databaseAvailable ? 'settingsPage.jobs.schedulerRunning'
+          : scheduler || failed ? 'settingsPage.jobs.schedulerUnavailable'
+            : loading ? 'settingsPage.jobs.observation.loading' : 'settingsPage.jobs.observation.disabled')}
+      </Tag>
+      {scheduler && <Typography.Text type="secondary">{t('settingsPage.jobs.lastStoreAccess', { time: scheduler.lastSuccessfulReadAt ? new Date(scheduler.lastSuccessfulReadAt).toLocaleString(i18n.resolvedLanguage) : '—' })}</Typography.Text>}
+      <Button size="small" onClick={() => setShowParameters(true)}>{t('settingsPage.jobs.schedulerSettings')}</Button>
+    </Space>
+    {scheduler && !scheduler.databaseAvailable && <Alert type="error" message={t('settingsPage.jobs.schedulerStoreUnavailable')} />}
+    {failed && <Alert type="error" message={t('settingsPage.jobs.loadFailed')} />}
+    {!failed && workerUnavailable && <Alert type="warning" message={t('settingsPage.jobs.workerUnavailable')} />}
+    {selection.workerDiscoveryFailed && <Alert type="warning" message={t('settingsPage.serverState.workersFailed')} />}
+    <div className="system-jobs-filters">
+      {!workerSelection && <Select aria-label={t('settingsPage.jobs.target')} value={scopeValue}
+        options={[
+          { value: 'all', label: t('settingsPage.jobs.allJobs') },
+          { value: 'control-plane', label: t('settingsPage.jobs.controlPlane') },
+          ...workerOptions.map((id) => ({ value: 'worker:' + id, label: workerName(id, t) })),
+        ]} onChange={changeScope} />}
+      <Select allowClear aria-label={t('settingsPage.jobs.groupFilter')} value={group} placeholder={t('settingsPage.jobs.allGroups')}
+        options={systemJobGroups.map((value) => ({ value, label: t(`settingsPage.jobs.groups.${value}`) }))} onChange={setGroup} />
+      <Select aria-label={t('settingsPage.jobs.jobState')} value={issuesOnly ? 'issues' : 'all'} options={[
+        { value: 'all', label: t('settingsPage.jobs.allStates') }, { value: 'issues', label: t('settingsPage.jobs.issues') },
+      ]} onChange={(value) => setIssuesOnly(value === 'issues')} />
+      <Select allowClear aria-label={t('settingsPage.jobs.configuration')} value={source} placeholder={t('settingsPage.jobs.allSources')}
+        options={parameterSources.map((value) => ({ value, label: t(`settingsPage.jobs.sources.${value}`) }))} onChange={setSource} />
+      <Input allowClear value={search} onChange={(event) => setSearch(event.target.value)} aria-label={t('settingsPage.jobs.search')} placeholder={t('settingsPage.jobs.search')} />
+    </div>
+    {systemJobGroups.map((value) => {
+      const groupRows = visibleRows.filter((row) => row.group === value);
+      return groupRows.length > 0 && <section key={value} className="system-jobs-group" aria-label={t(`settingsPage.jobs.groups.${value}`)}>
+        <Typography.Title level={5}>{t(`settingsPage.jobs.groups.${value}`)}</Typography.Title>
+        <Table size="small" rowKey="key" columns={columns} dataSource={groupRows} loading={loading}
+          pagination={false} scroll={{ x: 880 }} />
+      </section>;
+    })}
+    {visibleRows.length === 0 && <Typography.Text type="secondary">{t('settingsPage.jobs.noMatchingJobs')}</Typography.Text>}
+    {jobId && (selectedJob ? <SystemJobDetails key={selectedJob.key + '/' + (workerId ?? '')} job={selectedJob}
+      workerId={workerId} onClose={() => showJob()} onHistory={showHistory}
+      onWorker={workerSelection ? undefined : (worker) => updateRoute({ worker, job: selectedJob.id, view: undefined })} />
+      : !loading && <Alert type="info" message={t('settingsPage.jobs.unknownJob', { id: jobId })} closable onClose={() => showJob()} />)}
+    {showParameters && <SchedulerParametersDrawer onClose={() => setShowParameters(false)} />}
+  </>;
 
   return (
-    <section>
-      {cleanupAndMetrics && <Typography.Title level={3}>{t('settingsPage.jobs.activeSchedules')}</Typography.Title>}
-      {selection.workerSelectionRequired && <WorkerTabs selection={selection} showOverview={false} />}
-      {failed && <Alert type="error" message={t('settingsPage.jobs.loadFailed')} />}
-      {!failed && workerUnavailable && selection.selectedWorker && (
-        <Alert type="warning" message={t('settingsPage.jobs.workerUnavailable')} />
-      )}
-      {!selection.workerSelectionRequired && selection.workerDiscoveryFailed && (
-        <Alert type="warning" message={t('settingsPage.serverState.workersFailed')} />
-      )}
-      {scheduler && (
-        <>
-          <Space align="center" wrap style={{ marginBottom: 8 }}>
-            <Typography.Title level={3} style={{ margin: 0 }}>{t('settingsPage.jobs.schedulerPlanner')}</Typography.Title>
-            <Tag color={scheduler.running && scheduler.databaseAvailable ? 'success' : 'error'}>
-              {t(scheduler.running && scheduler.databaseAvailable ? 'settingsPage.jobs.schedulerRunning' : 'settingsPage.jobs.schedulerUnavailable')}
-            </Tag>
-            <Typography.Text type="secondary">{t('settingsPage.jobs.lastStoreAccess', { time: formatJobTime(scheduler.lastSuccessfulReadAt, locale) })}</Typography.Text>
-          </Space>
-          {!scheduler.databaseAvailable && <Alert type="error" message={t('settingsPage.jobs.schedulerStoreUnavailable')} />}
-          <Table rowKey={(entry) => `${entry.jobName}/${entry.instanceId}`} size="small" columns={schedulerColumns}
-            dataSource={schedulerJobs} pagination={false} scroll={{ x: 960 }} />
-          {localJobs.length > 0 && <Typography.Title level={3}>{t('settingsPage.jobs.localTimers')}</Typography.Title>}
-        </>
-      )}
-      {(!scheduler || localJobs.length > 0) && <Table<Job>
-        size="small"
-        rowKey="id"
-        columns={columns}
-        dataSource={localJobs}
-        loading={loading}
-        pagination={false}
-        scroll={{ x: 760 }}
-      />}
-      {scheduler && !cleanupAndMetrics && <SchedulerHistorySection schedules={scheduler.entries} />}
+    <section className="system-jobs-section">
+      {workerSelection && workerId && <Link to={{ search: catalogLink.toString() }}>{t('settingsPage.jobs.openCatalog')}</Link>}
+      <Tabs size="small" activeKey={view} onChange={changeView} destroyOnHidden items={[
+        { key: 'catalog', label: t('settingsPage.jobs.catalog'), children: view === 'catalog' ? catalog : null },
+        { key: 'history', label: t('settingsPage.jobs.history'), children: view === 'history'
+          ? <SchedulerHistorySection key={historyJob + '/' + (workerId ?? '')} schedules={lastSchedulerEntries}
+            workerIds={workerOptions} initialJob={historyJob} initialWorker={workerId} fixedWorker={Boolean(workerSelection)} />
+          : null },
+      ]} />
     </section>
   );
-}
-
-function formatTiming(timing: SystemJobTiming | null | undefined, numbers: Intl.NumberFormat, t: TFunction): string {
-  if (timing?.cron) {
-    const [, minute, hour] = /^0 (\d{1,2}) (\d{1,2}|\*) \* \* \*$/.exec(timing.cron) ?? [];
-    let schedule = timing.cron;
-    if (minute && hour) {
-      const paddedMinute = minute.padStart(2, '0');
-      schedule = hour === '*'
-        ? t('settingsPage.jobs.hourly', { minute: paddedMinute })
-        : t('settingsPage.jobs.daily', { time: `${hour.padStart(2, '0')}:${paddedMinute}` });
-    }
-    return timing.zone ? `${schedule} (${timing.zone})` : schedule;
-  }
-  if (timing?.intervalMillis == null) return t('settingsPage.jobs.scheduleUnavailable');
-  const interval = numbers.format(timing.intervalMillis / 1000);
-  return t(timing.fixedRate ? 'settingsPage.jobs.fixedRate' : 'settingsPage.jobs.fixedDelay', { interval });
 }

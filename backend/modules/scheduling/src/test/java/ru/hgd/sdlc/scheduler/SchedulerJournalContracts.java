@@ -6,11 +6,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.scheduling.JdbcSchedulerInvocationJournal;
 import ru.hgd.sdlc.application.scheduling.*;
 
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.util.function.Supplier;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -136,6 +139,51 @@ abstract class SchedulerJournalContracts {
         assertThat(journal.pruneHistory(Instant.now().plusSeconds(5), 100)).isEqualTo(1);
         assertThat(journal.deliveries(task.invocationId(), 0, 20)).isEmpty();
         assertThat(journal.find(pending.invocationId())).isPresent();
+    }
+
+    @Test void historyPruneReadsCurrentRetentionAndKeepsRecentOrUnadvancedExecutions() {
+        var old = historyRecord(40, 40);
+        var middle = historyRecord(10, 10);
+        var fresh = historyRecord(2, 2);
+        var unadvanced = historyRecord(40, null);
+        var recentlyAdvanced = historyRecord(40, 2);
+        var pending = task();
+        journal.createOrRead(pending);
+
+        var engine = mock(SchedulerEngine.class);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<SchedulerEngine> engineProvider = mock(ObjectProvider.class);
+        when(engineProvider.getObject()).thenReturn(engine);
+        var retention = new AtomicInteger(30);
+        var handler = new SchedulerRuntimeConfiguration().schedulerHistoryPrune(journal, retention::get, engineProvider);
+        var context = mock(ScheduledJobHandler.Context.class);
+        when(context.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+
+        assertThat(handler.execute(context).summary().processed()).isEqualTo(1);
+        assertThat(journal.find(old)).isEmpty();
+        assertThat(journal.find(middle)).isPresent();
+
+        retention.set(7);
+        assertThat(handler.execute(context).summary().processed()).isEqualTo(1);
+        assertThat(journal.find(middle)).isEmpty();
+        assertThat(journal.find(fresh)).isPresent();
+        assertThat(journal.find(unadvanced)).isPresent();
+        assertThat(journal.find(recentlyAdvanced)).isPresent();
+        assertThat(journal.find(pending.invocationId())).isPresent();
+        verify(engine, times(2)).reconcileAdvancementMarkers();
+    }
+
+    private UUID historyRecord(int finishedDaysAgo, Integer advancedDaysAgo) {
+        var task = task();
+        journal.createOrRead(task);
+        var lease = journal.claim(task.invocationId(), GLOBAL, Duration.ofSeconds(30)).lease();
+        journal.complete(lease, SUCCESS);
+        var now = Instant.now();
+        jdbc.update("UPDATE scheduler_job_executions SET finished_at=?, advanced_at=? WHERE invocation_id=?",
+                Timestamp.from(now.minus(Duration.ofDays(finishedDaysAgo))),
+                advancedDaysAgo == null ? null : Timestamp.from(now.minus(Duration.ofDays(advancedDaysAgo))),
+                task.invocationId());
+        return task.invocationId();
     }
 
     @Test void staleWorkerRegistrationCannotAcceptOrFenceDomainChanges() {

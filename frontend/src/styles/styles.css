@@ -1669,7 +1669,8 @@ body {
   scrollbar-width: none;
 }
 
-.settings-workers .settings-content {
+.settings-workers .settings-content,
+.settings-observability .settings-content {
   min-width: 0;
   max-width: 1080px;
 }
@@ -2061,11 +2062,13 @@ body {
 }
 
 @media (max-width: 600px) {
-  .settings-workers {
+  .settings-workers,
+  .settings-observability {
     flex-direction: column;
   }
 
-  .settings-workers .settings-subnav {
+  .settings-workers .settings-subnav,
+  .settings-observability .settings-subnav {
     display: flex;
     width: 100%;
     overflow-x: auto;
@@ -2074,13 +2077,15 @@ body {
     border-bottom: 1px solid var(--border);
   }
 
-  .settings-workers .settings-subnav-item {
+  .settings-workers .settings-subnav-item,
+  .settings-observability .settings-subnav-item {
     flex: 0 0 auto;
     width: auto;
     white-space: nowrap;
   }
 
-  .settings-workers .settings-content {
+  .settings-workers .settings-content,
+  .settings-observability .settings-content {
     padding: 16px;
   }
 }
@@ -12050,4 +12055,49 @@ a:focus-visible {
     right: 10px;
     transform: translateY(-50%);
   }
+}
+
+.system-jobs-section,
+.system-jobs-group {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.system-jobs-health,
+.system-jobs-filters {
+  margin-bottom: 12px;
+}
+
+.system-jobs-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.system-jobs-filters > .ant-select,
+.system-jobs-filters > .ant-input-affix-wrapper {
+  width: 180px;
+  max-width: 100%;
+}
+
+.system-jobs-group + .system-jobs-group {
+  margin-top: 20px;
+}
+
+.system-jobs-name.ant-btn {
+  height: auto;
+  padding: 0;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
+.system-jobs-name.ant-btn > span,
+.system-jobs-id {
+  overflow-wrap: anywhere;
+}
+
+.system-jobs-id {
+  display: block;
+  font-size: 12px;
 }

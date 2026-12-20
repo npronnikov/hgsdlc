@@ -3,7 +3,7 @@ import { useRunPolling } from '@shared/index';
 import { getSchedulerDeliveries, getSchedulerHistory } from '../api';
 import type { SchedulerDeliveryAttempt, SchedulerExecution, SchedulerHistoryFilter, SchedulerHistoryPage } from '../model/systemJobs';
 
-export function useSchedulerHistory(filter: SchedulerHistoryFilter) {
+export function useSchedulerHistory(filter: SchedulerHistoryFilter, enabled = true) {
   const key = JSON.stringify(filter);
   const [snapshot, setSnapshot] = useState<{ key: string; page?: SchedulerHistoryPage<SchedulerExecution> }>();
   useRunPolling(async (signal) => {
@@ -13,9 +13,9 @@ export function useSchedulerHistory(filter: SchedulerHistoryFilter) {
     } catch {
       if (!signal.aborted) setSnapshot({ key });
     }
-  }, [key], { intervalMs: 15_000 });
+  }, [key], { enabled, intervalMs: 15_000 });
   const current = snapshot?.key === key ? snapshot : undefined;
-  return { page: current?.page, loading: current == null, failed: current != null && !current.page };
+  return { page: current?.page, loading: enabled && current == null, failed: current != null && !current.page };
 }
 
 export function useSchedulerDeliveries(invocationId: string | undefined, offset: number, limit: number) {

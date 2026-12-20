@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.bootstrap.TestSchedulerJobSelectionConfiguration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
@@ -86,9 +88,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
 @ActiveProfiles(value = "test", inheritProfiles = false)
+@Import(TestSchedulerJobSelectionConfiguration.class)
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.scheduler.enabled=true", "hgsdlc.scheduler.jobs=run-schedule-dispatch",
-        "runtime.scheduler.run-schedules.dispatch-initial-delay-ms=3600000"
+        "hgsdlc.scheduler.enabled=true", "test.scheduler.jobs=run-schedule-dispatch",
+        "test.scheduler.calendar-initial-delay=1h"
 })
 class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Container

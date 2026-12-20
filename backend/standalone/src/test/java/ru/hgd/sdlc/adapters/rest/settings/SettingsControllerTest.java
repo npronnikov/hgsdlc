@@ -30,12 +30,15 @@ import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest(classes = HgdSdlcApplication.class)
+@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+        "hgsdlc.scheduler.history-retention-days=30", "assistant.chat.retention-days=0"
+})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
@@ -60,6 +63,70 @@ class SettingsControllerTest {
 
     @Autowired
     private ru.hgd.sdlc.application.settings.SettingsService settingsService;
+
+    @Autowired private SystemSettingStore systemSettings;
+
+    @Test
+    void retentionPoliciesUseDatabaseValuesAndIgnoreRemovedDeploymentProperties() throws Exception {
+        String token = loginAsAdmin();
+        String member = loginAsTeamMember();
+        try {
+            mockMvc.perform(get("/api/settings/runtime").header("Authorization", "Bearer " + member))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.scheduler_history_retention_days").value(7))
+                    .andExpect(jsonPath("$.data.assistant_chat_retention_days").value(30));
+            org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM system_settings WHERE setting_key IN
+                        ('runtime.scheduler_history_retention_days', 'runtime.assistant_chat_retention_days')
+                    """, Integer.class));
+
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + member)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"scheduler_history_retention_days\":5,\"assistant_chat_retention_days\":1}"))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"scheduler_history_retention_days\":14,\"assistant_chat_retention_days\":20}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.scheduler_history_retention_days").value(14))
+                    .andExpect(jsonPath("$.data.assistant_chat_retention_days").value(20));
+
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.scheduler_history_retention_days").value(14))
+                    .andExpect(jsonPath("$.data.assistant_chat_retention_days").value(20));
+
+            for (String invalid : List.of("{\"scheduler_history_retention_days\":0}",
+                    "{\"scheduler_history_retention_days\":-1}", "{\"assistant_chat_retention_days\":-1}",
+                    "{\"scheduler_history_retention_days\":2.5}", "{\"assistant_chat_retention_days\":0.5}")) {
+                mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                                .contentType(MediaType.APPLICATION_JSON).content(invalid))
+                        .andExpect(status().isBadRequest());
+            }
+
+            org.junit.jupiter.api.Assertions.assertEquals(14, systemSettings.getSchedulerHistoryRetentionDays());
+            org.junit.jupiter.api.Assertions.assertEquals(20, systemSettings.getAssistantChatRetentionDays());
+            org.junit.jupiter.api.Assertions.assertEquals("14", jdbc.queryForObject("""
+                    SELECT setting_value FROM system_settings WHERE setting_key='runtime.scheduler_history_retention_days'
+                    """, String.class));
+            org.junit.jupiter.api.Assertions.assertEquals("20", jdbc.queryForObject("""
+                    SELECT setting_value FROM system_settings WHERE setting_key='runtime.assistant_chat_retention_days'
+                    """, String.class));
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"assistant_chat_retention_days\":0}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.scheduler_history_retention_days").value(14))
+                    .andExpect(jsonPath("$.data.assistant_chat_retention_days").value(0));
+        } finally {
+            jdbc.update("""
+                    DELETE FROM system_settings WHERE setting_key IN
+                        ('runtime.scheduler_history_retention_days', 'runtime.assistant_chat_retention_days')
+                    """);
+        }
+    }
 
     @Test
     void runEventsSettingCanBeEnabledAndDisabledAndSurvivesPartialUpdates() throws Exception {
@@ -120,7 +187,7 @@ class SettingsControllerTest {
         try {
             settingsService.updateRuntimeSettings(new ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand(
                     null, null, null, null, null, assistant, benchmark,
-                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test"));
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test"));
             return true;
         } catch (ru.hgd.sdlc.domain.shared.ValidationException | org.springframework.dao.DataAccessException expected) {
             return false;

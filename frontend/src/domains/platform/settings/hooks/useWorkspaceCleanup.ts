@@ -20,6 +20,8 @@ const DEFAULT_SERVER_STATE_SETTINGS: ServerStateSettings = {
   workspace_cleanup_cron: '0 0 3 * * *',
   server_metric_interval_seconds: 10,
   server_metric_retention_days: 7,
+  scheduler_history_retention_days: 7,
+  assistant_chat_retention_days: 30,
 };
 
 export interface UseWorkspaceCleanupResult {
@@ -34,7 +36,7 @@ export interface UseWorkspaceCleanupResult {
   triggerPurge: (deleteBefore: string, includeBenchmarkRuns?: boolean) => Promise<boolean>;
 }
 
-export function useWorkspaceCleanup(skipStatus = false): UseWorkspaceCleanupResult {
+export function useWorkspaceCleanup(skipStatus = false, skipSettings = false): UseWorkspaceCleanupResult {
   const { t } = useTranslation();
   const [status, setStatus] = useState<WorkspaceCleanupStatus | null>(null);
   const [settings, setSettings] = useState<ServerStateSettings>(DEFAULT_SERVER_STATE_SETTINGS);
@@ -74,6 +76,7 @@ export function useWorkspaceCleanup(skipStatus = false): UseWorkspaceCleanupResu
       if (withStatus) {
         await loadStatus();
       }
+      if (skipSettings) return;
       const runtimeSettings = await getRuntimeSettings();
       setSettings({
         disk_min_free_gb: Number(
@@ -98,6 +101,14 @@ export function useWorkspaceCleanup(skipStatus = false): UseWorkspaceCleanupResu
           runtimeSettings?.server_metric_retention_days
             ?? DEFAULT_SERVER_STATE_SETTINGS.server_metric_retention_days,
         ),
+        scheduler_history_retention_days: Number(
+          runtimeSettings?.scheduler_history_retention_days
+            ?? DEFAULT_SERVER_STATE_SETTINGS.scheduler_history_retention_days,
+        ),
+        assistant_chat_retention_days: Number(
+          runtimeSettings?.assistant_chat_retention_days
+            ?? DEFAULT_SERVER_STATE_SETTINGS.assistant_chat_retention_days,
+        ),
       });
       setSettingsLoaded(true);
     } catch (err) {
@@ -105,11 +116,9 @@ export function useWorkspaceCleanup(skipStatus = false): UseWorkspaceCleanupResu
     } finally {
       setLoading(false);
     }
-  }, [loadStatus, t]);
+  }, [loadStatus, skipSettings, t]);
 
   useEffect(() => {
-    // В панели «Память» и в readonly-настройках статус очистки не нужен,
-    // но сами настройки читаем, чтобы показывать серверные значения.
     void load(!skipStatus);
   }, [load, skipStatus]);
 

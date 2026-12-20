@@ -72,6 +72,8 @@ export interface RuntimeSettingsData {
   workspace_cleanup_cron?: string;
   server_metric_interval_seconds?: number;
   server_metric_retention_days?: number;
+  scheduler_history_retention_days?: number;
+  assistant_chat_retention_days?: number;
   catalog_repo_url?: string;
   catalog_default_branch?: string;
   catalog_verify_checksum?: boolean;
@@ -276,6 +278,8 @@ export interface ServerStateSettings {
   workspace_cleanup_cron: string;
   server_metric_interval_seconds: number;
   server_metric_retention_days: number;
+  scheduler_history_retention_days: number;
+  assistant_chat_retention_days: number;
 }
 
 /** Точка истории метрик, ASC по captured_at. */

@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { observeSystemJobs, systemJobCatalog, type SystemJobSchedules } from './systemJobs';
+
+describe('system job catalog', () => {
+  it('covers the 14 scheduler jobs and five local jobs once with their actual sources', () => {
+    expect(systemJobCatalog.filter((job) => job.mechanism === 'scheduler').map((job) => job.id).sort()).toEqual([
+      'assistant-chat-expiry', 'benchmark-dispatch', 'benchmark-evidence', 'benchmark-judge', 'benchmark-report',
+      'catalog-pr-queue', 'idempotency-prune', 'notification-delivery', 'pr-queue', 'run-schedule-dispatch',
+      'scheduler-history-prune', 'scheduler-worker-sync', 'worker-external-gate-poll', 'worker-metric-prune',
+    ]);
+    expect(systemJobCatalog.filter((job) => job.mechanism === 'local').map((job) => job.id).sort()).toEqual([
+      'acp-deferred-cleanup', 'server-metric-sample', 'worker-heartbeat', 'worker-run-queue', 'workspace-cleanup-queue',
+    ]);
+    expect(new Set(systemJobCatalog.map((job) => job.id)).size).toBe(19);
+    const lookup = (id: string) => systemJobCatalog.find((job) => job.id === id);
+    expect(lookup('benchmark-report')).toMatchObject({ scope: 'control-plane', group: 'benchmarks' });
+    expect(lookup('benchmark-judge')?.parameters[0]).toMatchObject({
+      source: 'deployment', env: 'BENCHMARK_JUDGE_INTERVAL_MS', sharedWith: 'benchmark-report',
+    });
+    expect(lookup('worker-heartbeat')?.parameters[0]).toMatchObject({ source: 'database', property: 'runtime.worker.heartbeat-interval' });
+    expect(lookup('workspace-cleanup-queue')?.parameters.every((parameter) => parameter.focus === 'workspace')).toBe(true);
+    expect(lookup('scheduler-history-prune')?.parameters).toContainEqual(expect.objectContaining({
+      property: 'runtime.scheduler_history_retention_days', source: 'ui', focus: 'history',
+    }));
+  });
+
+  it('does not imply successful execution for local timers and deduplicates standalone observations', () => {
+    const timing = { intervalMillis: 10000, initialDelayMillis: 0, fixedRate: true, cron: null, zone: null };
+    const schedules: SystemJobSchedules = {
+      local: [{ name: 'server-metric-sample', timing }, { name: 'unknown-local', timing: null }],
+      worker: { workerId: 'worker_solo', incarnationId: 'i1', value: [{ name: 'server-metric-sample', timing }] },
+    };
+    const all = observeSystemJobs(schedules, { kind: 'all' }, false);
+    expect(all.find((row) => row.id === 'server-metric-sample')).toMatchObject({ states: ['timingReceived'] });
+    expect(all.find((row) => row.id === 'unknown-local')).toMatchObject({ scope: 'current-process', states: ['timingUnavailable'] });
+    expect(all.find((row) => row.id === 'worker-heartbeat')?.states).toEqual(['selectWorker']);
+    const worker = observeSystemJobs(schedules, { kind: 'worker', workerId: 'worker_solo' }, false);
+    expect(worker.find((row) => row.id === 'server-metric-sample')?.localEntries).toHaveLength(1);
+    expect(worker.some((row) => row.id === 'benchmark-report')).toBe(false);
+  });
+
+  it('distinguishes disabled, unavailable and missing registrations', () => {
+    const disabled: SystemJobSchedules = { local: [], worker: null };
+    const row = (snapshot: SystemJobSchedules | undefined) => observeSystemJobs(snapshot, { kind: 'all' }, false)
+      .find((job) => job.id === 'idempotency-prune');
+    expect(row(undefined)?.states).toEqual(['unavailable']);
+    expect(row(disabled)?.states).toEqual(['disabled']);
+    const scheduler = { running: true, databaseAvailable: false, observedAt: '', lastSuccessfulReadAt: null, entries: [] };
+    expect(row({ ...disabled, scheduler })?.states).toEqual(['unavailable']);
+    expect(row({ ...disabled, scheduler: { ...scheduler, databaseAvailable: true } })?.states).toEqual(['unregistered']);
+  });
+});

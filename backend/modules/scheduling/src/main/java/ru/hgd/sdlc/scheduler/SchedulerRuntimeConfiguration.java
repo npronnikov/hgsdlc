@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.scheduling.SchedulerTimingDefaults;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
 import ru.hgd.sdlc.application.scheduling.SchedulerHistoryQueries;
+import ru.hgd.sdlc.application.scheduling.SchedulerHistoryRetentionPolicy;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobResult;
@@ -22,16 +23,33 @@ import javax.sql.DataSource;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.EnumSet;
-import java.util.Arrays;
-import java.util.stream.Collectors;
+import java.util.Set;
+import java.util.Map;
 import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnExpression("'${hgsdlc.application.role:standalone}' != 'worker' && ${hgsdlc.scheduler.enabled:false}")
 public class SchedulerRuntimeConfiguration {
+    public record SchedulerJobSelection(Set<SchedulerJobName> jobs, Map<SchedulerJobName, Duration> initialDelays) {
+        public SchedulerJobSelection {
+            jobs = Set.copyOf(jobs);
+            initialDelays = Map.copyOf(initialDelays);
+        }
+
+        public SchedulerJobSelection(Set<SchedulerJobName> jobs) {
+            this(jobs, Map.of());
+        }
+    }
+
     @Bean
-    SchedulerJobCatalog schedulerJobCatalog(Environment environment, SchedulerTimingDefaults timing) {
-        return new SchedulerJobCatalog(environment, timing);
+    SchedulerJobSelection schedulerJobSelection() {
+        return new SchedulerJobSelection(EnumSet.allOf(SchedulerJobName.class));
+    }
+
+    @Bean
+    SchedulerJobCatalog schedulerJobCatalog(Environment environment, SchedulerTimingDefaults timing,
+                                            SchedulerJobSelection selection) {
+        return new SchedulerJobCatalog(environment, timing, selection.initialDelays());
     }
 
     @Bean
@@ -44,16 +62,12 @@ public class SchedulerRuntimeConfiguration {
     @Bean
     @DependsOnDatabaseInitialization
     SchedulerEngine schedulerEngine(DataSource datasource, SchedulerInvocationJournal journal, SchedulerJobCatalog catalog,
-                                    SchedulerJobProcessor processor, Environment environment, List<ScheduledJobHandler> handlers) {
-        String allJobs = Arrays.stream(SchedulerJobName.values()).map(SchedulerJobName::id).collect(Collectors.joining(","));
-        String configuredJobs = environment.getProperty("hgsdlc.scheduler.jobs", allJobs);
-        var enabled = EnumSet.noneOf(SchedulerJobName.class);
-        for (String id : configuredJobs.split(",")) {
-            if (!id.isBlank()) enabled.add(SchedulerJobName.of(id.trim()));
-        }
+                                    SchedulerJobProcessor processor, Environment environment, List<ScheduledJobHandler> handlers,
+                                    SchedulerJobSelection selection) {
+        Set<SchedulerJobName> enabled = selection.jobs();
         if (!enabled.contains(SchedulerJobName.SCHEDULER_WORKER_SYNC)
                 && enabled.stream().anyMatch(job -> job.scope() == SchedulerJobName.Scope.WORKER)) {
-            throw new IllegalStateException("hgsdlc.scheduler.jobs requires scheduler-worker-sync when worker jobs are enabled");
+            throw new IllegalStateException("Scheduler job selection requires scheduler-worker-sync when worker jobs are enabled");
         }
         for (SchedulerJobName job : enabled) {
             if (job.scope() == SchedulerJobName.Scope.GLOBAL && handlers.stream().noneMatch(handler -> handler.job() == job)) {
@@ -97,12 +111,12 @@ public class SchedulerRuntimeConfiguration {
     }
 
     @Bean
-    ScheduledJobHandler schedulerHistoryPrune(SchedulerInvocationJournal journal, Environment environment,
+    ScheduledJobHandler schedulerHistoryPrune(SchedulerInvocationJournal journal, SchedulerHistoryRetentionPolicy retention,
                                                ObjectProvider<SchedulerEngine> engine) {
         return new ScheduledJobHandler() {
             @Override public SchedulerJobName job() { return SchedulerJobName.SCHEDULER_HISTORY_PRUNE; }
             @Override public SchedulerJobResult execute(Context context) {
-                int days = environment.getProperty("hgsdlc.scheduler.history-retention-days", Integer.class, 7);
+                int days = retention.retentionDays();
                 if (days < 1) throw new IllegalArgumentException("Invalid scheduler history retention");
                 engine.getObject().reconcileAdvancementMarkers();
                 var cutoff = Clock.systemUTC().instant().minus(Duration.ofDays(days));

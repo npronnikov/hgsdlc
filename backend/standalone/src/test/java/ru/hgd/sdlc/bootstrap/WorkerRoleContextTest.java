@@ -46,7 +46,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = WorkerApplication.class, properties = {
-        "hgsdlc.application.role=worker"
+        "hgsdlc.application.role=worker", "hgsdlc.worker.cleanup-enabled=false", "HGSDLC_WORKER_CLEANUP_ENABLED=false"
 })
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
@@ -76,6 +76,9 @@ class WorkerRoleContextTest {
         assertThat(context.getBeansOfType(WorkerSchedulerReceiver.class)).isEmpty();
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).isEmpty();
         assertThat(context.getBeansOfType(ScheduledJobHandler.class)).isEmpty();
+        assertThat(context.containsBean("workerWorkspaceCleanupJob")).isTrue();
+        assertThat(context.containsBean("workerWorkspaceCleanupSchedule")).isTrue();
+        assertThat(context.containsBean("workerWorkspaceCleanupExecutor")).isTrue();
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
                 .containsExactlyInAnyOrder("acp-deferred-cleanup",

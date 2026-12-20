@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import ru.hgd.sdlc.bootstrap.TestSchedulerJobSelectionConfiguration;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.BeforeAll;
@@ -203,7 +204,7 @@ class WorkerObservabilityPostgresTest {
         transaction.executeWithoutResult(status -> workerRepository(first).save(sample(Instant.EPOCH)));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM worker_metric_samples", Integer.class)).isEqualTo(3);
 
-        try (var api = startApi("--hgsdlc.scheduler.enabled=true", "--hgsdlc.scheduler.jobs=worker-metric-prune")) {
+        try (var api = startApi("--hgsdlc.scheduler.enabled=true", "--test.scheduler.jobs=worker-metric-prune")) {
             api.getBean(ru.hgd.sdlc.application.settings.SystemSettingStore.class)
                     .updateServerMetricRetentionDays(7, "test");
             var journal = api.getBean(SchedulerInvocationJournal.class);
@@ -233,9 +234,9 @@ class WorkerObservabilityPostgresTest {
                 VALUES (?, 'fresh', 'retention-test', 'hash', ?, ?, 201),
                        (?, 'pending', 'retention-test', 'hash', ?, NULL, NULL)
                 """, UUID.randomUUID(), now.minusDays(2), now.minusHours(23), UUID.randomUUID(), now.minusDays(4));
-        try (var apiA = startApi("--hgsdlc.scheduler.enabled=true", "--hgsdlc.scheduler.jobs=idempotency-prune",
+        try (var apiA = startApi("--hgsdlc.scheduler.enabled=true", "--test.scheduler.jobs=idempotency-prune",
                     "--hgsdlc.scheduler.polling-interval=1h");
-             var apiB = startApi("--hgsdlc.scheduler.enabled=true", "--hgsdlc.scheduler.jobs=idempotency-prune",
+             var apiB = startApi("--hgsdlc.scheduler.enabled=true", "--test.scheduler.jobs=idempotency-prune",
                     "--hgsdlc.scheduler.polling-interval=1h")) {
             var diagnostics = apiB.getBean(SchedulerDiagnosticsQuery.class);
             await().atMost(TIMEOUT).untilAsserted(() ->
@@ -648,6 +649,7 @@ class WorkerObservabilityPostgresTest {
                         "--hgsdlc.worker.execution-profile-key=test"));
         arguments.addAll(List.of(overrides));
         return StandaloneTestEnvironment.application(ApiApplication.class)
+                .sources(TestSchedulerJobSelectionConfiguration.class)
                 .run(arguments.toArray(String[]::new));
     }
 

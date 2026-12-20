@@ -7,7 +7,6 @@ import ru.hgd.sdlc.bootstrap.WorkerRuntimeSchedule;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
@@ -27,7 +26,7 @@ class WorkerRuntimeScheduleTest {
         var shutdown = mock(Runnable.class);
         var modelDiscovery = mock(Runnable.class);
         var schedule = new WorkerRuntimeSchedule(key -> Optional.ofNullable(settings.get(key)),
-                new JobRegistry(new GenericApplicationContext()), Duration.ofMinutes(1));
+                new JobRegistry(new GenericApplicationContext()));
         var tasks = schedule.createTasks(worker, dispatcher, refresh, shutdown, modelDiscovery);
         try {
             var registered = tasks.getTriggerTaskList();
@@ -40,7 +39,7 @@ class WorkerRuntimeScheduleTest {
             settings.put("runtime.worker.settings-poll-interval", setting("5m"));
             assertEquals(completed.plusSeconds(60), registered.get(0).getTrigger().nextExecution(context));
             settings.put("runtime.worker.settings-poll-interval", setting("2s"));
-            assertEquals(completed.plusSeconds(2), registered.get(0).getTrigger().nextExecution(context));
+            assertEquals(completed.plusSeconds(60), registered.get(0).getTrigger().nextExecution(context));
 
             settings.put("runtime.worker.queue-poll-interval", setting("5s"));
             settings.put("runtime.worker.heartbeat-interval", setting("9s"));

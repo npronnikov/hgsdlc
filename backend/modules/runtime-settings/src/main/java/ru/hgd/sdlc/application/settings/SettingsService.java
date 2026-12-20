@@ -48,6 +48,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String WORKSPACE_CLEANUP_CRON_KEY = WorkspaceRetentionSettings.WORKSPACE_CLEANUP_CRON_KEY;
     public static final String SERVER_METRIC_INTERVAL_SECONDS_KEY = "runtime.server_metric_interval_seconds";
     public static final String SERVER_METRIC_RETENTION_DAYS_KEY = "runtime.server_metric_retention_days";
+    public static final String SCHEDULER_HISTORY_RETENTION_DAYS_KEY = "runtime.scheduler_history_retention_days";
+    public static final String ASSISTANT_CHAT_RETENTION_DAYS_KEY = "runtime.assistant_chat_retention_days";
     public static final String ALLOW_PARALLEL_RUNS_KEY = RunParallelismSetting.KEY;
     public static final String RUN_EVENTS_ENABLED_KEY = RunEventsSetting.KEY;
     public static final String PROMPT_LANGUAGE_KEY = WorkerExecutionSettings.PROMPT_LANGUAGE_KEY;
@@ -113,6 +115,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.workspaceCleanupCron(),
                 command.serverMetricIntervalSeconds(),
                 command.serverMetricRetentionDays(),
+                command.schedulerHistoryRetentionDays(),
+                command.assistantChatRetentionDays(),
                 command.allowParallelRuns(),
                 command.promptLanguage(),
                 command.agentLaunchCommand(),
@@ -472,6 +476,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String workspaceCleanupCron,
             int serverMetricIntervalSeconds,
             int serverMetricRetentionDays,
+            int schedulerHistoryRetentionDays,
+            int assistantChatRetentionDays,
             boolean allowParallelRuns,
             boolean runEventsEnabled,
             String promptLanguage,

@@ -7,7 +7,7 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 import java.util.List;
 import java.util.stream.Collectors;
 
-/** Read-only settings needed for metric sampling. */
+/** Read-only operational settings shared by application roles. */
 public class OperationalSettingsReader {
     private final WorkerSettingQueries repository;
     private final SettingsNormalizer normalizer;
@@ -15,6 +15,18 @@ public class OperationalSettingsReader {
     public OperationalSettingsReader(WorkerSettingQueries repository, SettingsNormalizer normalizer) {
         this.repository = repository;
         this.normalizer = normalizer;
+    }
+
+    public int getSchedulerHistoryRetentionDays() {
+        return normalizer.resolveSchedulerHistoryRetentionDays(
+                repository.findById(SettingsService.SCHEDULER_HISTORY_RETENTION_DAYS_KEY)
+                        .map(SystemSetting::getSettingValue).orElse(null));
+    }
+
+    public int getAssistantChatRetentionDays() {
+        return normalizer.resolveAssistantChatRetentionDays(
+                repository.findById(SettingsService.ASSISTANT_CHAT_RETENTION_DAYS_KEY)
+                        .map(SystemSetting::getSettingValue).orElse(null));
     }
 
     public ServerMetricSettings.Schedule readMetricSchedule() {

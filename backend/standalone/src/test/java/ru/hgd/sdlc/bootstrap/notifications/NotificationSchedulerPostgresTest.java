@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.bootstrap.notifications;
 
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.bootstrap.TestSchedulerJobSelectionConfiguration;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,9 +30,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+@Import(TestSchedulerJobSelectionConfiguration.class)
 @SpringBootTest(classes = ApiApplication.class, properties = {
         "hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=true",
-        "hgsdlc.scheduler.jobs=notification-delivery", "hgsdlc.scheduler.polling-interval=100ms",
+        "test.scheduler.jobs=notification-delivery", "hgsdlc.scheduler.polling-interval=100ms",
         "hgsdlc.notifications.delivery-interval=200ms"
 })
 @ActiveProfiles("test")

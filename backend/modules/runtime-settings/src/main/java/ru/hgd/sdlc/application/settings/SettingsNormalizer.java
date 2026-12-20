@@ -297,6 +297,42 @@ public class SettingsNormalizer implements PromptLanguagePolicy {
         }
     }
 
+    public int normalizeSchedulerHistoryRetentionDays(int retentionDays) {
+        if (retentionDays < 1) {
+            throw new ValidationException("scheduler_history_retention_days must be at least 1");
+        }
+        return retentionDays;
+    }
+
+    public int resolveSchedulerHistoryRetentionDays(String retentionDays) {
+        if (retentionDays == null || retentionDays.isBlank()) {
+            return 7;
+        }
+        try {
+            return normalizeSchedulerHistoryRetentionDays(Integer.parseInt(retentionDays.trim()));
+        } catch (NumberFormatException ex) {
+            throw new ValidationException("scheduler_history_retention_days must be an integer");
+        }
+    }
+
+    public int normalizeAssistantChatRetentionDays(int retentionDays) {
+        if (retentionDays < 0) {
+            throw new ValidationException("assistant_chat_retention_days must be at least 0");
+        }
+        return retentionDays;
+    }
+
+    public int resolveAssistantChatRetentionDays(String retentionDays) {
+        if (retentionDays == null || retentionDays.isBlank()) {
+            return 30;
+        }
+        try {
+            return normalizeAssistantChatRetentionDays(Integer.parseInt(retentionDays.trim()));
+        } catch (NumberFormatException ex) {
+            throw new ValidationException("assistant_chat_retention_days must be an integer");
+        }
+    }
+
     public String normalizeCodingAgent(String codingAgent) {
         if (codingAgent == null || codingAgent.isBlank()) {
             throw new ValidationException("coding_agent is required");

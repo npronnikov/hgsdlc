@@ -18,6 +18,27 @@ test('switches workers from the table on a narrow screen and keeps offline histo
       ],
     } } });
   });
+  const jobWorkers: Array<string | null> = [];
+  await page.route(/\/api\/settings\/jobs(?:\?.*)?$/, async (route) => {
+    const workerId = new URL(route.request().url()).searchParams.get('worker_id');
+    jobWorkers.push(workerId);
+    const timing = { intervalMillis: 30_000, initialDelayMillis: 20_000, fixedRate: false, cron: null, zone: null };
+    const now = new Date().toISOString();
+    await route.fulfill({ json: { status: 'ok', data: {
+      local: [],
+      scheduler: { running: true, databaseAvailable: true, observedAt: now, lastSuccessfulReadAt: now, entries: [
+        { jobName: 'pr-queue', instanceId: 'pr/b', targetKind: 'WORKER', workerId: workerB, incarnationId: 'b', timing,
+          status: 'OFFLINE', nextExecution: now, overdueMillis: 0, picked: false, pickedBy: null, lastSuccess: null,
+          lastFailure: null, consecutiveFailures: 0, currentExecution: null, lastExecution: null, latestDelivery: null },
+      ] },
+      worker: workerId === workerA ? { workerId, incarnationId: 'a', value: [{ name: 'worker-run-queue', timing }] } : null,
+    } } });
+  });
+  const historyRequests: URLSearchParams[] = [];
+  await page.route(/\/api\/settings\/jobs\/history(?:\?.*)?$/, async (route) => {
+    historyRequests.push(new URL(route.request().url()).searchParams);
+    await route.fulfill({ json: { status: 'ok', data: { enabled: true, entries: [], offset: 0, limit: 25, hasMore: false } } });
+  });
   const metricWorkers: string[] = [];
   await page.route('**/api/runtime/server-state/metrics?*', async (route) => {
     const workerId = new URL(route.request().url()).searchParams.get('worker_id') ?? '';
@@ -63,9 +84,9 @@ test('switches workers from the table on a narrow screen and keeps offline histo
   await workerBDetails.getByRole('tab', { name: 'Overview', exact: true }).click();
   await expect(workerBDetails.getByText('Live disk space unavailable', { exact: true })).toBeVisible();
   await expect(workerBButton).toHaveAttribute('aria-pressed', 'true');
-  await workerBDetails.getByRole('tab', { name: 'Cleanup', exact: true }).click();
+  await workerBDetails.getByRole('tab', { name: 'Cleanup log', exact: true }).click();
   await expect(workerBDetails.getByRole('heading', { name: 'Workspace cleanup', exact: true })).toBeVisible();
-  const logTab = workerBDetails.getByRole('tab', { name: 'Log', exact: true });
+  const logTab = workerBDetails.getByRole('tab', { name: 'Application logs', exact: true });
   await logTab.click();
   await expect(logTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('Worker offline', { exact: true })).toBeVisible();
@@ -75,6 +96,33 @@ test('switches workers from the table on a narrow screen and keeps offline histo
   await expect(page.getByText('selected worker log marker', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#\/settings\?section=workers$/);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  const workerADetails = page.getByRole('region', { name: workerA, exact: true });
+  await workerADetails.getByRole('tab', { name: 'Background jobs', exact: true }).click();
+  await expect.poll(() => jobWorkers.at(-1)).toBe(workerA);
+  await page.getByRole('button', { name: workerB, exact: true }).click();
+  await expect.poll(() => jobWorkers.at(-1)).toBeNull();
+  await expect(workerBDetails.getByRole('button', { name: 'Run pull requests', exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await workerBDetails.getByRole('button', { name: 'Run pull requests', exact: true }).click();
+  const job = page.getByRole('dialog', { name: 'Run pull requests', exact: true });
+  await expect(job.getByText('RUNTIME_PR_QUEUE_INTERVAL_MS', { exact: true })).toBeVisible();
+  await job.getByRole('button', { name: 'Scheduler history', exact: true }).first().click();
+  await expect.poll(() => historyRequests.at(-1)?.get('job_name')).toBe('pr-queue');
+  await expect.poll(() => historyRequests.at(-1)?.get('worker_id')).toBe(workerB);
+  await expect(page).toHaveURL(/#\/settings\?section=workers$/);
+  await page.getByRole('button', { name: 'Background Jobs', exact: true }).click();
+  await expect(page).toHaveURL(/section=background-jobs$/);
+  await page.getByRole('button', { name: 'Workspace cleanup', exact: true }).click();
+  const workspace = page.getByRole('dialog', { name: 'Workspace cleanup', exact: true });
+  await expect(workspace.getByText('runtime.workspace_cleanup_cron', { exact: true })).toBeVisible();
+  await workspace.getByRole('link', { name: 'Open data maintenance', exact: true }).first().click();
+  await expect(page).toHaveURL(/section=cleanup-metrics&focus=workspace$/);
+  await expect(page.getByRole('heading', { name: 'Data Maintenance', exact: true })).toBeVisible();
+  await expect(page.getByRole('spinbutton', { name: 'History retention, days' })).toBeVisible();
+  await expect(page.getByRole('spinbutton', { name: 'Chat retention, days' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.getByRole('button', { name: 'Workers', exact: true }).click();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Workers', exact: true })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
@@ -124,4 +172,27 @@ test('shows recovery confirmation inside the warning for a starting worker', asy
   const confirmation = page.getByRole('dialog', { name: 'Подтвердить остановку прежнего экземпляра' });
   await expect(confirmation.getByText('old-incarnation', { exact: true })).toBeVisible();
   await expect(confirmation.getByRole('button', { name: 'Подтвердить остановку', exact: true })).toBeDisabled();
+});
+
+test('follows job and maintenance deep links in the dark theme on a narrow screen', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('hg-i18n-lang', 'en');
+    localStorage.setItem('hg-theme-mode', 'dark');
+  });
+  await page.goto('/#/settings?section=background-jobs&job=scheduler-history-prune');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const task = page.getByRole('dialog', { name: 'Scheduler history cleanup', exact: true });
+  await expect(task.getByText('HGSDLC_SCHEDULER_HISTORY_PRUNE_INTERVAL', { exact: true })).toBeVisible();
+  await expect(task.getByText('runtime.scheduler_history_retention_days', { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await task.getByRole('link', { name: 'Open data maintenance', exact: true }).click();
+  await expect(page).toHaveURL(/section=cleanup-metrics&focus=history$/);
+  await expect(page.getByRole('heading', { name: 'Data Maintenance', exact: true })).toBeVisible();
+  await expect(page.getByRole('spinbutton', { name: 'History retention, days' })).toBeVisible();
+  await expect(page.locator('#maintenance-history')).toBeFocused();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.goBack();
+  await expect(task).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole('heading', { name: 'Data Maintenance', exact: true })).toBeVisible();
 });

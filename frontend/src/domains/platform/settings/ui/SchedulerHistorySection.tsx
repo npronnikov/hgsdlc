@@ -4,6 +4,8 @@ import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useSchedulerDeliveries, useSchedulerHistory } from '../hooks/useSchedulerHistory';
+import { systemJobCatalog } from '../model/systemJobs';
+import { jobName, workerName } from './jobDisplay';
 import type { SchedulerDeliveryAttempt, SchedulerDeliveryOutcome, SchedulerExecution, SchedulerExecutionState, SchedulerHistoryFilter, SchedulerSchedule, SchedulerScheduleStatus, SchedulerTarget } from '../model/systemJobs';
 
 const pageSize = 25;
@@ -32,7 +34,7 @@ export function JobTarget({ target }: { target: SchedulerTarget }) {
   const { t } = useTranslation();
   if (target.kind === 'GLOBAL') return <>{t('settingsPage.jobs.controlPlane')}</>;
   return <>
-    <Typography.Text>{target.workerId}</Typography.Text>
+    <Typography.Text>{target.workerId && workerName(target.workerId, t)}</Typography.Text>
     {target.incarnationId && <><br /><Typography.Text type="secondary" title={target.incarnationId}>{target.incarnationId.slice(0, 8)}</Typography.Text></>}
   </>;
 }
@@ -52,7 +54,7 @@ function HistoryPagination({ offset, entries, hasMore, setOffset }: {
   );
 }
 
-function DeliveryHistory({ invocationId, onClose }: { invocationId: string; onClose: () => void }) {
+export function DeliveryHistory({ invocationId, onClose }: { invocationId: string; onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const [offset, setOffset] = useState(0);
   const { page, loading, failed } = useSchedulerDeliveries(invocationId, offset, pageSize);
@@ -70,27 +72,53 @@ function DeliveryHistory({ invocationId, onClose }: { invocationId: string; onCl
     { title: t('settingsPage.jobs.duration'), key: 'duration', render: (_, row) => formatJobDuration(row.sentAt, row.responseAt, locale, t) },
   ];
   return (
-    <Drawer open onClose={onClose} title={t('settingsPage.jobs.deliveryHistory')} size="large">
+    <Drawer open onClose={onClose} title={t('settingsPage.jobs.deliveryHistory')} width="min(900px, 100vw)">
       <Typography.Paragraph copyable>{invocationId}</Typography.Paragraph>
       {failed && <Alert type="error" message={t('settingsPage.jobs.historyFailed')} />}
+      {page?.enabled === false && <Alert type="info" message={t('settingsPage.jobs.historyDisabled')} />}
       <Table rowKey="id" size="small" columns={columns} dataSource={page?.entries ?? []} loading={loading} pagination={false} scroll={{ x: 700 }} />
       <HistoryPagination offset={offset} entries={page?.entries.length ?? 0} hasMore={page?.hasMore ?? false} setOffset={setOffset} />
     </Drawer>
   );
 }
 
-export function SchedulerHistorySection({ schedules }: { schedules: SchedulerSchedule[] }) {
+export function SchedulerHistorySection({ schedules, workerIds, initialJob, initialWorker, fixedWorker = false }: {
+  schedules: SchedulerSchedule[];
+  workerIds: string[];
+  initialJob?: string;
+  initialWorker?: string;
+  fixedWorker?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage;
-  const [filter, setFilter] = useState<SchedulerHistoryFilter>({ offset: 0, limit: pageSize });
+  const localJob = systemJobCatalog.some((job) => job.id === initialJob && job.mechanism === 'local')
+    && !schedules.some((entry) => entry.jobName === initialJob);
+  const [filter, setFilter] = useState<SchedulerHistoryFilter>({
+    offset: 0, limit: pageSize,
+    ...(initialJob && !localJob ? { jobName: initialJob } : {}),
+    ...(initialWorker ? { workerId: initialWorker } : {}),
+  });
   const [invocationId, setInvocationId] = useState<string>();
   const { page, loading, failed } = useSchedulerHistory(filter);
-  const jobs = [...new Set(schedules.map((row) => row.jobName))].sort();
-  const targets = [...new Set(schedules.flatMap((row) => row.workerId ? [row.workerId] : []))].sort();
-  const update = (patch: Partial<SchedulerHistoryFilter>) => setFilter({ ...filter, ...patch, offset: 0 });
+  const jobs = [...new Set([
+    ...systemJobCatalog.filter((job) => job.mechanism === 'scheduler').map((job) => job.id),
+    ...schedules.map((row) => row.jobName),
+    ...(page?.entries.map((row) => row.task.jobName) ?? []),
+    ...(filter.jobName ? [filter.jobName] : []),
+  ])].sort();
+  const targets = [...new Set([
+    ...workerIds,
+    ...schedules.flatMap((row) => row.workerId ? [row.workerId] : []),
+    ...(page?.entries.flatMap((row) => row.target.workerId ? [row.target.workerId] : []) ?? []),
+    ...(filter.workerId ? [filter.workerId] : []),
+  ])].sort();
+  const update = (patch: Partial<SchedulerHistoryFilter>) => {
+    setFilter({ ...filter, ...patch, offset: 0 });
+    setInvocationId(undefined);
+  };
   const columns: ColumnsType<SchedulerExecution> = [
     { title: t('settingsPage.jobs.timer'), key: 'jobName', render: (_, row) => <>
-      <Typography.Text strong>{t(`settingsPage.jobs.schedulerEntries.${row.task.jobName}.name`, { defaultValue: t(`settingsPage.jobs.entries.${row.task.jobName}.name`, { defaultValue: row.task.jobName }) })}</Typography.Text>
+      <Typography.Text strong>{jobName(row.task.jobName, t)}</Typography.Text>
       <div><Typography.Text type="secondary" title={row.task.invocationId}>{row.task.invocationId.slice(0, 8)}</Typography.Text></div>
     </> },
     { title: t('settingsPage.jobs.target'), key: 'target', render: (_, row) => <JobTarget target={row.target} /> },
@@ -110,16 +138,17 @@ export function SchedulerHistorySection({ schedules }: { schedules: SchedulerSch
   ];
   return (
     <section aria-label={t('settingsPage.jobs.history')} style={{ marginTop: 20 }}>
-      <Typography.Title level={3}>{t('settingsPage.jobs.history')}</Typography.Title>
-      <Space wrap style={{ marginBottom: 8 }}>
-        <Select allowClear aria-label={t('settingsPage.jobs.timer')} placeholder={t('settingsPage.jobs.allJobs')} value={filter.jobName} style={{ minWidth: 200 }}
-          options={jobs.map((job) => ({ value: job, label: t(`settingsPage.jobs.schedulerEntries.${job}.name`, { defaultValue: t(`settingsPage.jobs.entries.${job}.name`, { defaultValue: job }) }) }))} onChange={(jobName) => update({ jobName })} />
-        <Select allowClear aria-label={t('settingsPage.jobs.target')} placeholder={t('settingsPage.jobs.allTargets')} value={filter.workerId} style={{ minWidth: 180 }}
-          options={targets.map((workerId) => ({ value: workerId, label: workerId }))} onChange={(workerId) => update({ workerId })} />
-        <Select allowClear aria-label={t('settingsPage.jobs.result')} placeholder={t('settingsPage.jobs.allStates')} value={filter.state} style={{ minWidth: 140 }}
+      {localJob && <Alert type="info" message={t('settingsPage.jobs.noLocalHistory')} />}
+      <div className="system-jobs-filters">
+        <Select allowClear aria-label={t('settingsPage.jobs.timer')} placeholder={t('settingsPage.jobs.allJobs')} value={filter.jobName}
+          options={jobs.map((job) => ({ value: job, label: jobName(job, t) }))} onChange={(jobName) => update({ jobName })} />
+        {!fixedWorker && <Select allowClear aria-label={t('settingsPage.jobs.target')} placeholder={t('settingsPage.jobs.allTargets')} value={filter.workerId}
+          options={targets.map((workerId) => ({ value: workerId, label: workerName(workerId, t) }))} onChange={(workerId) => update({ workerId })} />}
+        <Select allowClear aria-label={t('settingsPage.jobs.result')} placeholder={t('settingsPage.jobs.allStates')} value={filter.state}
           options={executionStates.map((state) => ({ value: state, label: t(`settingsPage.jobs.states.${state}`) }))} onChange={(state) => update({ state })} />
-      </Space>
+      </div>
       {failed && <Alert type="error" message={t('settingsPage.jobs.historyFailed')} />}
+      {page?.enabled === false && <Alert type="info" message={t('settingsPage.jobs.historyDisabled')} />}
       <Table rowKey={(row) => row.task.invocationId} size="small" columns={columns} dataSource={page?.entries ?? []} loading={loading} pagination={false} scroll={{ x: 960 }} />
       <HistoryPagination offset={filter.offset} entries={page?.entries.length ?? 0} hasMore={page?.hasMore ?? false} setOffset={(offset) => setFilter({ ...filter, offset })} />
       {invocationId && <DeliveryHistory key={invocationId} invocationId={invocationId} onClose={() => setInvocationId(undefined)} />}

@@ -338,7 +338,7 @@ export function purgeRunsBefore(deleteBefore: string, includeBenchmarkRuns = fal
   });
 }
 
-/** PUT /settings/runtime с настройками очистки и метрик. */
+/** PUT /settings/runtime с политиками обслуживания данных. */
 export function updateServerStateSettings(
   payload: ServerStateSettings,
 ): Promise<RuntimeSettingsData> {
@@ -351,6 +351,8 @@ export function updateServerStateSettings(
       workspace_cleanup_cron: payload.workspace_cleanup_cron,
       server_metric_interval_seconds: payload.server_metric_interval_seconds,
       server_metric_retention_days: payload.server_metric_retention_days,
+      scheduler_history_retention_days: payload.scheduler_history_retention_days,
+      assistant_chat_retention_days: payload.assistant_chat_retention_days,
     }),
   });
 }

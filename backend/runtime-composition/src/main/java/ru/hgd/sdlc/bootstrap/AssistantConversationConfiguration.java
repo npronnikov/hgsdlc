@@ -10,15 +10,24 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.adapters.persistence.events.PostgresTransactionalNotifications;
 import ru.hgd.sdlc.application.assistant.model.AssistantChangedEvent;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantChatRetentionPolicy;
 import ru.hgd.sdlc.application.assistant.service.LocalAssistantEventPublisher;
 import ru.hgd.sdlc.application.assistant.service.AssistantOwnerRoutingBridge;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantLocalEventSink;
 import ru.hgd.sdlc.bootstrap.assistant.AssistantOwnedConversationConfiguration;
+import ru.hgd.sdlc.application.settings.OperationalSettingsReader;
+import ru.hgd.sdlc.application.settings.SettingsNormalizer;
+import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 @Configuration(proxyBeanMethods = false)
 @Import({AssistantOwnedConversationConfiguration.class, AssistantExecutionOwnerConfiguration.class,
         AssistantOwnerRoutingBridge.class})
 public class AssistantConversationConfiguration {
+    @Bean
+    AssistantChatRetentionPolicy assistantChatRetentionPolicy(WorkerSettingQueries settings, SettingsNormalizer normalizer) {
+        return new OperationalSettingsReader(settings, normalizer)::getAssistantChatRetentionDays;
+    }
+
     @Bean
     AssistantEventPublisher assistantEventPublisher(JdbcTemplate jdbc, Environment environment,
             ObjectMapper mapper, ObjectProvider<AssistantLocalEventSink> localSink) {

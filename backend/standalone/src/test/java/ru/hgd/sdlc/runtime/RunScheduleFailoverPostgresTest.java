@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.bootstrap.TestSchedulerJobSelectionConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -61,11 +63,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
+@Import(TestSchedulerJobSelectionConfiguration.class)
 @SpringBootTest(classes = ApiApplication.class, properties = {
         "hgsdlc.application.role=api",
         "hgsdlc.scheduler.enabled=true",
-        "hgsdlc.scheduler.jobs=run-schedule-dispatch",
-        "runtime.scheduler.run-schedules.dispatch-initial-delay-ms=3600000",
+        "test.scheduler.jobs=run-schedule-dispatch",
+        "test.scheduler.calendar-initial-delay=1h",
         "hgsdlc.worker.execution-profile-key=calendar-test"
 })
 class RunScheduleFailoverPostgresTest extends RuntimeIntegrationTestBase {

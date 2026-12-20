@@ -9,12 +9,14 @@ import { Alert, Button, Checkbox, DatePicker, Form, Input, InputNumber, Modal, S
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
+import { Link, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import { HeaderActionsPortal } from '@app/shell';
 import { StatusTag, TESTIDS } from '@shared/index';
 import { useServerStateMetrics, useWorkspaceCleanup } from '../hooks';
 import { useWorkspaceCleanupLog } from '../hooks/useWorkspaceCleanupLog';
+import { useSystemJobSchedules } from '../hooks/useSystemJobSchedules';
 import type { WorkerSelection } from '../hooks/useWorkerSelection';
 import { formatBytes } from '../lib';
 import type {
@@ -25,6 +27,7 @@ import type {
 import { ServerStateChart } from './ServerStateChart';
 import { SettingRow, SettingSection } from './SettingSection';
 import { WorkerTabs } from './WorkerTabs';
+import { formatTiming } from './jobDisplay';
 
 const { Text } = Typography;
 
@@ -39,14 +42,17 @@ export function ServerStateSection({
   readOnly,
   workerSelection,
 }: ServerStateSectionProps): JSX.Element {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const [searchParams] = useSearchParams();
+  const focus = searchParams.get('focus');
+  const isMaintenance = mode === 'settings';
   const [cleanupScope, setCleanupScope] = useState<'worker' | 'all'>('worker');
   const scopedCleanup = mode === 'cleanup' && workerSelection != null;
   const canFilterCleanup = scopedCleanup && workerSelection.workerSelectionRequired;
   const filterCleanup = canFilterCleanup && cleanupScope === 'worker';
   const cleanupWorkerId = filterCleanup ? workerSelection.selectedWorker?.worker_id : undefined;
   const cleanupLog = useWorkspaceCleanupLog(
-    scopedCleanup && workerSelection.workerDirectoryLoaded && (!filterCleanup || cleanupWorkerId != null),
+    isMaintenance || (scopedCleanup && workerSelection.workerDirectoryLoaded && (!filterCleanup || cleanupWorkerId != null)),
     cleanupWorkerId,
   );
   const {
@@ -59,7 +65,8 @@ export function ServerStateSection({
     byteUnits,
     saveSettings,
     triggerPurge,
-  } = useWorkspaceCleanup(scopedCleanup || mode === 'memory' || (mode === 'settings' && readOnly));
+  } = useWorkspaceCleanup(mode !== 'cleanup' || scopedCleanup, !isMaintenance);
+  const { schedules } = useSystemJobSchedules(undefined, isMaintenance);
   const metrics = useServerStateMetrics(mode !== 'memory', workerSelection);
   const {
     selectedWorker,
@@ -82,8 +89,36 @@ export function ServerStateSection({
   const [purgeDate, setPurgeDate] = useState<Dayjs | null>(null);
   const [includeBenchmarkRuns, setIncludeBenchmarkRuns] = useState(false);
 
+  useEffect(() => {
+    if (!isMaintenance || !focus || !['workspace', 'metrics', 'history', 'assistant'].includes(focus)) return;
+    const section = document.getElementById(`maintenance-${focus}`);
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView?.({ block: 'start' });
+  }, [focus, isMaintenance]);
+
+  const jobLink = (job: string, label: string) => {
+    const next = new URLSearchParams(searchParams);
+    for (const param of ['focus', 'job', 'worker', 'view']) next.delete(param);
+    next.set('section', 'background-jobs');
+    next.set('job', job);
+    return <Link to={{ pathname: '/settings', search: next.toString() }}>{label}</Link>;
+  };
+
+  const observedSchedule = (job: string) => {
+    const scheduler = schedules?.scheduler;
+    const schedulerTiming = scheduler?.running && scheduler.databaseAvailable
+      ? scheduler.entries.find((entry) => entry.jobName === job && entry.targetKind === 'GLOBAL')?.timing
+      : undefined;
+    const timing = job === 'workspace-cleanup-queue'
+      ? schedules?.local.find((entry) => entry.name === job)?.timing
+      : schedulerTiming;
+    return <Text type="secondary">{t('settingsPage.maintenance.observedSchedule', {
+      schedule: formatTiming(timing, new Intl.NumberFormat(i18n.resolvedLanguage), t),
+    })}</Text>;
+  };
+
   const handlePurge = async (): Promise<void> => {
-    if (!purgeDate || purgeDate.isAfter(dayjs().subtract(1, 'day'), 'day')) return;
+    if (readOnly || !purgeDate || purgeDate.isAfter(dayjs().subtract(1, 'day'), 'day')) return;
     const deleted = await triggerPurge(purgeDate.add(1, 'day').startOf('day').toISOString(), includeBenchmarkRuns);
     if (deleted) {
       setPurgeOpen(false);
@@ -102,6 +137,7 @@ export function ServerStateSection({
   }, [form, mode, settings, settingsLoaded]);
 
   const handleSave = async (): Promise<void> => {
+    if (readOnly || !settingsLoaded) return;
     try {
       const values = await form.validateFields();
       await saveSettings(values);
@@ -139,6 +175,15 @@ export function ServerStateSection({
         </>
       ),
     },
+    ...(isMaintenance ? [{
+      title: t('settingsPage.serverState.workerColumn'),
+      dataIndex: 'worker_id',
+      render: (value: WorkspaceCleanupLogEntry['worker_id']) => (
+        <Text style={{ overflowWrap: 'anywhere' }}>
+          {value === 'worker_solo' ? t('settingsPage.serverState.workerSolo') : value ?? t('settingsPage.cleanupUnknownWorker')}
+        </Text>
+      ),
+    }] : []),
     {
       title: t('settingsPage.status'),
       dataIndex: 'run_status',
@@ -229,18 +274,9 @@ export function ServerStateSection({
       </SettingSection>}
       {mode === 'settings' && <Form form={form} component={false} disabled={readOnly || !settingsLoaded}>
       <SettingSection
-        title={t('settingsPage.workspaceCleanup')}
+        id="maintenance-workspace"
+        title={t('settingsPage.maintenance.workspaceTitle')}
         desc={t('settingsPage.workspaceCleanupDesc')}
-        extra={(
-          <Button
-            danger
-            onClick={() => { setPurgeDate(null); setPurgeOpen(true); }}
-            loading={running}
-            disabled={readOnly}
-          >
-            {t('settingsPage.cleanupNow')}
-          </Button>
-        )}
       >
         <SettingRow label={t('settingsPage.diskMinFree')} hint={t('settingsPage.diskMinFreeHint')}>
           <Form.Item
@@ -294,8 +330,10 @@ export function ServerStateSection({
             <Input aria-label={t('settingsPage.workspaceCleanupCron')} style={{ width: 200 }} placeholder="0 0 3 * * *" />
           </Form.Item>
         </SettingRow>
+        {observedSchedule('workspace-cleanup-queue')}
+        {jobLink('workspace-cleanup-queue', t('settingsPage.maintenance.scheduleAndState'))}
       </SettingSection>
-      <SettingSection title={t('settingsPage.serverState.collectionTitle')} last>
+      <SettingSection id="maintenance-metrics" title={t('settingsPage.maintenance.metricsTitle')} desc={t('settingsPage.maintenance.metricsDesc')}>
         <SettingRow
           label={t('settingsPage.serverState.samplingIntervalSeconds')}
           hint={t('settingsPage.serverState.samplingIntervalSecondsHint')}
@@ -320,6 +358,30 @@ export function ServerStateSection({
             <InputNumber min={1} max={90} precision={0} style={{ width: 120 }} placeholder="7" />
           </Form.Item>
         </SettingRow>
+        {jobLink('server-metric-sample', t('settingsPage.maintenance.metricSampleJob'))}
+        {jobLink('worker-metric-prune', t('settingsPage.maintenance.metricPruneJob'))}
+      </SettingSection>
+      <SettingSection id="maintenance-history" title={t('settingsPage.maintenance.historyTitle')} desc={t('settingsPage.maintenance.historyDesc')}>
+        <SettingRow label={t('settingsPage.maintenance.historyRetention')}>
+          <Form.Item name="scheduler_history_retention_days" noStyle rules={[
+            { required: true, type: 'integer', min: 1, max: 2147483647, message: t('settingsPage.maintenance.historyValidation') },
+          ]}>
+            <InputNumber aria-label={t('settingsPage.maintenance.historyRetention')} min={1} max={2147483647} precision={0} style={{ width: 120 }} />
+          </Form.Item>
+        </SettingRow>
+        {observedSchedule('scheduler-history-prune')}
+        {jobLink('scheduler-history-prune', t('settingsPage.maintenance.scheduleAndState'))}
+      </SettingSection>
+      <SettingSection id="maintenance-assistant" title={t('settingsPage.maintenance.assistantTitle')} desc={t('settingsPage.maintenance.assistantDesc')}>
+        <SettingRow label={t('settingsPage.maintenance.assistantRetention')}>
+          <Form.Item name="assistant_chat_retention_days" noStyle rules={[
+            { required: true, type: 'integer', min: 0, max: 2147483647, message: t('settingsPage.maintenance.assistantValidation') },
+          ]}>
+            <InputNumber aria-label={t('settingsPage.maintenance.assistantRetention')} min={0} max={2147483647} precision={0} style={{ width: 120 }} />
+          </Form.Item>
+        </SettingRow>
+        {observedSchedule('assistant-chat-expiry')}
+        {jobLink('assistant-chat-expiry', t('settingsPage.maintenance.scheduleAndState'))}
       </SettingSection>
       </Form>}
       {mode === 'settings' && <Modal
@@ -334,7 +396,7 @@ export function ServerStateSection({
         }}
         onOk={() => void handlePurge()}
         okText={t('settingsPage.purgeRunsConfirm')}
-        okButtonProps={{ danger: true, disabled: !purgeDate || purgeDate.isAfter(dayjs().subtract(1, 'day'), 'day') }}
+        okButtonProps={{ danger: true, disabled: readOnly || !purgeDate || purgeDate.isAfter(dayjs().subtract(1, 'day'), 'day') }}
         confirmLoading={running}
         cancelButtonProps={{ disabled: running }}
         closable={!running}
@@ -360,11 +422,12 @@ export function ServerStateSection({
           </Checkbox>
         </div>
       </Modal>}
-      {mode === 'cleanup' && <SettingSection
-        title={t('settingsPage.workspaceCleanup')}
-        last
+      {(mode === 'cleanup' || isMaintenance) && <SettingSection
+        title={t(isMaintenance ? 'settingsPage.maintenance.logTitle' : 'settingsPage.workspaceCleanup')}
+        desc={isMaintenance ? t('settingsPage.maintenance.logDesc') : undefined}
+        last={!isMaintenance}
       >
-      {disk && (
+      {!isMaintenance && disk && (
         <Text style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
           {t('settingsPage.diskFreeSpace', {
             free: formatBytes(disk.free_bytes, byteUnits),
@@ -374,7 +437,7 @@ export function ServerStateSection({
       )}
       <div>
         <div className="worker-cleanup-header">
-          <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.cleanupLog')}</div>
+          {!isMaintenance && <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.cleanupLog')}</div>}
           {canFilterCleanup && (
             <Segmented
               aria-label={t('settingsPage.cleanupLog')}
@@ -392,13 +455,25 @@ export function ServerStateSection({
           key={cleanupScope}
           rowKey={(record) => `${record.cleaned_at}|${record.run_id}`}
           size="small"
-          loading={scopedCleanup ? cleanupLog.loading : loading}
+          scroll={{ x: isMaintenance ? 760 : 620 }}
+          loading={scopedCleanup || isMaintenance ? cleanupLog.loading : loading}
           pagination={{ pageSize: 10 }}
-          dataSource={scopedCleanup ? cleanupLog.entries : status?.log ?? []}
+          dataSource={scopedCleanup || isMaintenance ? cleanupLog.entries : status?.log ?? []}
           columns={columns}
           locale={{ emptyText: t('settingsPage.noCleanupEntries') }}
         />
       </div>
+      </SettingSection>}
+      {isMaintenance && <SettingSection
+        title={t('settingsPage.maintenance.manualTitle')}
+        desc={t('settingsPage.maintenance.manualDesc')}
+        last
+      >
+        <div>
+          <Button danger loading={running} disabled={readOnly} onClick={() => { setPurgeDate(null); setPurgeOpen(true); }}>
+            {t('settingsPage.cleanupNow')}
+          </Button>
+        </div>
       </SettingSection>}
     </>
   );

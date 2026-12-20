@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,7 +22,6 @@ import ru.hgd.sdlc.domain.serverstate.SystemJobSchedule.Timing;
 @Conditional(RuntimeRole.class)
 public class WorkerWorkspaceCleanupConfiguration {
     @Bean
-    @ConditionalOnProperty(name = "hgsdlc.worker.cleanup-enabled", havingValue = "true", matchIfMissing = true)
     WorkerWorkspaceCleanupJob workerWorkspaceCleanupJob(WorkerRegistrationSession session,
             WorkerWorkspaceCleanupExecutor queue, ObjectProvider<OwnedRunWorkspaceRetention> retention) {
         return new WorkerWorkspaceCleanupJob(session::identity, queue::poll,
@@ -31,7 +29,6 @@ public class WorkerWorkspaceCleanupConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = "hgsdlc.worker.cleanup-enabled", havingValue = "true", matchIfMissing = true)
     WorkerWorkspaceCleanupSchedule workerWorkspaceCleanupSchedule(WorkspaceRetentionSettings settings,
             TaskScheduler scheduler, WorkerWorkspaceCleanupJob cleanup, JobRegistry jobRegistry) {
         var job = SystemJobs.WORKSPACE_CLEANUP_QUEUE;
@@ -45,7 +42,6 @@ public class WorkerWorkspaceCleanupConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = "hgsdlc.worker.cleanup-enabled", havingValue = "true", matchIfMissing = true)
     WorkerWorkspaceCleanupExecutor workerWorkspaceCleanupExecutor(WorkspaceCleanupQueue queue,
             WorkerRegistrationSession session, WorkerRegistryRepository registry, WorkerProcessResources processes,
             JdbcTemplate jdbc, PlatformTransactionManager transactions) {

@@ -17,6 +17,8 @@ public record UpdateRuntimeSettingsCommand(
         String workspaceCleanupCron,
         Integer serverMetricIntervalSeconds,
         Integer serverMetricRetentionDays,
+        Integer schedulerHistoryRetentionDays,
+        Integer assistantChatRetentionDays,
         Boolean allowParallelRuns,
         String promptLanguage,
         String agentLaunchCommand,

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import org.springframework.context.annotation.Import;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
@@ -57,10 +58,11 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@Import(TestSchedulerJobSelectionConfiguration.class)
 @SpringBootTest(classes = ApiApplication.class, properties = {
         "hgsdlc.application.role=api",
         "hgsdlc.scheduler.enabled=true",
-        "hgsdlc.scheduler.jobs=run-schedule-dispatch,assistant-chat-expiry,catalog-pr-queue"
+        "test.scheduler.jobs=run-schedule-dispatch,assistant-chat-expiry,catalog-pr-queue"
 })
 @ActiveProfiles("test")
 @ResourceLock(Resources.SYSTEM_PROPERTIES)

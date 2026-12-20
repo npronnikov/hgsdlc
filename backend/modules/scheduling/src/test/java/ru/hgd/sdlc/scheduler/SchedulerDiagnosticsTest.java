@@ -67,6 +67,7 @@ class SchedulerDiagnosticsTest {
         var ready = snapshot.entries().getFirst();
         assertThat(ready.status()).isEqualTo(SchedulerDiagnostics.Status.SCHEDULED);
         assertThat(ready.timing().intervalMillis()).isEqualTo(42_000L);
+        assertThat(ready.timing().initialDelayMillis()).isEqualTo(20_000L);
         assertThat(ready.nextExecution()).isEqualTo(current.scheduledFor());
         assertThat(ready.incarnationId()).isEqualTo(incarnation);
         assertThat(ready.lastExecution()).isEqualTo(completed);

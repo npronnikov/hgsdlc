@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.scheduler;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -8,8 +9,11 @@ import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.application.scheduling.SchedulerTimingDefaults;
+import ru.hgd.sdlc.scheduler.SchedulerRuntimeConfiguration.SchedulerJobSelection;
 
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
 
@@ -22,28 +26,42 @@ class SchedulerRuntimeConfigurationTest {
     @ParameterizedTest
     @ValueSource(strings = {"pr-queue", "run-schedule-dispatch,benchmark-judge"})
     void workerJobsRequireWorkerSync(String jobs) {
-        assertThatThrownBy(() -> configure(jobs))
+        assertThatThrownBy(() -> configure(selection(jobs)))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("hgsdlc.scheduler.jobs")
+                .hasMessageContaining("Scheduler job selection")
                 .hasMessageContaining("scheduler-worker-sync");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"pr-queue,scheduler-worker-sync", "run-schedule-dispatch"})
     void validJobSelectionsCreateScheduler(String jobs) {
-        assertThat(configure(jobs)).isNotNull();
+        assertThat(configure(selection(jobs))).isNotNull();
     }
 
-    private SchedulerEngine configure(String jobs) {
+    @Test
+    void missingRequiredGlobalHandlerRejectsProductionSelection() {
+        var production = new SchedulerRuntimeConfiguration().schedulerJobSelection();
+        assertThatThrownBy(() -> configure(production))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Scheduled global job lacks a handler");
+    }
+
+    private SchedulerJobSelection selection(String jobs) {
+        var names = EnumSet.noneOf(SchedulerJobName.class);
+        Arrays.stream(jobs.split(",")).map(SchedulerJobName::of).forEach(names::add);
+        return new SchedulerJobSelection(names);
+    }
+
+    private SchedulerEngine configure(SchedulerJobSelection selection) {
         var configuration = new SchedulerRuntimeConfiguration();
-        var environment = new MockEnvironment().withProperty("hgsdlc.scheduler.jobs", jobs);
+        var environment = new MockEnvironment();
         var dataSource = new DriverManagerDataSource("jdbc:h2:mem:scheduler-config-" + UUID.randomUUID(), "sa", "");
-        var catalog = configuration.schedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)));
+        var catalog = configuration.schedulerJobCatalog(environment, new SchedulerTimingDefaults(Duration.ofSeconds(30)), selection);
         var sync = mock(ScheduledJobHandler.class);
         when(sync.job()).thenReturn(SchedulerJobName.SCHEDULER_WORKER_SYNC);
         var dispatch = mock(ScheduledJobHandler.class);
         when(dispatch.job()).thenReturn(SchedulerJobName.RUN_SCHEDULE_DISPATCH);
         return configuration.schedulerEngine(dataSource, mock(SchedulerInvocationJournal.class), catalog,
-                mock(SchedulerJobProcessor.class), environment, List.of(sync, dispatch));
+                mock(SchedulerJobProcessor.class), environment, List.of(sync, dispatch), selection);
     }
 }

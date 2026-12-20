@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import org.springframework.context.annotation.Import;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -76,9 +77,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
+@Import(TestSchedulerJobSelectionConfiguration.class)
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080",
-        "hgsdlc.scheduler.enabled=true", "hgsdlc.scheduler.jobs=benchmark-report,run-schedule-dispatch"
+        "hgsdlc.scheduler.enabled=true", "test.scheduler.jobs=benchmark-report,run-schedule-dispatch"
 })
 class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
     private static final UUID VOLUME_ID = UUID.randomUUID();

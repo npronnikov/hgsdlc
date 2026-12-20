@@ -155,6 +155,14 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
         );
     }
 
+    public int getSchedulerHistoryRetentionDays() {
+        return operationalSettings.getSchedulerHistoryRetentionDays();
+    }
+
+    public int getAssistantChatRetentionDays() {
+        return operationalSettings.getAssistantChatRetentionDays();
+    }
+
     public AcpCapacityLimits getAcpCapacityLimits() {
         Map<String, SystemSetting> all = loadAll();
         return AcpCapacityLimits.from(all);
@@ -336,6 +344,16 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
     public SystemSetting updateServerMetricRetentionDays(int retentionDays, String actorId) {
         int normalized = normalizer.normalizeServerMetricRetentionDays(retentionDays);
         return upsert(SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public SystemSetting updateSchedulerHistoryRetentionDays(int retentionDays, String actorId) {
+        int normalized = normalizer.normalizeSchedulerHistoryRetentionDays(retentionDays);
+        return upsert(SettingsService.SCHEDULER_HISTORY_RETENTION_DAYS_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public SystemSetting updateAssistantChatRetentionDays(int retentionDays, String actorId) {
+        int normalized = normalizer.normalizeAssistantChatRetentionDays(retentionDays);
+        return upsert(SettingsService.ASSISTANT_CHAT_RETENTION_DAYS_KEY, String.valueOf(normalized), actorId);
     }
 
     public SystemSetting updateWorkspaceCleanupCron(String cron, String actorId) {

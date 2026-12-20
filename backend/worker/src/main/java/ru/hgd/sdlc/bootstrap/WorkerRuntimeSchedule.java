@@ -17,23 +17,19 @@ import java.util.function.Function;
 
 public final class WorkerRuntimeSchedule {
     private static final int PAGE_SIZE = 100;
-    private static final String LEGACY_SETTINGS_INTERVAL_KEY = "runtime.worker.settings-poll-interval";
 
     private final Function<String, Optional<SystemSetting>> settings;
     private final JobRegistry jobs;
-    private final Duration legacySettingsInterval;
 
-    public WorkerRuntimeSchedule(Function<String, Optional<SystemSetting>> settings, JobRegistry jobs,
-            Duration legacySettingsInterval) {
+    public WorkerRuntimeSchedule(Function<String, Optional<SystemSetting>> settings, JobRegistry jobs) {
         this.settings = settings;
         this.jobs = jobs;
-        this.legacySettingsInterval = legacySettingsInterval;
     }
 
     public ScheduledTaskRegistrar createTasks(WorkerRegistrationSession session, OwnedRunDispatcher dispatcher,
             Runnable requestSettingsRefresh, Runnable pollOperatorShutdown, Runnable wakeModelDiscovery) {
         var tasks = new OwnedWorkerTimers(SystemJobs.WORKER_TIMERS, 2);
-        jobs.completionDelay(tasks, SystemJobs.WORKER_HEARTBEAT, this::heartbeatInterval, () -> {
+        jobs.completionDelay(tasks, SystemJobs.WORKER_HEARTBEAT, () -> interval(SystemJobs.HEARTBEAT_INTERVAL), () -> {
             try {
                 session.heartbeat();
             } finally {
@@ -47,16 +43,6 @@ public final class WorkerRuntimeSchedule {
                     dispatcher.poll(PAGE_SIZE);
                 });
         return tasks;
-    }
-
-    private Duration heartbeatInterval() {
-        var heartbeat = SystemJobs.HEARTBEAT_INTERVAL;
-        var configured = WorkerScheduleTimers.interval(settings, heartbeat.key(), null);
-        if (configured != null) {
-            return configured;
-        }
-        var legacy = WorkerScheduleTimers.interval(settings, LEGACY_SETTINGS_INTERVAL_KEY, legacySettingsInterval);
-        return legacy.isPositive() && legacy.compareTo(heartbeat.fallback()) < 0 ? legacy : heartbeat.fallback();
     }
 
     private Duration interval(SystemJobs.RuntimeInterval definition) {

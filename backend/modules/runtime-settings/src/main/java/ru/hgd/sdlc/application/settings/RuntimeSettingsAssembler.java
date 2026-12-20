@@ -119,6 +119,8 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                 normalizer.resolveWorkspaceCleanupCron(str(all, SettingsService.WORKSPACE_CLEANUP_CRON_KEY, null)),
                 normalizer.resolveServerMetricIntervalSeconds(str(all, SettingsService.SERVER_METRIC_INTERVAL_SECONDS_KEY, null)),
                 normalizer.resolveServerMetricRetentionDays(str(all, SettingsService.SERVER_METRIC_RETENTION_DAYS_KEY, null)),
+                normalizer.resolveSchedulerHistoryRetentionDays(str(all, SettingsService.SCHEDULER_HISTORY_RETENTION_DAYS_KEY, null)),
+                normalizer.resolveAssistantChatRetentionDays(str(all, SettingsService.ASSISTANT_CHAT_RETENTION_DAYS_KEY, null)),
                 boolOr(all, SettingsService.ALLOW_PARALLEL_RUNS_KEY, false),
                 Boolean.parseBoolean(str(all, SettingsService.RUN_EVENTS_ENABLED_KEY, "false")),
                 promptLanguage(all),
@@ -195,6 +197,8 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                 null,
                 null,
                 null,
+                null,
+                null,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -225,6 +229,8 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
             String workspaceCleanupCron,
             Integer serverMetricIntervalSeconds,
             Integer serverMetricRetentionDays,
+            Integer schedulerHistoryRetentionDays,
+            Integer assistantChatRetentionDays,
             Boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
@@ -319,6 +325,12 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                     : systemSettingStore.getServerMetricRetentionDays();
             SystemSetting serverMetricRetentionDaysSetting = systemSettingStore.updateServerMetricRetentionDays(
                     normalizedServerMetricRetentionDays, actorId);
+            if (schedulerHistoryRetentionDays != null) {
+                systemSettingStore.updateSchedulerHistoryRetentionDays(schedulerHistoryRetentionDays, actorId);
+            }
+            if (assistantChatRetentionDays != null) {
+                systemSettingStore.updateAssistantChatRetentionDays(assistantChatRetentionDays, actorId);
+            }
             boolean normalizedAllowParallelRuns = allowParallelRuns != null
                     ? allowParallelRuns
                     : systemSettingStore.isAllowParallelRuns();

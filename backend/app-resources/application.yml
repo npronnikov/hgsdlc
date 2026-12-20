@@ -98,11 +98,6 @@ auth:
       # Создавать пользователя при первом входе с неизвестным (issuer, subject)
       enabled: true
 
-assistant:
-  chat:
-    # 0 = keep chats forever
-    retention-days: 30
-
 logging:
   file:
     name: logs/app.log
@@ -228,7 +223,6 @@ runtime:
   scheduler:
     run-schedules:
       dispatch-interval-ms: ${RUN_SCHEDULE_DISPATCH_INTERVAL_MS:30000}
-      dispatch-initial-delay-ms: ${RUN_SCHEDULE_DISPATCH_INITIAL_DELAY_MS:10000}
   git:
     timeout-seconds: ${HGSDLC_GIT_TIMEOUT_SECONDS:30}
 

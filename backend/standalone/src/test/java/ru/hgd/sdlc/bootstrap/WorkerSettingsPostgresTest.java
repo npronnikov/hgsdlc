@@ -271,7 +271,7 @@ class WorkerSettingsPostgresTest {
             context.registerBean(ScheduledTaskRegistrar.class, () -> wiring.ownedWorkerTimers(store,
                     session, mock(OwnedRunDispatcher.class), lifecycle,
                     context.getBeanProvider(WorkerModelDiscovery.class), context.getBean(WorkerSettingsPolling.class),
-                    Duration.ofSeconds(60), context.getBean(JobRegistry.class)));
+                    context.getBean(JobRegistry.class)));
             context.registerBean(WorkerSettingsPolling.class, () -> new WorkerSettingsPolling(
                     lifecycle::refreshSettings, Map.of()));
             context.refresh();
@@ -368,10 +368,13 @@ class WorkerSettingsPostgresTest {
             worker.registerBean(WorkerSettingsPolling.class, () -> new WorkerSettingsConfiguration()
                     .workerSettingsPolling(lifecycle, worker.getBeanProvider(ServerMetricSamplerJob.class),
                             worker.getBeanProvider(WorkerWorkspaceCleanupSchedule.class)));
+            var timerSettings = mock(SettingsRepository.class);
+            when(timerSettings.findById("runtime.worker.heartbeat-interval"))
+                    .thenReturn(Optional.of(SystemSetting.builder().settingValue("25ms").build()));
             worker.registerBean(ScheduledTaskRegistrar.class, () -> new WorkerRuntimeTimersConfiguration()
-                    .ownedWorkerTimers(mock(SettingsRepository.class), session, mock(OwnedRunDispatcher.class),
+                    .ownedWorkerTimers(timerSettings, session, mock(OwnedRunDispatcher.class),
                             lifecycle, worker.getBeanProvider(WorkerModelDiscovery.class),
-                            worker.getBean(WorkerSettingsPolling.class), Duration.ofMillis(25),
+                            worker.getBean(WorkerSettingsPolling.class),
                             worker.getBean(JobRegistry.class)));
             worker.refresh();
             assertThat(worker.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())

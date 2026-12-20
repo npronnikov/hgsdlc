@@ -2714,29 +2714,25 @@
     "sectionMcpDesc": "Global Model Context Protocol server definitions for AI nodes.",
     "sectionApiKeys": "API Keys Settings",
     "sectionApiKeysDesc": "Keys that allow external systems and CI pipelines to launch flows via the API.",
-    "sectionServerSettings": "Cleanup and Metrics",
-    "sectionServerSettingsDesc": "Workspace cleanup and metric collection settings.",
+    "sectionServerSettings": "Data Maintenance",
+    "sectionServerSettingsDesc": "Shared policies for data retention, cleanup and metric collection.",
     "sectionBackgroundJobs": "Background Jobs",
-    "sectionBackgroundJobsDesc": "Active system job schedules for the API and the selected worker.",
+    "sectionBackgroundJobsDesc": "System jobs, observed schedules and configuration sources for the Control Plane and workers.",
     "jobs": {
       "schedulerPlanner": "Scheduler · Control Plane",
       "schedulerRunning": "Running",
       "schedulerUnavailable": "Unavailable",
       "lastStoreAccess": "Last successful database access: {{time}}",
       "schedulerStoreUnavailable": "The scheduling store is unavailable. Local worker timers can continue.",
-      "localTimers": "Local timers",
-      "workerTimer": "Worker timer",
-      "controlPlaneTimer": "Control Plane timer",
       "controlPlane": "Control Plane",
       "target": "Target",
-      "jobState": "Schedule status",
+      "jobState": "Last status",
       "nextDue": "Next due",
       "lastResult": "Last execution",
-      "pickedBy": "Planner: {{instance}}",
       "overdue": "Overdue by {{seconds}} s",
       "deliveryState": "HTTP delivery",
       "result": "Result",
-      "history": "Execution history",
+      "history": "Scheduler history",
       "allJobs": "All jobs",
       "allTargets": "All targets",
       "allStates": "All states",
@@ -2771,49 +2767,17 @@
         "STATUS": "Check status",
         "WAKE": "Wake Run"
       },
-      "schedulerEntries": {
-        "benchmark-judge": {
-          "name": "Benchmark case evaluation",
-          "description": "Starts case evaluation on the assigned worker."
-        },
-        "benchmark-report": {
-          "name": "Benchmark reports",
-          "description": "Assembles and publishes completed reports."
-        },
-        "scheduler-worker-sync": {
-          "name": "Worker schedule synchronization",
-          "description": "Reconciles scheduled tasks with ready workers."
-        },
-        "notification-delivery": {
-          "name": "Notification delivery",
-          "description": "Retries committed outbound notifications that are due for delivery."
-        },
-        "scheduler-history-prune": {
-          "name": "Scheduler history cleanup",
-          "description": "Removes expired completed scheduler history."
-        }
-      },
       "timer": "Job",
       "behavior": "What it does",
-      "frequency": "When it runs",
-      "execution": "Where it runs",
-      "activeSchedules": "Active schedules",
+      "frequency": "Schedule",
+      "execution": "Execution",
       "loadFailed": "Could not load background job schedules.",
       "workerUnavailable": "The worker schedule is unavailable.",
       "scheduleUnavailable": "Unavailable",
-      "apiInterval": "API · {{interval}}",
-      "workerInterval": "Worker · {{interval}}",
       "fixedRate": "Every {{interval}} s",
       "fixedDelay": "{{interval}} s after completion",
       "daily": "Daily at {{time}}",
       "hourly": "Hourly at HH:{{minute}}",
-      "locations": {
-        "worker": "Worker",
-        "leader": "Leader",
-        "api": "API",
-        "apiAndWorker": "API and workers",
-        "workerAndLeader": "Worker and leader"
-      },
       "entries": {
         "run-schedule-dispatch": {
           "name": "Scheduled Run dispatch",
@@ -2844,8 +2808,8 @@
           "description": "Collects evidence for comparing the source Run with the candidate."
         },
         "benchmark-judge": {
-          "name": "Benchmark evaluation and reporting",
-          "description": "The worker starts case evaluation. The leader assembles and publishes completed reports."
+          "name": "Benchmark case evaluation",
+          "description": "Starts case evaluation on the assigned worker."
         },
         "worker-heartbeat": {
           "name": "Worker heartbeat",
@@ -2874,15 +2838,129 @@
         "idempotency-prune": {
           "name": "Expired command receipt cleanup",
           "description": "Deletes completed command receipts after 24 hours."
+        },
+        "benchmark-report": {
+          "name": "Benchmark reports",
+          "description": "Assembles and publishes completed reports."
+        },
+        "scheduler-worker-sync": {
+          "name": "Worker schedule synchronization",
+          "description": "Reconciles scheduled tasks with ready workers."
+        },
+        "notification-delivery": {
+          "name": "Notification delivery",
+          "description": "Retries committed outbound notifications that are due for delivery."
+        },
+        "scheduler-history-prune": {
+          "name": "Scheduler history cleanup",
+          "description": "Removes expired completed scheduler history."
         }
+      },
+      "catalog": "Tasks",
+      "configuration": "Configuration",
+      "allGroups": "All groups",
+      "groupFilter": "Group",
+      "allSources": "All sources",
+      "issues": "Issues",
+      "search": "Search jobs",
+      "noMatchingJobs": "No matching jobs.",
+      "differentTimings": "Varies",
+      "overdueLabel": "Overdue",
+      "instanceCount": "Instances: {{count}}",
+      "schedulerSettings": "Scheduler settings",
+      "schedulerMandatory": "All scheduler job types are mandatory when Scheduler is enabled. These deployment settings apply to all Control Plane replicas and standalone.",
+      "configurationRole": "Applies to",
+      "property": "Property",
+      "defaultValue": "Default",
+      "jvmZone": "JVM time zone",
+      "sharedParameter": "Shared with {{name}}",
+      "openMaintenance": "Open data maintenance",
+      "unknownConfiguration": "Unknown configuration source",
+      "cleanupMandatory": "Workspace cleanup is a mandatory worker task. Its schedule and retention are configured in Data Maintenance.",
+      "chatRetentionHelp": "A retention of 0 keeps chats by age. Session expiry is still checked.",
+      "openWorkerScope": "View this worker",
+      "openCatalog": "Open full background jobs catalog",
+      "unknownJob": "Job {{id}} could not be found in the catalog or observed schedules.",
+      "noLocalHistory": "The local timer exposes its schedule only. Execution history is unavailable.",
+      "historyDisabled": "Scheduler history is unavailable because Scheduler is disabled.",
+      "instance": "Instance",
+      "planner": "Planner",
+      "picked": "Picked",
+      "currentExecution": "Current execution",
+      "lastSuccess": "Last success",
+      "lastFailure": "Last failure",
+      "consecutiveFailures": "Consecutive failures",
+      "acceptedHelp": "HTTP acceptance confirms delivery of the task. The execution result is reported separately.",
+      "initialTiming": "First execution after {{seconds}} s",
+      "groups": {
+        "runs": "Run execution",
+        "benchmarks": "Benchmarks",
+        "services": "Platform services",
+        "workers": "Worker operation",
+        "data": "Data maintenance",
+        "unknown": "Other observed jobs"
+      },
+      "scope": {
+        "control-plane": "Control Plane",
+        "worker": "Worker",
+        "current-process": "Current process"
+      },
+      "mechanism": {
+        "scheduler": "Scheduler",
+        "local": "Local timer"
+      },
+      "sources": {
+        "ui": "Settings UI",
+        "deployment": "Deployment / ENV",
+        "database": "Internal database setting",
+        "fixed": "Fixed in code"
+      },
+      "sourceHelp": {
+        "ui": "Managed in Data Maintenance.",
+        "deployment": "Set in deployment configuration or ENV. Restart the applicable processes to apply changes.",
+        "database": "Internal setting in the shared database. There is no editor in the current settings API.",
+        "fixed": "Defined in application code."
+      },
+      "parameters": {
+        "period": "Schedule",
+        "firstDelay": "Initial delay",
+        "chatRetention": "Assistant chat retention",
+        "diskMinimum": "Minimum free disk space",
+        "terminalRetention": "Terminal Run workspace retention",
+        "activeRetention": "Other Run workspace retention",
+        "metricRetention": "Metrics retention",
+        "receiptRetention": "Command receipt retention",
+        "historyRetention": "Scheduler history retention",
+        "schedulerEnabled": "Scheduler enabled",
+        "schedulerZone": "Scheduler time zone"
+      },
+      "units": {
+        "ms": "milliseconds",
+        "duration": "duration",
+        "seconds": "seconds",
+        "days": "days",
+        "hours": "hours",
+        "gb": "GB",
+        "cron": "Spring cron"
+      },
+      "observation": {
+        "loading": "Loading",
+        "unavailable": "Unavailable",
+        "disabled": "Scheduler disabled",
+        "unregistered": "Not registered",
+        "selectWorker": "Select a worker",
+        "notObserved": "Not observed",
+        "timingReceived": "Schedule received",
+        "timingUnavailable": "Schedule unavailable"
       }
     },
     "sectionWorkers": "Workers",
     "sectionWorkersDesc": "Worker status and load, disk space, and logs.",
     "monitoringOverview": "Overview",
     "monitoringMetrics": "Metrics",
-    "monitoringCleanup": "Cleanup",
-    "monitoringLog": "Log",
+    "monitoringJobs": "Background jobs",
+    "monitoringCleanup": "Cleanup log",
+    "monitoringLog": "Application logs",
     "sectionComingSoon": "{{section}} · coming soon",
     "repairCatalog": "Repair Catalog",
     "catalogMaintenance": "Catalog maintenance",
@@ -3036,7 +3114,7 @@
     "pullRemote": "Pull Remote",
     "fullRepairDestructive": "Full Repair (destructive)",
     "workspaceCleanup": "Workspace cleanup",
-    "workspaceCleanupDesc": "Clean up now deletes eligible runs after you choose a date. The settings below control automatic cleanup of run working files by retention age and free disk space; run records in the database and .hgsdlc are kept during automatic cleanup.",
+    "workspaceCleanupDesc": "These policies apply to automatic cleanup of run working files on every worker by retention age and free disk space. Run records in the database and .hgsdlc are kept during automatic cleanup.",
     "diskFreeSpace": "Free {{free}} of {{total}}",
     "diskMinFree": "Minimum free disk space",
     "diskMinFreeHint": "When free space drops below this, the oldest run workspaces are removed (0 disables the check)",
@@ -3059,7 +3137,28 @@
     "colReason": "Reason",
     "cleanupReasonAge": "Retention period expired",
     "cleanupReasonLowSpace": "Low free disk space",
-    "cleanupNow": "Clean up now",
+    "cleanupNow": "Delete runs by date",
+    "maintenance": {
+      "workspaceTitle": "Workspaces",
+      "metricsTitle": "Metrics",
+      "logTitle": "Workspace cleanup log",
+      "logDesc": "All workers",
+      "scheduleAndState": "Schedule and job status",
+      "observedSchedule": "Observed schedule: {{schedule}}",
+      "metricsDesc": "The collection and retention policy applies to all workers.",
+      "metricSampleJob": "Metric sampling job",
+      "metricPruneJob": "Metric pruning job",
+      "historyTitle": "Scheduler history",
+      "historyDesc": "The retention period applies to completed and advanced executions, including their delivery attempts. Active or unadvanced executions are retained.",
+      "historyRetention": "History retention, days",
+      "historyValidation": "Enter a whole number from 1 to 2147483647",
+      "assistantTitle": "Assistant chats",
+      "assistantDesc": "Chats older than the retention period are removed. A value of 0 retains chats indefinitely by age. Authentication session expiration still applies.",
+      "assistantRetention": "Chat retention, days",
+      "assistantValidation": "Enter a whole number from 0 to 2147483647",
+      "manualTitle": "Manual deletion",
+      "manualDesc": "Permanently delete eligible runs created through a selected date, including their database records and workspace files."
+    },
     "purgeRunsTitle": "Delete runs",
     "purgeRunsDate": "Delete runs created through",
     "purgeRunsWarning": "Choose a date through yesterday. Eligible runs created through that date, their related database records, and entire run folders will be deleted, including repository checkouts and .hgsdlc. This cannot be undone.",
@@ -3072,7 +3171,7 @@
     "failedPurgeRuns": "Failed to delete runs",
     "noCleanupEntries": "No cleanup records yet",
     "failedLoadWorkspaceCleanup": "Failed to load workspace cleanup status",
-    "failedSaveWorkspaceCleanup": "Failed to save workspace cleanup settings",
+    "failedSaveWorkspaceCleanup": "Failed to save data maintenance settings",
     "serverState": {
       "chartTitle": "Server load",
       "collectionTitle": "Metric collection",

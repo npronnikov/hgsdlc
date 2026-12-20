@@ -19,6 +19,8 @@ const workerApi = vi.hoisted(() => ({
   getSystemJobSchedules: vi.fn(),
   getSchedulerHistory: vi.fn(),
   getSchedulerDeliveries: vi.fn(),
+  getWorkspaceCleanupStatus: vi.fn().mockResolvedValue(null),
+  getAcpStatus: vi.fn().mockResolvedValue(null),
   shutdownWorker: vi.fn().mockResolvedValue(undefined),
   confirmWorkerRecovery: vi.fn().mockResolvedValue(undefined),
 }));
@@ -73,28 +75,33 @@ function RouteProbe(): JSX.Element {
 }
 
 describe('SettingsPage workers', () => {
-  it('shows the active background intervals for each worker tab', async () => {
+  it('shows the common catalog without probing all workers, then selects the requested worker', async () => {
     workerApi.getSystemJobSchedules.mockImplementation(async (workerId?: string) => ({
       local: [],
       worker: workerId ? {
         workerId,
         incarnationId: workerId === 'worker-a' ? 'generation-a' : 'generation-b',
         value: [{
-          name: 'run-schedule-dispatch',
+          name: 'worker-run-queue',
           timing: { intervalMillis: workerId === 'worker-a' ? 30_000 : 75_000, fixedRate: false },
         }],
       } : null,
     }));
-    render(<MemoryRouter initialEntries={['/settings?section=background-jobs']}><SettingsPage /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?section=background-jobs']}><SettingsPage /><RouteProbe /></MemoryRouter>);
 
-    expect(await screen.findByText('30 s after completion')).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: /Scheduled Run dispatch/ })).toHaveTextContent('Leader');
-    expect(screen.getByRole('tab', { name: 'worker-a' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.queryByText('workspace-cleanup-queue')).not.toBeInTheDocument();
-    expect(screen.queryByText('server-metric-sample')).not.toBeInTheDocument();
+    await waitFor(() => expect(workerApi.getSystemJobSchedules).toHaveBeenLastCalledWith(undefined, expect.any(AbortSignal)));
+    expect(await screen.findByText('workspace-cleanup-queue')).toBeInTheDocument();
+    expect(screen.getByText('server-metric-sample')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'worker-b' }));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Target' }));
+    fireEvent.click(await screen.findByText('worker-a', { selector: '.ant-select-item-option-content' }));
+    expect(await screen.findByText('30 s after completion')).toBeInTheDocument();
+    expect(screen.getByTestId('settings-search')).toHaveTextContent('worker=worker-a');
+    expect(screen.queryByText('benchmark-report')).not.toBeInTheDocument();
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Target' }));
+    fireEvent.click(await screen.findByText('worker-b', { selector: '.ant-select-item-option-content' }));
     expect(await screen.findByText('75 s after completion')).toBeInTheDocument();
     expect(screen.queryByText('30 s after completion')).not.toBeInTheDocument();
   });
@@ -142,16 +149,65 @@ describe('SettingsPage workers', () => {
     expect(screen.queryByRole('button', { name: 'Stop worker' })).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Metrics' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Cleanup' })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Log' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Background jobs' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Cleanup log' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Application logs' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('monitoring-panel')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Metrics' }));
     expect(screen.getByTestId('monitoring-panel')).toHaveTextContent('memory');
     expect(screen.getByRole('region', { name: 'worker-a' })).not.toHaveTextContent('/worker/a');
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Cleanup' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Cleanup log' }));
     expect(screen.getByTestId('monitoring-panel')).toHaveTextContent('cleanup');
+  });
+
+  it('keeps worker jobs and history scoped to the selected worker, including offline', async () => {
+    workerApi.getServerStateWorkers.mockResolvedValueOnce({ selection_required: true, workers: [
+      { worker_id: 'worker-a', incarnation_id: 'generation-a', online: true },
+      { worker_id: 'worker-b', incarnation_id: 'generation-b', online: false },
+    ] });
+    workerApi.getSystemJobSchedules.mockImplementation(async (workerId?: string) => ({
+      local: [], worker: workerId ? { workerId, incarnationId: 'generation-a',
+        value: [{ name: 'worker-heartbeat', timing: { intervalMillis: 60_000, fixedRate: false } }] } : null,
+    }));
+    workerApi.getSchedulerHistory.mockResolvedValue({ enabled: true, offset: 0, limit: 25, hasMore: false, entries: [] });
+    auth.user = { roles: ['TEAM_MEMBER'], permissions: { settings_edit: false } };
+    render(<MemoryRouter initialEntries={['/settings?section=workers']}><SettingsPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Background jobs' }));
+    expect(await screen.findByText('60 s after completion')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Target' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open full background jobs catalog' })).toHaveAttribute('href', '/settings?section=background-jobs&worker=worker-a');
+    fireEvent.click(screen.getByRole('tab', { name: 'Scheduler history' }));
+    await waitFor(() => expect(workerApi.getSchedulerHistory).toHaveBeenLastCalledWith({ offset: 0, limit: 25, workerId: 'worker-a' }, expect.any(AbortSignal)));
+    fireEvent.click(screen.getByRole('button', { name: 'worker-b' }));
+    await waitFor(() => expect(workerApi.getSchedulerHistory).toHaveBeenLastCalledWith({ offset: 0, limit: 25, workerId: 'worker-b' }, expect.any(AbortSignal)));
+    fireEvent.click(screen.getByRole('tab', { name: 'Tasks' }));
+    expect(await screen.findByText('The worker schedule is unavailable.')).toBeInTheDocument();
+    expect(screen.queryByText('60 s after completion')).not.toBeInTheDocument();
+    expect(workerApi.getSystemJobSchedules).toHaveBeenLastCalledWith(undefined, expect.any(AbortSignal));
+  });
+
+  it('stops overview probes while the worker cleanup log is open', async () => {
+    auth.user = { roles: ['FLOW_CONFIGURATOR'], permissions: { settings_edit: true } };
+    workerApi.getWorkspaceCleanupStatus.mockClear();
+    workerApi.getAcpStatus.mockClear();
+    render(<MemoryRouter initialEntries={['/settings?section=workers']}><SettingsPage /></MemoryRouter>);
+    await waitFor(() => expect(workerApi.getWorkspaceCleanupStatus).toHaveBeenCalledWith('worker-a', expect.any(AbortSignal)));
+    await waitFor(() => expect(workerApi.getAcpStatus).toHaveBeenCalledWith('worker-a', expect.any(AbortSignal)));
+    const diskSignal = workerApi.getWorkspaceCleanupStatus.mock.calls.at(-1)?.[1] as AbortSignal;
+    const acpSignal = workerApi.getAcpStatus.mock.calls.at(-1)?.[1] as AbortSignal;
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Cleanup log' }));
+    await waitFor(() => expect(diskSignal.aborted && acpSignal.aborted).toBe(true));
+    workerApi.getWorkspaceCleanupStatus.mockClear();
+    workerApi.getAcpStatus.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'worker-b' }));
+    expect(workerApi.getWorkspaceCleanupStatus).not.toHaveBeenCalled();
+    expect(workerApi.getAcpStatus).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    await waitFor(() => expect(workerApi.getWorkspaceCleanupStatus).toHaveBeenCalledWith('worker-b', expect.any(AbortSignal)));
   });
 
   it('shows the server log only to platform operators', async () => {
@@ -159,7 +215,7 @@ describe('SettingsPage workers', () => {
     render(<MemoryRouter><SettingsPage /></MemoryRouter>);
 
     fireEvent.click(screen.getByRole('button', { name: 'Workers' }));
-    fireEvent.click(await screen.findByRole('tab', { name: 'Log' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Application logs' }));
     expect(screen.getByTestId('app-log-panel')).toBeInTheDocument();
   });
 
@@ -238,6 +294,14 @@ describe('SettingsPage workers', () => {
       id: 'delivery-a', invocationId: 'invocation-a', action: 'EXECUTE', target: execution.target,
       sentAt: '2026-12-18T00:01:00Z', responseAt: '2026-12-18T00:01:01Z', outcome: 'ACCEPTED', httpStatus: 202,
     };
+    const failedExecution = {
+      ...execution,
+      task: { ...execution.task, instanceId: 'worker:worker-b', invocationId: 'invocation-b' },
+      target: { kind: 'WORKER', workerId: 'worker-b', incarnationId: 'generation-b' },
+      state: 'FAILED',
+      result: { state: 'FAILED', code: 'PR_POLL_FAILED', summary: { processed: 1, created: 0, skipped: 0, failed: 1 } },
+    };
+    const acceptedFailedDelivery = { ...delivery, id: 'delivery-b', invocationId: 'invocation-b', target: failedExecution.target };
     workerApi.getSystemJobSchedules.mockImplementation(async (workerId?: string) => ({
       local: [],
       worker: workerId ? { workerId, incarnationId: 'generation-a', value: [] } : null,
@@ -248,19 +312,35 @@ describe('SettingsPage workers', () => {
       }, {
         jobName: 'pr-queue', instanceId: 'worker:worker-b', targetKind: 'WORKER', workerId: 'worker-b', incarnationId: 'generation-b',
         timing: { intervalMillis: 30_000, fixedRate: false }, status: 'OFFLINE', nextExecution: null, overdueMillis: 0,
+        lastExecution: failedExecution, latestDelivery: acceptedFailedDelivery,
       }] },
     }));
-    workerApi.getSchedulerHistory.mockImplementation(async (filter) => ({ enabled: true, offset: filter.offset, limit: 25, hasMore: filter.offset === 0, entries: [execution] }));
+    workerApi.getSchedulerHistory.mockImplementation(async (filter) => ({
+      enabled: true, offset: filter.offset, limit: 25, hasMore: filter.offset === 0,
+      entries: [filter.workerId === 'worker-b' ? failedExecution : execution],
+    }));
     workerApi.getSchedulerDeliveries.mockResolvedValue({ enabled: true, offset: 0, limit: 25, hasMore: false, entries: [delivery] });
     render(<MemoryRouter initialEntries={['/settings?section=background-jobs']}><SettingsPage /></MemoryRouter>);
     expect(await screen.findByText('Scheduler · Control Plane')).toBeInTheDocument();
-    const history = await screen.findByRole('region', { name: 'Execution history' });
-    expect(within(history).getByText('Succeeded')).toBeInTheDocument();
-    expect(within(history).getByText('7')).toBeInTheDocument();
-    expect(screen.getByText('Accepted')).toBeInTheDocument();
-    expect(screen.getByText('HTTP 202')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Run pull requests' }));
+    const details = await screen.findByRole('dialog');
+    expect(await within(details).findByText('Succeeded')).toBeInTheDocument();
+    expect(within(details).getByText('Failed')).toBeInTheDocument();
+    expect(within(details).getByText('PR_POLL_FAILED')).toBeInTheDocument();
+    expect(within(details).getAllByText('Accepted')).toHaveLength(2);
+    expect(within(details).getAllByText('HTTP 202')).toHaveLength(2);
+    fireEvent.click(within(details).getAllByRole('button', { name: 'Scheduler history' })[1]!);
+    const history = await screen.findByRole('region', { name: 'Scheduler history' });
+    await waitFor(() => expect(workerApi.getSchedulerHistory).toHaveBeenLastCalledWith({ offset: 0, limit: 25, jobName: 'pr-queue', workerId: 'worker-b' }, expect.any(AbortSignal)));
+    expect(await within(history).findByText('Failed')).toBeInTheDocument();
+    expect(within(history).getByText('PR_POLL_FAILED')).toBeInTheDocument();
     fireEvent.click(within(history).getByRole('button', { name: 'Next' }));
-    await waitFor(() => expect(workerApi.getSchedulerHistory).toHaveBeenLastCalledWith({ offset: 25, limit: 25 }, expect.any(AbortSignal)));
+    await waitFor(() => expect(workerApi.getSchedulerHistory).toHaveBeenLastCalledWith({ offset: 25, limit: 25, jobName: 'pr-queue', workerId: 'worker-b' }, expect.any(AbortSignal)));
+    fireEvent.mouseDown(within(history).getByRole('combobox', { name: 'Target' }));
+    fireEvent.click(await screen.findByText('worker-a', { selector: '.ant-select-item-option-content' }));
+    await waitFor(() => expect(workerApi.getSchedulerHistory).toHaveBeenLastCalledWith({ offset: 0, limit: 25, jobName: 'pr-queue', workerId: 'worker-a' }, expect.any(AbortSignal)));
+    expect(await within(history).findByText('Succeeded')).toBeInTheDocument();
+    expect(within(history).getByText('7')).toBeInTheDocument();
     fireEvent.click(await within(history).findByRole('button', { name: 'View attempts' }));
     const drawer = await screen.findByRole('dialog');
     expect(await within(drawer).findByText('HTTP 202')).toBeInTheDocument();
@@ -268,7 +348,7 @@ describe('SettingsPage workers', () => {
     expect(workerApi.getSchedulerDeliveries).toHaveBeenCalledWith('invocation-a', 0, 25, expect.any(AbortSignal));
   });
 
-  it('shows the global command receipt cleanup in cleanup schedules', async () => {
+  it('shows global command receipt cleanup in the common catalog and serves the maintenance route', async () => {
     workerApi.getSystemJobSchedules.mockImplementation(async (workerId?: string) => ({
       local: [],
       worker: workerId ? { workerId, incarnationId: 'generation-a', value: [] } : null,
@@ -279,8 +359,11 @@ describe('SettingsPage workers', () => {
       }] },
     }));
     workerApi.getSchedulerHistory.mockResolvedValue({ enabled: true, offset: 0, limit: 25, hasMore: false, entries: [] });
-    render(<MemoryRouter initialEntries={['/settings?section=cleanup-metrics']}><SettingsPage /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/settings?section=background-jobs']}><SettingsPage /></MemoryRouter>);
     expect(await screen.findByRole('row', { name: /Expired command receipt cleanup/ })).toHaveTextContent('idempotency-prune');
+    fireEvent.click(screen.getByRole('button', { name: 'Data Maintenance' }));
+    expect(screen.getByTestId('monitoring-panel')).toHaveTextContent('settings');
+    expect(screen.queryByText('idempotency-prune')).not.toBeInTheDocument();
   });
 
   it('hides the legacy worker leader when the directory reports embedded scheduling', async () => {
