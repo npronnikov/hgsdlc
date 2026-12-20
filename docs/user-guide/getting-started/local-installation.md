@@ -58,7 +58,7 @@ if [ ! -e "$standalone_env_file" ]; then
 fi
 ```
 
-Отредактируйте файл. `DB_URL`, `DB_USERNAME` и `DB_PASSWORD` в шаблоне подходят для `compose.dev.yaml` с настройками по умолчанию. Для новой БД один раз сгенерируйте `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` командой `openssl rand -base64 32` и сохраните его в файле. Для существующей БД используйте её прежний ключ. Без ключа backend не запустится. Смена или потеря ключа сделает сохранённые токены адаптеров недоступными.
+Отредактируйте файл. `DB_URL`, `DB_USERNAME` и `DB_PASSWORD` в шаблоне подходят для `compose.dev.yaml` с настройками по умолчанию. Для новой БД один раз сгенерируйте `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` командой `openssl rand -base64 32` и сохраните его в файле. Для существующей БД используйте её прежний ключ. Без ключа backend не запустится. Смена или потеря ключа сделает сохранённые секреты External Gate, SCM, MCP и webhook недоступными.
 
 По умолчанию `standalone` регистрирует `worker_solo` и использует `/tmp/workspace`. Для новой установки задайте `HGSDLC_WORKER_WORKSPACE_ROOT` как абсолютный путь к постоянному каталогу, например `$HOME/.local/state/hgsdlc/workspace`. При первой регистрации worker создаст каталог и запишет UUID в `.hgsdlc-volume-id`. Для подготовленного тома `HGSDLC_WORKER_WORKSPACE_VOLUME_ID`, если задан, должен совпадать с UUID в этом файле.
 

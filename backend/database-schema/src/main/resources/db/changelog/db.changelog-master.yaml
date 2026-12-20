@@ -47,3 +47,11 @@ databaseChangeLog:
       file: db/changelog/159-auth-session-token-hash.sql
   - include:
       file: db/changelog/160-system-data-prune.sql
+  - include:
+      file: db/changelog/161-unified-secret-store.sql
+  - include:
+      file: db/changelog/162-scm-secret-reference.sql
+  - include:
+      file: db/changelog/163-mcp-secret-reference.sql
+  - include:
+      file: db/changelog/164-webhook-secret-store.sql

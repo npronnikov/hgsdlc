@@ -11,6 +11,9 @@ public interface ScmProviderConfigRepository {
 
     Optional<ScmProviderConfig> findById(UUID id);
 
+    /** Fetch the current metadata from the database, bypassing cached entity state. */
+    Optional<ScmProviderConfig> findCurrentById(UUID id);
+
     Optional<ScmProviderConfig> findByNameIgnoreCase(String name);
 
     ScmProviderConfig saveAndFlush(ScmProviderConfig provider);

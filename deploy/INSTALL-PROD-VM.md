@@ -49,7 +49,7 @@ cp .env.prod.example .env.prod
 
 Для запуска backend также задайте обязательный `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` —
 один раз создайте значение командой `openssl rand -base64 32` и сохраняйте его
-между перезапусками для расшифровки токенов адаптеров из БД. Без ключа backend
+между перезапусками для расшифровки секретов External Gate, SCM, MCP и webhook из общего хранилища БД. Для одной БД ключ одинаков во всех backend-ролях. Без ключа backend
 не запустится. Для режима входящего запроса задайте
 `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` — URL HGSDLC, доступный Jenkins/GitLab,
 например `https://hgsdlc.example.com`. Для опроса результата URL не требуется.

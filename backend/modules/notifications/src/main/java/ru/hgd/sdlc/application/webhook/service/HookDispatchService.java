@@ -6,7 +6,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
+import ru.hgd.sdlc.application.shared.secret.SecretNotFoundException;
+import ru.hgd.sdlc.application.shared.secret.SecretUnavailableException;
 import ru.hgd.sdlc.application.webhook.port.out.NotificationOutboxPort;
 import ru.hgd.sdlc.application.webhook.port.in.NotificationDeliveryUseCase;
 import ru.hgd.sdlc.application.webhook.port.out.NotificationContext;
@@ -19,6 +23,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -35,17 +40,23 @@ public class HookDispatchService implements NotificationDeliveryUseCase {
     private final NotificationContext context;
     private final NotificationOutboxPort outbox;
     private final ObjectMapper objectMapper;
+    private final SecretStorePort secrets;
     private final TransactionTemplate enqueueTransaction;
+    private final TransactionTemplate resolveTransaction;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
     public HookDispatchService(WebhookRepository hooks, NotificationContext context, NotificationOutboxPort outbox,
-            ObjectMapper objectMapper, PlatformTransactionManager transactions) {
+            ObjectMapper objectMapper, PlatformTransactionManager transactions, SecretStorePort secrets) {
         this.hooks = hooks;
         this.context = context;
         this.outbox = outbox;
         this.objectMapper = objectMapper;
+        this.secrets = secrets;
         enqueueTransaction = new TransactionTemplate(transactions);
+        resolveTransaction = new TransactionTemplate(transactions);
+        resolveTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        resolveTransaction.setReadOnly(true);
     }
 
     /** Captures the intended destinations and event payload atomically with the Run transition. */
@@ -100,11 +111,18 @@ public class HookDispatchService implements NotificationDeliveryUseCase {
         try {
             var claim = outbox.claim(id, immediate).orElse(null);
             if (claim == null) return Outcome.SKIPPED;
+            ResolvedDestination resolved;
+            try {
+                resolved = resolveDestination(claim);
+            } catch (SecretUnavailableException unavailable) {
+                return outbox.pause(claim, NotificationOutboxPort.PauseReason.SECRET_UNAVAILABLE) ? Outcome.FAILED : Outcome.SKIPPED;
+            }
+            if (resolved == null) return Outcome.SKIPPED;
             Integer status = null;
             String error = null;
             boolean retry = false;
             try {
-                status = http.send(request(claim), HttpResponse.BodyHandlers.discarding()).statusCode();
+                status = http.send(request(claim, resolved), HttpResponse.BodyHandlers.discarding()).statusCode();
                 retry = status == 408 || status == 429 || status >= 500;
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
@@ -130,15 +148,34 @@ public class HookDispatchService implements NotificationDeliveryUseCase {
         }
     }
 
-    private HttpRequest request(NotificationOutboxPort.Claim claim) {
+    private ResolvedDestination resolveDestination(NotificationOutboxPort.Claim claim) {
         var destination = claim.destination();
+        if (destination.secretRef() == null) return new ResolvedDestination(destination, null);
+        try {
+            return resolve(destination);
+        } catch (SecretNotFoundException missing) {
+            // Rotation can delete the reference after the claim committed. Re-read all destination fields.
+            var current = outbox.currentDestination(claim.hookId()).orElse(null);
+            if (current == null) return null;
+            if (current.secretRef() == null || current.secretRef().equals(destination.secretRef())) throw missing;
+            return resolve(current);
+        }
+    }
+
+    private ResolvedDestination resolve(NotificationOutboxPort.Destination destination) {
+        return resolveTransaction.execute(status -> new ResolvedDestination(destination,
+                new String(secrets.resolve(destination.secretRef()), StandardCharsets.UTF_8)));
+    }
+
+    private HttpRequest request(NotificationOutboxPort.Claim claim, ResolvedDestination resolved) {
+        var destination = resolved.destination();
         var builder = HttpRequest.newBuilder(URI.create(destination.url())).timeout(Duration.ofSeconds(5))
                 .header("Content-Type", "application/json");
         String key = claim.id().toString();
         if (!"Idempotency-Key".equalsIgnoreCase(destination.headerName())) builder.header("Idempotency-Key", key);
         if (!"X-HGSDLC-Delivery-Id".equalsIgnoreCase(destination.headerName())) builder.header("X-HGSDLC-Delivery-Id", key);
-        if (destination.token() != null && !destination.token().isBlank()) {
-            builder.header(destination.headerName(), destination.token());
+        if (resolved.token() != null && !resolved.token().isBlank()) {
+            builder.header(destination.headerName(), resolved.token());
         }
         return switch (destination.method()) {
             case "GET" -> builder.GET().build();
@@ -162,6 +199,10 @@ public class HookDispatchService implements NotificationDeliveryUseCase {
         payload.put("finishedAt", run.finishedAt());
         payload.put("triggeredBy", run.createdBy());
         return payload;
+    }
+
+    private record ResolvedDestination(NotificationOutboxPort.Destination destination, String token) {
+        @Override public String toString() { return "Resolved notification destination"; }
     }
 
     private enum Outcome { DELIVERED, DEFERRED, FAILED, SKIPPED }

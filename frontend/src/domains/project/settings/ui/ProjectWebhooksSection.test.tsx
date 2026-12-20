@@ -6,6 +6,8 @@ import ru from '@shared/i18n/locales/ru.json';
 import {
   getProjectWebhookSettings,
   listProjectOutboundWebhooks,
+  resumeProjectOutboundWebhook,
+  saveProjectOutboundWebhook,
   updateProjectWebhookSettings,
 } from '../api/projectWebhooksApi';
 import { ProjectWebhooksSection } from './ProjectWebhooksSection';
@@ -17,6 +19,7 @@ vi.mock('../api/projectWebhooksApi', () => ({
   updateProjectWebhookSettings: vi.fn(),
   saveProjectOutboundWebhook: vi.fn(),
   deleteProjectOutboundWebhook: vi.fn(),
+  resumeProjectOutboundWebhook: vi.fn(),
 }));
 vi.mock('@shared/index', async () => ({
   ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
@@ -44,6 +47,7 @@ const webhook = {
   url: 'https://example.test/webhook',
   header_name: 'Authorization',
   token_masked: true,
+  paused_deliveries_count: 0,
   created_at: '2026-10-20T10:00:00Z',
 };
 
@@ -91,4 +95,40 @@ it('opens read-only webhook details from the table, including masked header valu
   expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
   fireEvent.click(within(dialog).getByText(en.common.close));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+});
+
+it('shows paused deliveries and refreshes the list after explicit resume', async () => {
+  vi.mocked(listProjectOutboundWebhooks).mockResolvedValueOnce([{ ...webhook, paused_deliveries_count: 2 }])
+    .mockResolvedValueOnce([webhook]);
+  vi.mocked(resumeProjectOutboundWebhook).mockResolvedValue({ resumed_count: 2 });
+  render(<ProjectWebhooksSection projectId="project-a" readOnly={false} />);
+  expect(await screen.findByText(`2 · ${en.projectSettings.webhooks.secretUnavailable}`)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: en.projectSettings.webhooks.resumeDeliveries }));
+  await waitFor(() => expect(resumeProjectOutboundWebhook).toHaveBeenCalledWith('project-a', webhook.id));
+  await waitFor(() => expect(screen.queryByRole('button', { name: en.projectSettings.webhooks.resumeDeliveries })).not.toBeInTheDocument());
+});
+
+it('allows viewing and refreshing paused deliveries without edit permission', async () => {
+  vi.mocked(listProjectOutboundWebhooks).mockResolvedValue([{ ...webhook, paused_deliveries_count: 3 }]);
+  render(<ProjectWebhooksSection projectId="project-a" readOnly />);
+  expect(await screen.findByText(`3 · ${en.projectSettings.webhooks.secretUnavailable}`)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: en.projectSettings.webhooks.resumeDeliveries })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: en.common.refresh }));
+  await waitFor(() => expect(listProjectOutboundWebhooks).toHaveBeenCalledTimes(2));
+  expect(resumeProjectOutboundWebhook).not.toHaveBeenCalled();
+});
+
+it('allows explicitly clearing a token while retaining the configured header name', async () => {
+  vi.mocked(listProjectOutboundWebhooks).mockResolvedValue([webhook]);
+  vi.mocked(saveProjectOutboundWebhook).mockResolvedValue({ ...webhook, token_masked: false });
+  render(<ProjectWebhooksSection projectId="project-a" readOnly={false} />);
+  await screen.findByText(webhook.name);
+  fireEvent.click(screen.getByRole('button', { name: en.common.edit }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByPlaceholderText(en.projectSettings.webhooks.leaveEmptyToClear)).toHaveValue('');
+  fireEvent.click(within(dialog).getByRole('button', { name: en.common.save }));
+  await waitFor(() => expect(saveProjectOutboundWebhook).toHaveBeenCalledWith('project-a', expect.objectContaining({
+    header_name: webhook.header_name,
+    token: '',
+  }), webhook.id));
 });

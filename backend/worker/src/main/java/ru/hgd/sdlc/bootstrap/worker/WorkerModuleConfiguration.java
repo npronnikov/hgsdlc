@@ -5,8 +5,6 @@ import ru.hgd.sdlc.adapters.externalgate.JdkExternalHttpTransport;
 import ru.hgd.sdlc.adapters.externalgate.gitlab.GitLabExternalGateProvider;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedGateInputRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretStoreConfig;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotTxService;
@@ -99,8 +97,6 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         OwnedExternalGateCallbackResolver.class,
         ExternalGateTerminalDecisionService.class,
         OwnedExternalGateCompletionTxService.class,
-        ExternalGateSecretRepositoryImpl.class,
-        ExternalGateSecretStoreConfig.class,
         ExternalAdapterRuntimeAccess.class,
         JdkExternalHttpTransport.class,
         GitLabExternalGateProvider.class,

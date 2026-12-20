@@ -56,7 +56,7 @@ class ExternalAdapterProjectMigrationPostgresTest {
             connection.commit();
             connection.setAutoCommit(true);
             for (String table : new String[]{"external_gate_execution", "run_external_gate_binding",
-                    "external_adapter_config", "external_gate_secrets"}) {
+                    "external_adapter_config", "secret_store_entries"}) {
                 assertThat(count(connection, table)).isZero();
             }
             assertThat(columnNullable(connection, "external_adapter_config", "project_id")).isEqualTo("NO");

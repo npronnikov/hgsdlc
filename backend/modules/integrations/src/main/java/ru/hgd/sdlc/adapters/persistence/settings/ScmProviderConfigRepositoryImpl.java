@@ -27,6 +27,11 @@ public class ScmProviderConfigRepositoryImpl implements ScmProviderConfigReposit
     }
 
     @Override
+    public Optional<ScmProviderConfig> findCurrentById(UUID id) {
+        return repository.findCurrentById(id);
+    }
+
+    @Override
     public Optional<ScmProviderConfig> findByNameIgnoreCase(String name) {
         return repository.findByNameIgnoreCase(name).map(ScmProviderPersistenceEntity::toDomain);
     }

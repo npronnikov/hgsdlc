@@ -30,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest(classes = AuthorizationPersistenceContextTest.TestApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
         properties = {
+                "runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 "spring.datasource.url=jdbc:h2:mem:core_authorization;MODE=PostgreSQL",
                 "spring.datasource.username=sa",
                 "spring.jpa.hibernate.ddl-auto=validate"

@@ -24,6 +24,8 @@ public interface McpServerSettingsRepository extends McpReferenceQueries {
 
     Optional<McpServerSettingEntity> findById(UUID id);
 
+    Optional<McpServerSettingEntity> lockById(UUID id);
+
     Optional<McpServerSettingEntity> findByCanonicalName(String canonicalName);
 
     default Optional<McpServerSettingEntity> findByProjectIdAndCanonicalName(UUID projectId, String canonicalName) {

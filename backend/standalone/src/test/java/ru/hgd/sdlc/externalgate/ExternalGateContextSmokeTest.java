@@ -9,7 +9,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
-import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateProviderRegistry;
 import ru.hgd.sdlc.adapters.externalgate.gitlab.GitLabExternalGateProvider;
 import ru.hgd.sdlc.adapters.externalgate.jenkins.JenkinsExternalGateProvider;

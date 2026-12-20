@@ -11,7 +11,10 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
+import ru.hgd.sdlc.application.shared.secret.SecretNotFoundException;
 import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
+import ru.hgd.sdlc.application.webhook.port.in.NotificationDeliveryUseCase;
 import ru.hgd.sdlc.application.webhook.port.in.WebhookUseCase;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.events.RunReadState;
@@ -31,6 +34,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @ActiveProfiles("test")
@@ -40,6 +44,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(RuntimeIntegrationTestConfig.class)
 class NotificationPersistenceIntegrationTest extends RuntimeIntegrationTestBase {
     @Autowired NotificationDispatch notifications;
+    @Autowired NotificationDeliveryUseCase deliveries;
+    @Autowired SecretStorePort secrets;
     @Autowired WebhookUseCase webhooks;
     @Autowired WebhookRepository hookRepository;
     @Autowired PlatformTransactionManager transactions;
@@ -123,6 +129,102 @@ class NotificationPersistenceIntegrationTest extends RuntimeIntegrationTestBase 
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void secretLifecycleRollsBackAtomicallyAndResumeUsesCurrentSecret() throws Exception {
+        resetRuntimeData();
+        var project = createProject("file:///notification-secret-fixture");
+        UUID projectId = project.getId();
+        UUID runId = UUID.randomUUID();
+        persistOwnedRunFixture(RunEntity.builder().id(runId).projectId(projectId).targetBranch("main")
+                .flowCanonicalName("test@1").flowSnapshotJson("{}").checkpointMode("PER_ATTEMPT").status(RunStatus.QUEUED)
+                .currentNodeId("start").featureRequest("Notification fixture").createdBy("test").createdAt(Instant.now()).build());
+        var credentials = new CopyOnWriteArrayList<String>();
+        var keys = new CopyOnWriteArrayList<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/hooks", exchange -> {
+            credentials.add(String.valueOf(exchange.getRequestHeaders().getFirst("X-Test-Token")));
+            keys.add(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/hooks";
+            webhooks.updateSettings(projectId, true);
+            var tx = new TransactionTemplate(transactions);
+            long initial = secretCount();
+            tx.executeWithoutResult(status -> {
+                webhooks.createOutbound(projectId, "rolled-back", "Rolled back", url, "POST", "RUN_STARTED", "X-Test-Token", "discarded");
+                status.setRollbackOnly();
+            });
+            assertThat(secretCount()).isEqualTo(initial);
+            assertThat(webhooks.listOutbound(projectId)).isEmpty();
+            var hook = webhooks.createOutbound(projectId, "run-started", "Run started", url, "POST", "RUN_STARTED", "X-Test-Token", "first-token");
+            String original = secretRef(hook.id());
+            assertThat(new String(secrets.resolve(original), StandardCharsets.UTF_8)).isEqualTo("first-token");
+            assertThat(secretCount()).isEqualTo(initial + 1);
+            tx.executeWithoutResult(status -> {
+                webhooks.updateOutbound(projectId, hook.id(), hook.name(), hook.displayName(), url, "POST", "RUN_STARTED", "X-Test-Token", "discarded");
+                status.setRollbackOnly();
+            });
+            assertThat(secretRef(hook.id())).isEqualTo(original);
+            assertThat(new String(secrets.resolve(original), StandardCharsets.UTF_8)).isEqualTo("first-token");
+            tx.executeWithoutResult(status -> {
+                webhooks.deleteOutbound(projectId, hook.id());
+                status.setRollbackOnly();
+            });
+            assertThat(secretRef(hook.id())).isEqualTo(original);
+            assertThat(new String(secrets.resolve(original), StandardCharsets.UTF_8)).isEqualTo("first-token");
+
+            secrets.delete(original);
+            notifications.dispatch(runId, WebhookEvent.RUN_STARTED);
+            UUID delivery = jdbcTemplate.queryForObject("SELECT id FROM notification_deliveries WHERE hook_id=?", UUID.class, hook.id());
+            assertThat(credentials).isEmpty();
+            assertThat(webhooks.getOutbound(projectId, hook.id()).pausedDeliveriesCount()).isOne();
+            assertThat(webhooks.listOutbound(projectId).getFirst().pausedDeliveriesCount()).isOne();
+            var updated = webhooks.updateOutbound(projectId, hook.id(), hook.name(), hook.displayName(), url,
+                    "POST", "RUN_STARTED", "X-Test-Token", "second-token");
+            assertThat(updated.pausedDeliveriesCount()).isOne();
+            assertThat(updated.tokenMasked()).isTrue();
+            assertThat(webhooks.resumeOutbound(projectId, hook.id())).isOne();
+            assertThat(webhooks.resumeOutbound(projectId, hook.id())).isZero();
+            assertThat(deliveries.deliverDue(10).delivered()).isOne();
+            assertThat(credentials).containsExactly("second-token");
+            assertThat(keys).containsExactly(delivery.toString());
+            assertThat(webhooks.listRecords(runId)).hasSize(1);
+            assertThat(webhooks.listRecords(runId).getFirst().id()).isEqualTo(delivery);
+            String second = secretRef(hook.id());
+            jdbcTemplate.update("UPDATE secret_store_entries SET ciphertext='v1:invalid' WHERE id=?",
+                    UUID.fromString(second.substring("encdb://".length())));
+            notifications.dispatch(runId, WebhookEvent.RUN_STARTED);
+            assertThat(webhooks.getOutbound(projectId, hook.id()).pausedDeliveriesCount()).isOne();
+            assertThat(credentials).containsExactly("second-token");
+            assertThat(webhooks.updateOutbound(projectId, hook.id(), hook.name(), hook.displayName(), url,
+                    "POST", "RUN_STARTED", "X-Test-Token", null).tokenMasked()).isFalse();
+            assertThat(secretRef(hook.id())).isNull();
+            assertThatThrownBy(() -> secrets.resolve(second)).isInstanceOf(SecretNotFoundException.class);
+            assertThat(webhooks.resumeOutbound(projectId, hook.id())).isOne();
+            assertThat(deliveries.deliverDue(10).delivered()).isOne();
+            assertThat(credentials).containsExactly("second-token", "null");
+            webhooks.updateOutbound(projectId, hook.id(), hook.name(), hook.displayName(), url,
+                    "POST", "RUN_STARTED", "X-Test-Token", "third-token");
+            String third = secretRef(hook.id());
+            webhooks.deleteOutbound(projectId, hook.id());
+            assertThatThrownBy(() -> secrets.resolve(third)).isInstanceOf(SecretNotFoundException.class);
+            assertThat(secretCount()).isEqualTo(initial);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private long secretCount() {
+        return jdbcTemplate.queryForObject("SELECT count(*) FROM secret_store_entries", Long.class);
+    }
+
+    private String secretRef(UUID hookId) {
+        return jdbcTemplate.queryForObject("SELECT secret_ref FROM outbound_hook WHERE id=?", String.class, hookId);
     }
 
     private long hookRevision(UUID runId) {

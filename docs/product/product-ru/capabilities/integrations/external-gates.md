@@ -15,7 +15,7 @@ domain: integrations
 
 ## Подготовить подключение
 
-Участник команды проекта (кроме `PRODUCT_OWNER`), `ADMIN` или `FLOW_CONFIGURATOR` создаёт адаптер в **настройках проекта → External Gates**. Укажите провайдера, имя, YAML подключения, отдельный секрет и таймаут. Для Jenkins нужны `connection.baseUrl`, `connection.username`, `job.path` и API token пользователя. Для GitLab CI — `connection.baseUrl`, `project.id`, `project.ref` и access token. Проверьте подключение; для запуска адаптер должен быть `ACTIVE`. Для запуска backend обязателен `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`; секреты адаптеров сохраняются зашифрованными в БД.
+Участник команды проекта (кроме `PRODUCT_OWNER`), `ADMIN` или `FLOW_CONFIGURATOR` создаёт адаптер в **настройках проекта → External Gates**. Укажите провайдера, имя, YAML подключения, отдельный секрет и таймаут. Для Jenkins нужны `connection.baseUrl`, `connection.username`, `job.path` и API token пользователя. Для GitLab CI — `connection.baseUrl`, `project.id`, `project.ref` и access token. Проверьте подключение; для запуска адаптер должен быть `ACTIVE`. Для запуска backend обязателен `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`; секреты адаптеров сохраняются в общем зашифрованном Secret Store интеграций. При обновлении ранее созданные ссылки External Gate остаются действительными с прежним ключом.
 
 ```yaml
 # Jenkins

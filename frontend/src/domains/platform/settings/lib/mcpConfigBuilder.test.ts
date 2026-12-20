@@ -77,6 +77,54 @@ describe('buildMcpConfigFromForm', () => {
 });
 
 describe('mcpConfigToFormValues', () => {
+  it('leaves reset secrets empty while masking configured credentials', () => {
+    const secretId = '00000000-0000-0000-0000-000000000001';
+    const resetValue = { kind: 'SECRET' };
+    const configuredValue = { kind: 'SECRET', secret_id: secretId };
+    const local = mcpConfigToFormValues({
+      config: {
+        connection: { type: 'LOCAL_COMMAND', command: 'npx' },
+        environment: [
+          { name: 'RESET_TOKEN', value: resetValue },
+          { name: 'CONFIGURED_TOKEN', value: configuredValue },
+        ],
+      },
+    });
+    expect(local.environment).toEqual([
+      { name: 'RESET_TOKEN', kind: 'SECRET', value: '', secret_id: undefined },
+      { name: 'CONFIGURED_TOKEN', kind: 'SECRET', value: MCP_SECRET_MASK, secret_id: secretId },
+    ]);
+
+    const remote = mcpConfigToFormValues({
+      config: {
+        connection: {
+          type: 'REMOTE_ENDPOINT',
+          url: 'https://mcp.example.com',
+          auth: { type: 'BEARER', token: resetValue },
+        },
+        headers: [
+          { name: 'X-Reset', value: resetValue },
+          { name: 'X-Configured', value: configuredValue },
+        ],
+      },
+    });
+    expect(remote.auth_token).toBe('');
+    expect(remote.auth_secret_id).toBeUndefined();
+    expect(remote.headers).toEqual([
+      { name: 'X-Reset', kind: 'SECRET', value: '', secret_id: undefined },
+      { name: 'X-Configured', kind: 'SECRET', value: MCP_SECRET_MASK, secret_id: secretId },
+    ]);
+    remote.auth_token = 'new-token';
+    remote.headers![0]!.value = 'new-header';
+    expect(buildMcpConfigFromForm(remote)).toMatchObject({
+      connection: { auth: { token: { kind: 'SECRET', value: 'new-token' } } },
+      headers: [
+        { name: 'X-Reset', value: { kind: 'SECRET', value: 'new-header' } },
+        { name: 'X-Configured', value: configuredValue },
+      ],
+    });
+  });
+
   it('maps stored secret_id values to masked form values', () => {
     const values = mcpConfigToFormValues({
       canonical_name: 'github',

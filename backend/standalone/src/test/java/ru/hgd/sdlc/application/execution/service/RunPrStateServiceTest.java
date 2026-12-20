@@ -27,6 +27,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -91,6 +92,22 @@ class RunPrStateServiceTest {
 
         Assertions.assertEquals(1, states.size());
         Assertions.assertTrue(states.get(0).unavailable());
+        Mockito.verifyNoInteractions(fx.scmPrService);
+    }
+
+    @Test
+    void unavailableScmSecretReturnsUnavailableAndKeepsMergePending() {
+        UUID runId = UUID.randomUUID();
+        RunRepositoryEntity repository = repository(runId, "api", 7);
+        Fixture fx = fixture(runId, List.of(repository));
+        Mockito.when(fx.providerReader.getRequired(ArgumentMatchers.any()))
+                .thenThrow(new ValidationException("SCM API token is unavailable"));
+
+        List<RunPrStateView> states = fx.service.fetchPrStates(runId);
+        Assertions.assertEquals(1, states.size());
+        Assertions.assertTrue(states.getFirst().unavailable());
+        fx.poll();
+        Mockito.verify(fx.transitions).observeOwnedMerge(fx.work, states);
         Mockito.verifyNoInteractions(fx.scmPrService);
     }
 
@@ -202,6 +219,7 @@ class RunPrStateServiceTest {
 
     private record Fixture(
             RunPrStateService service,
+            ScmProviderConfigReader providerReader,
             ScmPrService scmPrService,
             RunPrMergeTransitions transitions,
             RunWorkerQueueRepository queue,
@@ -294,7 +312,7 @@ class RunPrStateServiceTest {
                 scmProviderRegistry,
                 scmPrService
         );
-        return new Fixture(service, scmPrService, transitions, queue, registration, work);
+        return new Fixture(service, scmProviderConfigReader, scmPrService, transitions, queue, registration, work);
     }
 
     private RunRepositoryEntity repository(UUID runId, String alias, int prNumber) {

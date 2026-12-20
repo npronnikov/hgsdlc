@@ -73,3 +73,5 @@ SCM provider дает HG SDLC доступ к clone/fetch, веткам, commit/
 Сначала проверьте clone/read, затем push в тестовую ветку и создание PR. Ошибка checkout обычно связана с Git URL, credential или CA; ошибка публикации — с write/PR permissions, branch protection либо конфликтом.
 
 [Назад: Project Rules](project-rules.md) · [К разделу](README.md) · [Далее: справочник](../reference/README.md)
+
+Токены SCM хранятся в общем зашифрованном Secret Store; формы показывают наличие токена без раскрытия значения. При переходе на миграцию 162 повторно введите токен и проверьте Git/SCM API. SSH-сценарии с внешней настройкой SSH-ключа сохраняют прежний контракт.

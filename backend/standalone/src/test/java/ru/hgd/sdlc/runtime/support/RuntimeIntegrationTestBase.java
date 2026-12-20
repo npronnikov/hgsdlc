@@ -36,6 +36,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -93,6 +94,9 @@ public abstract class RuntimeIntegrationTestBase {
 
     @Autowired
     protected SettingsService settingsService;
+
+    @Autowired
+    private SecretStorePort fixtureSecretStore;
 
     @Autowired
     protected ScmProviderConfigService scmProviderConfigService;
@@ -228,10 +232,11 @@ public abstract class RuntimeIntegrationTestBase {
                 "DELETE FROM outbound_hook",
                 "DELETE FROM flows",
                 "DELETE FROM external_adapter_config",
-                "DELETE FROM external_gate_secrets",
                 "DELETE FROM project_repositories",
                 "DELETE FROM projects",
                 "DELETE FROM scm_providers",
+                "DELETE FROM secret_store_entries e WHERE NOT EXISTS (SELECT 1 FROM mcp_server_secrets s "
+                        + "WHERE s.secret_ref = CONCAT('encdb://', CAST(e.id AS VARCHAR)))",
                 "DELETE FROM idempotency_keys",
                 "DELETE FROM sessions",
                 "DELETE FROM system_settings WHERE SUBSTRING(setting_key,1,10) <> '_internal.'"
@@ -406,12 +411,13 @@ public abstract class RuntimeIntegrationTestBase {
         jdbcTemplate.update(
                 """
                 INSERT INTO scm_providers (
-                    id, name, scm_provider, api_base_url, username, api_token, created_at, updated_at, resource_version
+                    id, name, scm_provider, api_base_url, username, secret_ref, created_at, updated_at, resource_version
                 )
-                VALUES (?, ?, 'github', 'https://api.github.com', 'git-bot', 'test-token', ?, ?, 0)
+                VALUES (?, ?, 'github', 'https://api.github.com', 'git-bot', ?, ?, ?, 0)
                 """,
                 id,
                 "Runtime Provider " + id,
+                fixtureSecretStore.store("test-token".getBytes(StandardCharsets.UTF_8)),
                 java.sql.Timestamp.from(now),
                 java.sql.Timestamp.from(now)
         );

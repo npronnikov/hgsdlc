@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.out.*;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.application.externalgate.service.*;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.*;

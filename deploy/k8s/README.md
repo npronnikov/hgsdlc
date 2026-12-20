@@ -145,6 +145,8 @@ kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker --tim
 
 Проверьте `READY` у воркеров. При первом переходе также проверьте пустую историю Run, доступность проектов и паузу в расписаниях до пробного запуска. [Проверка результата](../../docs/user-guide/operations/upgrading.md#проверка-перед-открытием-доступа)
 
+Для выпуска с миграциями 161–164 сохраните действующий ключ Secret Store. После обновления API повторно примените `provision-worker-postgres.sh` до запуска Worker: скрипт выдаёт право чтения `secret_store_entries` и обновления полей паузы webhook-доставок. Повторно введите SCM, MCP и webhook credentials и проверьте работу интеграций. [Порядок обновления](../../docs/user-guide/operations/upgrading.md#переход-на-единый-secret-store-интеграций)
+
 ## Кэш зависимостей сборок
 
 Кэш каждой реплики находится в `/tmp/workspace/.build-cache/<pod-name>/` на PVC `workspace`. Init-контейнер `workspace-identity` создаёт каталоги на томе, а контейнер worker передаёт их пути инструментам сборки.

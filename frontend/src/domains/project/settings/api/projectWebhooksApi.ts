@@ -47,3 +47,9 @@ export function deleteProjectOutboundWebhook(projectId: string, id: string): Pro
     method: 'DELETE',
   });
 }
+
+export function resumeProjectOutboundWebhook(projectId: string, id: string): Promise<{ resumed_count: number }> {
+  return apiRequest<{ resumed_count: number }>(`${basePath(projectId)}/outbound/${encodeURIComponent(id)}/resume`, {
+    method: 'POST',
+  });
+}

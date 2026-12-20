@@ -72,7 +72,7 @@ class ProjectServiceTest {
         ProjectRepository repository = Mockito.mock(ProjectRepository.class);
         ProjectRepositoryRefRepository repositoryRefs = repositoryRefsReturningSaved();
         ScmProviderConfigReader providerConfigService = Mockito.mock(ScmProviderConfigReader.class);
-        Mockito.when(providerConfigService.getRequired(providerId))
+        Mockito.when(providerConfigService.getRequiredMetadata(providerId))
                 .thenReturn(scmProvider(providerId, "Example Cloud", "https://api.example.com"));
         ProjectService service = new ProjectService(repository, repositoryRefs, new ProjectScmProviderValidator(providerConfigService));
 
@@ -100,7 +100,7 @@ class ProjectServiceTest {
                 .thenAnswer((invocation) -> invocation.getArgument(0));
         ProjectRepositoryRefRepository repositoryRefs = repositoryRefsReturningSaved();
         ScmProviderConfigReader providerConfigService = Mockito.mock(ScmProviderConfigReader.class);
-        Mockito.when(providerConfigService.getRequired(providerId))
+        Mockito.when(providerConfigService.getRequiredMetadata(providerId))
                 .thenReturn(scmProvider(providerId, "Example Cloud", "https://api.example.com"));
         ProjectService service = new ProjectService(repository, repositoryRefs, new ProjectScmProviderValidator(providerConfigService));
 
@@ -172,7 +172,7 @@ class ProjectServiceTest {
         Mockito.when(repositoryRefs.findByProjectIdOrderByAliasAsc(projectId)).thenReturn(List.of(
                 repositoryRef(projectId, "main", "https://other.example.com/main.git")
         ));
-        Mockito.when(providerConfigService.getRequired(providerId))
+        Mockito.when(providerConfigService.getRequiredMetadata(providerId))
                 .thenReturn(scmProvider(providerId, "Example Cloud", "https://api.example.com"));
         ProjectService service = new ProjectService(repository, repositoryRefs, new ProjectScmProviderValidator(providerConfigService));
 

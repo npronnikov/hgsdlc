@@ -317,13 +317,10 @@ class ArchitectureTest {
         String integrations = moduleOrigin(CLASSES.get("ru.hgd.sdlc.domain.settings.ScmProviderConfig"));
         Set<String> repositories = Set.of(
                 "ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository",
-                "ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepository",
-                "ru.hgd.sdlc.domain.externalgate.ExternalGateSecretEntity",
                 "ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository",
                 "ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository",
                 "ru.hgd.sdlc.application.settings.mcp.McpServerSecretRepository",
                 "ru.hgd.sdlc.adapters.persistence.externalgate.ExternalAdapterConfigJpaRepository",
-                "ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretJpaRepository",
                 "ru.hgd.sdlc.adapters.persistence.externalgate.ExternalAdapterPersistenceEntity",
                 "ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository",
                 "ru.hgd.sdlc.adapters.persistence.settings.ScmProviderPersistenceEntity",
@@ -334,6 +331,14 @@ class ArchitectureTest {
         repositories.forEach(name -> assertTrue(CLASSES.contain(name), name));
         noClasses().that(outsideModules(Set.of(integrations)))
                 .should().dependOnClassesThat(named("integration persistence", repositories)).check(CLASSES);
+    }
+
+    @Test
+    void secretStoreImplementationIsPrivateToRuntimeComposition() {
+        String composition = moduleOrigin(CLASSES.get("ru.hgd.sdlc.bootstrap.secret.EncryptedDbSecretStore"));
+        noClasses().that(outsideModules(Set.of(composition)))
+                .should().dependOnClassesThat().resideInAPackage("ru.hgd.sdlc.bootstrap.secret..")
+                .check(CLASSES);
     }
 
     @Test
@@ -515,7 +520,9 @@ class ArchitectureTest {
         String shared = moduleOrigin(CLASSES.get(ru.hgd.sdlc.domain.shared.ValidationException.class));
         DescribedPredicate<JavaClass> technicalModules = new DescribedPredicate<>("composition or shared kernel") {
             @Override public boolean test(JavaClass type) {
-                return Set.of(composition, shared).contains(moduleOrigin(type));
+                return Set.of(composition, shared).contains(moduleOrigin(type))
+                        && !Set.of("ru.hgd.sdlc.bootstrap.secret.SecretStoreEntry",
+                                "ru.hgd.sdlc.bootstrap.secret.SecretStoreJpaRepository").contains(type.getName());
             }
         };
         noClasses().that(technicalModules).should().beAnnotatedWith(jakarta.persistence.Entity.class).check(CLASSES);

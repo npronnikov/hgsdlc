@@ -3,7 +3,9 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import {
   getProjectWebhookSettings,
   listProjectOutboundWebhooks,
+  resumeProjectOutboundWebhook,
 } from '../api/projectWebhooksApi';
+import { message } from '@shared/index';
 import { useProjectWebhooks } from './useProjectWebhooks';
 
 vi.mock('../api/projectWebhooksApi', () => ({
@@ -12,6 +14,7 @@ vi.mock('../api/projectWebhooksApi', () => ({
   updateProjectWebhookSettings: vi.fn(),
   saveProjectOutboundWebhook: vi.fn(),
   deleteProjectOutboundWebhook: vi.fn(),
+  resumeProjectOutboundWebhook: vi.fn(),
 }));
 vi.mock('@shared/index', async () => ({
   ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
@@ -42,4 +45,37 @@ it('ignores a previous project response after the project changes', async () => 
   await act(async () => { oldSettings.resolve({ outbound_enabled: false }); });
   expect(result.current.settings.outbound_enabled).toBe(true);
   expect(result.current.outboundHooks).toEqual([]);
+});
+
+const webhook = {
+  id: 'hook-a', name: 'hook-name', display_name: '', event: 'RUN_COMPLETED', method: 'POST',
+  url: 'https://example.test/hook', header_name: 'Authorization', token_masked: true,
+  paused_deliveries_count: 2, created_at: '2026-10-20T10:00:00Z',
+};
+
+it('resumes the selected hook, reports the count and refreshes the list', async () => {
+  vi.mocked(getProjectWebhookSettings).mockResolvedValue({ outbound_enabled: true });
+  vi.mocked(listProjectOutboundWebhooks).mockResolvedValueOnce([webhook])
+    .mockResolvedValueOnce([{ ...webhook, paused_deliveries_count: 0 }]);
+  vi.mocked(resumeProjectOutboundWebhook).mockResolvedValue({ resumed_count: 2 });
+  const { result } = renderHook(() => useProjectWebhooks('project-a'));
+  await waitFor(() => expect(result.current.outboundHooks).toEqual([webhook]));
+  await act(async () => { await result.current.resumeOutbound(webhook); });
+  expect(resumeProjectOutboundWebhook).toHaveBeenCalledWith('project-a', 'hook-a');
+  expect(message.success).toHaveBeenCalledWith(expect.stringContaining('2'));
+  expect(result.current.outboundHooks[0]?.paused_deliveries_count).toBe(0);
+  expect(result.current.resumingId).toBeNull();
+});
+
+it('reports a resume error and leaves the delivery count available for retry', async () => {
+  vi.mocked(getProjectWebhookSettings).mockResolvedValue({ outbound_enabled: true });
+  vi.mocked(listProjectOutboundWebhooks).mockResolvedValue([webhook]);
+  const failure = new Error('resume failed');
+  vi.mocked(resumeProjectOutboundWebhook).mockRejectedValue(failure);
+  const { result } = renderHook(() => useProjectWebhooks('project-a'));
+  await waitFor(() => expect(result.current.outboundHooks).toEqual([webhook]));
+  await act(async () => { await result.current.resumeOutbound(webhook); });
+  expect(message.errorFrom).toHaveBeenCalledWith(failure, expect.any(String));
+  expect(result.current.outboundHooks).toEqual([webhook]);
+  expect(result.current.resumingId).toBeNull();
 });

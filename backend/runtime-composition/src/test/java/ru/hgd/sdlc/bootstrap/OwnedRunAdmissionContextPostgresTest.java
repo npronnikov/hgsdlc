@@ -44,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(classes = OwnedRunAdmissionContextPostgresTest.TestApplication.class, properties = {
+                "runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=core-admission",
         "spring.config.import=classpath:scm-defaults.properties",

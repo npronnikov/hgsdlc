@@ -2,7 +2,9 @@ package ru.hgd.sdlc.application.webhook.service;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.application.webhook.port.in.WebhookUseCase;
+import ru.hgd.sdlc.application.webhook.port.out.NotificationOutboxPort;
 import ru.hgd.sdlc.application.webhook.port.out.NotificationContext;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -11,6 +13,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -20,18 +23,26 @@ import java.util.UUID;
 public class HookManagementService implements WebhookUseCase {
     private final WebhookRepository webhookRepository;
     private final NotificationContext context;
+    private final SecretStorePort secrets;
+    private final NotificationOutboxPort outbox;
 
     public HookManagementService(
             WebhookRepository webhookRepository,
-            NotificationContext context
+            NotificationContext context,
+            SecretStorePort secrets,
+            NotificationOutboxPort outbox
     ) {
         this.webhookRepository = webhookRepository;
         this.context = context;
+        this.secrets = secrets;
+        this.outbox = outbox;
     }
 
     public List<HookView> listOutbound(UUID projectId) {
         requireProject(projectId);
-        return webhookRepository.findOutboundHooksByProjectId(projectId).stream().map(this::view).toList();
+        var counts = outbox.pausedCounts(projectId);
+        return webhookRepository.findOutboundHooksByProjectId(projectId).stream()
+                .map(hook -> view(hook, counts.getOrDefault(hook.getId(), 0L))).toList();
     }
 
     @Transactional
@@ -59,14 +70,14 @@ public class HookManagementService implements WebhookUseCase {
                 .method(normalizeMethod(method))
                 .event(parseEvent(event))
                 .headerName(normalizeHeaderName(headerName))
-                .token(TextUtil.trimToNull(token))
+                .secretRef(storeToken(token))
                 .createdAt(Instant.now())
                 .build();
-        return view(webhookRepository.saveOutboundHook(entity));
+        return view(webhookRepository.saveOutboundHook(entity), 0);
     }
 
     public HookView getOutbound(UUID projectId, UUID id) {
-        return view(requireHook(projectId, id));
+        return view(requireHook(projectId, id), outbox.pausedCount(id));
     }
 
     private OutboundHookEntity requireHook(UUID projectId, UUID id) {
@@ -111,13 +122,33 @@ public class HookManagementService implements WebhookUseCase {
         entity.setMethod(normalizeMethod(method));
         entity.setEvent(parseEvent(event));
         entity.setHeaderName(normalizeHeaderName(headerName));
-        entity.setToken(TextUtil.trimToNull(token));
-        return view(webhookRepository.saveOutboundHook(entity));
+        String previousRef = entity.getSecretRef();
+        entity.setSecretRef(storeToken(token));
+        var saved = webhookRepository.saveOutboundHook(entity);
+        deleteSecret(previousRef);
+        return view(saved, outbox.pausedCount(id));
     }
 
     @Transactional
     public void deleteOutbound(UUID projectId, UUID id) {
-        webhookRepository.deleteOutboundHook(requireHookForUpdate(projectId, id));
+        var hook = requireHookForUpdate(projectId, id);
+        webhookRepository.deleteOutboundHook(hook);
+        deleteSecret(hook.getSecretRef());
+    }
+
+    @Transactional
+    public int resumeOutbound(UUID projectId, UUID id) {
+        requireHookForUpdate(projectId, id);
+        return outbox.resume(id);
+    }
+
+    private String storeToken(String token) {
+        String value = TextUtil.trimToNull(token);
+        return value == null ? null : secrets.store(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void deleteSecret(String reference) {
+        if (reference != null) secrets.delete(reference);
     }
 
     public WebhookSettings settings(UUID projectId) {
@@ -143,10 +174,10 @@ public class HookManagementService implements WebhookUseCase {
         }).toList();
     }
 
-    private HookView view(OutboundHookEntity hook) {
+    private HookView view(OutboundHookEntity hook, long pausedCount) {
         return new HookView(hook.getId(), hook.getName(), hook.getDisplayName(), hook.getUrl(), hook.getMethod(),
-                hook.getEvent().name(), hook.getHeaderName(), hook.getToken() != null && !hook.getToken().isBlank(),
-                hook.getCreatedAt());
+                hook.getEvent().name(), hook.getHeaderName(), hook.getSecretRef() != null,
+                hook.getCreatedAt(), pausedCount);
     }
 
     private String normalizeName(String value) {

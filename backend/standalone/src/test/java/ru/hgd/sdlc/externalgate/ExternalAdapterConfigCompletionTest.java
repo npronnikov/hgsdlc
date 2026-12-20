@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
 import ru.hgd.sdlc.application.externalgate.port.out.*;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.application.externalgate.service.*;
 import ru.hgd.sdlc.domain.externalgate.*;
 import ru.hgd.sdlc.domain.shared.ValidationException;

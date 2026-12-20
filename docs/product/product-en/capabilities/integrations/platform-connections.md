@@ -4,7 +4,7 @@ title: SCM, MCP, and AI agent connections
 group: Integrations
 order: 26
 status: implemented
-last_updated: 2026-11-11
+last_updated: 2026-12-20
 id: INT-002
 domain: integrations
 ---
@@ -20,6 +20,8 @@ An operator registers a connection with a type, base API URL, and credentials. T
 ## MCP servers
 
 `ADMIN` manages global MCP servers; users allowed to edit project settings manage that project's servers. A project server overrides a global server with the same name, even when disabled. AI nodes reference servers through `mcp_refs`. After a project and Flow are selected, the launch form checks the refs early and shows unavailable node → server mappings; launch stays blocked until the check succeeds. The configuration is captured for the Run, and secrets are masked in public views.
+
+SCM and MCP use the shared encrypted integration secret store. When an MCP secret is rotated, existing runs retain their version until the server is deleted. Upgrade to the shared secret store requires re-entering credentials previously stored in plaintext columns.
 
 ## Agent runtime environment
 

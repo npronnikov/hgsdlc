@@ -32,7 +32,7 @@ public class ProjectScmProviderValidator implements ProjectScmRepositoryValidati
         if (scmProviderId == null || repositories == null || repositories.isEmpty()) {
             return;
         }
-        ScmProviderConfig provider = providerConfigs.getRequired(scmProviderId);
+        ScmProviderConfig provider = providerConfigs.getRequiredMetadata(scmProviderId);
         Set<String> allowedHosts = providerRepositoryHosts(provider);
         String providerName = provider.getName() == null ? "selected provider" : provider.getName();
         if (allowedHosts.isEmpty()) {

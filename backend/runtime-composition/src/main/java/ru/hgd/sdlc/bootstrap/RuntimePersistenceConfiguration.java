@@ -4,6 +4,8 @@ import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import ru.hgd.sdlc.bootstrap.secret.SecretStoreConfiguration;
+import ru.hgd.sdlc.bootstrap.secret.SecretStoreRepositoryImpl;
 import ru.hgd.sdlc.bootstrap.identity.IdentityPersistenceConfiguration;
 import ru.hgd.sdlc.bootstrap.projects.ProjectPersistenceConfiguration;
 
@@ -19,6 +21,7 @@ import ru.hgd.sdlc.bootstrap.projects.ProjectPersistenceConfiguration;
         "ru.hgd.sdlc.domain.idempotency",
         "ru.hgd.sdlc.domain.externalgate",
         "ru.hgd.sdlc.adapters.persistence.externalgate",
+        "ru.hgd.sdlc.bootstrap.secret",
         "ru.hgd.sdlc.adapters.persistence.settings",
         "ru.hgd.sdlc.adapters.persistence.catalog.skill",
         "ru.hgd.sdlc.adapters.persistence.catalog.subagent",
@@ -37,6 +40,7 @@ import ru.hgd.sdlc.bootstrap.projects.ProjectPersistenceConfiguration;
         "ru.hgd.sdlc.adapters.persistence.execution",
         "ru.hgd.sdlc.adapters.persistence.idempotency",
         "ru.hgd.sdlc.adapters.persistence.externalgate",
+        "ru.hgd.sdlc.bootstrap.secret",
         "ru.hgd.sdlc.adapters.persistence.settings",
         "ru.hgd.sdlc.adapters.persistence.catalog.skill",
         "ru.hgd.sdlc.adapters.persistence.catalog.subagent",
@@ -46,6 +50,6 @@ import ru.hgd.sdlc.bootstrap.projects.ProjectPersistenceConfiguration;
         "ru.hgd.sdlc.adapters.persistence.webhook"
 })
 @Import({ConfigurationPersistence.class, OrchestrationPersistenceConfiguration.class, IdentityPersistenceConfiguration.class, ProjectPersistenceConfiguration.class, CatalogRuntimePersistenceConfiguration.class, ScmPersistenceConfiguration.class, AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class,
-        RunEventPublicationConfiguration.class})
+        RunEventPublicationConfiguration.class, SecretStoreConfiguration.class, SecretStoreRepositoryImpl.class})
 public class RuntimePersistenceConfiguration {
 }

@@ -42,8 +42,8 @@ public class ScmProviderPersistenceEntity {
     @Column(nullable = false, length = 255)
     private String username;
 
-    @Column(name = "api_token", nullable = false, columnDefinition = "TEXT")
-    private String apiToken;
+    @Column(name = "secret_ref", length = 255)
+    private String secretRef;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -64,9 +64,6 @@ public class ScmProviderPersistenceEntity {
         if (username == null) {
             username = "";
         }
-        if (apiToken == null) {
-            apiToken = "";
-        }
     }
 
     public static ScmProviderPersistenceEntity fromDomain(ScmProviderConfig value) {
@@ -76,7 +73,7 @@ public class ScmProviderPersistenceEntity {
                 .scmProvider(value.getScmProvider())
                 .apiBaseUrl(value.getApiBaseUrl())
                 .username(value.getUsername())
-                .apiToken(value.getApiToken())
+                .secretRef(value.getSecretRef())
                 .createdAt(value.getCreatedAt())
                 .updatedAt(value.getUpdatedAt())
                 .resourceVersion(value.getResourceVersion())
@@ -90,7 +87,7 @@ public class ScmProviderPersistenceEntity {
                 .scmProvider(scmProvider)
                 .apiBaseUrl(apiBaseUrl)
                 .username(username)
-                .apiToken(apiToken)
+                .secretRef(secretRef)
                 .createdAt(createdAt)
                 .updatedAt(updatedAt)
                 .resourceVersion(resourceVersion)

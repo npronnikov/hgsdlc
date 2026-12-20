@@ -212,6 +212,11 @@ class McpRunSnapshotServiceTest {
         }
 
         @Override
+        public Optional<McpServerSettingEntity> lockById(UUID id) {
+            return findById(id);
+        }
+
+        @Override
         public Optional<McpServerSettingEntity> findByCanonicalName(String canonicalName) {
             return saved.values().stream()
                     .filter(entity -> entity.getCanonicalName().equalsIgnoreCase(canonicalName))

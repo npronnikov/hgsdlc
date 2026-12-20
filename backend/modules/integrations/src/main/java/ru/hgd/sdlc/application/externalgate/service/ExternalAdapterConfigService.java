@@ -3,14 +3,12 @@ package ru.hgd.sdlc.application.externalgate.service;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterUsageQueries;
-import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
@@ -95,10 +93,12 @@ public class ExternalAdapterConfigService {
                 .orElseThrow(() -> new NotFoundException("Adapter not found: " + id));
     }
 
+    @Transactional
     public ExternalAdapterConfigEntity create(CreateCommand command) {
         return createWithToken(command).adapter();
     }
 
+    @Transactional
     public MutationResult createWithToken(CreateCommand command) {
         String providerType = command.providerType() == null ? "" : command.providerType().trim().toLowerCase(Locale.ROOT);
         String id = providerType + "@" + UUID.randomUUID().toString().replace("-", "");
@@ -148,8 +148,6 @@ public class ExternalAdapterConfigService {
         try {
             return new MutationResult(configRepository.save(entity), token == null ? null : token.plaintext());
         } catch (RuntimeException ex) {
-            // адаптер не создан — секрет не должен переживать неудачную вставку
-            deleteSecretQuietly(secretRef);
             // уникальны и id, и (project, provider_type, display_name) — называем оба,
             // иначе конфликт display name маскируется под «id уже занят»
             throw ex instanceof DataIntegrityViolationException
@@ -217,28 +215,13 @@ public class ExternalAdapterConfigService {
         try {
             saved = configRepository.save(entity);
         } catch (RuntimeException ex) {
-            if (replacedSecretRef != null) {
-                deleteSecretQuietly(entity.getSecretRef());
-                entity.setSecretRef(replacedSecretRef);
-            }
             if (ex instanceof DataIntegrityViolationException) {
                 throw new ValidationException("Adapter display name already used: " + command.displayName());
             }
             throw ex;
         }
         if (replacedSecretRef != null) {
-            String oldReference = replacedSecretRef;
-            String newReference = entity.getSecretRef();
-            if (TransactionSynchronizationManager.isSynchronizationActive()) {
-                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                    @Override public void afterCompletion(int status) {
-                        if (status == STATUS_COMMITTED) deleteSecretQuietly(oldReference);
-                        else if (status == STATUS_ROLLED_BACK) deleteSecretQuietly(newReference);
-                    }
-                });
-            } else {
-                deleteSecretQuietly(oldReference);
-            }
+            secretStore.delete(replacedSecretRef);
         }
         return new MutationResult(saved, token == null ? null : token.plaintext());
     }
@@ -291,15 +274,6 @@ public class ExternalAdapterConfigService {
         entity.setCallbackTokenIssuedAt(null);
         entity.setUpdatedAt(now);
         configRepository.save(entity);
-    }
-
-    /** Cleanup best-effort: сбой удаления не должен маскировать исходную ошибку. */
-    private void deleteSecretQuietly(String reference) {
-        try {
-            secretStore.delete(reference);
-        } catch (RuntimeException ex) {
-            // секрет останется в хранилище без ссылки — утечка терпима, ссылка не битая
-        }
     }
 
     /** Безопасный GET метаданных job: не запускает job и не раскрывает секрет. */

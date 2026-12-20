@@ -21,7 +21,7 @@ public class McpServerSecretEntity {
 
     private String bindingKey;
 
-    private String secretValue;
+    private String secretRef;
 
     private Instant createdAt;
 

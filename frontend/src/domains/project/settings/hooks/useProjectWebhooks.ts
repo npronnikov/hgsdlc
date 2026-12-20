@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import {
@@ -6,6 +6,7 @@ import {
   getProjectWebhookSettings,
   listProjectOutboundWebhooks,
   saveProjectOutboundWebhook,
+  resumeProjectOutboundWebhook,
   updateProjectWebhookSettings,
 } from '../api/projectWebhooksApi';
 import type {
@@ -20,6 +21,9 @@ export interface UseProjectWebhooksResult {
   outboundHooks: ProjectOutboundWebhook[];
   loading: boolean;
   settingsSaving: boolean;
+  resumingId: string | null;
+  refreshHooks: () => Promise<void>;
+  resumeOutbound: (record: ProjectOutboundWebhook) => Promise<void>;
   saveSettings: () => Promise<void>;
   submitOutbound: (values: OutboundHookFormValues, existingId: string | null) => Promise<void>;
   removeOutbound: (record: ProjectOutboundWebhook) => Promise<void>;
@@ -31,13 +35,17 @@ export function useProjectWebhooks(projectId: string): UseProjectWebhooksResult 
   const [outboundHooks, setOutboundHooks] = useState<ProjectOutboundWebhook[]>([]);
   const [loading, setLoading] = useState(true);
   const [settingsSaving, setSettingsSaving] = useState(false);
+  const [resumingId, setResumingId] = useState<string | null>(null);
+  const activeProject = useRef(projectId);
   const loadHooks = useCallback(async () => {
     const data = await listProjectOutboundWebhooks(projectId);
-    setOutboundHooks(data);
+    if (activeProject.current === projectId) setOutboundHooks(data);
   }, [projectId]);
 
   useEffect(() => {
     let active = true;
+    activeProject.current = projectId;
+    setResumingId(null);
     setSettings({ outbound_enabled: false });
     setOutboundHooks([]);
     setLoading(true);
@@ -81,12 +89,42 @@ export function useProjectWebhooks(projectId: string): UseProjectWebhooksResult 
     await loadHooks();
   }, [projectId, loadHooks]);
 
+  const refreshHooks = useCallback(async () => {
+    setLoading(true);
+    try {
+      await loadHooks();
+    } catch (err) {
+      message.errorFrom(err as Error, t('projectSettings.webhooks.failedLoadWebhooks'));
+    } finally {
+      if (activeProject.current === projectId) setLoading(false);
+    }
+  }, [loadHooks, projectId, t]);
+
+  const resumeOutbound = useCallback(async (record: ProjectOutboundWebhook) => {
+    setResumingId(record.id);
+    try {
+      const result = await resumeProjectOutboundWebhook(projectId, record.id);
+      if (activeProject.current !== projectId) return;
+      message.success(t('projectSettings.webhooks.deliveriesResumed', { count: result.resumed_count }));
+      await refreshHooks();
+    } catch (err) {
+      if (activeProject.current === projectId) {
+        message.errorFrom(err as Error, t('projectSettings.webhooks.failedResumeDeliveries'));
+      }
+    } finally {
+      if (activeProject.current === projectId) setResumingId(null);
+    }
+  }, [projectId, refreshHooks, t]);
+
   return {
     settings,
     setSettings,
     outboundHooks,
     loading,
     settingsSaving,
+    resumingId,
+    refreshHooks,
+    resumeOutbound,
     saveSettings,
     submitOutbound,
     removeOutbound,

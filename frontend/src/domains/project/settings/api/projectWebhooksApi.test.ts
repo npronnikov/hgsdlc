@@ -5,6 +5,7 @@ import {
   getProjectWebhookSettings,
   listProjectOutboundWebhooks,
   saveProjectOutboundWebhook,
+  resumeProjectOutboundWebhook,
   updateProjectWebhookSettings,
 } from './projectWebhooksApi';
 
@@ -31,6 +32,7 @@ describe('project webhook API', () => {
     await listProjectOutboundWebhooks('project-a');
     await saveProjectOutboundWebhook('project-a', values, null);
     await saveProjectOutboundWebhook('project-a', values, 'hook-a');
+    await resumeProjectOutboundWebhook('project-a', 'hook-a');
     await deleteProjectOutboundWebhook('project-a', 'hook-a');
 
     expect(request.mock.calls.map(([path]) => path)).toEqual([
@@ -39,11 +41,13 @@ describe('project webhook API', () => {
       '/projects/project-a/webhooks/outbound',
       '/projects/project-a/webhooks/outbound',
       '/projects/project-a/webhooks/outbound/hook-a',
+      '/projects/project-a/webhooks/outbound/hook-a/resume',
       '/projects/project-a/webhooks/outbound/hook-a',
     ]);
     expect(request.mock.calls[1]?.[1]).toMatchObject({ method: 'PUT' });
     expect(request.mock.calls[3]?.[1]).toMatchObject({ method: 'POST' });
     expect(request.mock.calls[4]?.[1]).toMatchObject({ method: 'PUT' });
-    expect(request.mock.calls[5]?.[1]).toMatchObject({ method: 'DELETE' });
+    expect(request.mock.calls[5]?.[1]).toMatchObject({ method: 'POST' });
+    expect(request.mock.calls[6]?.[1]).toMatchObject({ method: 'DELETE' });
   });
 });

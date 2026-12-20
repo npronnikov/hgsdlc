@@ -15,6 +15,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.execution.port.in.RunPurgeUseCase;
+import ru.hgd.sdlc.application.webhook.port.in.WebhookUseCase;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
@@ -59,6 +60,7 @@ class RunRetentionSchedulerPostgresTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired RunPurgeUseCase purge;
+    @Autowired WebhookUseCase webhooks;
     @Autowired SchedulerInvocationJournal journal;
     @Autowired SchedulerInvocationExecutor receiver;
     @Autowired SystemSettingStore settings;
@@ -87,6 +89,9 @@ class RunRetentionSchedulerPostgresTest {
         var firstWorker = insertWorker(firstOwner, "READY");
         var secondWorker = insertWorker(offlineOwner, "UNREACHABLE");
         UUID first = insertRun(firstWorker, firstOwner, 10);
+        UUID hook = webhooks.createOutbound(projectId, "retention-hook", "Retention hook",
+                "https://example.test/hook", "POST", "RUN_COMPLETED", null, null).id();
+        UUID firstDelivery = pausedDelivery(first, hook);
         settings.updateWorkspaceRetentionDaysTerminal(3, "operator");
         var task = SchedulerTaskData.create(SchedulerJobName.RUN_RETENTION_PURGE, null, WINDOW, "0 0 3 * * *");
         var global = SchedulerTarget.global();
@@ -98,9 +103,13 @@ class RunRetentionSchedulerPostgresTest {
         });
         assertThat(firstResult.processed()).isOne();
         assertThat(runExists(first)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM notification_deliveries WHERE id=?", Integer.class, firstDelivery)).isZero();
+        assertThat(webhooks.resumeOutbound(projectId, hook)).isZero();
 
         UUID second = insertRun(secondWorker, offlineOwner, 12);
         UUID nowProtectedByRetention = insertRun(firstWorker, firstOwner, 4);
+        UUID secondDelivery = pausedDelivery(second, hook);
+        UUID retainedDelivery = pausedDelivery(nowProtectedByRetention, hook);
         settings.updateWorkspaceRetentionDaysTerminal(7, "operator");
         await().atMost(Duration.ofSeconds(5)).until(() -> !journal.hasActiveLease(task.invocationId()));
         var completed = receiver.execute(task.invocationId(), global);
@@ -109,6 +118,9 @@ class RunRetentionSchedulerPostgresTest {
         assertThat(completed.result()).isEqualTo(SchedulerJobResult.succeeded(new SchedulerJobResult.Summary(2, 0, 0, 0)));
         assertThat(runExists(second)).isFalse();
         assertThat(runExists(nowProtectedByRetention)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM notification_deliveries WHERE id=?", Integer.class, secondDelivery)).isZero();
+        assertThat(webhooks.resumeOutbound(projectId, hook)).isOne();
+        assertThat(jdbc.queryForObject("SELECT pause_reason FROM notification_deliveries WHERE id=?", String.class, retainedDelivery)).isNull();
         assertThat(jdbc.queryForList("SELECT worker_id FROM workspace_cleanup_jobs ORDER BY worker_id", String.class))
                 .containsExactlyInAnyOrder(firstWorker, secondWorker);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM run_purge_audit WHERE scheduler_invocation_id=? AND actor='system'",
@@ -118,6 +130,16 @@ class RunRetentionSchedulerPostgresTest {
         assertThat(receiver.execute(task.invocationId(), global).result()).isEqualTo(completed.result());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM run_purge_audit WHERE scheduler_invocation_id=?",
                 Integer.class, task.invocationId())).isEqualTo(2);
+    }
+
+    private UUID pausedDelivery(UUID run, UUID hook) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO notification_deliveries(id,run_id,hook_id,event,payload_json,created_at,next_attempt_at,
+                    attempt_count,pause_reason,paused_at)
+                VALUES (?,?,?,'RUN_COMPLETED','{}',now(),now(),1,'SECRET_UNAVAILABLE',now())
+                """, id, run, hook);
+        return id;
     }
 
     private boolean runExists(UUID runId) {

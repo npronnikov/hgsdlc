@@ -11,6 +11,7 @@ export interface ProjectOutboundWebhook {
   url: string;
   header_name: string;
   token_masked: boolean;
+  paused_deliveries_count: number;
   created_at: string;
 }
 

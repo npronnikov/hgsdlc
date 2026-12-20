@@ -102,6 +102,13 @@ public class WebhookController {
         ));
     }
 
+    @PostMapping("/projects/{projectId}/webhooks/outbound/{id}/resume")
+    public ResumeResponse resumeOutbound(@PathVariable UUID projectId, @PathVariable UUID id,
+            @AuthenticationPrincipal User user) {
+        projectAccess.requireProjectWebhookManage(projectId, user);
+        return new ResumeResponse(managementService.resumeOutbound(projectId, id));
+    }
+
     @DeleteMapping("/projects/{projectId}/webhooks/outbound/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteOutbound(@PathVariable UUID projectId, @PathVariable UUID id,
@@ -169,14 +176,17 @@ public class WebhookController {
             @JsonProperty("event") String event,
             @JsonProperty("header_name") String headerName,
             @JsonProperty("token_masked") boolean tokenMasked,
-            @JsonProperty("created_at") Instant createdAt
+            @JsonProperty("created_at") Instant createdAt,
+            @JsonProperty("paused_deliveries_count") long pausedDeliveriesCount
     ) {
         static OutboundHookResponse from(WebhookUseCase.HookView hook) {
             return new OutboundHookResponse(hook.id(), hook.name(), hook.displayName(), hook.url(), hook.method(),
-                    hook.event(), hook.headerName(), hook.tokenMasked(), hook.createdAt());
+                    hook.event(), hook.headerName(), hook.tokenMasked(), hook.createdAt(), hook.pausedDeliveriesCount());
         }
     }
 
+
+    public record ResumeResponse(@JsonProperty("resumed_count") int resumedCount) {}
 
     public record OutboundHookRecordResponse(
             @JsonProperty("id") UUID id,

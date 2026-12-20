@@ -13,6 +13,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.dao.DataIntegrityViolationException;
+import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import java.time.Instant;
 import java.time.Duration;
 import java.util.List;
@@ -20,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -31,6 +44,19 @@ import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.ScmGitAuthService;
+import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
+import ru.hgd.sdlc.application.shared.secret.SecretNotFoundException;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
@@ -65,6 +91,13 @@ class SettingsControllerTest {
     private ru.hgd.sdlc.application.settings.SettingsService settingsService;
 
     @Autowired private SystemSettingStore systemSettings;
+    @Autowired private ScmProviderConfigReader scmReader;
+    @Autowired private ScmProviderConfigRepository scmRepository;
+    @Autowired private ScmProviderConfigService scmService;
+    @Autowired private SecretStorePort secretStore;
+    @Autowired private ScmPrService scmPrService;
+    @Autowired private ScmGitAuthService gitAuth;
+    @Autowired private PlatformTransactionManager transactions;
 
     @Test
     void retentionPoliciesUseDatabaseValuesAndIgnoreRemovedDeploymentProperties() throws Exception {
@@ -888,6 +921,39 @@ class SettingsControllerTest {
                 .getContentAsString();
 
         String providerId = objectMapper.readTree(createBody).path("data").path("id").asText();
+        UUID id = UUID.fromString(providerId);
+        String originalRef = scmRepository.findById(id).orElseThrow().getSecretRef();
+        assertThat(originalRef).startsWith("encdb://").doesNotContain("secret-token");
+        assertThat(scmReader.getRequired(id).getApiToken()).isEqualTo("secret-token");
+        assertThat(secretCiphertext(originalRef)).startsWith("v1:").doesNotContain("secret-token");
+
+        String preservedPayload = objectMapper.writeValueAsString(Map.of(
+                "name", providerName, "scm_provider", "github",
+                "api_base_url", "https://github.example.com/api/v3", "username", "git-bot"
+        ));
+        mockMvc.perform(patch("/api/settings/scm-providers/{providerId}", providerId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(preservedPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.token_masked").value(true));
+        assertThat(scmRepository.findById(id).orElseThrow().getSecretRef()).isEqualTo(originalRef);
+
+        String rotatedPayload = objectMapper.writeValueAsString(Map.of(
+                "name", providerName, "scm_provider", "github",
+                "api_base_url", "https://github.example.com/api/v3", "username", "git-ci",
+                "api_token", "rotated-token"
+        ));
+        mockMvc.perform(patch("/api/settings/scm-providers/{providerId}", providerId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(rotatedPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.token_masked").value(true))
+                .andExpect(jsonPath("$.data.api_token").doesNotExist())
+                .andExpect(jsonPath("$.data.secret_ref").doesNotExist());
+        String rotatedRef = scmRepository.findById(id).orElseThrow().getSecretRef();
+        assertThat(rotatedRef).isNotEqualTo(originalRef);
+        assertThat(scmReader.getRequired(id).getApiToken()).isEqualTo("rotated-token");
+        assertThatThrownBy(() -> secretStore.resolve(originalRef)).isInstanceOf(SecretNotFoundException.class);
         String updatePayload = objectMapper.writeValueAsString(Map.of(
                 "name", providerName + " Updated",
                 "scm_provider", "github",
@@ -913,6 +979,248 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.data[*].id").value(org.hamcrest.Matchers.hasItem(providerId)))
                 .andExpect(jsonPath("$.data[*].name").value(org.hamcrest.Matchers.hasItem(providerName + " Updated")))
                 .andExpect(jsonPath("$.data[*].api_token").doesNotExist());
+        assertThat(scmRepository.findById(id).orElseThrow().getSecretRef()).isNull();
+        assertThat(scmReader.getRequired(id).getApiToken()).isEmpty();
+        assertThatThrownBy(() -> secretStore.resolve(rotatedRef)).isInstanceOf(SecretNotFoundException.class);
+
+        scmService.update(id, providerName, "github", "https://github.example.com/api/v3", "git-ci", "delete-me");
+        String deleteRef = scmRepository.findById(id).orElseThrow().getSecretRef();
+        mockMvc.perform(delete("/api/settings/scm-providers/{providerId}", id)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+        assertThat(scmRepository.findById(id)).isEmpty();
+        assertThatThrownBy(() -> secretStore.resolve(deleteRef)).isInstanceOf(SecretNotFoundException.class);
+    }
+
+    @Test
+    void scmSecretLifecycleRollsBackTogetherWithProvider() {
+        String name = "SCM rollback " + UUID.randomUUID();
+        TransactionTemplate tx = new TransactionTemplate(transactions);
+        long countBefore = secretCount();
+        assertThatThrownBy(() -> scmService.create("x".repeat(256), "github", "https://api.github.com", "bot", "invalid"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(secretCount()).isEqualTo(countBefore);
+        tx.executeWithoutResult(status -> {
+            scmService.create(name, "github", "https://api.github.com", "bot", "original-token");
+            status.setRollbackOnly();
+        });
+        assertThat(scmRepository.findByNameIgnoreCase(name)).isEmpty();
+        assertThat(secretCount()).isEqualTo(countBefore);
+
+        UUID id = scmService.create(name, "github", "https://api.github.com", "bot", "original-token").id();
+        String originalRef = scmRepository.findById(id).orElseThrow().getSecretRef();
+        try {
+            tx.executeWithoutResult(status -> {
+                scmService.update(id, name, "github", "https://api.github.com", "new-bot", "replacement-token");
+                status.setRollbackOnly();
+            });
+            assertThat(scmReader.getRequired(id)).satisfies(config -> {
+                assertThat(config.getSecretRef()).isEqualTo(originalRef);
+                assertThat(config.getUsername()).isEqualTo("bot");
+                assertThat(config.getApiToken()).isEqualTo("original-token");
+            });
+            assertThat(secretCount()).isEqualTo(countBefore + 1);
+
+            tx.executeWithoutResult(status -> {
+                scmService.delete(id, "admin");
+                status.setRollbackOnly();
+            });
+            assertThat(scmReader.getRequired(id).getApiToken()).isEqualTo("original-token");
+            assertThat(secretCount()).isEqualTo(countBefore + 1);
+        } finally {
+            scmService.delete(id, "admin");
+        }
+        assertThat(secretCount()).isEqualTo(countBefore);
+    }
+
+    @Test
+    void scmReaderRefreshesCachedProviderAfterConcurrentRotation() {
+        String name = "SCM rotation " + UUID.randomUUID();
+        UUID id = scmService.create(name, "github", "https://api.github.com", "old-bot", "old-token").id();
+        TransactionTemplate readerTx = new TransactionTemplate(transactions);
+        readerTx.setReadOnly(true);
+        try (var writer = Executors.newSingleThreadExecutor()) {
+            readerTx.executeWithoutResult(status -> {
+                String oldRef = scmRepository.findById(id).orElseThrow().getSecretRef();
+                try {
+                    writer.submit(() -> scmService.update(id, name, "github", "https://github.example.com/api/v3",
+                            "new-bot", "new-token")).get(10, TimeUnit.SECONDS);
+                } catch (Exception ex) {
+                    throw new AssertionError("Concurrent SCM rotation failed", ex);
+                }
+                assertThat(scmReader.getRequired(id)).satisfies(config -> {
+                    assertThat(config.getSecretRef()).isNotEqualTo(oldRef);
+                    assertThat(config.getApiBaseUrl()).isEqualTo("https://github.example.com/api/v3");
+                    assertThat(config.getUsername()).isEqualTo("new-bot");
+                    assertThat(config.getApiToken()).isEqualTo("new-token");
+                });
+            });
+            String ref = scmRepository.findById(id).orElseThrow().getSecretRef();
+            secretStore.delete(ref);
+            assertThat(scmReader.getRequiredMetadata(id).getName()).isEqualTo(name);
+            assertThatThrownBy(() -> scmReader.getRequired(id))
+                    .isInstanceOf(ValidationException.class).hasMessage("SCM API token is unavailable");
+        } finally {
+            scmService.delete(id, "admin");
+        }
+    }
+
+    @Test
+    void storedScmCredentialAuthenticatesRealApiClient() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<String> authorization = new AtomicReference<>();
+        server.createContext("/repos/example/repository/pulls/7", exchange -> {
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            byte[] body = "{\"state\":\"closed\",\"merged\":true,\"merge_commit_sha\":\"abc123\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (var response = exchange.getResponseBody()) {
+                response.write(body);
+            }
+        });
+        server.start();
+        UUID id = null;
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            id = scmService.create("SCM API " + UUID.randomUUID(), "github", base, "bot", "api-test-token").id();
+            var config = scmReader.getRequired(id);
+            var state = scmPrService.fetchPrState(new PrCoordinates("example", "repository", 7), config.getApiToken(),
+                    config.getScmProvider(), config.getApiBaseUrl(), config.getUsername());
+            assertThat(state.merged()).isTrue();
+            assertThat(authorization.get()).isEqualTo("Bearer api-test-token");
+        } finally {
+            server.stop(0);
+            if (id != null) {
+                scmService.delete(id, "admin");
+            }
+        }
+    }
+
+    @Test
+    void storedScmCredentialAuthenticatesRealGitCloneAndPush(@TempDir Path directory) throws Exception {
+        runGit(directory, List.of("git", "init", "--bare", "-b", "main", "remote.git"));
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<String> expectedAuth = new AtomicReference<>(basicAuth("old-bot", "old-git-token"));
+        server.createContext("/remote.git", exchange -> serveGitHttp(exchange, directory, expectedAuth.get()));
+        server.start();
+        UUID id = null;
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            String remote = base + "/remote.git";
+            String name = "SCM Git " + UUID.randomUUID();
+            id = scmService.create(name, "github", base, "old-bot", "old-git-token").id();
+            runGit(directory, gitAuth.applyHttpAuth(List.of("git", "clone", remote, "checkout"), remote,
+                    scmReader.getRequired(id)));
+
+            Path checkout = directory.resolve("checkout");
+            Files.writeString(checkout.resolve("README.md"), "# Secret Store Git fixture\n");
+            runGit(checkout, List.of("git", "add", "README.md"));
+            runGit(checkout, List.of("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                    "-c", "commit.gpgsign=false", "commit", "-m", "Initial"));
+
+            scmService.update(id, name, "github", base, "new-bot", "new-git-token");
+            expectedAuth.set(basicAuth("new-bot", "new-git-token"));
+            runGit(checkout, gitAuth.applyHttpAuth(List.of("git", "push", "origin", "main"), remote,
+                    scmReader.getRequired(id)));
+
+            runGit(directory, gitAuth.applyHttpAuth(List.of("git", "clone", remote, "verified"), remote,
+                    scmReader.getRequired(id)));
+            assertThat(Files.readString(directory.resolve("verified/README.md"))).isEqualTo("# Secret Store Git fixture\n");
+        } finally {
+            server.stop(0);
+            if (id != null) {
+                scmService.delete(id, "admin");
+            }
+        }
+    }
+
+    private String basicAuth(String username, String token) {
+        return "Basic " + Base64.getEncoder().encodeToString((username + ":" + token).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void runGit(Path directory, List<String> command) throws Exception {
+        Path output = Files.createTempFile("hgsdlc-git-test-", ".log");
+        try {
+            ProcessBuilder builder = new ProcessBuilder(command).directory(directory.toFile())
+                    .redirectErrorStream(true).redirectOutput(output.toFile());
+            builder.environment().put("GIT_TERMINAL_PROMPT", "0");
+            builder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
+            builder.environment().put("GIT_CONFIG_GLOBAL", "/dev/null");
+            Process process = builder.start();
+            try {
+                assertThat(process.waitFor(15, TimeUnit.SECONDS)).as("Git test command completed").isTrue();
+                assertThat(process.exitValue()).withFailMessage("Git failed: %s", Files.readString(output)).isZero();
+            } finally {
+                process.destroyForcibly();
+            }
+        } finally {
+            Files.deleteIfExists(output);
+        }
+    }
+
+    // Same smart-HTTP CGI protocol as testing/tools/run-execution-baseline/git.cjs.
+    private void serveGitHttp(HttpExchange exchange, Path directory, String expectedAuth) throws IOException {
+        try {
+            if (!expectedAuth.equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                exchange.getResponseHeaders().set("WWW-Authenticate", "Basic realm=\"fixture\"");
+                exchange.sendResponseHeaders(401, -1);
+                return;
+            }
+            byte[] request = exchange.getRequestBody().readAllBytes();
+            ProcessBuilder builder = new ProcessBuilder("git", "http-backend").redirectError(ProcessBuilder.Redirect.DISCARD);
+            var environment = builder.environment();
+            environment.put("GIT_PROJECT_ROOT", directory.toString());
+            environment.put("GIT_HTTP_EXPORT_ALL", "1");
+            environment.put("PATH_INFO", exchange.getRequestURI().getPath());
+            environment.put("QUERY_STRING", java.util.Objects.toString(exchange.getRequestURI().getRawQuery(), ""));
+            environment.put("REQUEST_METHOD", exchange.getRequestMethod());
+            environment.put("CONTENT_TYPE", exchange.getRequestHeaders().getFirst("Content-Type") == null
+                    ? "" : exchange.getRequestHeaders().getFirst("Content-Type"));
+            environment.put("CONTENT_LENGTH", Integer.toString(request.length));
+            environment.put("HTTP_GIT_PROTOCOL", java.util.Objects.toString(exchange.getRequestHeaders().getFirst("Git-Protocol"), ""));
+            environment.put("HTTP_CONTENT_ENCODING", java.util.Objects.toString(exchange.getRequestHeaders().getFirst("Content-Encoding"), ""));
+            environment.put("REMOTE_USER", "fixture");
+            Process backend = builder.start();
+            try {
+                try (var input = backend.getOutputStream()) {
+                    input.write(request);
+                }
+                byte[] response = backend.getInputStream().readAllBytes();
+                String raw = new String(response, StandardCharsets.ISO_8859_1);
+                int separator = raw.indexOf("\r\n\r\n");
+                if (separator < 0) {
+                    throw new IOException("Git CGI did not return HTTP headers");
+                }
+                int statusCode = 200;
+                for (String line : raw.substring(0, separator).split("\r\n")) {
+                    int colon = line.indexOf(':');
+                    String header = line.substring(0, colon);
+                    String value = line.substring(colon + 1).trim();
+                    if ("Status".equalsIgnoreCase(header)) {
+                        statusCode = Integer.parseInt(value.split(" ", 2)[0]);
+                    } else {
+                        exchange.getResponseHeaders().add(header, value);
+                    }
+                }
+                int bodyOffset = separator + 4;
+                exchange.sendResponseHeaders(statusCode, response.length - bodyOffset);
+                exchange.getResponseBody().write(response, bodyOffset, response.length - bodyOffset);
+            } finally {
+                backend.destroyForcibly();
+            }
+        } finally {
+            exchange.close();
+        }
+    }
+
+    private long secretCount() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM secret_store_entries", Long.class);
+    }
+
+    private String secretCiphertext(String ref) {
+        return jdbc.queryForObject("SELECT ciphertext FROM secret_store_entries WHERE id = ?", String.class,
+                UUID.fromString(ref.substring("encdb://".length())));
     }
 
     @Test

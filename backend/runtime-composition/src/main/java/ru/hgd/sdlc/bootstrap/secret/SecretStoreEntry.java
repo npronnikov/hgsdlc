@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.domain.externalgate;
+package ru.hgd.sdlc.bootstrap.secret;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -14,7 +14,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Шифротекст секрета адаптера (AES-GCM). Master key живёт вне БД
+ * Шифротекст секрета интеграции (AES-GCM). Master key живёт вне БД
  * (env HGSDLC_SECRET_STORE_ENCRYPTION_KEY) и здесь не хранится.
  */
 @Getter
@@ -23,8 +23,8 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 @Entity
-@Table(name = "external_gate_secrets")
-public class ExternalGateSecretEntity {
+@Table(name = "secret_store_entries")
+public class SecretStoreEntry {
     @Id
     @Column(nullable = false, updatable = false)
     private UUID id;

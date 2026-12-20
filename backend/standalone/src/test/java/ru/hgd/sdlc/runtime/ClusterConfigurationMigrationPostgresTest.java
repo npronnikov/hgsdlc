@@ -18,15 +18,15 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import ru.hgd.sdlc.adapters.persistence.externalgate.EncryptedDbSecretStore;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepository;
+import ru.hgd.sdlc.bootstrap.secret.EncryptedDbSecretStore;
+import ru.hgd.sdlc.bootstrap.secret.SecretStoreRepository;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
-import ru.hgd.sdlc.domain.externalgate.ExternalGateSecretEntity;
+import ru.hgd.sdlc.bootstrap.secret.SecretStoreEntry;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
@@ -108,7 +108,7 @@ class ClusterConfigurationMigrationPostgresTest {
                 .map(table -> "server_metric_samples".equals(table) ? "worker_metric_samples" : table).toList());
         assertThat(keptDefinitions(jdbc)).containsAllEntriesOf(preserved);
         assertThat(setting(jdbc, "fixture.setting")).containsExactly("retained");
-        assertThat(secretStore(jdbc).resolve(secretRef)).isEqualTo(TEST_SECRET);
+        assertThat(secretStore(jdbc, "secret_store_entries").resolve(secretRef)).isEqualTo(TEST_SECRET);
         assertRuntimeReferencesReset(jdbc);
         assertThat(jdbc.queryForList("""
                 SELECT id FROM databasechangelog
@@ -274,7 +274,7 @@ class ClusterConfigurationMigrationPostgresTest {
         var ds = database("pending_adapter_deletion");
         migrateBefore(ds, "147-finalize-external-adapter-secret-deletion.sql");
         var jdbc = new JdbcTemplate(ds);
-        var secrets = secretStore(jdbc);
+        var secrets = secretStore(jdbc, "external_gate_secrets");
         String retiredSecret = secrets.store(TEST_SECRET);
         String orphanSecret = secrets.store(TEST_SECRET);
         String activeSecret = secrets.store(TEST_SECRET);
@@ -310,9 +310,10 @@ class ClusterConfigurationMigrationPostgresTest {
                 .containsExactlyInAnyOrder(retiredId, "fixture@active");
         assertThat(jdbc.queryForList("SELECT adapter_id FROM run_external_gate_binding", String.class))
                 .containsExactly(retiredId);
-        assertThatThrownBy(() -> secrets.resolve(retiredSecret)).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> secrets.resolve(orphanSecret)).isInstanceOf(IllegalStateException.class);
-        assertThat(secrets.resolve(activeSecret)).isEqualTo(TEST_SECRET);
+        var migratedSecrets = secretStore(jdbc, "secret_store_entries");
+        assertThatThrownBy(() -> migratedSecrets.resolve(retiredSecret)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> migratedSecrets.resolve(orphanSecret)).isInstanceOf(IllegalStateException.class);
+        assertThat(migratedSecrets.resolve(activeSecret)).isEqualTo(TEST_SECRET);
     }
 
     @Test
@@ -321,7 +322,7 @@ class ClusterConfigurationMigrationPostgresTest {
         migrateBefore(ds, "148-global-external-gate-polling.sql");
         var jdbc = new JdbcTemplate(ds);
         String adapterId = "fixture@polling";
-        var binding = seedCurrentGateBinding(jdbc, adapterId, secretStore(jdbc).store(TEST_SECRET));
+        var binding = seedCurrentGateBinding(jdbc, adapterId, secretStore(jdbc, "external_gate_secrets").store(TEST_SECRET));
         UUID executionId = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO external_gate_execution(id,run_id,node_execution_id,node_id,binding_id,adapter_id,
@@ -476,7 +477,7 @@ class ClusterConfigurationMigrationPostgresTest {
         assertRuntimeReferencesReset(jdbc);
         assertThat(snapshot(jdbc, CHANGELOG).get("databasechangelog")).containsAll(oldHistory.get("databasechangelog"));
         assertUnlocked(jdbc);
-        assertThat(secretStore(jdbc).resolve(secretRef)).isEqualTo(TEST_SECRET);
+        assertThat(secretStore(jdbc, "secret_store_entries").resolve(secretRef)).isEqualTo(TEST_SECRET);
         assertThat(fileHashes()).isEqualTo(oldFileHashes);
         assertEmpty(jdbc, List.of("workspace_cleanup_jobs"));
     }
@@ -719,7 +720,7 @@ class ClusterConfigurationMigrationPostgresTest {
 
     private String seed(DriverManagerDataSource ds, JdbcTemplate jdbc) {
         assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(oldTableInventory());
-        String ref = secretStore(jdbc).store(TEST_SECRET);
+        String ref = secretStore(jdbc, "external_gate_secrets").store(TEST_SECRET);
         new ResourceDatabasePopulator(new ClassPathResource("db/fixtures/worker-execution-v2-pre-cutover.sql")).execute(ds);
         assertThat(jdbc.queryForObject("SELECT secret_ref FROM external_adapter_config", String.class)).isEqualTo(ref);
         jdbc.update("UPDATE runs SET workspace_root=? WHERE status='WAITING_GATE'",
@@ -736,25 +737,25 @@ class ClusterConfigurationMigrationPostgresTest {
         return ref;
     }
 
-    private EncryptedDbSecretStore secretStore(JdbcTemplate jdbc) {
-        return new EncryptedDbSecretStore(new ExternalGateSecretRepository() {
+    private EncryptedDbSecretStore secretStore(JdbcTemplate jdbc, String table) {
+        return new EncryptedDbSecretStore(new SecretStoreRepository() {
             @Override
-            public ExternalGateSecretEntity save(ExternalGateSecretEntity entity) {
-                jdbc.update("INSERT INTO external_gate_secrets(id, ciphertext, created_at) VALUES (?, ?, ?)",
+            public SecretStoreEntry save(SecretStoreEntry entity) {
+                jdbc.update("INSERT INTO " + table + "(id, ciphertext, created_at) VALUES (?, ?, ?)",
                         entity.getId(), entity.getCiphertext(), Timestamp.from(entity.getCreatedAt()));
                 return entity;
             }
 
             @Override
-            public Optional<ExternalGateSecretEntity> findById(UUID id) {
-                return jdbc.query("SELECT ciphertext, created_at FROM external_gate_secrets WHERE id=?", (rs, row) ->
-                        ExternalGateSecretEntity.builder().id(id).ciphertext(rs.getString(1))
+            public Optional<SecretStoreEntry> findById(UUID id) {
+                return jdbc.query("SELECT ciphertext, created_at FROM " + table + " WHERE id=?", (rs, row) ->
+                        SecretStoreEntry.builder().id(id).ciphertext(rs.getString(1))
                                 .createdAt(rs.getTimestamp(2).toInstant()).build(), id).stream().findFirst();
             }
 
             @Override
             public void deleteById(UUID id) {
-                jdbc.update("DELETE FROM external_gate_secrets WHERE id=?", id);
+                jdbc.update("DELETE FROM " + table + " WHERE id=?", id);
             }
         }, TEST_KEY);
     }
@@ -803,7 +804,24 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     private Map<String, List<String>> keptDefinitions(JdbcTemplate jdbc) {
-        var rows = snapshot(jdbc, KEPT);
+        boolean upgraded = tableNames(jdbc).contains("secret_store_entries");
+        var tables = KEPT.stream().map(table -> upgraded && table.equals("external_gate_secrets")
+                ? "secret_store_entries" : table).toList();
+        var rows = snapshot(jdbc, tables);
+        if (upgraded) {
+            rows.put("external_gate_secrets", rows.remove("secret_store_entries"));
+        }
+        for (var entry : Map.of("scm_providers", "api_token", "outbound_hook", "token",
+                "mcp_server_secrets", "secret_value").entrySet()) {
+            String table = entry.getKey();
+            rows.put(table, jdbc.queryForList(
+                    "SELECT (to_jsonb(t) - ARRAY['" + entry.getValue() + "','secret_ref'])::text FROM "
+                            + table + " t ORDER BY 1", String.class));
+            if (upgraded) {
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE secret_ref IS NOT NULL",
+                        Integer.class)).isZero();
+            }
+        }
         rows.put("publication_jobs", jdbc.queryForList(
                 "SELECT (to_jsonb(t) - 'git_preparation_json')::text FROM publication_jobs t ORDER BY 1", String.class));
         rows.put("external_adapter_config", jdbc.queryForList("""
@@ -879,6 +897,8 @@ class ClusterConfigurationMigrationPostgresTest {
         var expectedTables = new ArrayList<>(oldTableInventory());
         expectedTables.remove("server_metric_samples");
         expectedTables.add("worker_metric_samples");
+        expectedTables.remove("external_gate_secrets");
+        expectedTables.add("secret_store_entries");
         expectedTables.addAll(ADDED);
         assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(expectedTables);
         assertThat(setting(jdbc, CUTOVER_SETTING)).containsExactly("1");

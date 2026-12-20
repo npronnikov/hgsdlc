@@ -1,9 +1,9 @@
 package ru.hgd.sdlc.externalgate;
 
 import org.junit.jupiter.api.Test;
-import ru.hgd.sdlc.adapters.persistence.externalgate.EncryptedDbSecretStore;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepository;
-import ru.hgd.sdlc.domain.externalgate.ExternalGateSecretEntity;
+import ru.hgd.sdlc.bootstrap.secret.EncryptedDbSecretStore;
+import ru.hgd.sdlc.bootstrap.secret.SecretStoreRepository;
+import ru.hgd.sdlc.bootstrap.secret.SecretStoreEntry;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -26,17 +26,17 @@ class EncryptedDbSecretStoreTest {
     }
 
     /** In-memory реализация порта: шифротекст не расшифровывается в тестах хранилища. */
-    private static ExternalGateSecretRepository inMemoryRepo() {
-        Map<UUID, ExternalGateSecretEntity> rows = new HashMap<>();
-        return new ExternalGateSecretRepository() {
+    private static SecretStoreRepository inMemoryRepo() {
+        Map<UUID, SecretStoreEntry> rows = new HashMap<>();
+        return new SecretStoreRepository() {
             @Override
-            public ExternalGateSecretEntity save(ExternalGateSecretEntity entity) {
+            public SecretStoreEntry save(SecretStoreEntry entity) {
                 rows.put(entity.getId(), entity);
                 return entity;
             }
 
             @Override
-            public Optional<ExternalGateSecretEntity> findById(UUID id) {
+            public Optional<SecretStoreEntry> findById(UUID id) {
                 return Optional.ofNullable(rows.get(id));
             }
 
@@ -66,7 +66,8 @@ class EncryptedDbSecretStoreTest {
         var store = new EncryptedDbSecretStore(inMemoryRepo(), masterKey());
         String ref = store.store("x".getBytes(StandardCharsets.UTF_8));
         store.delete(ref);
-        assertThatThrownBy(() -> store.resolve(ref)).isInstanceOf(IllegalStateException.class);
+        store.delete(ref);
+        assertThatThrownBy(() -> store.resolve(ref)).isInstanceOf(ru.hgd.sdlc.application.shared.secret.SecretNotFoundException.class);
     }
 
     @Test

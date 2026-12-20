@@ -232,7 +232,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 "UPDATE runs SET worker_id='other-owner' WHERE false",
                 "DELETE FROM runs WHERE false",
                 "UPDATE external_adapter_config SET config_yaml='denied' WHERE false",
-                "DELETE FROM external_gate_secrets WHERE false",
+                "DELETE FROM secret_store_entries WHERE false",
                 "UPDATE system_settings SET setting_value='denied' WHERE false",
                 "DELETE FROM assistant_conversations WHERE false",
                 "DELETE FROM audit_events WHERE false",
@@ -277,8 +277,10 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         String schedulerKey = Base64.getEncoder().encodeToString(new byte[32]);
         var webhookServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         List<String> hookRequests = new CopyOnWriteArrayList<>();
+        List<String> hookCredentials = new CopyOnWriteArrayList<>();
         webhookServer.createContext("/notify", exchange -> {
             hookRequests.add(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+            hookCredentials.add(exchange.getRequestHeaders().getFirst("X-Test-Token"));
             exchange.getRequestBody().readAllBytes();
             exchange.sendResponseHeaders(204, -1);
             exchange.close();
@@ -287,7 +289,12 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         String webhookUri = "http://127.0.0.1:" + webhookServer.getAddress().getPort() + "/notify";
         webhooks.updateSettings(project.getId(), true);
         var webhook = webhooks.createOutbound(project.getId(), "completion", "Completion", webhookUri, "POST",
-                "RUN_COMPLETED", null, null);
+                "RUN_COMPLETED", "X-Test-Token", "worker-test-token");
+        var brokenWebhook = webhooks.createOutbound(project.getId(), "broken-completion", "Broken completion", webhookUri, "POST",
+                "RUN_COMPLETED", "X-Test-Token", "unavailable-token");
+        jdbcTemplate.update("DELETE FROM secret_store_entries WHERE id=CAST(? AS UUID)",
+                jdbcTemplate.queryForObject("SELECT secret_ref FROM outbound_hook WHERE id=?", String.class, brokenWebhook.id())
+                        .substring("encdb://".length()));
         try (var worker = startLocalOwner(workerId, root, volume, false, "worker",
                 "--spring.datasource.username=hgsdlc_worker", "--spring.datasource.password=" + password,
                 "--hgsdlc.worker.operator-recovery-enabled=true", "--hgsdlc.scheduler.enabled=true",
@@ -347,10 +354,15 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                     .isPositive();
             await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
                 assertThat(hookRequests).hasSize(1);
+                assertThat(hookCredentials).containsExactly("worker-test-token");
                 assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM outbound_hook_record WHERE run_id=? AND hook_id=? AND http_status=204",
                         Integer.class, run, webhook.id())).isEqualTo(1);
-                assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM notification_deliveries WHERE run_id=?",
-                        Integer.class, run)).isZero();
+                assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM notification_deliveries WHERE run_id=?", Integer.class, run)).isOne();
+                assertThat(jdbcTemplate.queryForMap("""
+                        SELECT pause_reason, attempt_count, lease_token IS NULL AS released
+                        FROM notification_deliveries WHERE run_id=? AND hook_id=?
+                        """, run, brokenWebhook.id())).containsEntry("pause_reason", "SECRET_UNAVAILABLE")
+                        .containsEntry("attempt_count", 1).containsEntry("released", true);
             });
 
             UUID cancelled = launch(token, project.getId(), flow.getCanonicalName());
@@ -1801,6 +1813,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
                 "--spring.profiles.active=" + (launchWorker && !packagedRole ? "test" : "workspace-fixture"),
                 "--spring.jpa.hibernate.ddl-auto=validate",
+                "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 "--hgsdlc.application.role=" + role, "--hgsdlc.workspace-fixture.ready-file=" + readyFile));
         if ("worker".equals(role)) {
             command.addAll(List.of("--hgsdlc.worker.id=" + workerId, "--hgsdlc.worker.workspace-root=" + workspace,
@@ -1809,7 +1822,6 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         if (packagedRole) {
             command.addAll(List.of("--spring.config.import=classpath:scm-defaults.properties",
                     "--auth.initialization.mode=none",
-                    "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                     "--management.endpoint.health.probes.enabled=true",
                     "--management.endpoint.health.group.readiness.include=readinessState,db,workerWriterFence",
                     "--server.forward-headers-strategy=none", "--hgsdlc.worker.execution-profile-key=split-http"));

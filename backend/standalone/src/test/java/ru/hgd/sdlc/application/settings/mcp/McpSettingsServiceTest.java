@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.settings.mcp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSecretEntity;
@@ -11,6 +12,7 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -23,6 +25,7 @@ import java.util.UUID;
 
 class McpSettingsServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final InMemorySecretStore secretStore = new InMemorySecretStore();
 
     @Test
     void createStoresSecretEnvironmentValuesAsSecretIds() throws Exception {
@@ -31,6 +34,7 @@ class McpSettingsServiceTest {
         McpSettingsService service = new McpSettingsService(
                 repository,
                 secretRepository,
+                secretStore,
                 objectMapper,
                 new McpSettingsNormalizer(),
                 new McpSettingsValidator(),
@@ -54,7 +58,7 @@ class McpSettingsServiceTest {
                             {
                               "name": "GITHUB_TOKEN",
                               "value": {
-                                "kind": "SECRET",
+                                "kind": " SECRET ",
                                 "value": "ghp_secret"
                               }
                             },
@@ -73,7 +77,9 @@ class McpSettingsServiceTest {
         Assertions.assertEquals("github", created.canonicalName());
         Assertions.assertEquals(McpTransport.STDIO, created.transport());
         Assertions.assertEquals(List.of("GITHUB_TOKEN"), created.requiredEnv());
-        Assertions.assertEquals("ghp_secret", secretRepository.saved.values().iterator().next().getSecretValue());
+        String secretRef = secretRepository.saved.values().iterator().next().getSecretRef();
+        Assertions.assertNotEquals("ghp_secret", secretRef);
+        Assertions.assertEquals("ghp_secret", new String(secretStore.resolve(secretRef), StandardCharsets.UTF_8));
 
         String storedConfig = repository.saved.get(created.id()).getConfigJson();
         Assertions.assertFalse(storedConfig.contains("ghp_secret"));
@@ -89,6 +95,7 @@ class McpSettingsServiceTest {
         McpSettingsService service = new McpSettingsService(
                 repository,
                 new InMemoryMcpSecretRepository(),
+                secretStore,
                 objectMapper,
                 new McpSettingsNormalizer(),
                 new McpSettingsValidator(),
@@ -123,7 +130,7 @@ class McpSettingsServiceTest {
     void sameNameMayExistInGlobalAndProjectsButCrudStaysScoped() throws Exception {
         InMemoryMcpRepository repository = new InMemoryMcpRepository();
         McpSettingsService service = new McpSettingsService(
-                repository, new InMemoryMcpSecretRepository(), objectMapper,
+                repository, new InMemoryMcpSecretRepository(), secretStore, objectMapper,
                 new McpSettingsNormalizer(), new McpSettingsValidator(), new McpSecretNameExtractor(),
                 Clock.fixed(Instant.parse("2026-07-21T00:00:00Z"), ZoneOffset.UTC));
         UUID projectA = UUID.randomUUID();
@@ -150,7 +157,7 @@ class McpSettingsServiceTest {
     void projectCannotReuseGlobalSecretId() throws Exception {
         InMemoryMcpRepository repository = new InMemoryMcpRepository();
         InMemoryMcpSecretRepository secrets = new InMemoryMcpSecretRepository();
-        McpSettingsService service = new McpSettingsService(repository, secrets, objectMapper,
+        McpSettingsService service = new McpSettingsService(repository, secrets, secretStore, objectMapper,
                 new McpSettingsNormalizer(), new McpSettingsValidator(), new McpSecretNameExtractor(),
                 Clock.fixed(Instant.parse("2026-07-21T00:00:00Z"), ZoneOffset.UTC));
         McpServerSettingRecord global = service.create(new CreateMcpServerSettingCommand(
@@ -189,6 +196,11 @@ class McpSettingsServiceTest {
         }
 
         @Override
+        public Optional<McpServerSettingEntity> lockById(UUID id) {
+            return findById(id);
+        }
+
+        @Override
         public Optional<McpServerSettingEntity> findByCanonicalName(String canonicalName) {
             return saved.values().stream()
                     .filter(entity -> entity.getCanonicalName().equalsIgnoreCase(canonicalName))
@@ -214,12 +226,18 @@ class McpSettingsServiceTest {
         }
     }
 
-    private static final class InMemoryMcpSecretRepository implements McpServerSecretRepository {
+    private final class InMemoryMcpSecretRepository implements McpServerSecretRepository {
         private final Map<UUID, McpServerSecretEntity> saved = new LinkedHashMap<>();
 
         @Override
         public Optional<McpServerSecretEntity> findById(UUID id) {
             return Optional.ofNullable(saved.get(id));
+        }
+
+        @Override
+        public Optional<String> resolve(UUID id) {
+            return findById(id).map(McpServerSecretEntity::getSecretRef)
+                    .map(ref -> new String(secretStore.resolve(ref), StandardCharsets.UTF_8));
         }
 
         @Override
@@ -242,6 +260,27 @@ class McpSettingsServiceTest {
 
         @Override
         public void flush() {
+        }
+    }
+
+    private static final class InMemorySecretStore implements SecretStorePort {
+        private final Map<String, byte[]> values = new LinkedHashMap<>();
+
+        @Override
+        public String store(byte[] value) {
+            String ref = "test://" + UUID.randomUUID();
+            values.put(ref, value.clone());
+            return ref;
+        }
+
+        @Override
+        public byte[] resolve(String reference) {
+            return values.get(reference).clone();
+        }
+
+        @Override
+        public void delete(String reference) {
+            values.remove(reference);
         }
     }
 }

@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -29,6 +30,7 @@ import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
@@ -91,7 +93,10 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.name").value("deploy-done"))
                 .andExpect(jsonPath("$.data.event").value("RUN_COMPLETED"))
                 .andExpect(jsonPath("$.data.header_name").value("X-API-Key"))
-                .andExpect(jsonPath("$.data.token_masked").value(true));
+                .andExpect(jsonPath("$.data.token_masked").value(true))
+                .andExpect(jsonPath("$.data.paused_deliveries_count").value(0))
+                .andExpect(jsonPath("$.data.token").doesNotExist())
+                .andExpect(jsonPath("$.data.secret_ref").doesNotExist());
 
         mockMvc.perform(get("/api/webhooks/outbound").header("Authorization", "Bearer " + token))
                 .andExpect(status().isNotFound());
@@ -139,6 +144,12 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(delete(hookPath + "/{id}", other.getId(), firstId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isNotFound());
+        mockMvc.perform(post(hookPath + "/{id}/resume", other.getId(), firstId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post(hookPath + "/{id}/resume", project.getId(), firstId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.resumed_count").value(0));
         mockMvc.perform(get(hookPath, project.getId()).header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1));
     }
@@ -158,9 +169,48 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"outbound_enabled\":true}"))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/projects/{projectId}/webhooks/outbound/{id}/resume", own.getId(), UUID.randomUUID())
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/projects/{projectId}/webhooks/settings", project.getId())
                         .header("Authorization", "Bearer " + ownerToken))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void resumesPausedDeliveriesForOnlyTheSelectedHook() throws Exception {
+        String hookPath = "/api/projects/{projectId}/webhooks/outbound";
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "name", "resume-hook", "display_name", "Resume hook", "url", "https://example.test/hook",
+                "event", "RUN_COMPLETED", "method", "POST"));
+        var result = mockMvc.perform(post(hookPath, project.getId()).header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isCreated()).andReturn();
+        UUID hook = UUID.fromString(objectMapper.readTree(readBody(result)).path("data").path("id").asText());
+        UUID run = UUID.randomUUID();
+        persistOwnedRunFixture(RunEntity.builder().id(run).projectId(project.getId()).targetBranch("main")
+                .flowCanonicalName("test@1").flowSnapshotJson("{}").checkpointMode("PER_ATTEMPT").status(RunStatus.QUEUED)
+                .currentNodeId("start").featureRequest("Paused delivery fixture").createdBy("test").createdAt(Instant.now()).build());
+        UUID delivery = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO notification_deliveries(id,run_id,hook_id,event,payload_json,created_at,next_attempt_at,
+                    attempt_count,pause_reason,paused_at)
+                VALUES (?,?,?,'RUN_COMPLETED','{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,3,'SECRET_UNAVAILABLE',CURRENT_TIMESTAMP)
+                """, delivery, run, hook);
+        mockMvc.perform(get(hookPath + "/{id}", project.getId(), hook).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.paused_deliveries_count").value(1));
+        mockMvc.perform(post(hookPath + "/{id}/resume", project.getId(), hook).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.resumed_count").value(1));
+        mockMvc.perform(post(hookPath + "/{id}/resume", project.getId(), hook).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.resumed_count").value(0));
+        assertThatDeliveryResumed(delivery);
+    }
+
+    private void assertThatDeliveryResumed(UUID id) {
+        org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForMap("""
+                SELECT pause_reason, paused_at, attempt_count, payload_json FROM notification_deliveries WHERE id=?
+                """, id)).containsEntry("PAUSE_REASON", null).containsEntry("PAUSED_AT", null)
+                .containsEntry("ATTEMPT_COUNT", 0).containsEntry("PAYLOAD_JSON", "{}");
     }
 
     @Test

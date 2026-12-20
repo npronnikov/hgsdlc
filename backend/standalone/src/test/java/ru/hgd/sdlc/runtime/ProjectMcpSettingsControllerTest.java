@@ -1,8 +1,10 @@
 package ru.hgd.sdlc.runtime;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -10,6 +12,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
+import ru.hgd.sdlc.application.settings.mcp.McpServerSecretRepository;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.auth.TeamRole;
@@ -23,6 +27,7 @@ import java.util.UUID;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.hamcrest.Matchers.hasItem;
@@ -37,6 +42,12 @@ class ProjectMcpSettingsControllerTest extends RuntimeIntegrationTestBase {
     private String operatorToken;
     private String adminToken;
     private Project project;
+
+    @Autowired
+    private McpServerSecretRepository secrets;
+
+    @Autowired
+    private SecretStorePort secretStore;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -110,6 +121,62 @@ class ProjectMcpSettingsControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload("github")))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void resetProjectCredentialsAppearEmptyAndCanBeReenteredIndependently() throws Exception {
+        String path = "/api/projects/" + project.getId() + "/mcp-servers";
+        String payload = """
+                {"canonical_name":"github","enabled":true,"config":{
+                    "connection":{"type":"REMOTE_ENDPOINT","url":"https://mcp.example.com",
+                        "auth":{"type":"BEARER","token":{"kind":"SECRET","value":"old-bearer"}}},
+                    "headers":[{"name":"X-Api-Key","value":{"kind":"SECRET","value":"header-secret"}}]
+                }}
+                """;
+        String createBody = mockMvc.perform(post(path)
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        Assertions.assertFalse(createBody.contains("old-bearer"));
+        Assertions.assertFalse(createBody.contains("header-secret"));
+        JsonNode created = objectMapper.readTree(createBody).path("data");
+        UUID serverId = UUID.fromString(created.path("id").asText());
+        UUID oldBearerId = UUID.fromString(created.at("/config/connection/auth/token/secret_id").asText());
+        UUID headerId = UUID.fromString(created.at("/config/headers/0/value/secret_id").asText());
+        // Simulate the credential being reset in a prior schema upgrade.
+        secretStore.delete(secrets.findById(oldBearerId).orElseThrow().getSecretRef());
+        jdbcTemplate.update("UPDATE mcp_server_secrets SET secret_ref = NULL WHERE id = ?", oldBearerId);
+        String listBody = mockMvc.perform(get(path)
+                        .header("Authorization", "Bearer " + operatorToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode listed = objectMapper.readTree(listBody).path("data").get(0);
+        Assertions.assertEquals(serverId.toString(), listed.path("id").asText());
+        Assertions.assertEquals("SECRET", listed.at("/config/connection/auth/token/kind").asText());
+        Assertions.assertTrue(listed.at("/config/connection/auth/token/secret_id").isMissingNode());
+        Assertions.assertEquals(headerId.toString(), listed.at("/config/headers/0/value/secret_id").asText());
+        Assertions.assertFalse(listBody.contains("encdb://"));
+
+        String updatedBody = mockMvc.perform(put(path + "/" + serverId)
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"canonical_name":"github","enabled":true,"resource_version":%d,"config":{
+                                    "connection":{"type":"REMOTE_ENDPOINT","url":"https://mcp.example.com",
+                                        "auth":{"type":"BEARER","token":{"kind":"SECRET","value":"new-bearer"}}},
+                                    "headers":[{"name":"X-Api-Key","value":{"kind":"SECRET","secret_id":"%s"}}]
+                                }}
+                                """.formatted(created.path("resource_version").asLong(), headerId)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode updated = objectMapper.readTree(updatedBody).path("data");
+        UUID newBearerId = UUID.fromString(updated.at("/config/connection/auth/token/secret_id").asText());
+        Assertions.assertNotEquals(oldBearerId, newBearerId);
+        Assertions.assertEquals("new-bearer", secrets.resolve(newBearerId).orElseThrow());
+        Assertions.assertEquals("header-secret", secrets.resolve(headerId).orElseThrow());
+        Assertions.assertTrue(secrets.resolve(oldBearerId).isEmpty());
+        Assertions.assertFalse(updatedBody.contains("new-bearer"));
     }
 
     private JsonNode create(String path, String token, String name) throws Exception {

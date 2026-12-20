@@ -96,6 +96,17 @@ class ScmProviderUsageServiceTest {
     }
 
     @Test
+    void prAvailabilityRejectsUnavailableSecret() {
+        UUID providerId = UUID.randomUUID();
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
+        Mockito.when(providerService.getRequired(providerId))
+                .thenThrow(new ValidationException("SCM API token is unavailable"));
+        ScmProviderUsageService service = new ScmProviderUsageService(providerService, new ScmGitAuthService());
+
+        Assertions.assertFalse(service.isPrPublishingAvailable(project(providerId)));
+    }
+
+    @Test
     void validateProjectPublishModeAcceptsCompleteSelectedProvider() {
         UUID providerId = UUID.randomUUID();
         ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);

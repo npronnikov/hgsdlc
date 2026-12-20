@@ -10,6 +10,8 @@ import ru.hgd.sdlc.application.publication.BitbucketScmApiClient;
 import ru.hgd.sdlc.application.publication.ScmApiClientRouter;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
+import ru.hgd.sdlc.application.shared.secret.SecretUnavailableException;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
@@ -35,8 +37,11 @@ class DisabledScmProviderUsageTest {
     private final ScmApiClientRouter registry = new ScmApiClientRouter(List.of(
             new BitbucketScmApiClient(ScmProviderTestProperties.create())));
     private final CatalogDestinationChangeGuard catalogGuard = mock(CatalogDestinationChangeGuard.class);
+    private final SecretStorePort secretStore = mock(SecretStorePort.class);
+    private final ScmProviderConfigReader reader = new ScmProviderConfigReader(repository, registry, secretStore);
     private final ScmProviderConfigService service = new ScmProviderConfigService(repository, registry,
-            new ScmProviderLifecycleAdapter(projects, scmSettings, mock(SettingsWriteOperations.class), catalogGuard));
+            new ScmProviderLifecycleAdapter(projects, scmSettings, mock(SettingsWriteOperations.class), catalogGuard),
+            reader, secretStore);
 
     @Test
     void savedDisabledConnectionCannotBeResolvedForUse() {
@@ -51,13 +56,13 @@ class DisabledScmProviderUsageTest {
         Project project = project(provider);
         ProjectRepositoryEntity remote = new ProjectRepositoryEntity();
         remote.setRepoUrl("git@github.com:org/repo.git");
-        ScmProviderUsageService usage = new ScmProviderUsageService(new ScmProviderConfigReader(repository, registry), new ScmGitAuthService());
+        ScmProviderUsageService usage = new ScmProviderUsageService(reader, new ScmGitAuthService());
         assertThrows(ValidationException.class, () -> usage.validateProjectRun(project, List.of(remote), mode));
     }
 
     @Test
     void prAvailabilityReturnsFalseForSavedDisabledConnection() {
-        ScmProviderUsageService usage = new ScmProviderUsageService(new ScmProviderConfigReader(repository, registry), new ScmGitAuthService());
+        ScmProviderUsageService usage = new ScmProviderUsageService(reader, new ScmGitAuthService());
         assertFalse(usage.isPrPublishingAvailable(project(savedGithub())));
     }
 
@@ -142,6 +147,18 @@ class DisabledScmProviderUsageTest {
         assertDoesNotThrow(() -> updateLocalIdentity(replacement.getId()));
 
         verify(settings).upsert(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY, replacement.getId().toString(), "admin");
+    }
+
+    @Test
+    void unavailableSecretDoesNotPreventSelectingEnabledCatalogConnection() {
+        ScmProviderConfig provider = savedGithub();
+        provider.setScmProvider("bitbucket");
+        provider.setSecretRef("encdb://unavailable");
+        when(secretStore.resolve(provider.getSecretRef())).thenThrow(new SecretUnavailableException("unavailable"));
+
+        assertDoesNotThrow(() -> updateLocalIdentity(provider.getId()));
+        verify(settings).upsert(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY, provider.getId().toString(), "admin");
+        verifyNoInteractions(secretStore);
     }
 
     @Test

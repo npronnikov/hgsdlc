@@ -25,11 +25,20 @@ public class ScmProviderConfig {
 
     private String username;
 
-    private String apiToken;
+    private String secretRef;
+
+    /** Resolved runtime credential, never mapped to persistence. */
+    @Builder.Default
+    private String apiToken = "";
 
     private Instant createdAt;
 
     private Instant updatedAt;
 
     private long resourceVersion;
+
+    public ScmProviderConfig(UUID id, String name, String scmProvider, String apiBaseUrl, String username,
+            String secretRef, Instant createdAt, Instant updatedAt, long resourceVersion) {
+        this(id, name, scmProvider, apiBaseUrl, username, secretRef, "", createdAt, updatedAt, resourceVersion);
+    }
 }

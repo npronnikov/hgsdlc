@@ -8,11 +8,6 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface McpServerSecretRepository extends McpSecretValueResolver {
-    @Override
-    default Optional<String> resolve(UUID id) {
-        return findById(id).map(McpServerSecretEntity::getSecretValue);
-    }
-
     Optional<McpServerSecretEntity> findById(UUID id);
 
     List<McpServerSecretEntity> findByServerId(UUID serverId);

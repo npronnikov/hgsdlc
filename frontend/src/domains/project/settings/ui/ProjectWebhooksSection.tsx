@@ -37,6 +37,9 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
     outboundHooks,
     loading,
     settingsSaving,
+    resumingId,
+    refreshHooks,
+    resumeOutbound,
     saveSettings,
     submitOutbound,
     removeOutbound,
@@ -86,10 +89,18 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
 
 
   const outboundColumns: ColumnsType<ProjectOutboundWebhook> = [
-    { title: t('projectSettings.webhooks.name'), dataIndex: 'name', width: '18%', ellipsis: true },
-    { title: t('projectSettings.webhooks.event'), dataIndex: 'event', width: '20%', ellipsis: true },
+    { title: t('projectSettings.webhooks.name'), dataIndex: 'name', width: '14%', ellipsis: true },
+    { title: t('projectSettings.webhooks.event'), dataIndex: 'event', width: '16%', ellipsis: true },
     { title: t('projectSettings.webhooks.method'), dataIndex: 'method', width: '10%' },
-    { title: 'URL', dataIndex: 'url', width: '22%', ellipsis: true },
+    { title: 'URL', dataIndex: 'url', width: '20%', ellipsis: true },
+    {
+      title: t('projectSettings.webhooks.pausedDeliveries'),
+      dataIndex: 'paused_deliveries_count',
+      width: '12%',
+      render: (count: number) => count > 0
+        ? <span>{count} · {t('projectSettings.webhooks.secretUnavailable')}</span>
+        : 0,
+    },
     {
       title: t('common.actions'),
       width: '30%',
@@ -106,6 +117,16 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
           <Button size="small" onClick={() => openOutboundModal(row)} disabled={readOnly}>
             {t('common.edit')}
           </Button>
+          {row.paused_deliveries_count > 0 && (
+            <Button
+              size="small"
+              loading={resumingId === row.id}
+              disabled={readOnly || resumingId !== null || loading}
+              onClick={() => void resumeOutbound(row)}
+            >
+              {t('projectSettings.webhooks.resumeDeliveries')}
+            </Button>
+          )}
           <Button size="small" danger onClick={() => deleteOutbound(row)} disabled={readOnly}>
             {t('common.delete')}
           </Button>
@@ -146,7 +167,8 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
               />
             </SettingRow>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 12 }}>
+            <Button loading={loading} onClick={() => void refreshHooks()}>{t('common.refresh')}</Button>
             <Button
               icon={<PlusOutlined />}
               aria-label={t('projectSettings.webhooks.addOutgoingHook')}
@@ -218,19 +240,6 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
                 <Form.Item
                   label={t('projectSettings.webhooks.headerValue')}
                   name="token"
-                  dependencies={['header_name']}
-                  rules={[
-                    ({ getFieldValue }) => ({
-                      validator(_rule, value) {
-                        const headerName = String(getFieldValue('header_name') || '').trim();
-                        const token = String(value || '').trim();
-                        if (!headerName || token) {
-                          return Promise.resolve();
-                        }
-                        return Promise.reject(new Error(t('projectSettings.webhooks.enterHeaderValue')));
-                      },
-                    }),
-                  ]}
                 >
                   <Input.Password
                     placeholder={

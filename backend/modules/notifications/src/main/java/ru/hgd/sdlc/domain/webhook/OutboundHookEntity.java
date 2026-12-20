@@ -41,8 +41,8 @@ public class OutboundHookEntity {
     @Column(name = "header_name", nullable = false, length = 128)
     private String headerName;
 
-    @Column(length = 2048)
-    private String token;
+    @Column(name = "secret_ref", length = 255)
+    private String secretRef;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.ScmApiClient;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.bootstrap.ScmReadConfiguration;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -59,7 +60,8 @@ class ScmProviderEnablementTest {
         return new ApplicationContextRunner()
                 .withInitializer(new ConfigDataApplicationContextInitializer())
                 .withUserConfiguration(ScmReadConfiguration.class, PropertyBinding.class)
-                .withBean(ScmProviderConfigRepository.class, () -> mock(ScmProviderConfigRepository.class));
+                .withBean(ScmProviderConfigRepository.class, () -> mock(ScmProviderConfigRepository.class))
+                .withBean(SecretStorePort.class, () -> mock(SecretStorePort.class));
     }
 
     @Configuration(proxyBeanMethods = false)

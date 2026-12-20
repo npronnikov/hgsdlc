@@ -76,14 +76,14 @@ GRANT UPDATE (status, raw_response, reference_result_json, challenger_result_jso
 GRANT SELECT, INSERT ON agent_model_catalog TO hgsdlc_worker;
 GRANT UPDATE (catalog_revision, configuration_revision, refresh_json, snapshot_json)
   ON agent_model_catalog TO hgsdlc_worker;
-GRANT SELECT ON external_adapter_config, external_gate_secrets, run_outbound_hook, tags TO hgsdlc_worker;
+GRANT SELECT ON external_adapter_config, secret_store_entries, run_outbound_hook, tags TO hgsdlc_worker;
 -- PostgreSQL requires UPDATE on one column for the runtime's adapter row lock.
 GRANT UPDATE (updated_at) ON external_adapter_config TO hgsdlc_worker;
 
 -- Notifications are queued in the same Run transition transaction; the immediate path also accepts
 -- and completes the durable delivery. Scheduler recovery runs in the Control Plane.
 GRANT SELECT, INSERT, DELETE ON notification_deliveries TO hgsdlc_worker;
-GRANT UPDATE (next_attempt_at, attempt_count, lease_token, lease_until) ON notification_deliveries TO hgsdlc_worker;
+GRANT UPDATE (next_attempt_at, attempt_count, lease_token, lease_until, pause_reason, paused_at) ON notification_deliveries TO hgsdlc_worker;
 
 GRANT SELECT ON flows, publication_approvals, publication_jobs, publication_requests, skill_files,
   skills, subagents, catalog_operation_lease TO hgsdlc_worker;
@@ -170,7 +170,8 @@ BEGIN
     OR has_column_privilege('hgsdlc_worker', 'public.benchmark_run_cases', 'worker_id', 'UPDATE')
     OR has_table_privilege('hgsdlc_worker', 'public.external_adapter_config', 'INSERT, DELETE, TRUNCATE')
     OR has_column_privilege('hgsdlc_worker', 'public.external_adapter_config', 'config_yaml', 'UPDATE')
-    OR has_table_privilege('hgsdlc_worker', 'public.external_gate_secrets', 'INSERT, UPDATE, DELETE, TRUNCATE')
+    OR has_table_privilege('hgsdlc_worker', 'public.secret_store_entries', 'INSERT, UPDATE, DELETE, TRUNCATE')
+    OR has_any_column_privilege('hgsdlc_worker', 'public.secret_store_entries', 'INSERT, UPDATE')
     OR has_table_privilege('hgsdlc_worker', 'public.tags', 'INSERT, UPDATE, DELETE, TRUNCATE')
     OR has_table_privilege('hgsdlc_worker', 'public.flows', 'INSERT, UPDATE, DELETE, TRUNCATE')
     OR has_table_privilege('hgsdlc_worker', 'public.skills', 'INSERT, UPDATE, DELETE, TRUNCATE')

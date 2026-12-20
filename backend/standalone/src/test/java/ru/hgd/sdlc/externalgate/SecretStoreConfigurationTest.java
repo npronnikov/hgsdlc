@@ -2,20 +2,20 @@ package ru.hgd.sdlc.externalgate;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import ru.hgd.sdlc.adapters.persistence.externalgate.EncryptedDbSecretStore;
-import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretStoreConfig;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepository;
-import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
+import ru.hgd.sdlc.bootstrap.secret.EncryptedDbSecretStore;
+import ru.hgd.sdlc.bootstrap.secret.SecretStoreConfiguration;
+import ru.hgd.sdlc.bootstrap.secret.SecretStoreRepository;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 
 import java.util.Base64;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
-class ExternalGateSecretStoreConfigTest {
+class SecretStoreConfigurationTest {
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
-            .withUserConfiguration(ExternalGateSecretStoreConfig.class)
-            .withBean(ExternalGateSecretRepository.class, () -> mock(ExternalGateSecretRepository.class));
+            .withUserConfiguration(SecretStoreConfiguration.class)
+            .withBean(SecretStoreRepository.class, () -> mock(SecretStoreRepository.class));
 
     @Test
     void missingEncryptionKeyPreventsStartup() {
@@ -39,6 +39,17 @@ class ExternalGateSecretStoreConfigTest {
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(SecretStorePort.class)).isInstanceOf(EncryptedDbSecretStore.class);
+                });
+    }
+
+    @Test
+    void configuredAlternativePortReplacesDefaultDatabaseStore() {
+        SecretStorePort alternative = mock(SecretStorePort.class);
+        contextRunner.withBean(SecretStorePort.class, () -> alternative)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(SecretStorePort.class);
+                    assertThat(context.getBean(SecretStorePort.class)).isSameAs(alternative);
                 });
     }
 

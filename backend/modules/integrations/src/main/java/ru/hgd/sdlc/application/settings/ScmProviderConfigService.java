@@ -6,11 +6,13 @@ import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderLifecycle;
 import ru.hgd.sdlc.application.settings.result.ScmProviderConfigResult;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -22,15 +24,21 @@ public class ScmProviderConfigService {
     private final ScmProviderConfigRepository repository;
     private final ScmProviderRegistry scmProviderRegistry;
     private final ScmProviderLifecycle lifecycle;
+    private final ScmProviderConfigReader reader;
+    private final SecretStorePort secretStore;
 
     public ScmProviderConfigService(
             ScmProviderConfigRepository repository,
             ScmProviderRegistry scmProviderRegistry,
-            ScmProviderLifecycle lifecycle
+            ScmProviderLifecycle lifecycle,
+            ScmProviderConfigReader reader,
+            SecretStorePort secretStore
     ) {
         this.repository = repository;
         this.scmProviderRegistry = scmProviderRegistry;
         this.lifecycle = lifecycle;
+        this.reader = reader;
+        this.secretStore = secretStore;
     }
 
     @Transactional(readOnly = true)
@@ -40,9 +48,12 @@ public class ScmProviderConfigService {
                 .toList();
     }
 
-    @Transactional(readOnly = true)
     public ScmProviderConfig getRequired(UUID id) {
-        return ScmProviderConfigReader.requireEnabled(getStored(id), scmProviderRegistry);
+        return reader.getRequired(id);
+    }
+
+    public ScmProviderConfig getRequiredMetadata(UUID id) {
+        return reader.getRequiredMetadata(id);
     }
 
     @Transactional(readOnly = true)
@@ -73,7 +84,7 @@ public class ScmProviderConfigService {
         entity.setScmProvider(normalizedProvider);
         entity.setApiBaseUrl(normalizedBaseUrl);
         entity.setUsername(normalize(username));
-        entity.setApiToken(normalize(apiToken));
+        entity.setSecretRef(storeToken(apiToken));
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         return toResult(repository.saveAndFlush(entity));
@@ -101,11 +112,16 @@ public class ScmProviderConfigService {
         entity.setScmProvider(normalizedProvider);
         entity.setApiBaseUrl(normalizedBaseUrl);
         entity.setUsername(normalize(username));
+        String previousRef = entity.getSecretRef();
         if (apiToken != null) {
-            entity.setApiToken(normalize(apiToken));
+            entity.setSecretRef(storeToken(apiToken));
         }
         entity.setUpdatedAt(Instant.now());
-        return toResult(repository.saveAndFlush(entity));
+        ScmProviderConfig updated = repository.saveAndFlush(entity);
+        if (apiToken != null && previousRef != null) {
+            secretStore.delete(previousRef);
+        }
+        return toResult(updated);
     }
 
     @Transactional
@@ -114,6 +130,14 @@ public class ScmProviderConfigService {
         ScmProviderConfig entity = getStored(id);
         lifecycle.detachProvider(id, actorId);
         repository.delete(entity);
+        if (entity.getSecretRef() != null) {
+            secretStore.delete(entity.getSecretRef());
+        }
+    }
+
+    private String storeToken(String apiToken) {
+        String value = TextUtil.trimToNull(apiToken);
+        return value == null ? null : secretStore.store(value.getBytes(StandardCharsets.UTF_8));
     }
 
     private void assertNameAvailable(String name, UUID currentId) {
@@ -144,7 +168,7 @@ public class ScmProviderConfigService {
                 provider.getScmProvider(),
                 provider.getApiBaseUrl(),
                 provider.getUsername(),
-                TextUtil.trimToNull(provider.getApiToken()) != null,
+                provider.getSecretRef() != null,
                 provider.getCreatedAt(),
                 provider.getUpdatedAt(),
                 provider.getResourceVersion(),

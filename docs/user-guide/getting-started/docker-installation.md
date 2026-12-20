@@ -59,8 +59,8 @@ cp .env.prod.example .env.prod
 Параметры External Gates:
 
 - `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` — один раз сгенерированный
-  `openssl rand -base64 32` ключ для шифрования токенов адаптеров в БД. Храните его
-  между обновлениями и перезапусками: при потере ключа сохранённые токены нельзя расшифровать.
+  `openssl rand -base64 32` ключ для общего зашифрованного хранилища секретов External Gate, SCM, MCP и webhook. Храните его
+  между обновлениями и перезапусками: при потере ключа сохранённые значения нельзя расшифровать. В раздельной установке передайте один ключ Control Plane и всем Worker, работающим с этой БД.
   Если оставить значение пустым, Docker Compose не запустит backend.
 - `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` — базовый URL HGSDLC, доступный из Jenkins/GitLab,
   например `https://hgsdlc.example.com`. Нужен для режима входящего запроса;

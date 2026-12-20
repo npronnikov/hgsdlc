@@ -37,6 +37,11 @@ public class McpServerSettingsRepositoryImpl implements McpServerSettingsReposit
     }
 
     @Override
+    public Optional<McpServerSettingEntity> lockById(UUID id) {
+        return repository.lockById(id).map(McpServerSettingPersistenceEntity::toDomain);
+    }
+
+    @Override
     public Optional<McpServerSettingEntity> findByCanonicalName(String canonicalName) {
         return repository.findByProjectIdIsNullAndCanonicalNameIgnoreCase(canonicalName).map(McpServerSettingPersistenceEntity::toDomain);
     }

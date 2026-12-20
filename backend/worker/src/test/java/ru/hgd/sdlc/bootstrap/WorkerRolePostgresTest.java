@@ -24,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.application.auth.SessionTokenHasher;
 import ru.hgd.sdlc.application.auth.port.in.AuthSessionCleanup;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
@@ -115,6 +116,18 @@ class WorkerRolePostgresTest {
             statement.execute(grants);
         }
         var controlJdbc = new JdbcTemplate(controlDataSource);
+        UUID secretId = UUID.randomUUID();
+        byte[] value = "worker-role-fixture-token".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] nonce = new byte[12];
+        new java.security.SecureRandom().nextBytes(nonce);
+        var cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(new byte[32], "AES"),
+                new javax.crypto.spec.GCMParameterSpec(128, nonce));
+        byte[] ciphertext = cipher.doFinal(value);
+        String encoded = "v1:" + Base64.getEncoder().encodeToString(java.nio.ByteBuffer
+                .allocate(nonce.length + ciphertext.length).put(nonce).put(ciphertext).array());
+        controlJdbc.update("INSERT INTO secret_store_entries(id,ciphertext,created_at) VALUES (?,?,CURRENT_TIMESTAMP)",
+                secretId, encoded);
         UUID volume = UUID.randomUUID();
         Files.writeString(root.resolve(".hgsdlc-volume-id"), volume.toString());
         int port;
@@ -163,6 +176,15 @@ class WorkerRolePostgresTest {
             assertThat(context.getBeansOfType(ProjectAccess.class)).containsOnlyKeys("projectAuthorization");
             assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
             assertThat(context.getBeansOfType(DataSource.class)).containsOnlyKeys("dataSource");
+            assertThat(context.getBeansOfType(SecretStorePort.class)).hasSize(1);
+            var secretStore = context.getBean(SecretStorePort.class);
+            String secretReference = "encdb://" + secretId;
+            assertThat(secretStore.resolve(secretReference)).isEqualTo(value);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> secretStore.store(value))
+                    .isInstanceOf(RuntimeException.class);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> secretStore.delete(secretReference))
+                    .isInstanceOf(RuntimeException.class);
+            assertThat(secretStore.resolve(secretReference)).isEqualTo(value);
             assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");
             var entities = context.getBean(EntityManagerFactory.class).getMetamodel().getEntities();
             assertThat(entities).hasSize(51);

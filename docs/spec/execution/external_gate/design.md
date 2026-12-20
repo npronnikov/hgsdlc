@@ -7,7 +7,7 @@ last_updated: 2026-12-12
 # Design: External Gate
 
 Концепт: HGSDLC External Gate v6.x (kernel + provider SPI,
-late binding, два режима завершения). Vault исключён: секреты — AES-GCM в БД.
+late binding, два режима завершения). Секреты интеграций хранятся в общем Secret Store с шифрованием AES-256-GCM.
 
 ## Модель данных (Liquibase `103`, `113`, `115`, `116`, `117`, `118`)
 
@@ -17,7 +17,7 @@ late binding, два режима завершения). Vault исключён:
 | `run_external_gate_binding` | Immutable-снапшот на Run (`AUTO_SINGLE`/`USER_SELECTED`) |
 | `external_gate_execution` | Попытка: статус, deadline, phase/locator, poll_count |
 | `external_gate_exchange` | Журнал HTTP (OUTBOUND/INBOUND), dedupe, retention в коде |
-| `external_gate_secrets` | AES-GCM шифротекст секретов |
+| `secret_store_entries` | AES-GCM шифротекст секретов всех интеграций |
 | `run_schedules` | Полный `external_gate_bindings_json` и `last_launch_error_code` |
 
 `115` очищает предрелизные конфигурации, исполнения и биндинги перед сменой
@@ -27,7 +27,7 @@ late binding, два режима завершения). Vault исключён:
 осиротевшие после старой полной очистки Run записи External Gate. Уникальность доступного имени действует
 по `(project_id, provider_type, active_display_name)`; у удалённого адаптера
 `active_display_name = NULL`. `secret_deleted_at` отмечает успешную очистку
-секрета после коммита. ID не меняется при переименовании. `118` добавляет
+секрета в транзакции изменения конфигурации. ID не меняется при переименовании. `118` добавляет
 временную отметку резервации Retry в `runs`, чтобы удаление адаптера не могло
 пройти во время отката workspace.
 
@@ -43,7 +43,13 @@ late binding, два режима завершения). Vault исключён:
 - Публичный API авторизует callback, дедуплицирует его и сохраняет журнал и принятый результат в PostgreSQL. `202` подтверждает приём. Владелец применяет результат через `OwnedExternalGateCallbackResolver`, включая загрузку evidence и подготовку rework, когда они нужны. Callback можно принять во время временной недоступности владельца.
 - `ExternalGateDispatchRecovery` сверяет прерванную отправку при возвращении воркера. До продолжения работы сохраняются наблюдаемые данные предыдущей попытки. Автоматический повтор неизвестной отправки исключён.
 
-Порты провайдеров, журнал HTTP, секреты и проектные bindings находятся в `core`. Реализация поддерживает Jenkins и GitLab CI. [Worker Execution v2](../run_lifecycle/design.md#остановка-и-восстановление)
+Порты провайдеров и проектные bindings принадлежат Integrations и Orchestration согласно границам модулей. Общий `SecretStorePort` находится в Shared Kernel, реализация и persistence — в Runtime Composition. Реализация поддерживает Jenkins и GitLab CI. [Worker Execution v2](../run_lifecycle/design.md#остановка-и-восстановление)
+
+## Общий Secret Store
+
+Миграция 161 переименовывает `external_gate_secrets` в `secret_store_entries` с сохранением ciphertext, UUID и ссылок `encdb://`. Для standalone, Control Plane и Worker используется прежний мастер-ключ `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` (Base64 из 32 байт). Worker имеет права чтения таблицы.
+
+External Gate, SCM, MCP и вебхуки обращаются к `SecretStorePort` из Shared Kernel. Создание, ротация и удаление строки секрета участвуют в транзакции владельца. Rollback восстанавливает прежнюю конфигурацию и записи хранилища. При недоступности ссылки или ошибке расшифровки потребитель получает контролируемую ошибку.
 
 ## REST
 

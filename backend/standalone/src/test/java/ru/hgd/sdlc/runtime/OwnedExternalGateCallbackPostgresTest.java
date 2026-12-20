@@ -72,7 +72,7 @@ import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRe
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackResolver;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWork;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
-import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateCallbackTokenService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;

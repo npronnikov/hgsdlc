@@ -32,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(classes = SharedCoreSecurityContextTest.TestApplication.class, properties = {
+                "runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "spring.datasource.url=jdbc:h2:mem:core_security;MODE=PostgreSQL",
         "spring.datasource.username=sa",
         "spring.jpa.hibernate.ddl-auto=validate"

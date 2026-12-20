@@ -33,8 +33,8 @@ public class McpServerSecretPersistenceEntity {
     @Column(name = "binding_key", nullable = false, length = 512)
     private String bindingKey;
 
-    @Column(name = "secret_value", nullable = false, columnDefinition = "TEXT")
-    private String secretValue;
+    @Column(name = "secret_ref", length = 255)
+    private String secretRef;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -47,7 +47,7 @@ public class McpServerSecretPersistenceEntity {
                 .id(value.getId())
                 .serverId(value.getServerId())
                 .bindingKey(value.getBindingKey())
-                .secretValue(value.getSecretValue())
+                .secretRef(value.getSecretRef())
                 .createdAt(value.getCreatedAt())
                 .updatedAt(value.getUpdatedAt())
                 .build();
@@ -58,7 +58,7 @@ public class McpServerSecretPersistenceEntity {
                 .id(id)
                 .serverId(serverId)
                 .bindingKey(bindingKey)
-                .secretValue(secretValue)
+                .secretRef(secretRef)
                 .createdAt(createdAt)
                 .updatedAt(updatedAt)
                 .build();

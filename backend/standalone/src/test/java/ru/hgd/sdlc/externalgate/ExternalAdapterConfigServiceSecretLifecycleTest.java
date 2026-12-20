@@ -2,256 +2,163 @@ package ru.hgd.sdlc.externalgate;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.dao.DataIntegrityViolationException;
-import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
-import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
-import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
-import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
-import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
-import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateProviderRegistry;
-import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
-import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
+import ru.hgd.sdlc.application.shared.secret.SecretNotFoundException;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
-/**
- * Жизненный цикл секрета адаптера: неудачное создание/обновление не должно
- * сиротить секрет в хранилище и не должно оставлять адаптер со ссылкой на
- * удалённый секрет (иначе dispatch падает с SECRET_UNAVAILABLE).
- */
-class ExternalAdapterConfigServiceSecretLifecycleTest {
-
-    private FakeConfigRepository configRepository;
-    private FakeSecretStore secretStore;
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+@Import(RuntimeIntegrationTestConfig.class)
+@DirtiesContext
+class ExternalAdapterConfigServiceSecretLifecycleTest extends RuntimeIntegrationTestBase {
+    @Autowired
     private ExternalAdapterConfigService service;
-    private RunExternalGateBindingRepository bindingRepository;
+    @Autowired
+    private SecretStorePort secrets;
+    @Autowired
+    private TransactionTemplate transactions;
+
+    private UUID projectId;
 
     @BeforeEach
     void setUp() {
-        configRepository = new FakeConfigRepository();
-        secretStore = new FakeSecretStore();
-        bindingRepository = mock(RunExternalGateBindingRepository.class);
-        ExternalGateProviderPort provider = mock(ExternalGateProviderPort.class);
-        when(provider.type()).thenReturn("jenkins");
-        when(provider.parseAndValidate(anyString())).thenReturn(new TestConfig(
-                ExternalGateCompletionMode.POLLING, Duration.ofMinutes(30), Duration.ofSeconds(10)));
-        service = new ExternalAdapterConfigService(
-                configRepository,
-                bindingRepository,
-                new ExternalGateProviderRegistry(List.of(provider)),
-                mock(ExternalHttpTransportPort.class),
-                secretStore,
-                new ru.hgd.sdlc.application.externalgate.service.ExternalGateCallbackTokenService(),
-                new ExternalGateProperties());
+        resetRuntimeData();
+        projectId = createProject("https://example.com/secret-lifecycle.git").getId();
     }
 
-    private ExternalAdapterConfigService.CreateCommand command(String id, String secret) {
-        return new ExternalAdapterConfigService.CreateCommand(
-                UUID.randomUUID(), "jenkins", "Display " + id, "connection: {}", secret, false,
-                ExternalGateCompletionMode.POLLING, null);
+    private ExternalAdapterConfigService.CreateCommand command(String name, String secret) {
+        return new ExternalAdapterConfigService.CreateCommand(projectId, "jenkins", name, """
+                connection:
+                  baseUrl: http://127.0.0.1:8089
+                  username: demo
+                job:
+                  path: e2e/gate-job
+                """, secret, false, ExternalGateCompletionMode.POLLING, null);
     }
 
-    private String firstId() { return configRepository.rows.keySet().iterator().next(); }
+    private ExternalAdapterConfigService.UpdateCommand update(String name, String secret) {
+        return new ExternalAdapterConfigService.UpdateCommand(name, null, secret, null, null, null);
+    }
+
+    private int countSecrets() {
+        return jdbcTemplate.queryForObject("SELECT count(*) FROM secret_store_entries", Integer.class);
+    }
+
+    private void assertSecret(String reference, String expected) {
+        assertThat(secrets.resolve(reference)).isEqualTo(expected.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void bothCreateEntryPointsRollBackWithOuterTransaction() {
+        int initial = countSecrets();
+        transactions.executeWithoutResult(status -> {
+            service.create(command("first", "secret-one"));
+            service.createWithToken(command("second", "secret-two"));
+            status.setRollbackOnly();
+        });
+        assertThat(service.listByProject(projectId)).isEmpty();
+        assertThat(countSecrets()).isEqualTo(initial);
+    }
 
     @Test
     void createConflictDoesNotOrphanSecret() {
-        service.create(command("jenkins@one", "secret-one"));
-        configRepository.failNextSave = true; // конфликт имени или PK при сохранении
-        assertThatThrownBy(() -> service.create(command("jenkins@one", "secret-two")))
+        var existing = service.create(command("first", "secret-one"));
+        int initial = countSecrets();
+        assertThatThrownBy(() -> service.createWithToken(command("first", "secret-two")))
                 .isInstanceOf(ValidationException.class);
-        // адаптер не создан — и «промахнувшийся» секрет вычищен, а не копится в хранилище
-        assertThat(secretStore.secrets).containsOnlyKeys("mem://1");
-        assertThat(secretStore.secrets.get("mem://1"))
-                .isEqualTo("secret-one".getBytes(StandardCharsets.UTF_8));
+        assertThat(countSecrets()).isEqualTo(initial);
+        assertSecret(existing.getSecretRef(), "secret-one");
     }
 
     @Test
-    void updateFailedSaveKeepsAdapterOnOldSecret() {
-        service.create(command("jenkins@one", "secret-one"));
-        configRepository.failNextSave = true;
-        assertThatThrownBy(() -> service.update(firstId(),
-                        new ExternalAdapterConfigService.UpdateCommand("New name", null, "secret-two", null, null, null)))
+    void updateConflictAndOuterRollbackKeepOldSecret() {
+        var existing = service.create(command("first", "secret-one"));
+        service.create(command("second", "unrelated"));
+        int initial = countSecrets();
+        assertThatThrownBy(() -> service.update(existing.getId(), update("second", "secret-two")))
                 .isInstanceOf(ValidationException.class);
-        // ссылка откачена на старый секрет, старый жив, новый вычищен
-        ExternalAdapterConfigEntity row = configRepository.rows.get(firstId());
-        assertThat(row.getSecretRef()).isEqualTo("mem://1");
-        assertThat(secretStore.secrets).containsOnlyKeys("mem://1");
-        assertThat(service.resolveSecretValue(row)).isEqualTo("secret-one");
+        transactions.executeWithoutResult(status -> {
+            service.update(existing.getId(), update("renamed", "secret-three"));
+            status.setRollbackOnly();
+        });
+        var row = service.get(existing.getId());
+        assertThat(row.getDisplayName()).isEqualTo("first");
+        assertThat(row.getSecretRef()).isEqualTo(existing.getSecretRef());
+        assertSecret(row.getSecretRef(), "secret-one");
+        assertThat(countSecrets()).isEqualTo(initial);
     }
 
     @Test
-    void updateSuccessDeletesReplacedSecret() {
-        service.create(command("jenkins@one", "secret-one"));
-        service.update(firstId(),
-                new ExternalAdapterConfigService.UpdateCommand(null, null, "secret-two", null, null, null));
-        assertThat(secretStore.secrets).containsOnlyKeys("mem://2");
-        assertThat(service.resolveSecretValue(configRepository.rows.get(firstId()))).isEqualTo("secret-two");
+    void rotationAndDeleteCommitTogetherWithConfiguration() {
+        var existing = service.create(command("first", "secret-one"));
+        int initial = countSecrets();
+        var updated = service.updateWithToken(existing.getId(), update("renamed", "secret-two")).adapter();
+        assertThat(updated.getId()).isEqualTo(existing.getId());
+        assertThat(updated.getDisplayName()).isEqualTo("renamed");
+        assertSecret(updated.getSecretRef(), "secret-two");
+        assertThatThrownBy(() -> secrets.resolve(existing.getSecretRef())).isInstanceOf(SecretNotFoundException.class);
+        assertThat(countSecrets()).isEqualTo(initial);
+        transactions.executeWithoutResult(status -> {
+            service.delete(projectId, existing.getId());
+            status.setRollbackOnly();
+        });
+        assertSecret(service.get(existing.getId()).getSecretRef(), "secret-two");
+        service.delete(projectId, existing.getId());
+        assertThatThrownBy(() -> secrets.resolve(updated.getSecretRef())).isInstanceOf(SecretNotFoundException.class);
+        assertThat(countSecrets()).isEqualTo(initial - 1);
     }
 
     @Test
-    void renamingAdapterKeepsServerId() {
-        ExternalAdapterConfigEntity created = service.create(command("one", "secret-one"));
-        assertThat(created.getId()).matches("jenkins@[0-9a-f]{32}");
-        ExternalAdapterConfigEntity renamed = service.update(created.getId(),
-                new ExternalAdapterConfigService.UpdateCommand("Renamed", null, null, null, null, null));
-        assertThat(renamed.getId()).isEqualTo(created.getId());
-        assertThat(renamed.getDisplayName()).isEqualTo("Renamed");
+    void failedSecretDeletionRollsBackReplacementAndDeletion() {
+        var existing = service.create(command("first", "secret-one"));
+        int initial = countSecrets();
+        jdbcTemplate.execute("CREATE TABLE fixture_secret_guard (id UUID REFERENCES secret_store_entries(id))");
+        try {
+            jdbcTemplate.update("INSERT INTO fixture_secret_guard (id) VALUES (?)",
+                    UUID.fromString(existing.getSecretRef().substring("encdb://".length())));
+            assertThatThrownBy(() -> service.update(existing.getId(), update("renamed", "secret-two")))
+                    .isInstanceOf(RuntimeException.class);
+            assertThatThrownBy(() -> service.delete(projectId, existing.getId())).isInstanceOf(RuntimeException.class);
+            assertThat(service.get(existing.getId()).getDisplayName()).isEqualTo("first");
+            assertSecret(service.get(existing.getId()).getSecretRef(), "secret-one");
+            assertThat(countSecrets()).isEqualTo(initial);
+        } finally {
+            jdbcTemplate.execute("DROP TABLE fixture_secret_guard");
+        }
+        service.delete(projectId, existing.getId());
+        assertThat(countSecrets()).isEqualTo(initial - 1);
     }
 
     @Test
     void invalidUpdateDoesNotStoreNewOutboundSecret() {
-        ExternalAdapterConfigEntity created = service.create(command("one", "secret-one"));
-        assertThatThrownBy(() -> service.update(created.getId(),
-                new ExternalAdapterConfigService.UpdateCommand(null, null, "secret-two", null,
-                        ExternalGateCompletionMode.POLLING, 1)))
+        var existing = service.create(command("first", "secret-one"));
+        int initial = countSecrets();
+        assertThatThrownBy(() -> service.update(existing.getId(), new ExternalAdapterConfigService.UpdateCommand(
+                null, null, "secret-two", null, ExternalGateCompletionMode.POLLING, 1)))
                 .isInstanceOf(ValidationException.class);
-        assertThat(secretStore.secrets).containsOnlyKeys("mem://1");
-    }
-
-    @Test
-    void createFailureWithoutIntegrityViolationStillCleansSecret() {
-        configRepository.failNextSaveWithRuntime = true;
-        assertThatThrownBy(() -> service.create(command("jenkins@one", "secret-one")))
-                .isInstanceOf(IllegalStateException.class);
-        assertThat(secretStore.secrets).isEmpty();
-    }
-
-    @Test
-    void activeRunPreventsDeletionAndKeepsSecret() {
-        var adapter = service.create(command("active", "secret-one"));
-        when(bindingRepository.existsByAdapterIdAndActiveRun(adapter.getId()))
-                .thenReturn(true);
-        assertThatThrownBy(() -> service.delete(adapter.getProjectId(), adapter.getId()))
-                .isInstanceOf(ConflictException.class);
-        assertThat(configRepository.rows.get(adapter.getId()).getDeletedAt()).isNull();
-        assertThat(secretStore.secrets).containsKey(adapter.getSecretRef());
-    }
-
-    @Test
-    void deleteHidesAdapterAndErasesSecret() {
-        var adapter = service.create(command("finished", "secret-one"));
-        service.delete(adapter.getProjectId(), adapter.getId());
-        assertThatThrownBy(() -> service.get(adapter.getId()))
-                .isInstanceOf(ru.hgd.sdlc.domain.shared.NotFoundException.class);
-        assertThat(secretStore.secrets).doesNotContainKey(adapter.getSecretRef());
-    }
-
-    @Test
-    void failedSecretEraseLeavesAdapterAvailableAndCanBeRetriedThroughDelete() {
-        var adapter = service.create(command("retry", "secret-one"));
-        secretStore.failNextDelete = true;
-        assertThatThrownBy(() -> service.delete(adapter.getProjectId(), adapter.getId()))
-                .isInstanceOf(IllegalStateException.class);
-        assertThat(secretStore.secrets).containsKey(adapter.getSecretRef());
-        assertThat(service.get(adapter.getId()).getDeletedAt()).isNull();
-        service.delete(adapter.getProjectId(), adapter.getId());
-        assertThat(secretStore.secrets).doesNotContainKey(adapter.getSecretRef());
-        assertThat(configRepository.rows).doesNotContainKey(adapter.getId());
-    }
-
-    private record TestConfig(
-            ExternalGateCompletionMode completionMode,
-            Duration timeout,
-            Duration pollInterval
-    ) implements ExternalGateProviderPort.ProviderConfig {
-    }
-
-    private static final class FakeSecretStore implements SecretStorePort {
-        private final Map<String, byte[]> secrets = new HashMap<>();
-        private int seq;
-        private boolean failNextDelete;
-
-        @Override
-        public String store(byte[] value) {
-            String ref = "mem://" + (++seq);
-            secrets.put(ref, value);
-            return ref;
-        }
-
-        @Override
-        public byte[] resolve(String reference) {
-            byte[] value = secrets.get(reference);
-            if (value == null) {
-                throw new IllegalStateException("Secret not found: " + reference);
-            }
-            return value;
-        }
-
-        @Override
-        public void delete(String reference) {
-            if (failNextDelete) {
-                failNextDelete = false;
-                throw new IllegalStateException("temporary unavailable");
-            }
-            secrets.remove(reference);
-        }
-    }
-
-    private static final class FakeConfigRepository implements ExternalAdapterConfigRepository {
-        private final Map<String, ExternalAdapterConfigEntity> rows = new HashMap<>();
-        private boolean failNextSave;
-        private boolean failNextSaveWithRuntime;
-
-        @Override
-        public List<ExternalAdapterConfigEntity> findByProjectId(UUID projectId) {
-            return List.copyOf(rows.values());
-        }
-
-        @Override
-        public List<ExternalAdapterConfigEntity> findActiveByProjectIdAndProviderType(UUID projectId, String providerType) {
-            return List.of();
-        }
-
-        @Override
-        public Optional<ExternalAdapterConfigEntity> findById(String id) {
-            return Optional.ofNullable(rows.get(id));
-        }
-
-        @Override
-        public Optional<ExternalAdapterConfigEntity> lockById(String id) {
-            return findById(id);
-        }
-
-        @Override
-        public ExternalAdapterConfigEntity save(ExternalAdapterConfigEntity entity) {
-            if (failNextSave || failNextSaveWithRuntime) {
-                boolean integrity = failNextSave;
-                failNextSave = false;
-                failNextSaveWithRuntime = false;
-                throw integrity
-                        ? new DataIntegrityViolationException("duplicate")
-                        : new IllegalStateException("boom");
-            }
-            rows.put(entity.getId(), entity);
-            return entity;
-        }
-
-        @Override
-        public void deleteById(String id) {
-            rows.remove(id);
-        }
-
-        @Override
-        public Optional<ExternalAdapterStatus> findStatusById(String id) {
-            return findById(id).map(ExternalAdapterConfigEntity::getStatus);
-        }
-
+        assertThat(countSecrets()).isEqualTo(initial);
+        assertSecret(existing.getSecretRef(), "secret-one");
     }
 }

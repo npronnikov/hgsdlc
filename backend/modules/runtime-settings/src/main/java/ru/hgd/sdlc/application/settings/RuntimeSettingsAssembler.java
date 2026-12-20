@@ -464,7 +464,7 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
             if (resolvedCatalogScmProviderId.equals(currentCatalogScmProviderId)) {
                 scmProviderConfigService.validateExists(resolvedCatalogScmProviderId);
             } else {
-                scmProviderConfigService.getRequired(resolvedCatalogScmProviderId);
+                scmProviderConfigService.getRequiredMetadata(resolvedCatalogScmProviderId);
             }
         }
 

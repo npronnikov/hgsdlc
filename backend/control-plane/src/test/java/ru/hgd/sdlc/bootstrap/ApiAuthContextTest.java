@@ -33,6 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(classes = ApiAuthContextTest.TestApplication.class, properties = {
+                "runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "hgsdlc.application.role=api",
         "hgsdlc.worker.execution-profile-key=api-auth",
         "spring.config.import=classpath:scm-defaults.properties",
