@@ -1,6 +1,6 @@
 import type { FirstRunStatus } from '../api/settingsApi';
 
-export const setupSteps = ['scm', 'agent', 'catalog'] as const;
+export const setupSteps = ['scm', 'catalog', 'agent'] as const;
 export type SetupStep = typeof setupSteps[number];
 
 export function completedSetupSteps(status: FirstRunStatus): Record<SetupStep, boolean> {

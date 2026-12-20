@@ -52,11 +52,19 @@
   margin-top: 16px;
 }
 
+.first-run-back {
+  margin-inline-end: auto;
+}
+
 .first-run-complete {
   display: grid;
   min-height: 100%;
   align-content: center;
   text-align: center;
+}
+
+.first-run-complete h1:focus {
+  outline: none;
 }
 
 .first-run-complete .first-run-actions {

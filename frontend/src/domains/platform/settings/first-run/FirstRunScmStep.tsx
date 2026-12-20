@@ -4,12 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { formatErrorMessage } from '@shared/index';
 import type { ProviderFormValues, ScmProviderConfig, ScmProviderOption } from '../model';
 
-export function FirstRunScmStep({ options, providers, providerId, addProvider, onContinue }: {
+export function FirstRunScmStep({ options, providers, providerId, addProvider, onContinue, onBusyChange }: {
   options: ScmProviderOption[];
   providers: ScmProviderConfig[];
   providerId?: string;
   addProvider: (values: ProviderFormValues) => Promise<ScmProviderConfig>;
   onContinue: (providerId: string) => void;
+  onBusyChange: (busy: boolean) => void;
 }): JSX.Element {
   const { t } = useTranslation();
   const [form] = Form.useForm<ProviderFormValues>();
@@ -21,6 +22,7 @@ export function FirstRunScmStep({ options, providers, providerId, addProvider, o
 
   async function submit(values: ProviderFormValues) {
     setSaving(true);
+    onBusyChange(true);
     setSaveError(undefined);
     try {
       const provider = await addProvider(values);
@@ -29,6 +31,7 @@ export function FirstRunScmStep({ options, providers, providerId, addProvider, o
       setSaveError(formatErrorMessage(t('settingsPage.failedSaveScmProvider'), error));
     } finally {
       setSaving(false);
+      onBusyChange(false);
     }
   }
 
@@ -65,7 +68,7 @@ export function FirstRunScmStep({ options, providers, providerId, addProvider, o
       initialValues={{ scm_provider: defaultOption.value, api_base_url: defaultOption.default_api_base_url }}
     >
       <div className="first-run-fields">
-        <Form.Item label={t('settingsPage.name')} name="name" rules={[{ required: true, whitespace: true }]}>
+        <Form.Item label={t('firstRun.scm.name')} name="name" rules={[{ required: true, whitespace: true }]}>
           <Input autoComplete="off" />
         </Form.Item>
         <Form.Item label={t('settingsPage.scmProvider')} name="scm_provider" rules={[{ required: true }]}>

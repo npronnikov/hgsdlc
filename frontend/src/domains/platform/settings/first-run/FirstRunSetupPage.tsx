@@ -13,13 +13,18 @@ export function FirstRunSetupPage(): JSX.Element {
   const { t } = useTranslation();
   const { user } = useAuth();
   const admin = canManageUsers(user);
-  const { data, retry, addProvider, saveRuntime, importCatalog } = useFirstRunSetup(admin);
+  const { data, retry, addProvider, saveRuntime, saveModel, importCatalog } = useFirstRunSetup(admin);
   const [selectedStep, setSelectedStep] = useState<SetupStep>();
   const [providerId, setProviderId] = useState<string>();
+  const [visited, setVisited] = useState<SetupStep[]>([]);
+  const [busy, setBusy] = useState(false);
   const completionHeading = useRef<HTMLHeadingElement>(null);
 
   const active = selectedStep ?? (data ? nextSetupStep(data.status) : undefined);
   const setupComplete = Boolean(data && !active);
+  useEffect(() => {
+    if (active) setVisited((steps) => steps.includes(active) ? steps : [...steps, active]);
+  }, [active]);
   useEffect(() => {
     if (setupComplete) completionHeading.current?.focus();
   }, [setupComplete]);
@@ -28,16 +33,15 @@ export function FirstRunSetupPage(): JSX.Element {
   if (setupComplete) {
     return (
       <section className="first-run-setup first-run-complete">
-        <Card className="first-run-panel">
-          <header className="first-run-step-heading">
-            <h1 ref={completionHeading} tabIndex={-1}>{t('firstRun.completed')}</h1>
-            <p>{t('firstRun.createProjectHint')}</p>
-          </header>
-          <div className="first-run-actions">
-            <RouterButton to="/projects" type="primary" replace>{t('firstRun.projects')}</RouterButton>
-            <RouterButton to="/overview" replace>{t('firstRun.overview')}</RouterButton>
-          </div>
-        </Card>
+        <header className="first-run-step-heading">
+          <h1 ref={completionHeading} tabIndex={-1}>{t('firstRun.completed')}</h1>
+          <p>{t('firstRun.createProjectHint')}</p>
+          {data && !data.status.compatible_flow && <p>{t('firstRun.noCompatibleFlow')}</p>}
+        </header>
+        <div className="first-run-actions">
+          <RouterButton to="/projects" type="primary" replace>{t('firstRun.projects')}</RouterButton>
+          <RouterButton to="/overview" replace>{t('firstRun.overview')}</RouterButton>
+        </div>
       </section>
     );
   }
@@ -71,7 +75,7 @@ export function FirstRunSetupPage(): JSX.Element {
               items={setupSteps.map((step, index) => ({
                 title: t(`firstRun.${step}.label`),
                 status: active === step ? 'process' : completed[step] ? 'finish' : 'wait',
-                disabled: setupSteps.slice(0, index).some((previous) => !completed[previous]),
+                disabled: busy || setupSteps.slice(0, index).some((previous) => !completed[previous]),
               }))}
             />
           </nav>
@@ -86,33 +90,47 @@ export function FirstRunSetupPage(): JSX.Element {
                 providers={providers}
                 providerId={providerId}
                 addProvider={addProvider}
+                onBusyChange={setBusy}
                 onContinue={(id) => {
                   setProviderId(id);
-                  setSelectedStep(undefined);
+                  setSelectedStep(completed.scm && selectedStep === 'scm' ? 'catalog' : undefined);
                 }}
               />
             )}
-            {active === 'agent' && (
-              <FirstRunAgentStep
-                runtime={data.runtime}
-                onConfigurationSaved={saveRuntime}
-                onSaved={(runtime, nextStatus) => {
-                  saveRuntime(runtime, nextStatus);
-                  setSelectedStep(undefined);
-                }}
-              />
+            {(active === 'catalog' || visited.includes('catalog')) && (
+              <div hidden={active !== 'catalog'}>
+                <FirstRunCatalogStep
+                  runtime={data.runtime}
+                  providers={providers}
+                  providerId={providerId}
+                  catalogConfigured={completed.catalog}
+                  finalStep={completed.agent}
+                  importCatalog={(source) => {
+                    setSelectedStep('catalog');
+                    return importCatalog(source);
+                  }}
+                  onBack={() => setSelectedStep('scm')}
+                  onBusyChange={setBusy}
+                  onFinished={() => setSelectedStep(undefined)}
+                />
+              </div>
             )}
-            {active === 'catalog' && (
-              <FirstRunCatalogStep
-                runtime={data.runtime}
-                providers={providers}
-                providerId={providerId}
-                importCatalog={(source) => {
-                  setSelectedStep('catalog');
-                  return importCatalog(source);
-                }}
-                onFinished={() => setSelectedStep(undefined)}
-              />
+            {(active === 'agent' || visited.includes('agent')) && (
+              <div hidden={active !== 'agent'}>
+                <FirstRunAgentStep
+                  runtime={data.runtime}
+                  onConfigurationSaved={(runtime) => {
+                    setSelectedStep('agent');
+                    saveRuntime(runtime);
+                  }}
+                  onSaved={(model, nextStatus) => {
+                    saveModel(model, nextStatus);
+                    setSelectedStep(undefined);
+                  }}
+                  onBack={() => setSelectedStep('catalog')}
+                  onBusyChange={setBusy}
+                />
+              </div>
             )}
           </Card>
         </>

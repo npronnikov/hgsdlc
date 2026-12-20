@@ -53,11 +53,19 @@ export function useFirstRunSetup(enabled: boolean) {
     return provider;
   }
 
-  function saveRuntime(runtime: RuntimeSettingsData, status?: FirstRunStatus) {
+  function saveRuntime(runtime: RuntimeSettingsData) {
     setData((current) => current && {
       ...current,
       runtime,
-      status: status ?? { ...current.status, agent_configured: Boolean(runtime.default_coding_model) },
+      status: { ...current.status, agent_configured: Boolean(runtime.default_coding_model) },
+    });
+  }
+
+  function saveModel(model: string, status: FirstRunStatus) {
+    setData((current) => current && {
+      ...current,
+      runtime: { ...current.runtime, default_coding_model: model },
+      status,
     });
   }
 
@@ -70,5 +78,5 @@ export function useFirstRunSetup(enabled: boolean) {
     return { result, status };
   }
 
-  return { data, retry: () => setAttempt((value) => value + 1), addProvider, saveRuntime, importCatalog };
+  return { data, retry: () => setAttempt((value) => value + 1), addProvider, saveRuntime, saveModel, importCatalog };
 }

@@ -21,7 +21,7 @@ function configuration(data: RuntimeSettingsData) {
 export function useFirstRunAgent(
   runtime: RuntimeSettingsData,
   onConfigurationSaved: (runtime: RuntimeSettingsData) => void,
-  onModelSaved: (runtime: RuntimeSettingsData, status: FirstRunStatus) => void,
+  onModelSaved: (model: string, status: FirstRunStatus) => void,
 ) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState(runtime);
@@ -115,7 +115,7 @@ export function useFirstRunAgent(
     setFormError(undefined);
     try {
       const status = await saveFirstRunModel(check.status.check_id, model);
-      onModelSaved({ ...saved, default_coding_model: model }, status);
+      onModelSaved(model, status);
     } catch (error) {
       if (error instanceof ApiRequestError && error.status === 409) {
         setReadModels(false);

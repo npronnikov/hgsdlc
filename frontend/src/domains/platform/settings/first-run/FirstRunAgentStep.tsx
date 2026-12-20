@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Button, Form, Input, Select, Space } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { FirstRunStatus } from '../api/settingsApi';
@@ -14,14 +15,19 @@ const agents = [
   { value: 'opencode', label: 'OpenCode' },
 ];
 
-export function FirstRunAgentStep({ runtime, onConfigurationSaved, onSaved }: {
+export function FirstRunAgentStep({ runtime, onConfigurationSaved, onSaved, onBack, onBusyChange }: {
   runtime: RuntimeSettingsData;
   onConfigurationSaved: (runtime: RuntimeSettingsData) => void;
-  onSaved: (runtime: RuntimeSettingsData, status: FirstRunStatus) => void;
+  onSaved: (model: string, status: FirstRunStatus) => void;
+  onBack: () => void;
+  onBusyChange: (busy: boolean) => void;
 }): JSX.Element {
   const { t } = useTranslation();
   const agent = useFirstRunAgent(runtime, onConfigurationSaved, onSaved);
   const blocked = agent.saving || agent.check.busy;
+  useEffect(() => {
+    onBusyChange(blocked || agent.loadingCommand || agent.checkOpen);
+  }, [agent.checkOpen, agent.loadingCommand, blocked, onBusyChange]);
 
   return (
     <>
@@ -82,6 +88,9 @@ export function FirstRunAgentStep({ runtime, onConfigurationSaved, onSaved }: {
         )}
         {agent.formError && <p className="first-run-error" role="alert">{agent.formError}</p>}
         <div className="first-run-actions">
+          <Button className="first-run-back" disabled={blocked || agent.loadingCommand || agent.checkOpen} onClick={onBack}>
+            {t('firstRun.back')}
+          </Button>
           <Space wrap>
             <Button
               type={agent.checked ? 'default' : 'primary'}

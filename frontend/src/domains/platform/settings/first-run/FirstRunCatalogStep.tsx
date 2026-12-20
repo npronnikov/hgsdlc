@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Form, Input, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { ApiRequestError, formatErrorMessage } from '@shared/index';
@@ -12,11 +12,15 @@ interface ImportReport {
   status: FirstRunStatus;
 }
 
-export function FirstRunCatalogStep({ runtime, providers, providerId, importCatalog, onFinished }: {
+export function FirstRunCatalogStep({ runtime, providers, providerId, catalogConfigured, finalStep, importCatalog, onBack, onBusyChange, onFinished }: {
   runtime: RuntimeSettingsData;
   providers: ScmProviderConfig[];
   providerId?: string;
+  catalogConfigured: boolean;
+  finalStep: boolean;
   importCatalog: (source: CatalogSource) => Promise<ImportReport>;
+  onBack: () => void;
+  onBusyChange: (busy: boolean) => void;
   onFinished: () => void;
 }): JSX.Element {
   const { t } = useTranslation();
@@ -24,8 +28,17 @@ export function FirstRunCatalogStep({ runtime, providers, providerId, importCata
   const [report, setReport] = useState<ImportReport>();
   const [importError, setImportError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [edited, setEdited] = useState(false);
   const fallbackProvider = providers.find((provider) => provider.id === providerId) ?? providers[0];
   const initialProvider = providers.find((provider) => provider.id === runtime.catalog_scm_provider_id) ?? fallbackProvider;
+  const previousProvider = useRef(initialProvider?.id);
+
+  useEffect(() => {
+    if (initialProvider?.id !== previousProvider.current && form.getFieldValue('catalog_scm_provider_id') === previousProvider.current) {
+      form.setFieldValue('catalog_scm_provider_id', initialProvider?.id);
+    }
+    previousProvider.current = initialProvider?.id;
+  }, [form, initialProvider?.id]);
 
   function clearResult() {
     setReport(undefined);
@@ -34,6 +47,7 @@ export function FirstRunCatalogStep({ runtime, providers, providerId, importCata
 
   async function submit(values: CatalogSource) {
     setBusy(true);
+    onBusyChange(true);
     clearResult();
     try {
       setReport(await importCatalog({
@@ -47,19 +61,25 @@ export function FirstRunCatalogStep({ runtime, providers, providerId, importCata
         : formatErrorMessage(t('settingsPage.failedRepairCatalog'), error));
     } finally {
       setBusy(false);
+      onBusyChange(false);
     }
   }
 
   const result = report?.result;
   const errors = result?.errors ?? [];
   const completed = result?.status === 'completed' || result?.status === 'completed_with_errors';
+  const imported = report && completed && !report.status.catalog_empty;
+  const canContinue = imported || (catalogConfigured && !edited && !report && !importError);
   return (
     <Form
       form={form}
       layout="vertical"
       disabled={busy}
       onFinish={(values) => void submit(values)}
-      onValuesChange={clearResult}
+      onValuesChange={() => {
+        setEdited(true);
+        clearResult();
+      }}
       initialValues={{
         catalog_repo_url: runtime.catalog_repo_url,
         catalog_default_branch: runtime.catalog_default_branch || runtime.coding_agent || 'main',
@@ -74,6 +94,7 @@ export function FirstRunCatalogStep({ runtime, providers, providerId, importCata
             catalog_repo_url: DEFAULT_CATALOG_REPO_URL,
             catalog_default_branch: runtime.coding_agent || 'qwen',
           });
+          setEdited(true);
           clearResult();
         }}
       >
@@ -103,14 +124,11 @@ export function FirstRunCatalogStep({ runtime, providers, providerId, importCata
                 : errors.length || result.status === 'completed_with_errors'
                   ? 'settingsPage.catalogRepairCompletedWithErrors' : 'firstRun.catalogImported')}</strong>
             {completed && (
-              <>
-                <p>{t('settingsPage.repairScannedSummary', {
-                  flows: result.scanned_flows ?? 0,
-                  skills: result.scanned_skills ?? 0,
-                  subagents: result.scanned_subagents ?? 0,
-                })}</p>
-                {!report.status.compatible_flow && <p>{t('firstRun.noCompatibleFlow')}</p>}
-              </>
+              <p>{t('settingsPage.repairScannedSummary', {
+                flows: result.scanned_flows ?? 0,
+                skills: result.scanned_skills ?? 0,
+                subagents: result.scanned_subagents ?? 0,
+              })}</p>
             )}
             {result.status === 'failed' && result.message && <p>{result.message}</p>}
             {errors.length > 0 && (
@@ -124,12 +142,14 @@ export function FirstRunCatalogStep({ runtime, providers, providerId, importCata
         )}
       </div>
       <div className="first-run-actions">
-        {report && completed && !report.status.catalog_empty ? (
+        <Button className="first-run-back" onClick={onBack}>{t('firstRun.back')}</Button>
+        {!imported && (
+          <Button type={canContinue ? 'default' : 'primary'} htmlType="submit" loading={busy}>{t('firstRun.import')}</Button>
+        )}
+        {canContinue && (
           <Button type="primary" onClick={onFinished}>
-            {t('firstRun.finish')}
+            {t(finalStep ? 'firstRun.finish' : 'firstRun.continue')}
           </Button>
-        ) : (
-          <Button type="primary" htmlType="submit" loading={busy}>{t('firstRun.import')}</Button>
         )}
       </div>
     </Form>

@@ -2667,6 +2667,7 @@
     "title": "Initial setup",
     "description": "Get the system ready to run its first Flow.",
     "steps": "Initial setup steps",
+    "back": "Back",
     "continue": "Continue",
     "saveAndContinue": "Save and continue",
     "loadFailed": "Could not load the setup status.",
@@ -2688,6 +2689,7 @@
     "scm": {
       "label": "SCM provider",
       "title": "Connect Git",
+      "name": "Title",
       "description": "Choose or add a provider for the catalog repository and your first project."
     },
     "agent": {
@@ -2698,7 +2700,7 @@
     "catalog": {
       "label": "Catalog",
       "title": "Import the catalog",
-      "description": "Import Flows, Skills, and Subagents from a Git repository."
+      "description": "Import Flows, Skills, and Subagents from a Git repository. Choose a branch for the coding agent you intend to use."
     }
   },
   "settingsPage": {
