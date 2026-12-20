@@ -288,7 +288,7 @@ export function RunLaunchPage(): JSX.Element {
         cancelText={t('common.cancel')}
         confirmLoading={savingProfile}
         okButtonProps={{ disabled: !canSaveProfile }}
-        destroyOnClose
+        destroyOnHidden
       >
         <div className="run-launch-profile-name-field">
           <Input

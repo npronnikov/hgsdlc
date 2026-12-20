@@ -239,7 +239,7 @@ export function AssistantConversationBar({
         okButtonProps={{ loading: renameBusy, disabled: renameValue.trim().length === 0 }}
         onCancel={() => setRenameOpen(false)}
         onOk={submitRename}
-        destroyOnClose
+        destroyOnHidden
         maskClosable={!renameBusy}
       >
         <Input
