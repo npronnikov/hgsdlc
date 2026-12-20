@@ -254,7 +254,7 @@ jobs:
             OwnedLinuxSupervisorStopPostgresTest
           )
           worker_classes=(
-            AcpProcessSweeperTest
+            AcpDeferredCleanupTest
             DefaultProcessExecutionAdapterTest
             PreviousWriterFenceTest
           )
