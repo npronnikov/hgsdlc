@@ -314,8 +314,14 @@ shared_domain_libraries |= {identity_name, projects_name, integrations_name, cat
 require(({control_plane_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name, evaluation_execution_name}
          | shared_domain_libraries) <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
 composition_classes = standalone_libraries[composition_name]
-require(not any(name.startswith(PACKAGE + "domain/") or name.endswith("JpaRepository.class")
-                for name in composition_classes), "runtime composition: domain persistence class")
+# The shared technical secret store belongs to runtime composition.
+secret_store_repository = PACKAGE + "bootstrap/secret/SecretStoreJpaRepository.class"
+domain_persistence_classes = {
+    name for name in composition_classes - {secret_store_repository}
+    if name.startswith(PACKAGE + "domain/") or name.endswith("JpaRepository.class")
+}
+require(not domain_persistence_classes,
+        f"runtime composition: domain persistence classes {sorted(domain_persistence_classes)}")
 control_plane_classes = standalone_libraries[control_plane_name]
 worker_classes = standalone_libraries[worker_name]
 route_status = PACKAGE + "adapters/internal/worker/WorkerHttpRouteStatus.class"
