@@ -4,7 +4,7 @@ import { World } from '../fixtures/api-world';
 import { GateConsole } from '../pages/GateConsole';
 import { RunConsolePage } from '../pages/RunConsolePage';
 
-const sseEnabled = process.env.HGSDLC_E2E_RUN_EVENTS === 'true';
+const sseEnabled = (process.env.HGSDLC_E2E_RUN_EVENTS ?? 'true') === 'true';
 
 async function data<T>(response: APIResponse): Promise<T> {
   expect(response.ok(), `HTTP ${response.status()}: ${await response.text()}`).toBeTruthy();
