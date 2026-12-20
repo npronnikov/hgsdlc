@@ -9,6 +9,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.execution.event.RunProjectionFilter;
+import ru.hgd.sdlc.application.execution.event.RunProjection;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import javax.sql.DataSource;
@@ -51,7 +52,12 @@ class RunEventProjectionQueryTest {
         insertRun(jdbc, first, project, "WAITING_GATE", "2026-01-01 09:00:00");
         insertRun(jdbc, newer, project, "RUNNING", "2026-01-01 10:00:00");
         insertRun(jdbc, hidden, otherProject, "RUNNING", "2026-01-01 11:00:00");
-        jdbc.update("INSERT INTO run_read_revisions VALUES (?, ?, ?)", first, project, 17);
+        jdbc.update("INSERT INTO run_read_revisions(run_id, project_id, revision, read_state_json) VALUES (?, ?, ?, ?)",
+                first, project, 17, """
+                        {"schemaVersion":1,"trackedRevision":17,
+                        "revisions":{"gate":15,"audit":17,"externalGate":5,"outboundHooks":6,"pullRequests":3}}
+                        """);
+        jdbc.update("INSERT INTO run_read_revisions(run_id, project_id, revision) VALUES (?, ?, ?)", hidden, otherProject, 8);
         UUID gate = UUID.randomUUID();
         UUID attempt = UUID.randomUUID();
         jdbc.update("INSERT INTO gate_instances VALUES (?, ?, ?, 'gate', 'HUMAN_APPROVAL', 'APPROVED', 'DEV', TIMESTAMP '2026-01-01 08:00:00', NULL, 1)",
@@ -68,6 +74,7 @@ class RunEventProjectionQueryTest {
         var run = snapshot.runs().getFirst().projection();
         assertEquals(first, run.runId());
         assertEquals(17, run.revision());
+        assertEquals(new RunProjection.SectionRevisions(1, 15, 17, 5, 6, 3), run.sectionRevisions());
         assertEquals(1L, run.auditCount());
         assertEquals(gate, run.currentGate().gateId());
         assertEquals(3, run.currentGate().resourceVersion());
@@ -83,7 +90,17 @@ class RunEventProjectionQueryTest {
         assertEquals(newer, page.runs().getFirst().projection().runId());
         assertNull(page.runs().getFirst().projection().attempts());
         assertEquals(0, page.runs().getFirst().projection().revision());
-        assertEquals(3, query.changedRuns(List.of(first, newer, hidden), true).size());
+        assertNull(page.runs().getFirst().projection().sectionRevisions());
+        var changed = query.changedRuns(List.of(first, newer, hidden), true);
+        assertEquals(3, changed.size());
+        assertEquals(new RunProjection.SectionRevisions(1, 8, 8, 8, 8, 8), changed.stream()
+                .filter(row -> row.projection().runId().equals(hidden)).findFirst().orElseThrow().projection().sectionRevisions());
+        jdbc.update("UPDATE run_read_revisions SET revision=18 WHERE run_id=?", first);
+        var gap = query.changedRuns(List.of(first), true).getFirst().projection();
+        assertEquals(18L, gap.revision());
+        assertNull(gap.sectionRevisions());
+        jdbc.update("UPDATE run_read_revisions SET read_state_json='broken' WHERE run_id=?", first);
+        assertNull(query.changedRuns(List.of(first), true).getFirst().projection().sectionRevisions());
         assertEquals(3, query.snapshot(new RunProjectionFilter(Set.of(), Set.of(), null, Set.of(), null, null, null, 0, 20), null).counts().total());
         assertEquals(1, query.snapshot(new RunProjectionFilter(Set.of(), Set.of(), "alice", Set.of(RunStatus.WAITING_GATE),
                 first.toString(), false, "flow@1", 0, 20), team).runs().size());
@@ -110,7 +127,8 @@ class RunEventProjectionQueryTest {
                     error_code VARCHAR(128), worker_id VARCHAR(160), resource_version BIGINT, feature_request TEXT)
                 """);
         jdbc.execute("CREATE TABLE audit_events(id UUID PRIMARY KEY, run_id UUID)");
-        jdbc.execute("CREATE TABLE run_read_revisions(run_id UUID PRIMARY KEY, project_id UUID, revision BIGINT)");
+        jdbc.execute("CREATE TABLE run_read_revisions(run_id UUID PRIMARY KEY, project_id UUID, revision BIGINT, "
+                + "read_state_json TEXT DEFAULT '{}' NOT NULL)");
         jdbc.execute("""
                 CREATE TABLE gate_instances(id UUID PRIMARY KEY, run_id UUID, node_execution_id UUID, node_id VARCHAR(255),
                     gate_kind VARCHAR(64), status VARCHAR(64), assignee_role VARCHAR(64), opened_at TIMESTAMP,

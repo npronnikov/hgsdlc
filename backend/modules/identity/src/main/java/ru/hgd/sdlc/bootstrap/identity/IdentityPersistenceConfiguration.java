@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap.identity;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -39,8 +40,8 @@ public class IdentityPersistenceConfiguration {
     }
 
     @Bean
-    public UserRepository userRepository(UserJpaRepository userRepository) {
-        return new UserRepositoryImpl(userRepository);
+    public UserRepository userRepository(UserJpaRepository userRepository, JdbcTemplate jdbc, ApplicationEventPublisher events) {
+        return new UserRepositoryImpl(userRepository, jdbc, events);
     }
 
     @Bean
@@ -59,7 +60,7 @@ public class IdentityPersistenceConfiguration {
     }
 
     @Bean
-    public TeamRepository teamRepository(TeamJpaRepository teamRepository) {
-        return new TeamRepositoryImpl(teamRepository);
+    public TeamRepository teamRepository(TeamJpaRepository teamRepository, ApplicationEventPublisher events) {
+        return new TeamRepositoryImpl(teamRepository, events);
     }
 }

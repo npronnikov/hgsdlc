@@ -4,6 +4,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.adapters.persistence.execution.events.RunReadState;
 import ru.hgd.sdlc.application.execution.event.RunProjection;
 import ru.hgd.sdlc.application.execution.event.RunProjectionFilter;
 import ru.hgd.sdlc.application.execution.port.in.RunEventProjectionQuery;
@@ -33,7 +34,7 @@ public class RunEventProjectionQueryImpl implements RunEventProjectionQuery {
             """;
     private static final String RUN_COLUMNS = """
             SELECT r.id AS run_id, r.project_id, p.name AS project_name, p.team_id,
-                   COALESCE(rev.revision, 0) AS read_revision, r.status, r.current_node_id,
+                   rev.revision AS read_revision, rev.read_state_json, r.status, r.current_node_id,
                    r.queued_reason, r.queued_gate_id, r.created_at, r.started_at, r.finished_at,
                    r.cleared_at, r.created_by, r.flow_canonical_name, r.launch_source,
                    r.debug_mode, r.target_branch, r.work_branch, r.publish_mode, r.publish_status,
@@ -190,15 +191,24 @@ public class RunEventProjectionQueryImpl implements RunEventProjectionQuery {
     }
 
     private static ScopedProjection readRun(ResultSet rs) throws SQLException {
-        return new ScopedProjection(new RunProjection(1, uuid(rs, "run_id"), uuid(rs, "project_id"),
-                rs.getString("project_name"), rs.getLong("read_revision"), rs.getString("status"),
+        UUID runId = uuid(rs, "run_id");
+        Long revision = rs.getObject("read_revision", Long.class);
+        var sections = RunReadState.read(runId, revision, rs.getString("read_state_json"))
+                .map(state -> {
+                    var values = state.sectionRevisions();
+                    return new RunProjection.SectionRevisions(1, values.get("gate"), values.get("audit"),
+                            values.get("externalGate"), values.get("outboundHooks"), values.get("pullRequests"));
+                }).orElse(null);
+        return new ScopedProjection(new RunProjection(1, runId, uuid(rs, "project_id"),
+                rs.getString("project_name"), revision == null ? 0L : revision, rs.getString("status"),
                 rs.getString("current_node_id"), rs.getString("queued_reason"), uuid(rs, "queued_gate_id"),
                 instant(rs, "created_at"), instant(rs, "started_at"), instant(rs, "finished_at"),
                 instant(rs, "cleared_at"), rs.getString("created_by"), rs.getString("flow_canonical_name"),
                 rs.getString("launch_source"), rs.getBoolean("debug_mode"), rs.getString("target_branch"),
                 rs.getString("work_branch"), rs.getString("publish_mode"), rs.getString("publish_status"),
                 rs.getString("publish_error_step"), rs.getString("error_code"), rs.getString("worker_id"),
-                rs.getString("feature_request_preview"), rs.getLong("resource_version"), null, null, null, null, List.of(), true, null),
+                rs.getString("feature_request_preview"), rs.getLong("resource_version"), null, null, null, null, List.of(), true,
+                sections, null),
                 uuid(rs, "team_id"));
     }
 

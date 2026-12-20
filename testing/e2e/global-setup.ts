@@ -41,6 +41,21 @@ export default async function globalSetup(): Promise<void> {
     if (settings.coding_agent !== 'claude') {
       throw new Error(`expected e2e stub coding_agent=claude, got ${settings.coding_agent ?? '<missing>'}`);
     }
+    const runEvents = process.env.HGSDLC_E2E_RUN_EVENTS;
+    if (runEvents !== undefined) {
+      if (runEvents !== 'true' && runEvents !== 'false') {
+        throw new Error('HGSDLC_E2E_RUN_EVENTS must be true or false');
+      }
+      const response = await page.request.put(`${BASE_URL}/api/settings/runtime`, {
+        headers: { Authorization: `Bearer ${token}` },
+        data: { run_events_enabled: runEvents === 'true' },
+      });
+      if (!response.ok()) throw new Error(`run events settings HTTP ${response.status()}`);
+      const result = await response.json();
+      if ((result.data ?? result).run_events_enabled !== (runEvents === 'true')) {
+        throw new Error('runtime settings did not apply HGSDLC_E2E_RUN_EVENTS');
+      }
+    }
     await page.context().storageState({ path: STORAGE_STATE_PATH });
   } catch (err) {
     throw new Error(

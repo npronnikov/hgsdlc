@@ -1,8 +1,11 @@
 package ru.hgd.sdlc.adapters.persistence.team;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.team.event.TeamAccessChanged;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.team.Team;
+import ru.hgd.sdlc.domain.team.TeamStatus;
 
 import java.util.Collection;
 import java.util.List;
@@ -12,9 +15,11 @@ import java.util.UUID;
 @Transactional
 public class TeamRepositoryImpl implements TeamRepository {
     private final TeamJpaRepository repository;
+    private final ApplicationEventPublisher events;
 
-    public TeamRepositoryImpl(TeamJpaRepository repository) {
+    public TeamRepositoryImpl(TeamJpaRepository repository, ApplicationEventPublisher events) {
         this.repository = repository;
+        this.events = events;
     }
 
     @Override
@@ -39,7 +44,10 @@ public class TeamRepositoryImpl implements TeamRepository {
 
     @Override
     public Team save(Team team) {
+        TeamStatus previous = repository.findById(team.getId()).map(TeamPersistenceEntity::getStatus).orElse(null);
         // Flush the optimistic version before mapping the detached response.
-        return repository.saveAndFlush(TeamPersistenceEntity.fromDomain(team)).toDomain();
+        Team saved = repository.saveAndFlush(TeamPersistenceEntity.fromDomain(team)).toDomain();
+        if (previous != null && previous != saved.getStatus()) events.publishEvent(new TeamAccessChanged(saved.getId()));
+        return saved;
     }
 }

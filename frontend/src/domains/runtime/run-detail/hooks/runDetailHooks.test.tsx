@@ -74,7 +74,7 @@ describe('useNodeDetail prompt', () => {
   it('waits for a prompt event on a running attempt and stops polling when it arrives', async () => {
     vi.mocked(fetchAiExecutionDetails).mockResolvedValueOnce(empty).mockResolvedValueOnce(available);
     const { result } = renderHook(useNodeDetail, { initialProps: props() });
-    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(result.current.promptLoading).toBe(true);
     expect(result.current.renderedPrompt).toBe('');
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
@@ -87,7 +87,7 @@ describe('useNodeDetail prompt', () => {
   it('does not poll a finished attempt whose prompt is absent', async () => {
     vi.mocked(fetchAiExecutionDetails).mockResolvedValue(empty);
     const { result } = renderHook(useNodeDetail, { initialProps: execution(props(), 'failed') });
-    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(result.current.promptLoading).toBe(false);
     await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
     expect(fetchAiExecutionDetails).toHaveBeenCalledTimes(1);
@@ -97,7 +97,7 @@ describe('useNodeDetail prompt', () => {
     vi.mocked(fetchAiExecutionDetails).mockResolvedValue(empty);
     const args = props();
     const { result, rerender } = renderHook(useNodeDetail, { initialProps: args });
-    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(result.current.promptLoading).toBe(true);
     rerender(execution(args, 'failed'));
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
@@ -110,9 +110,9 @@ describe('useNodeDetail prompt', () => {
     vi.mocked(fetchAiExecutionDetails).mockResolvedValueOnce(empty).mockResolvedValueOnce(available);
     const args = props();
     const { result, rerender } = renderHook(useNodeDetail, { initialProps: args });
-    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     rerender(execution(args, 'succeeded', 'execution-2'));
-    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(result.current.renderedPrompt).toBe('Built prompt');
     await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
     expect(fetchAiExecutionDetails).toHaveBeenCalledTimes(2);

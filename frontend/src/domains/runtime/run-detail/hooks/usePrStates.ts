@@ -1,22 +1,17 @@
 /**
- * usePrStates — поллинг живого состояния PR-группы рана (GET /runs/<id>/pr-states).
- * Питает живой статус PR в репо-строках вкладки «Публикация»
- * (merged/closed/unavailable из git-хоста, статус рана awaiting_merge).
- *
- * Сам цикл опроса делегируется в общий планировщик @shared/useRunPolling
- * (рекурсивный setTimeout, pause на скрытой вкладке, abort предыдущего тика).
- * Ручного refresh планировщик не даёт — тянем ту же load() с гвардом последнего
- * runId против stale-ответа чужого рана (образец — hooks/useRunPolling).
+ * usePrStates loads observed PR states for the visible publication panel and follows
+ * changes through the shared Run feed, falling back to REST while awaiting merge.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useRunPolling as useRunScheduler } from '@shared/index';
+import { useCallback, useLayoutEffect, useState } from 'react';
+import { useRunSectionRefresh } from '@shared/lib/useRunSectionRefresh';
 import type { RunPrStateLike } from '../model/types';
 import { fetchPrStates } from '../api';
 
 export interface UsePrStatesArgs {
   runId?: string | null;
   enabled: boolean;
+  repeat?: boolean;
   intervalMs?: number;
 }
 
@@ -25,46 +20,35 @@ export interface UsePrStatesResult {
   refresh: () => Promise<void>;
 }
 
-export function usePrStates({ runId, enabled, intervalMs = 15000 }: UsePrStatesArgs): UsePrStatesResult {
+export function usePrStates({ runId, enabled, repeat = true, intervalMs = 15000 }: UsePrStatesArgs): UsePrStatesResult {
   const [prStates, setPrStates] = useState<RunPrStateLike[]>([]);
-  // Последний runId: пока висит fetch предыдущего рана (тик планировщика или ручной
-  // refresh), смена выбора не должна дать ему записать чужие merged/closed по
-  // совпавшему alias в репо-строки нового рана.
-  const latestRunIdRef = useRef<string | null | undefined>(runId);
-  latestRunIdRef.current = runId;
+  const clearRead = useCallback(() => setPrStates([]), []);
+  useLayoutEffect(clearRead, [runId, enabled, clearRead]);
 
-  const load = useCallback(async (signal?: AbortSignal): Promise<void> => {
+  const refresh = useRunSectionRefresh(async (signal) => {
     if (!runId) {
       return;
     }
     try {
       const states = await fetchPrStates(runId, signal);
-      if (latestRunIdRef.current !== runId) {
+      if (signal.aborted) {
         return;
       }
       setPrStates(Array.isArray(states) ? (states as RunPrStateLike[]) : []);
     } catch (err) {
       // AbortError — отмена гонки (смена runId / скрыли вкладку / новый тик), не ошибка
-      if ((err as Error)?.name === 'AbortError' || latestRunIdRef.current !== runId) {
+      if (signal.aborted || (err as Error)?.name === 'AbortError') {
         return;
       }
       // недоступность состояния — не ошибка приложения: строки покажут unavailable
-      setPrStates((previous) => previous.map((state) => ({ ...state, unavailable: true })));
+      if ([401, 403].includes((err as { status?: number }).status ?? 0)) clearRead();
+      else setPrStates((previous) => previous.map((state) => ({ ...state, unavailable: true })));
+      throw err;
     }
-  }, [runId]);
+  }, {
+    runId, section: 'pullRequests', resourceKey: String(repeat), enabled: enabled && Boolean(runId),
+    repeat, intervalMs, onInvalidate: clearRead,
+  });
 
-  // Поллинг выключен (ран не в awaiting_merge) — живые бейджи гасим, как в прежнем цикле.
-  useEffect(() => {
-    if (!enabled) {
-      setPrStates([]);
-    }
-  }, [enabled]);
-
-  useRunScheduler(
-    (signal) => load(signal),
-    [runId],
-    { intervalMs, enabled: enabled && Boolean(runId) },
-  );
-
-  return { prStates, refresh: () => load() };
+  return { prStates, refresh };
 }

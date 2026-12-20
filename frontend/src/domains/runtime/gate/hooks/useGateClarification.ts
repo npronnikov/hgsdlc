@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { idempotencyHeader, isHumanForm, useRunPolling, validateHumanForm } from '@shared/index';
+import { idempotencyHeader, isHumanForm, useRunSectionRefresh, validateHumanForm } from '@shared/index';
 import { answerGateClarification, loadGateClarification } from '../api/gateApi';
 import type { GateClarification } from '../model/types';
 
@@ -20,17 +20,21 @@ export function useGateClarification(
 ) {
   const { t } = useTranslation();
   const [gate, setGate] = useState<GateClarification | null>(null);
+  const [observedStatus, setObservedStatus] = useState<string>();
+  const authorizationEpoch = useRef(0);
   const [readError, setReadError] = useState<Error | null>(null);
   const [submitError, setSubmitError] = useState<Error | string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
-  const [refresh, setRefresh] = useState(0);
   const mounted = useRef(false);
+  const selection = JSON.stringify([gateId, runId]);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const busy = useRef(false);
   const accepted = useRef(false);
   const request = useRef<{ signature: string; id: string }>();
-  const originalForm = isHumanForm(gate?.form);
-  const canAnswer = gate?.can_answer === true && !readError && !accepted.current;
+  const originalForm = isHumanForm(gate?.gate_id === gateId ? gate.form : undefined);
+  const canAnswer = gate?.gate_id === gateId && gate.can_answer === true && !readError && !accepted.current;
   const form = canAnswer && draft ? isHumanForm(draft) : originalForm;
 
   useEffect(() => {
@@ -38,7 +42,12 @@ export function useGateClarification(
     return () => { mounted.current = false; };
   }, []);
 
-  useRunPolling(async (signal) => {
+  useEffect(() => {
+    setGate(null); setObservedStatus(undefined); setDraft(null); setReadError(null); setSubmitError(null); setSubmitting(false);
+    accepted.current = false; busy.current = false; request.current = undefined;
+  }, [selection]);
+
+  const refresh = useRunSectionRefresh(async (signal) => {
     try {
       const next = await loadGateClarification(gateId, signal);
       if (next.gate_id !== gateId || next.gate_kind !== 'ai_clarification' || (runId && next.run_id !== runId)) {
@@ -46,11 +55,15 @@ export function useGateClarification(
       }
       if (signal.aborted || (accepted.current && next.status === 'awaiting_input')) return;
       setGate(next);
+      setObservedStatus(next.status);
       setReadError(null);
     } catch (error) {
       if (!signal.aborted) setReadError(error as Error);
+      throw error;
     }
-  }, [gateId, runId, refresh], { intervalMs: 2000, enabled: active });
+  }, { runId: runId ?? gate?.run_id, section: 'gate', resourceKey: gateId, intervalMs: 2000, enabled: active,
+    repeat: !observedStatus || observedStatus === 'awaiting_input',
+    onInvalidate: () => { ++authorizationEpoch.current; setGate(null); setObservedStatus(undefined); setReadError(null); } });
 
   function updateDraft(next: string): void {
     setDraft(next);
@@ -74,6 +87,8 @@ export function useGateClarification(
     if (request.current?.signature !== signature) {
       request.current = { signature, id: idempotencyHeader() };
     }
+    const submittedSelection = selection;
+    const submittedAuthorization = authorizationEpoch.current;
     busy.current = true;
     setSubmitting(true);
     setSubmitError(null);
@@ -83,7 +98,7 @@ export function useGateClarification(
         request_id: request.current.id,
         answers,
       });
-      if (!mounted.current) return;
+      if (!mounted.current || selectionRef.current !== submittedSelection || submittedAuthorization !== authorizationEpoch.current) return;
       accepted.current = true;
       setGate({
         ...gate,
@@ -93,15 +108,17 @@ export function useGateClarification(
         continuation_queued: receipt.run_status === 'queued',
       });
       setDraft(null);
-      setRefresh((value) => value + 1);
+      void refresh();
       onAnswered?.();
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || selectionRef.current !== submittedSelection || submittedAuthorization !== authorizationEpoch.current) return;
       setSubmitError(error as Error);
-      setRefresh((value) => value + 1);
+      void refresh();
     } finally {
-      busy.current = false;
-      if (mounted.current) setSubmitting(false);
+      if (selectionRef.current === submittedSelection) {
+        busy.current = false;
+        if (mounted.current) setSubmitting(false);
+      }
     }
   }
 

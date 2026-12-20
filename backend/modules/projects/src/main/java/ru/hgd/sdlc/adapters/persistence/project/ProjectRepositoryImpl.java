@@ -1,20 +1,28 @@
 package ru.hgd.sdlc.adapters.persistence.project;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.project.event.ProjectTeamChanged;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import java.time.Instant;
 
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 @Transactional
 public class ProjectRepositoryImpl implements ProjectRepository {
     private final ProjectJpaRepository repository;
-    public ProjectRepositoryImpl(ProjectJpaRepository repository) {
+    private final ApplicationEventPublisher events;
+
+    public ProjectRepositoryImpl(ProjectJpaRepository repository, ApplicationEventPublisher events) {
         this.repository = repository;
+        this.events = events;
     }
     @Override
     public List<Project> findAllByOrderByUpdatedAtDesc() {
@@ -55,13 +63,27 @@ public class ProjectRepositoryImpl implements ProjectRepository {
 
     @Override
     public Project saveAndFlush(Project project) {
-        return repository.saveAndFlush(ProjectPersistenceEntity.fromDomain(project)).toDomain();
+        UUID previous = repository.findById(project.getId()).map(ProjectPersistenceEntity::getTeamId).orElse(null);
+        Project saved = repository.saveAndFlush(ProjectPersistenceEntity.fromDomain(project)).toDomain();
+        publishTeamChange(previous, saved);
+        return saved;
     }
 
     @Override
     public List<Project> saveAll(List<Project> projects) {
-        return repository.saveAllAndFlush(projects.stream().map(ProjectPersistenceEntity::fromDomain).toList())
+        Map<UUID, UUID> teams = new HashMap<>();
+        repository.findAllById(projects.stream().map(Project::getId).toList())
+                .forEach(project -> teams.put(project.getId(), project.getTeamId()));
+        List<Project> saved = repository.saveAllAndFlush(projects.stream().map(ProjectPersistenceEntity::fromDomain).toList())
                 .stream().map(ProjectPersistenceEntity::toDomain).toList();
+        saved.forEach(project -> publishTeamChange(teams.get(project.getId()), project));
+        return saved;
+    }
+
+    private void publishTeamChange(UUID previous, Project project) {
+        if (previous != null && !Objects.equals(previous, project.getTeamId())) {
+            events.publishEvent(new ProjectTeamChanged(project.getId()));
+        }
     }
 
     @Override

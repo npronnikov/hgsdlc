@@ -2,6 +2,9 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
+import type { PropsWithChildren } from 'react';
+import { streamSseEvents } from '@shared/api/sse';
+import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
 import * as debugApi from '../api/flowDebugApi';
 import type { DebugContinuationOperation } from '../api/flowDebugApi';
 import * as flowApi from '@domains/runtime/flow-editor/api/flowApi';
@@ -34,6 +37,7 @@ vi.mock('../api/flowDebugApi', () => ({
   postDebugContinuation: vi.fn(),
   retryDebugContinuation: vi.fn(),
 }));
+vi.mock('@shared/api/sse', async () => ({ ...await vi.importActual('@shared/api/sse'), streamSseEvents: vi.fn() }));
 
 vi.mock('@domains/runtime/flow-editor/api/flowApi', async () => {
   const actual = await vi.importActual<typeof import('@domains/runtime/flow-editor/api/flowApi')>('@domains/runtime/flow-editor/api/flowApi');
@@ -356,6 +360,42 @@ describe('useFlowDebugger — characterization', () => {
     const { result } = renderHook(() => useFlowDebugger(makeArgs()));
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(Object.keys(result.current).sort()).toEqual([...EXPECTED_KEYS].sort());
+  });
+
+  it('refreshes the debug Run list in fallback and stops polling after the list snapshot', async () => {
+    vi.useFakeTimers();
+    let listConnection: Parameters<typeof streamSseEvents>[0] | undefined;
+    let attempts = 0;
+    vi.mocked(streamSseEvents).mockReset().mockImplementation((options) => {
+      if (options.path.includes('debug_mode=true')) {
+        if (++attempts === 1) return Promise.resolve('disabled');
+        listConnection = options;
+      }
+      return new Promise((resolve) => options.signal.addEventListener('abort', () => resolve('closed'), { once: true }));
+    });
+    const wrapper = ({ children }: PropsWithChildren) => <RunEventSessionContext.Provider value="debug-list-session">{children}</RunEventSessionContext.Provider>;
+    const { result, unmount } = renderHook(() => useFlowDebugger(makeArgs()), { wrapper });
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(result.current.debugRuns.map((run) => run.run_id)).toEqual(['run-1']);
+      vi.mocked(debugApi.loadDebugRuns).mockResolvedValue([{ run_id: 'run-2', status: 'completed' }]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(result.current.debugRuns.map((run) => run.run_id)).toEqual(['run-2']);
+      expect(debugApi.loadDebugRuns).toHaveBeenLastCalledWith('my-flow@1.1', expect.any(AbortSignal));
+      await act(async () => { await vi.advanceTimersByTimeAsync(36_000); });
+      expect(listConnection).toBeDefined();
+      act(() => listConnection!.onEvent({ event: 'run.snapshot', data: JSON.stringify({
+        schemaVersion: 1, snapshotId: 'debug-snapshot', part: 0, complete: true, runs: [],
+        counts: { total: 0, byStatus: {} },
+      }) }));
+      const calls = vi.mocked(debugApi.loadDebugRuns).mock.calls.length;
+      expect(result.current.debugRuns).toEqual([]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(debugApi.loadDebugRuns).toHaveBeenCalledTimes(calls);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
   });
 
   it('posts the exact attempt after options load and restores current operation on mount', async () => {

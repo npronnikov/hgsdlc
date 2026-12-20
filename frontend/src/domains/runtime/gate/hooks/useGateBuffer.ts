@@ -10,7 +10,7 @@
  * Чисто state-слой (мутации делегированы в useGateActions, сеть — в api/gateApi.ts).
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { matchesAnyEditablePath, matchesEditablePath } from '@domains/runtime/code';
@@ -171,7 +171,7 @@ export function useGateBuffer({
 
   useEffect(() => {
     setReworkRequests([]); setAddRequestModalOpen(false); setRequestDraft({ ...EMPTY_REQUEST_DRAFT });
-  }, [gate?.gate_id, isInput]);
+  }, [bufferContext, isInput]);
 
   // ── derived rework-policy ─────────────────────────────────────────────────────
 
@@ -199,20 +199,23 @@ export function useGateBuffer({
 
   // ── effects: reset policy/comment only on selection change ────────────────────────
 
+  const initializedPolicy = useRef<string>();
   useEffect(() => {
-    setKeepChanges(gate?.payload?.rework_keep_changes !== false);
-  }, [gate?.gate_id]);
+    if (!gate || initializedPolicy.current === bufferContext) return;
+    initializedPolicy.current = bufferContext;
+    setKeepChanges(gate.payload?.rework_keep_changes !== false);
+  }, [bufferContext, gate]);
 
   useEffect(() => {
     setReworkSessionPolicy(undefined);
-  }, [gate?.gate_id]);
+  }, [bufferContext]);
 
   useEffect(() => {
     setTakeoverComment('');
     setTakeoverExpectedRemoteHeadSha('');
     setTakeoverPanelMode(null);
     setTakeoverStartMode('local');
-  }, [gate?.gate_id]);
+  }, [bufferContext]);
 
   useEffect(() => {
     if (discardBlockedByRequests && !keepChanges) {

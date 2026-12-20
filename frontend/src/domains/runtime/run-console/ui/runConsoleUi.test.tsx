@@ -1169,7 +1169,7 @@ describe('RunListView search debounce', () => {
       projectId: null,
       statuses: null,
       search: 'fea',
-    });
+    }, expect.any(AbortSignal));
   });
 
   it('fetches exactly once on mount without search input, even past the debounce window', async () => {
@@ -1187,7 +1187,7 @@ describe('RunListView search debounce', () => {
       projectId: null,
       statuses: null,
       search: null,
-    });
+    }, expect.any(AbortSignal));
   });
 });
 
@@ -1210,7 +1210,7 @@ describe('RunListView pagination', () => {
     fireEvent.click(screen.getByTitle('2'));
 
     await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 1 }),
+      expect.objectContaining({ page: 1 }), expect.any(AbortSignal),
     ));
   });
 });

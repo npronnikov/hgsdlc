@@ -173,6 +173,51 @@ class ClusterConfigurationMigrationPostgresTest {
     }
 
     @Test
+    void readStateMigrationPreservesRevisionRowsAndAllowsOldWritersAndWorkerGrants() throws Exception {
+        var ds = database("run_read_state");
+        migrateBefore(ds, "157-run-read-state.sql");
+        var jdbc = new JdbcTemplate(ds);
+        UUID run = UUID.randomUUID();
+        UUID project = UUID.randomUUID();
+        jdbc.update("INSERT INTO run_read_revisions(run_id,project_id,revision) VALUES (?,?,?)", run, project, 37);
+        String oldProjection = "SELECT run_id,project_id,revision FROM run_read_revisions ORDER BY run_id";
+        var oldRows = jdbc.queryForList(oldProjection);
+
+        migrateRuntime(ds);
+
+        assertThat(jdbc.queryForList(oldProjection)).isEqualTo(oldRows);
+        assertThat(jdbc.queryForObject("SELECT read_state_json FROM run_read_revisions WHERE run_id=?", String.class, run))
+                .isEqualTo("{}");
+        UUID legacyRun = UUID.randomUUID();
+        jdbc.update("INSERT INTO run_read_revisions(run_id,project_id,revision) VALUES (?,?,?)", legacyRun, project, 1);
+        jdbc.update("UPDATE run_read_revisions SET revision=revision+1 WHERE run_id=?", legacyRun);
+        assertThat(jdbc.queryForObject("SELECT read_state_json FROM run_read_revisions WHERE run_id=?", String.class, legacyRun))
+                .isEqualTo("{}");
+
+        String workerPassword = UUID.randomUUID() + "abcdefgh";
+        String grants = Files.readString(Path.of("..", "deploy", "k8s", "worker-postgres.sql"))
+                .replace(":'worker_password'", "'" + workerPassword + "'");
+        try (var connection = ds.getConnection(); var statement = connection.createStatement()) {
+            statement.execute(grants);
+        }
+        var workerDataSource = new DriverManagerDataSource(ds.getUrl(), "hgsdlc_worker", workerPassword);
+        var workerJdbc = new JdbcTemplate(workerDataSource);
+        UUID workerRun = UUID.randomUUID();
+        workerJdbc.update("INSERT INTO run_read_revisions(run_id,project_id,revision) VALUES (?,?,0) ON CONFLICT (run_id) DO NOTHING",
+                workerRun, project);
+        assertThat(workerJdbc.queryForObject("SELECT read_state_json FROM run_read_revisions WHERE run_id=? FOR UPDATE",
+                String.class, workerRun)).isEqualTo("{}");
+        workerJdbc.update("UPDATE run_read_revisions SET read_state_json='{}', revision=38, project_id=? WHERE run_id=?",
+                project, run);
+        assertThat(workerJdbc.queryForObject("SELECT revision FROM run_read_revisions WHERE run_id=?", Long.class, run))
+                .isEqualTo(38);
+        assertThatThrownBy(() -> workerJdbc.update("UPDATE run_read_revisions SET run_id=? WHERE run_id=?", UUID.randomUUID(), run))
+                .hasRootCauseMessage("ERROR: permission denied for table run_read_revisions");
+        assertThatThrownBy(() -> workerJdbc.update("DELETE FROM run_read_revisions WHERE run_id=?", run))
+                .hasRootCauseMessage("ERROR: permission denied for table run_read_revisions");
+    }
+
+    @Test
     void adapterSecretMigrationCompletesPendingDeletionsAndPreservesCurrentBindings() throws Exception {
         var ds = database("pending_adapter_deletion");
         migrateBefore(ds, "147-finalize-external-adapter-secret-deletion.sql");
@@ -805,7 +850,7 @@ class ClusterConfigurationMigrationPostgresTest {
                 SELECT table_name || '.' || column_name || ':' || udt_name || ':' || is_nullable
                        || coalesce(':' || character_maximum_length, '')
                 FROM information_schema.columns WHERE table_schema='public' AND table_name IN
-                    ('run_workers','run_input_files','workspace_cleanup_jobs','agent_model_catalog')
+                    ('run_workers','run_input_files','workspace_cleanup_jobs','agent_model_catalog','run_read_revisions')
                 """, String.class)).containsExactlyInAnyOrder(
                 "run_workers.worker_id:varchar:NO:160", "run_workers.incarnation_id:uuid:NO",
                 "run_workers.endpoint_uri:text:NO", "run_workers.state:varchar:NO:20",
@@ -824,7 +869,9 @@ class ClusterConfigurationMigrationPostgresTest {
                 "workspace_cleanup_jobs.target_key:varchar:NO:512", "workspace_cleanup_jobs.path:text:NO",
                 "workspace_cleanup_jobs.last_error:text:YES", "agent_model_catalog.profile_key:varchar:NO:255",
                 "agent_model_catalog.catalog_revision:int8:NO", "agent_model_catalog.snapshot_json:text:YES",
-                "agent_model_catalog.refresh_json:text:YES", "agent_model_catalog.configuration_revision:int8:NO");
+                "agent_model_catalog.refresh_json:text:YES", "agent_model_catalog.configuration_revision:int8:NO",
+                "run_read_revisions.run_id:uuid:NO", "run_read_revisions.project_id:uuid:NO",
+                "run_read_revisions.revision:int8:NO", "run_read_revisions.read_state_json:text:NO");
         assertConstraint(jdbc, "run_workers", "PRIMARY KEY (worker_id)");
         assertConstraint(jdbc, "agent_model_catalog", "PRIMARY KEY (profile_key)");
         assertConstraint(jdbc, "run_input_files", "PRIMARY KEY (run_id, source_id, file_no)");

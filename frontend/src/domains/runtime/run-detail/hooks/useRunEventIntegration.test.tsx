@@ -5,6 +5,7 @@ import { apiRequest } from '@shared/index';
 import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
 import { streamSseEvents } from '@shared/api/sse';
 import type { RunProjection } from '@shared/lib/runEventFeed';
+import { useRunSectionRefresh } from '@shared/lib/useRunSectionRefresh';
 import { useRunPolling } from './useRunPolling';
 
 vi.mock('@shared/index', async () => ({ ...await vi.importActual('@shared/index'), apiRequest: vi.fn() }));
@@ -88,6 +89,29 @@ describe('live Run detail subscription', () => {
     expect(result.current.nodeExecutions).toEqual([]);
     emit('run.updated', projection(5));
     expect(result.current.run).toBeNull();
+    unmount();
+  });
+
+  it('shares the selected Run stream with a PR section and only refreshes the PR endpoint on new observations', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path) => path.endsWith('/nodes') ? [] : {
+      run_id: 'run-1', status: 'running', resource_version: 1, flow_snapshot: { nodes: ['node'] },
+    });
+    const fetchPr = vi.fn(async () => {});
+    const { unmount } = renderHook(() => {
+      useRunPolling('run-1');
+      return useRunSectionRefresh(fetchPr, { runId: 'run-1', section: 'pullRequests', intervalMs: 2_000 });
+    }, { wrapper });
+    await tick(0);
+    const sectionRevisions = { schemaVersion: 1 as const, gate: 0, audit: 0, externalGate: 0, outboundHooks: 0, pullRequests: 1 };
+    snapshot(projection(1, { sectionRevisions }));
+    await tick(0);
+    const calls = fetchPr.mock.calls.length;
+    expect(vi.mocked(streamSseEvents)).toHaveBeenCalledTimes(1);
+    emit('run.updated', projection(2, { resourceVersion: 1, changes: ['REPOSITORY_CHANGED'],
+      sectionRevisions: { ...sectionRevisions, pullRequests: 2 } }));
+    await tick(2_000);
+    expect(fetchPr).toHaveBeenCalledTimes(calls + 1);
+    expect(vi.mocked(apiRequest)).toHaveBeenCalledTimes(2);
     unmount();
   });
 });

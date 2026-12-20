@@ -279,6 +279,14 @@ export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 ./scripts/run-local.sh --help                # порты, --keep-up, параллельные --instance
 ```
 
+Проверка обновления Run Console в обоих режимах использует `HGSDLC_E2E_RUN_EVENTS`.
+Глобальная настройка тестов устанавливает существующий Runtime flag перед запуском сценариев.
+
+```bash
+HGSDLC_E2E_RUN_EVENTS=true ./scripts/run-local.sh -- tests/run-console-sse.spec.ts
+HGSDLC_E2E_RUN_EVENTS=false ./scripts/run-local.sh -- tests/run-console-sse.spec.ts
+```
+
 Проверка публичного мульти-репозитория вынесена в отдельный необязательный набор:
 
 ```bash

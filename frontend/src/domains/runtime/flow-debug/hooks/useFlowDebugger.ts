@@ -15,7 +15,7 @@
  */
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
-import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createElement, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Form, type FormInstance, type UploadFile } from 'antd';
 import { parse as parseYaml } from 'yaml';
 import { useTranslation } from 'react-i18next';
@@ -54,6 +54,8 @@ import {
 import { DEFAULT_VERSION } from '@domains/catalog/lib';
 import { useRunPolling } from '@domains/runtime/run-detail';
 import { useRunEventFeed } from '@shared/lib/useRunEventFeed';
+import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
+import { useRunPolling as useRunScheduler } from '@shared/lib/useRunPolling';
 import { mergeRunPage } from '@shared/lib/runEventProjection';
 import { toVersionOption, isDraftVersion, type DraftVersion } from './flowDebuggerHelpers';
 import { useFlowDebuggerVersioning, type RawVersionEntry } from './useFlowDebuggerVersioning';
@@ -237,28 +239,54 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
 
   const [flow, setFlow] = useState<Record<string, unknown> | null>(null);
   const [rawVersions, setRawVersions] = useState<RawVersionEntry[]>([]);
-  const [debugRuns, setDebugRuns] = useState<DebugRunEntry[]>([]);
+  const [debugRunsState, setDebugRuns] = useState<DebugRunEntry[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [projects, setProjects] = useState<PipelineProject[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [debugCanonicalName, setDebugCanonicalName] = useState<string | null>(null);
   const debugFeed = useRunEventFeed(debugCanonicalName ? { debugMode: true, flowCanonicalName: debugCanonicalName, page: 0, size: 50 } : null);
+  const session = useContext(RunEventSessionContext);
+  const listOwner = useRef({ session, invalidated: false, epoch: 0 });
+  const needsDebugListReload = useRef(false);
+  if (listOwner.current.session !== session || (debugFeed.invalidated && !listOwner.current.invalidated)) {
+    listOwner.current.epoch++;
+    needsDebugListReload.current = true;
+  }
+  listOwner.current.session = session;
+  listOwner.current.invalidated = debugFeed.invalidated === true;
+  const debugOwnerKey = JSON.stringify([session, listOwner.current.epoch]);
+  const [debugDataOwner, setDebugDataOwner] = useState(debugOwnerKey);
+  const debugRuns = useMemo(() => debugDataOwner === debugOwnerKey ? debugRunsState : [],
+    [debugDataOwner, debugOwnerKey, debugRunsState]);
   const debugFeedRef = useRef({ name: debugCanonicalName, feed: debugFeed });
   debugFeedRef.current = { name: debugCanonicalName, feed: debugFeed };
+  const debugListRequest = useRef<AbortController | null>(null);
+  const debugListSequence = useRef(0);
+  const debugListAuthority = useRef({ scope: debugFeed.scopeKey, invalidated: false, epoch: 0 });
+  if (debugListAuthority.current.scope !== debugFeed.scopeKey
+      || (debugFeed.invalidated && !debugListAuthority.current.invalidated)) {
+    debugListAuthority.current.epoch++;
+  }
+  debugListAuthority.current.scope = debugFeed.scopeKey;
+  debugListAuthority.current.invalidated = debugFeed.invalidated === true;
   const selectedRunFeed = useRunEventFeed(selectedRunId ? { runIds: [selectedRunId] } : null);
   useEffect(() => {
+    setDebugRuns([]);
+    setDebugDataOwner(debugOwnerKey);
+  }, [debugOwnerKey]);
+  useEffect(() => {
     if (debugFeed.invalidated) {
+      ++debugListSequence.current;
+      debugListRequest.current?.abort();
       setDebugRuns([]);
-      if (debugCanonicalName) {
-        void loadDebugRuns(debugCanonicalName).then((runs) => {
-          const current = debugFeedRef.current;
-          if (current.name === debugCanonicalName && !current.feed.ready) setDebugRuns(runs);
-        }).catch(() => undefined);
-      }
     } else if (debugFeed.ready) {
       setDebugRuns((previous) => mergeRunPage(previous, debugFeed.runs));
     }
   }, [debugFeed.invalidated, debugFeed.ready, debugFeed.runs, debugCanonicalName]);
+  useEffect(() => () => {
+    ++debugListSequence.current;
+    debugListRequest.current?.abort();
+  }, [debugCanonicalName, debugFeed.scopeKey]);
   const [loading, setLoading] = useState(true);
   const loadEpochRef = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -323,6 +351,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     setLoading(true);
     // Эпоха: перекрывающиеся вызовы (save → onSaved, publish, apply) — коммитит только последний
     const epoch = ++loadEpochRef.current;
+    const authority = debugListAuthority.current.epoch;
     try {
       const [flowData, versionsData, projectsData] = await Promise.all([
         loadFlow(baseFlowId),
@@ -369,8 +398,9 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       setFlow(flowData as Record<string, unknown>);
       setRawVersions(nextVersions);
       const latest = debugFeedRef.current;
+      const authorizedRuns = authority === debugListAuthority.current.epoch ? runsData || [] : [];
       const runsArray = latest.name === resolvedCanonicalName && latest.feed.ready
-        ? mergeRunPage(runsData || [], latest.feed.runs) : runsData || [];
+        ? mergeRunPage(authorizedRuns, latest.feed.runs) : authorizedRuns;
       setDebugRuns(runsArray);
       setProjects(activeProjects);
       setDraftIsMultirepository(draftMeta.isMultirepository);
@@ -590,19 +620,44 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     }
   }, [run?.run_id, run?.status, t]);
 
-  const refreshDebugRuns = useCallback(async () => {
+  const refreshDebugRuns = useCallback(async (signal?: AbortSignal) => {
     if (!debugCanonicalName) {
       setDebugRuns([]);
       return;
     }
+    debugListRequest.current?.abort();
+    const request = new AbortController();
+    debugListRequest.current = request;
+    const abort = () => request.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+    const sequence = ++debugListSequence.current;
+    const scope = debugFeedRef.current.feed.scopeKey;
+    const authority = debugListAuthority.current.epoch;
     try {
-      const runsData = await loadDebugRuns(debugCanonicalName);
+      const runsData = await loadDebugRuns(debugCanonicalName, request.signal);
       const latest = debugFeedRef.current;
-      if (latest.name === debugCanonicalName) setDebugRuns(latest.feed.ready ? mergeRunPage(runsData || [], latest.feed.runs) : runsData || []);
+      if (!request.signal.aborted && sequence === debugListSequence.current
+          && authority === debugListAuthority.current.epoch
+          && latest.name === debugCanonicalName && latest.feed.scopeKey === scope) {
+        setDebugRuns(latest.feed.ready ? mergeRunPage(runsData || [], latest.feed.runs) : runsData || []);
+      }
     } catch {
       // ignore
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      if (debugListRequest.current === request) debugListRequest.current = null;
     }
   }, [debugCanonicalName]);
+
+  useRunScheduler(async (signal, reason) => {
+    if (reason === 'initial' && !debugFeed.invalidated && !needsDebugListReload.current) return;
+    needsDebugListReload.current = false;
+    if (!debugListRequest.current) await refreshDebugRuns(signal);
+  }, [debugCanonicalName, debugFeed.scopeKey, debugFeed.invalidated], {
+    enabled: Boolean(debugCanonicalName) && !debugFeed.ready,
+    intervalMs: 5000,
+  });
 
   const {
     draftVersion,
@@ -766,6 +821,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       return false;
     }
     setStarting(true);
+    const authority = debugListAuthority.current.epoch;
     try {
       const selectedProject = projects.find((project) => project.id === selectedProjectId);
       if (!selectedProject) {
@@ -797,7 +853,20 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         expectedDraftResourceVersion: draftVersion?.resource_version,
       });
       const newRunId = created.run_id;
-      const runsData = await loadDebugRuns(debugCanonicalName);
+      if (authority !== debugListAuthority.current.epoch) return true;
+      debugListRequest.current?.abort();
+      const request = new AbortController();
+      debugListRequest.current = request;
+      let runsData: DebugRunEntry[];
+      try {
+        runsData = await loadDebugRuns(debugCanonicalName, request.signal);
+      } catch (error) {
+        if (request.signal.aborted) return true;
+        throw error;
+      } finally {
+        if (debugListRequest.current === request) debugListRequest.current = null;
+      }
+      if (authority !== debugListAuthority.current.epoch || request.signal.aborted) return true;
       const latest = debugFeedRef.current;
       if (latest.name === debugCanonicalName) {
         setDebugRuns(latest.feed.ready && latest.feed.runs.some((run) => run.runId === newRunId)

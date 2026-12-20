@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 import { apiRequest } from '@shared/api/request';
-import { useRunPolling } from './useRunPolling';
+import { useRunSectionRefresh } from './useRunSectionRefresh';
 
 /**
  * Перенос frontend/src/hooks/useRunHooksPolling.js. Опрос outbound-records
@@ -25,24 +25,30 @@ export function useRunHooksPolling<TRecord = unknown>(
   const [outboundRecords, setOutboundRecords] = useState<TRecord[]>([]);
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
+  const clearRead = useCallback(() => {
     setOutboundRecords([]);
-  }, [runId]);
-  useEffect(() => {
-    if (!runId || !enabled) setLoading(false);
-  }, [runId, enabled]);
+    setLoading(false);
+  }, []);
+  useLayoutEffect(clearRead, [runId, enabled, clearRead]);
 
-  useRunPolling(async (signal) => {
+  useRunSectionRefresh(async (signal) => {
     if (!runId) return;
     setLoading(true);
     try {
-      const data = await apiRequest<TRecord[]>(`/runs/${runId}/outbound-records`, { signal })
-        .catch(() => [] as TRecord[]);
+      const data = await apiRequest<TRecord[]>(`/runs/${runId}/outbound-records`, { signal });
       if (!signal.aborted) setOutboundRecords(Array.isArray(data) ? data : []);
+    } catch (error) {
+      if (!signal.aborted) {
+        setOutboundRecords([]);
+        throw error;
+      }
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [runId, poll], { enabled: enabled && Boolean(runId), repeat: poll, intervalMs });
+  }, {
+    runId, section: 'outboundHooks', resourceKey: String(poll), enabled: enabled && Boolean(runId),
+    repeat: poll, intervalMs, onInvalidate: clearRead,
+  });
 
   return { outboundRecords, loading };
 }

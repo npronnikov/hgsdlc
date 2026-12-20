@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.LocalGateReviewReader;
 import ru.hgd.sdlc.application.execution.port.out.LocalNodeLogReader;
 import ru.hgd.sdlc.application.execution.port.out.LocalRunPrStateReader;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
+import ru.hgd.sdlc.application.execution.port.out.RunPrObservationReader;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
@@ -34,6 +35,7 @@ public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
     private final HumanApprovalContract approvalContract;
     private final Optional<LocalGateReviewReader> localGateReviews;
     private final Optional<LocalRunPrStateReader> localPrStates;
+    private final RunPrObservationReader observations;
     private final Optional<LocalArtifactContentReader> localArtifacts;
     private final Optional<LocalNodeLogReader> localLogs;
     private final RunOwnerWorkspaceReader ownerReader;
@@ -43,13 +45,15 @@ public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
             ExecutionGateInstanceRepository gates, HumanApprovalContract approvalContract,
             Optional<LocalGateReviewReader> localGateReviews, Optional<LocalRunPrStateReader> localPrStates,
             Optional<LocalArtifactContentReader> localArtifacts, Optional<LocalNodeLogReader> localLogs,
-            Optional<RunOwnerWorkspaceReader> ownerReader, @Value("${hgsdlc.application.role:standalone}") String role) {
+            Optional<RunOwnerWorkspaceReader> ownerReader, RunPrObservationReader observations,
+            @Value("${hgsdlc.application.role:standalone}") String role) {
         this.authorizationService = authorizationService;
         this.runs = runs;
         this.gates = gates;
         this.approvalContract = approvalContract;
         this.localGateReviews = localGateReviews;
         this.localPrStates = localPrStates;
+        this.observations = observations;
         this.localArtifacts = localArtifacts;
         this.localLogs = localLogs;
         this.ownerReader = ownerReader.orElse(null);
@@ -98,6 +102,10 @@ public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
     @Override
     public List<RunPrStateView> findRunPrStates(UUID runId, User user, String authorization) {
         authorizationService.requireRunView(runId, user);
+        var observation = observations.find(runId);
+        if (observation.isPresent()) {
+            return observation.orElseThrow();
+        }
         if (ownerReader != null) {
             return ownerReader.readPrStates(runId, authorization);
         }

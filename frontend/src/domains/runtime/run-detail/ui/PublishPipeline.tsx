@@ -26,6 +26,7 @@ import type { TFunction } from 'i18next';
 import { StatusTag } from '@shared/index';
 import { DIRECT_PUSH_ERROR_HINTS, PUBLISH_ERROR_HINTS, shortSha, type RunLike, type RunPrStateLike, type RunRepositoryLike } from '../model';
 import { useAuditEvents } from '../hooks/useAuditEvents';
+import { usePrStates } from '../hooks/usePrStates';
 
 const { Text, Title } = Typography;
 
@@ -43,7 +44,7 @@ interface RepoCube {
   icon: ReactNode;
   value: ReactNode;
   href?: string | null;
-  /** Живой статус PR (бейдж под значением #N) — только в pr-кубике при awaiting_merge. */
+  /** Наблюдаемое состояние PR (бейдж под значением #N). */
   stateLabel?: string | null;
   stateTone?: string;
 }
@@ -52,8 +53,7 @@ export interface PublishPipelineProps {
   run: RunLike | null;
   repositories: RunRepositoryLike[];
   publishPhaseVisible: boolean;
-  /** Живое состояние PR-группы (поллинг в NodeDetailPanel при awaiting_merge). */
-  prStates: RunPrStateLike[];
+  visible?: boolean;
   retryPublishLoading: boolean;
   onRetryPublish: () => void;
 }
@@ -179,16 +179,22 @@ export function PublishPipeline({
   run,
   repositories,
   publishPhaseVisible,
-  prStates,
+  visible = true,
   retryPublishLoading,
   onRetryPublish,
 }: PublishPipelineProps): JSX.Element {
   const { t } = useTranslation();
   const isPrMode = run?.publish_mode === 'pr';
+  const { prStates } = usePrStates({
+    runId: run?.run_id,
+    enabled: visible && isPrMode && (publishPhaseVisible || repositories.some((repo) => Boolean(repo.pr_url))),
+    repeat: run?.status === 'awaiting_merge',
+  });
   const prStateByAlias = new Map(prStates.map((state) => [String(state.alias || ''), state]));
   const publishAudit = useAuditEvents({
     runId: run?.run_id,
-    autoRefresh: run?.status === 'waiting_publish',
+    autoRefresh: run?.status === 'waiting_publish' || run?.status === 'awaiting_merge',
+    enabled: visible,
     refreshIntervalMs: 2000,
   });
   const publishEvents = publishAudit.events.filter((event) => event.event_type?.startsWith('publish_'));
@@ -212,9 +218,12 @@ export function PublishPipeline({
     const prTone: CubeTone = isPrMode
       ? stageTone(phaseStatus(repository.pr_status))
       : 'is-muted';
-    // Живой статус PR: бейдж в pr-кубике, только пока ран в awaiting_merge
-    // (в прочих статусах prStates пуст и prStateBadge возвращает null).
-    const prBadge = prStateBadge(prStateByAlias.get(String(repository.alias || '')), t);
+    // Наблюдение PR остаётся доступным в итоговой стадии публикации.
+    const observed = prStateByAlias.get(String(repository.alias || ''));
+    const prBadge = prStateBadge(observed
+      && (observed.pr_url ?? null) === (repository.pr_url ?? null)
+      && (observed.pr_number ?? null) === (repository.pr_number ?? null)
+      ? observed : undefined, t);
     return [
       {
         key: 'commit',

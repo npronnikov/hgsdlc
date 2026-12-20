@@ -10,7 +10,10 @@ export function useRunEventFeed(filter: RunEventFilter | null): RunFeedState & {
   const detail = Boolean(filter?.runIds?.length);
   const [delivery, setDelivery] = useState<{ key: string; state: RunFeedState } | null>(null);
   useEffect(() => {
-    if (!session || !path || !key) return;
+    if (!session || !path || !key) {
+      setDelivery(null);
+      return;
+    }
     return subscribeRunFeed(session, path, detail, (state) => setDelivery({ key, state }));
   }, [session, path, key, detail]);
   const state = delivery?.key === key ? delivery.state : EMPTY_RUN_FEED;

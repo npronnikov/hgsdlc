@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":modules:evaluation"))
     implementation(project(":modules:assistant"))
     implementation(project(":modules:orchestration-api"))
+    implementation(project(":modules:notifications-api"))
     implementation("com.fasterxml.jackson.core:jackson-annotations")
     implementation("com.fasterxml.jackson.core:jackson-databind")
 

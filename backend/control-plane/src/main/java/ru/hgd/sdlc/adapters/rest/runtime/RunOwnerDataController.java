@@ -60,7 +60,7 @@ public class RunOwnerDataController {
         return new NodeLogResponse(result.content(), result.offset(), result.running());
     }
 
-    /** Живое состояние PR-группы рана (merged/closed из SCM) для вкладки «Публикация». */
+    /** Последнее наблюдаемое состояние PR-группы для вкладки «Публикация». */
     @GetMapping("/runs/{runId}/pr-states")
     public List<PrStateResponse> listPrStates(@PathVariable UUID runId, @AuthenticationPrincipal User user,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {

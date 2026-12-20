@@ -126,6 +126,8 @@ replicas:
 
 Примените первый вариант и дождитесь готовности API после миграций. Обновите права роли PostgreSQL для worker штатным [скриптом выдачи прав](#развернуть-роли) перед применением второго варианта. Это необходимо и для ранее заведённой роли при переносе Git-каталога на API.
 
+Для выпуска с миграцией 157 до начала обновления выключите `run_events_enabled` в Runtime Settings. После миграции повторно примените `provision-worker-postgres.sh` для права записи новой колонки `run_read_revisions.read_state_json`. Включайте SSE после готовности всех API, Worker и обновления frontend.
+
 ```bash
 kubectl --context "$ctx" apply -k "$api_only_overlay"
 kubectl --context "$ctx" -n "$ns" rollout status deployment/hgsdlc-api --timeout=240s

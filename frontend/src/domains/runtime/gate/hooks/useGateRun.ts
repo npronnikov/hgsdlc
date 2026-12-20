@@ -7,8 +7,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useGateReadBarrier } from './useGateReadBarrier';
 import { useTranslation } from 'react-i18next';
-import { message, useAuth } from '@shared/index';
+import { message, useAuth, useRunSectionRefresh } from '@shared/index';
 import { matchesAnyEditablePath, normalizeFocusFilePath } from '@domains/runtime/code';
 import { loadRun, loadRunGates, loadGateChanges, loadInputGatePermissions } from '../api/gateApi';
 import {
@@ -36,6 +37,7 @@ const EMPTY_SUMMARY: GateChangesSummary = {
 export interface UseGateRunArgs {
   runId?: string | null;
   gateId?: string | null;
+  active?: boolean;
   /** Non-current input resolves as before; approval read refresh retains selected history. */
   onResolved?: () => void | Promise<void>;
 }
@@ -51,6 +53,7 @@ export interface UseGateRunResult {
   focusFilePath: string;
   loading: boolean;
   workbenchRefreshKey: number;
+  readInvalidated: boolean;
   // базовые производные
   isInput: boolean;
   isApproval: boolean;
@@ -93,11 +96,11 @@ export interface UseGateRunResult {
   setRunAndGate: (run: GateRun | null, gate: Gate | null) => void;
 }
 
-export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGateRunResult {
+export function useGateRun({ runId, gateId, active = true, onResolved }: UseGateRunArgs): UseGateRunResult {
   const { t } = useTranslation();
-  const { user, roleCatalog } = useAuth();
+  const { user, token, roleCatalog } = useAuth();
   const actorKey = typeof user?.id === "string" ? user.id : user?.username || "";
-  const context = `${runId}:${gateId}:${actorKey}`;
+  const context = JSON.stringify([runId, gateId, actorKey, token]);
 
   const readableContext = useRef("");
   const selectedContext = useRef(context);
@@ -122,8 +125,9 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
   const [viewedFiles, setViewedFiles] = useState<Set<string>>(new Set());
   const [viewedTotal, setViewedTotal] = useState(0);
   const [selectedPath, setSelectedPath] = useState('');
-  const [loading, setLoading] = useState(false);
-  // Гейт не поллит: workbench перечитывает changes/diff, когда бампаем refreshKey (после refresh()).
+  const [loading, setLoading] = useState(active && !!runId && !!gateId);
+  const [readInvalidated, setReadInvalidated] = useState(false);
+  // Workbench refreshes only if Gate metadata governing its source changed, or on explicit refresh.
   const [workbenchRefreshKey, setWorkbenchRefreshKey] = useState(0);
 
   const isInput = gate?.gate_kind === 'human_input';
@@ -213,10 +217,12 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
   const selectionRef = useRef(context);
   selectionRef.current = context;
   const refreshSequence = useRef(0);
+  const readBarrier = useGateReadBarrier();
+  const changesIdentity = useRef<string | null>(null);
   const loadedGateRef = useRef(gate);
   loadedGateRef.current = gate;
 
-  const refresh = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal, forceChanges: boolean, retryOnError: boolean) => {
     if (!runId || !gateId) {
       // Пропсы стали невалидными (gateId/runId исчез): инвалидируем in-flight запрос и
       // сами снимаем loading — нового запроса не будет, а stale-ответ свой finally пропустит.
@@ -228,29 +234,32 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
     const epoch = contextEpoch.current;
     const request = ++refreshSequence.current;
     // Ignore late responses after unmount, actor/selection changes, or a newer refresh.
-    const isStaleResponse = () => !mountedRef.current
+    const isStaleResponse = () => signal.aborted || !mountedRef.current
       || selectionRef.current !== selection
       || epoch !== contextEpoch.current
       || request !== refreshSequence.current;
-    setLoading(true);
-    setPermissionRead(null);
+    if (forceChanges || !loadedGateRef.current) setLoading(true);
+    if (forceChanges) setPermissionRead(null);
     setInputPermissionsError(null);
     try {
-      const runData = await loadRun(runId);
+      const runData = await loadRun(runId, signal);
       if (isStaleResponse()) return;
+      const responseRunId = runData.run_id ?? runData.id;
+      if (responseRunId && responseRunId !== runId) throw new Error(t('gate.loadGateFailed'));
       const current = runData.current_gate;
       // An already displayed input needs no historical/workspace read to detect resolution.
       const loadedInput = loadedGateRef.current?.gate_id === gateId
         && loadedGateRef.current.gate_kind === 'human_input' ? loadedGateRef.current : null;
       const currentGate = current?.gate_id === gateId ? current
-        : loadedInput ?? (await loadRunGates(runId)).find((item) => item.gate_id === gateId);
+        : loadedInput ?? (await loadRunGates(runId, signal)).find((item) => item.gate_id === gateId);
       if (isStaleResponse()) return;
       if (!currentGate) throw new Error(t('gate.gateNotFound'));
       setRun(runData);
+      setReadInvalidated(false);
       if (currentGate.gate_kind === 'human_input' && !['awaiting_input', 'failed_validation'].includes(currentGate.status || '')) {
         // Explicitly selected closed input remains readable without publishing its editable form.
         try {
-          const permissions = await loadInputGatePermissions(gateId);
+          const permissions = await loadInputGatePermissions(gateId, signal);
           if (isStaleResponse()) return;
           if (permissions.gate_id !== gateId || permissions.run_id !== runId || permissions.gate_kind !== 'human_input') throw new Error(t('gate.loadGateFailed'));
           readableContext.current = permissions.permissions?.can_view_code === true ? selection : '';
@@ -277,24 +286,34 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
         return;
       }
       setGate(currentGate);
+      let sourceVersion = currentGate.resource_version;
       if (currentGate.gate_kind === 'ai_clarification') return;
       if (currentGate.gate_kind === 'human_input') {
         try {
-          const permissions = await loadInputGatePermissions(gateId);
+          const permissions = await loadInputGatePermissions(gateId, signal);
           if (isStaleResponse()) return;
           if (permissions.gate_id !== gateId || permissions.run_id !== runId
               || permissions.gate_kind !== 'human_input') throw new Error(t('gate.loadGateFailed'));
           readableContext.current = permissions.permissions?.can_view_code === true ? selection : "";
           setPermissionRead({ context: selection, epoch, value: permissions });
           setGate({ ...currentGate, status: permissions.phase, resource_version: permissions.gate_version });
-          if (permissions.permissions?.can_view_code !== true) return;
+          sourceVersion = permissions.gate_version;
+          if (permissions.permissions?.can_view_code !== true) {
+            changesIdentity.current = null;
+            setChanges([]); setRunScopeChanges([]); setSummary({ ...EMPTY_SUMMARY });
+            setTakeoverReview({ baseHeadSha: '', headSha: '' }); setFocusFilePath('');
+            setWorkbenchRefreshKey((prev) => prev + 1);
+            return;
+          }
           if (!['awaiting_input', 'failed_validation'].includes(permissions.phase.toLowerCase())) {
             setChanges([]); setRunScopeChanges([]); setSummary({ ...EMPTY_SUMMARY }); return;
           }
         } catch (err) {
           if (!isStaleResponse()) {
             setInputPermissionsError(err as Error);
+            setPermissionRead(null);
           }
+          if (retryOnError) throw err;
           return;
         }
       }
@@ -304,7 +323,16 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
         setSummary({ ...EMPTY_SUMMARY });
         return;
       }
-      const changesData = await loadGateChanges(gateId);
+      const payload = currentGate.payload;
+      const diffIdentity = JSON.stringify([selection, currentGate.node_execution_id, currentGate.gate_kind,
+        currentGate.status === 'takeover_in_progress', runData.status === 'human_takeover',
+        payload?.human_input_artifacts, payload?.takeover_mode, payload?.takeover_branch, payload?.takeover_base_head_sha,
+        payload?.review_base_head_sha, payload?.review_base_head_shas, payload?.review_head_sha, payload?.review_head_shas,
+        payload?.takeover_snapshot_commit_sha, payload?.takeover_repositories, payload?.takeover_completed_at,
+        payload?.takeover_run_scope_baseline, payload?.takeover_completed_repositories, payload?.focus_file_path,
+        currentGate.gate_kind === 'human_input' ? sourceVersion : undefined]);
+      if (!forceChanges && changesIdentity.current === diffIdentity) return;
+      const changesData = await loadGateChanges(gateId, signal);
       if (isStaleResponse()) return;
       setChanges(changesData.git_changes || []);
       setRunScopeChanges(changesData.run_scope_changes || []);
@@ -316,27 +344,51 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
       setFocusFilePath(
         normalizeFocusFilePath(changesData.focus_file_path, changesData.git_changes || []),
       );
-      // Гейт не поллит — заставляем workbench перечитать changes/diff после ручного refresh().
+      changesIdentity.current = diffIdentity;
       setWorkbenchRefreshKey((prev) => prev + 1);
     } catch (err) {
-      if (!isStaleResponse()) message.errorFrom(err, t('gate.loadGateFailed'));
+      if (!isStaleResponse()) {
+        message.errorFrom(err, t('gate.loadGateFailed'));
+        if (retryOnError) throw err;
+      }
     } finally {
       if (!isStaleResponse()) setLoading(false);
     }
   }, [context, gateId, onResolved, runId, t]);
 
+  const clearReads = useCallback(() => {
+    ++refreshSequence.current;
+    ++contextEpoch.current;
+    readBarrier.cancelManual();
+    readableContext.current = '';
+    changesIdentity.current = null;
+    setRun(null); setGate(null); setPermissionRead(null); setInputPermissionsError(null);
+    setReadInvalidated(true);
+    setChanges([]); setRunScopeChanges([]); setSummary({ ...EMPTY_SUMMARY });
+    setTakeoverReview({ baseHeadSha: '', headSha: '' }); setFocusFilePath('');
+    setWorkbenchRefreshKey((prev) => prev + 1);
+    setLoading(active && !!runId && !!gateId);
+  }, [active, runId, gateId, readBarrier]);
+
+  const refresh = useCallback(async () => {
+    const manual = readBarrier.beginManual();
+    try { await load(manual.signal, true, false); }
+    finally { manual.finish(); }
+  }, [load, readBarrier]);
+
   useEffect(() => {
-    if (loadedGateRef.current?.gate_id !== gateId) {
-      setRun(null);
-      setGate(null);
-    }
-    setChanges([]);
-    setRunScopeChanges([]);
-    setSummary({ ...EMPTY_SUMMARY });
-    void refresh();
-    return () => { ++refreshSequence.current; };
+    clearReads();
+    return () => { ++refreshSequence.current; readBarrier.cancelManual(); };
+    // Only selection changes clear read state; hiding the panel retains drafts and history.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId, gateId, actorKey]);
+  }, [context]);
+
+  const resolvedGate = gate ? gate.closed_at != null || ['approved', 'rework_requested', 'cancelled', 'completed', 'submitted'].includes(gate.status || '')
+    : !!run && run.current_gate?.gate_id !== gateId;
+  useRunSectionRefresh(async (signal, reason) => {
+    await readBarrier.runAutomatic(signal, () => load(signal, reason === 'manual', true));
+  }, { runId, section: 'gate', resourceKey: context, enabled: active && !!runId && !!gateId,
+    repeat: !resolvedGate, intervalMs: 2000, onInvalidate: clearReads });
 
   const setRunAndGate = useCallback((nextRun: GateRun | null, nextGate: Gate | null) => {
     setRun(nextRun);
@@ -353,6 +405,7 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
     focusFilePath,
     loading,
     workbenchRefreshKey,
+    readInvalidated,
     isInput,
     isApproval,
     canUseRework,

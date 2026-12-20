@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import { useRunEventFeed } from '@shared/lib/useRunEventFeed';
+import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
+import { useRunPolling } from '@shared/lib/useRunPolling';
 import { mergeRunPage } from '@shared/lib/runEventProjection';
 import { fetchProjects, fetchRunCreators, fetchRunListCounts, fetchRuns } from '../api';
 
@@ -82,6 +84,20 @@ export function useRunList({
     projectIds: filters.projectId ? [filters.projectId] : undefined, statuses, search: filters.search, debugMode: false });
   const streamRef = useRef(stream);
   streamRef.current = stream;
+  const session = useContext(RunEventSessionContext);
+  const authority = useRef({ session, invalidated: false, epoch: 0 });
+  if (authority.current.session !== session || (stream.invalidated && !authority.current.invalidated)) {
+    authority.current.epoch++;
+  }
+  authority.current.session = session;
+  authority.current.invalidated = stream.invalidated === true;
+  const ownerKey = JSON.stringify([session, authority.current.epoch]);
+  const ownerKeyRef = useRef(ownerKey);
+  ownerKeyRef.current = ownerKey;
+  const [dataOwner, setDataOwner] = useState(ownerKey);
+  const dataOwnerRef = useRef(dataOwner);
+  dataOwnerRef.current = dataOwner;
+  const authorized = dataOwner === ownerKey;
 
   const applyCounts = useCallback((counts: { total: number; byStatus: Record<string, number> }) => {
     setTotal(counts.total);
@@ -90,12 +106,20 @@ export function useRunList({
 
   // seq-токен: медленный ответ на устаревшие фильтры не должен перезаписывать свежий
   const seqRef = useRef(0);
+  const pendingRef = useRef<AbortController | null>(null);
 
-  const reload = useCallback(async (): Promise<void> => {
+  const load = useCallback(async (silent = false, signal?: AbortSignal): Promise<void> => {
+    if (silent && pendingRef.current) return;
+    pendingRef.current?.abort();
+    const request = new AbortController();
+    pendingRef.current = request;
+    const abort = () => request.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
     const seq = ++seqRef.current;
     const scope = stream.scopeKey;
-    const invalidated = streamRef.current.invalidated;
-    setLoading(true);
+    const requestOwner = ownerKeyRef.current;
+    if (!silent) setLoading(true);
     try {
       const query = {
         page,
@@ -107,12 +131,13 @@ export function useRunList({
         debugMode: false,
       };
       const [runsData, countsData, projectsData, creatorsData] = await Promise.all([
-        fetchRuns(query),
-        fetchRunListCounts(query),
-        fetchProjects(),
-        fetchRunCreators(false),
+        fetchRuns(query, request.signal),
+        fetchRunListCounts(query, request.signal),
+        silent ? Promise.resolve(null) : fetchProjects(request.signal),
+        silent ? Promise.resolve(null) : fetchRunCreators(false, request.signal),
       ]);
-      if (seq !== seqRef.current || streamRef.current.scopeKey !== scope || (streamRef.current.invalidated && !invalidated)) return;
+      if (request.signal.aborted || seq !== seqRef.current || streamRef.current.scopeKey !== scope
+          || ownerKeyRef.current !== requestOwner) return;
       const nextRuns = (runsData as any[]) || [];
       const feed = streamRef.current;
       const nextTotal = feed.ready && feed.counts ? feed.counts.total : countsData?.count ?? 0;
@@ -122,33 +147,60 @@ export function useRunList({
         return;
       }
       setRuns(feed.ready ? mergeRunPage(nextRuns, feed.runs) : nextRuns);
+      setDataOwner(requestOwner);
       if (feed.ready && feed.counts) applyCounts(feed.counts);
       else {
         setTotal(nextTotal);
         setByStatus(countsData?.by_status ?? {});
       }
-      setProjects((projectsData as any[]) || []);
-      setCreators((creatorsData as string[]) || []);
+      if (projectsData) setProjects(projectsData as any[]);
+      if (creatorsData) setCreators(creatorsData);
     } catch (err) {
-      if (seq === seqRef.current && streamRef.current.scopeKey === scope) {
+      if (!silent && !request.signal.aborted && seq === seqRef.current && streamRef.current.scopeKey === scope
+          && ownerKeyRef.current === requestOwner) {
         message.errorFrom(err, t('runConsole.loadRunsFailed'));
       }
     } finally {
-      if (seq === seqRef.current && streamRef.current.scopeKey === scope) {
+      signal?.removeEventListener('abort', abort);
+      if (pendingRef.current === request) pendingRef.current = null;
+      if (!silent && !request.signal.aborted && seq === seqRef.current && streamRef.current.scopeKey === scope
+          && ownerKeyRef.current === requestOwner) {
         setLoading(false);
       }
     }
   }, [filters.createdBy, filters.projectId, filters.search, page, pageSize, statuses, t, stream.scopeKey, applyCounts]);
 
+  const reload = useCallback(() => load(), [load]);
+
+  useEffect(() => {
+    setRuns([]);
+    setProjects([]);
+    setCreators([]);
+    setTotal(0);
+    setByStatus({});
+  }, [session]);
+
   useEffect(() => {
     void reload();
+    return () => {
+      pendingRef.current?.abort();
+      pendingRef.current = null;
+    };
   }, [reload]);
+
+  useRunPolling(async (signal, reason) => {
+    if (reason !== 'initial') await load(true, signal);
+  }, [load, stream.invalidated], { intervalMs: 5000, enabled: !stream.ready });
 
   useEffect(() => {
     if (stream.invalidated) {
+      pendingRef.current?.abort();
       setRuns([]);
+      setProjects([]);
+      setCreators([]);
       setTotal(0);
       setByStatus({});
+      setDataOwner(ownerKeyRef.current);
       void reload();
       return;
     }
@@ -157,9 +209,11 @@ export function useRunList({
       setPage(0);
       return;
     }
-    setRuns((previous) => mergeRunPage(previous, stream.runs));
+    const reuse = dataOwnerRef.current === ownerKeyRef.current;
+    setRuns((previous) => mergeRunPage(reuse ? previous : [], stream.runs));
+    setDataOwner(ownerKeyRef.current);
     if (stream.counts) applyCounts(stream.counts);
-    setCreators((previous) => [...new Set([...previous, ...stream.runs.map((run) => run.createdBy).filter(Boolean)])].sort());
+    setCreators((previous) => [...new Set([...(reuse ? previous : []), ...stream.runs.map((run) => run.createdBy).filter(Boolean)])].sort());
     setLoading(false);
   }, [stream.invalidated, stream.ready, stream.runs, stream.counts, page, applyCounts, reload]);
 
@@ -186,15 +240,15 @@ export function useRunList({
   }, [byStatus, total]);
 
   return {
-    runs,
-    projects,
-    creators,
-    loading,
+    runs: authorized ? runs : [],
+    projects: authorized ? projects : [],
+    creators: authorized ? creators : [],
+    loading: !authorized || loading,
     reload,
     page,
     pageSize,
-    total,
-    stats,
+    total: authorized ? total : 0,
+    stats: authorized ? stats : { total: 0, active: 0, waitingGate: 0, publishFailed: 0, completed: 0 },
     filters,
     applyFilters,
     onPageChange,

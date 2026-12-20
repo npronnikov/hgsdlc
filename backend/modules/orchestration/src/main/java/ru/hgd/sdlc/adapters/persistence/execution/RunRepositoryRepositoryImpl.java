@@ -2,6 +2,7 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.event.RunChangeKind;
+import ru.hgd.sdlc.application.execution.event.RunReadSection;
 import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
@@ -11,6 +12,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Objects;
 import java.util.UUID;
 
 @Transactional
@@ -67,6 +69,7 @@ public class RunRepositoryRepositoryImpl implements RunRepositoryRepository {
             String prUrl,
             Integer prNumber
     ) {
+        var previous = repository.lockPrIdentity(runId, alias).orElse(null);
         int updated = repository.updatePublishState(
                 runId,
                 alias,
@@ -80,6 +83,14 @@ public class RunRepositoryRepositoryImpl implements RunRepositoryRepository {
         );
         if (updated == 1) {
             changes.record(runId, RunChangeKind.REPOSITORY_CHANGED);
+            if (previous != null) {
+                boolean wasSkipped = RunPublishStatus.SKIPPED.name().equals(previous.getPrStatus());
+                boolean isSkipped = prStatus == RunPublishStatus.SKIPPED;
+                if (wasSkipped != isSkipped || !isSkipped && (!Objects.equals(previous.getPrUrl(), prUrl)
+                        || !Objects.equals(previous.getPrNumber(), prNumber))) {
+                    changes.record(runId, RunReadSection.PULL_REQUESTS);
+                }
+            }
         }
     }
 

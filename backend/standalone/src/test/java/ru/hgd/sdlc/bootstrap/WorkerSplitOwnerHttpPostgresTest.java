@@ -45,6 +45,7 @@ import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
@@ -64,6 +65,8 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterConfigService
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import org.springframework.dao.DataAccessException;
@@ -93,9 +96,12 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+import ru.hgd.sdlc.eventstream.RunEventFeed;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -689,7 +695,14 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                     assertThat(completed.state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
                     assertThat(completed.attemptGeneration()).isEqualTo(1);
                 });
-                assertClusterCallbackAndSse(replicaPort, adminToken, createProject(remote, team.getId()).getId(), second);
+                var reviewer = createTeamUser("split-reviewer", "split-test-password", TeamRole.QA, team.getId());
+                var outsider = createTeamUser("split-review-outsider", "split-test-password", TeamRole.QA,
+                        createTeam("split review outsiders").getId());
+                String reviewerToken = loginOverHttp(reviewer.getUsername(), "split-test-password");
+                String outsiderToken = loginOverHttp(outsider.getUsername(), "split-test-password");
+                UUID callbackRun = assertClusterCallbackAndSse(replica, adminToken, reviewerToken,
+                        outsiderToken, createProject(remote, team.getId()).getId(), second);
+                assertRunEventsRevoked(replicaPort, reviewerToken, reviewer.getId(), outsider.getTeamId(), callbackRun);
 
                 first.close();
                 var unavailable = request("GET", filePath(runA), adminToken, null, null);
@@ -717,6 +730,16 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                             .path("run_id").asText()).isEqualTo(runB.toString());
                     assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE project_id=?",
                             Integer.class, secondProject.getId())).isEqualTo(1);
+                    assertRunSnapshot(replacementPort, adminToken, callbackRun, RunStatus.COMPLETED);
+                    var observedPrs = assertPartialPrObservation(replacementPort, adminToken, runB,
+                            secondProject.getScmProviderId(), second, journal, target, firstDelivery);
+                    second.close();
+                    assertThat(prStates(replacementPort, adminToken, runB)).isEqualTo(observedPrs);
+                    assertThat(prStates(apiPort, adminToken, runB)).isEqualTo(observedPrs);
+                    assertThat(request(replacementPort, "GET", "/api/runs/" + runB + "/pr-states",
+                            outsiderToken, null, null).statusCode()).isEqualTo(404);
+                    assertCallbackRunReads(replacementPort, adminToken, callbackRun);
+                    assertCallbackRunReads(apiPort, adminToken, callbackRun);
                 }
             }
         }
@@ -1066,9 +1089,13 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         assertThat(file(replicaPort, token, runId).path("content").asText()).isEqualTo(content);
     }
 
-    private void assertClusterCallbackAndSse(int replicaPort, String token, UUID project, WorkerNode owner) throws Exception {
+    private UUID assertClusterCallbackAndSse(ConfigurableApplicationContext replica, String token, String reviewerToken,
+                                              String outsiderToken, UUID project, WorkerNode owner) throws Exception {
+        int replicaPort = port(replica);
         var provider = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         var posts = new AtomicInteger();
+        var hookRequested = new CountDownLatch(1);
+        var releaseHook = new CountDownLatch(1);
         provider.createContext("/job/e2e/job/gate-job/buildWithParameters", exchange -> {
             posts.incrementAndGet();
             exchange.getRequestBody().readAllBytes();
@@ -1077,11 +1104,30 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             exchange.sendResponseHeaders(201, -1);
             exchange.close();
         });
+        provider.createContext("/notify-completed", exchange -> {
+            try {
+                exchange.getRequestBody().readAllBytes();
+                hookRequested.countDown();
+                if (!releaseHook.await(15, TimeUnit.SECONDS)) {
+                    exchange.sendResponseHeaders(500, -1);
+                    return;
+                }
+                exchange.sendResponseHeaders(204, -1);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            } finally {
+                exchange.close();
+            }
+        });
         provider.start();
         var properties = apiContext.getBean(ExternalGateProperties.class);
         String oldBaseUrl = properties.getPublicBaseUrl();
         properties.setPublicBaseUrl("http://127.0.0.1:" + apiPort);
         try {
+            webhooks.updateSettings(project, true);
+            webhooks.createOutbound(project, "completion", "Completion",
+                    "http://127.0.0.1:" + provider.getAddress().getPort() + "/notify-completed",
+                    "POST", "RUN_COMPLETED", null, null);
             var adapter = data(request("POST", "/api/projects/" + project + "/external-gates/adapters", token, Map.of(
                     "providerType", "jenkins", "displayName", "Cluster callback", "secretInput", "test-token",
                     "activate", true, "completion_mode", "CALLBACK", "completion_timeout_seconds", 300,
@@ -1112,7 +1158,17 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                         execution_context: []
                         produced_artifacts: []
                         expected_mutations: []
-                        on_success: {transition: gate}
+                        on_success: {transition: approval}
+                      - id: approval
+                        title: Approval
+                        type: human_approval
+                        assignee: TEAM_MEMBER
+                        reviewers: [QA]
+                        execution_context: []
+                        produced_artifacts: []
+                        expected_mutations: []
+                        on_approve: {transition: gate}
+                        on_rework: {transition: prepare}
                       - id: gate
                         title: External Gate
                         type: external_gate
@@ -1135,39 +1191,111 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                     "external_gate_bindings", Map.of("gate", adapter.path("id").asText())),
                     UUID.randomUUID().toString()), 201);
             UUID run = UUID.fromString(launched.path("run_id").asText());
-            waitForRunStatus(run, Duration.ofSeconds(15), RunStatus.WAITING_EXTERNAL_GATE);
-            await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(jdbcTemplate.queryForList(
-                    "SELECT id FROM external_gate_execution WHERE run_id=? AND status='WAITING'", UUID.class, run)).hasSize(1));
-            UUID gate = jdbcTemplate.queryForObject("SELECT id FROM external_gate_execution WHERE run_id=?", UUID.class, run);
+            waitForRunStatus(run, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
+            UUID approval = jdbcTemplate.queryForObject("SELECT id FROM gate_instances WHERE run_id=?", UUID.class, run);
             assertThat(jdbcTemplate.queryForObject("SELECT worker_id FROM runs WHERE id=?", String.class, run))
                     .isEqualTo(owner.identity().workerId());
-            assertThat(posts.get()).isEqualTo(1);
+            assertHiddenRunSnapshot(apiPort, outsiderToken, run);
+            assertHiddenRunSnapshot(replicaPort, outsiderToken, run);
 
             var first = openRunEvents(apiPort, token, run);
             var second = openRunEvents(replicaPort, token, run);
             try (var firstStream = new BufferedReader(new InputStreamReader(first.getInputStream(), StandardCharsets.UTF_8));
                  var secondStream = new BufferedReader(new InputStreamReader(second.getInputStream(), StandardCharsets.UTF_8))) {
-                assertRunSnapshot(firstStream, run);
-                assertRunSnapshot(secondStream, run);
+                var left = assertRunSnapshot(firstStream, run, RunStatus.WAITING_GATE);
+                var right = assertRunSnapshot(secondStream, run, RunStatus.WAITING_GATE);
+                assertThat(sectionRevisions(left)).isEqualTo(sectionRevisions(right));
+                String gatePath = "/api/runtime/gates/" + approval;
+                long version = jdbcTemplate.queryForObject(
+                        "SELECT resource_version FROM gate_instances WHERE id=?", Long.class, approval);
+                var review = data(request(replicaPort, "POST", gatePath + "/start-review", token, Map.of(
+                        "expected_gate_version", version, "initial_verdict", "APPROVE",
+                        "comment", "initial review", "client_request_id", UUID.randomUUID()), null), 200);
+                assertThat(review.path("phase").asText()).isEqualTo("REVIEW_IN_PROGRESS");
+                left = assertSectionUpdate(firstStream, run, left, "gate");
+                right = assertSectionUpdate(secondStream, run, right, "gate");
+                assertThat(sectionRevisions(left)).isEqualTo(sectionRevisions(right));
+                assertThat(data(request(apiPort, "GET", gatePath + "/review", token, null, null), 200))
+                        .isEqualTo(data(request(replicaPort, "GET", gatePath + "/review", token, null, null), 200));
+
+                var root = data(request(replicaPort, "POST", gatePath + "/review-comments", reviewerToken, Map.of(
+                        "body", "cluster comment", "client_request_id", UUID.randomUUID()), null), 200);
+                left = assertSectionUpdate(firstStream, run, left, "gate");
+                right = assertSectionUpdate(secondStream, run, right, "gate");
+                assertThat(sectionRevisions(left)).isEqualTo(sectionRevisions(right));
+                assertThat(data(request(apiPort, "GET", gatePath + "/review-comments", token, null, null), 200).get(0))
+                        .isEqualTo(root);
+
+                var reply = data(request(replicaPort, "POST", gatePath + "/review-comments/" + root.path("id").asText() + "/replies",
+                        token, Map.of("body", "cluster reply", "client_request_id", UUID.randomUUID()), null), 200);
+                left = assertSectionUpdate(firstStream, run, left, "gate");
+                right = assertSectionUpdate(secondStream, run, right, "gate");
+                assertThat(sectionRevisions(left)).isEqualTo(sectionRevisions(right));
+                var discussion = data(request(apiPort, "GET", gatePath + "/review-comments", token, null, null), 200);
+                assertThat(discussion).isEqualTo(data(request(replicaPort, "GET", gatePath + "/review-comments",
+                        token, null, null), 200));
+                assertThat(discussion.get(0).path("replies").get(0)).isEqualTo(reply);
+                assertThat(request(replicaPort, "GET", gatePath + "/review-comments", outsiderToken, null, null).statusCode())
+                        .isEqualTo(404);
+
+                var accepted = data(request(replicaPort, "POST", gatePath + "/review-decision", reviewerToken, Map.of(
+                        "expected_cycle_version", review.path("cycle").path("version").asLong(),
+                        "reviewer_role", "QA", "verdict", "APPROVE", "comment", "accepted",
+                        "client_request_id", UUID.randomUUID()), null), 202);
+                String commandPath = "/api/gates/" + approval + "/commands/" + accepted.path("command_id").asText();
+                waitForRunStatus(run, Duration.ofSeconds(15), RunStatus.WAITING_EXTERNAL_GATE);
+                await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(jdbcTemplate.queryForList(
+                        "SELECT id FROM external_gate_execution WHERE run_id=? AND status='WAITING'", UUID.class, run)).hasSize(1));
+                UUID gate = jdbcTemplate.queryForObject("SELECT id FROM external_gate_execution WHERE run_id=?", UUID.class, run);
+                assertThat(posts.get()).isEqualTo(1);
+                var waitingFirst = assertRunUpdate(firstStream, run, update ->
+                        RunStatus.WAITING_EXTERNAL_GATE.name().equals(update.path("status").asText()));
+                var waitingSecond = assertRunUpdate(secondStream, run, update ->
+                        RunStatus.WAITING_EXTERNAL_GATE.name().equals(update.path("status").asText()));
+                for (String section : List.of("gate", "audit", "externalGate")) {
+                    assertThat(sectionRevisions(waitingFirst).path(section).asLong())
+                            .isGreaterThan(sectionRevisions(left).path(section).asLong());
+                    assertThat(sectionRevisions(waitingSecond).path(section).asLong())
+                            .isGreaterThan(sectionRevisions(right).path(section).asLong());
+                }
+                for (int api : List.of(apiPort, replicaPort)) {
+                    assertThat(data(request(api, "GET", commandPath, token, null, null), 200).path("status").asText())
+                            .isEqualTo("applied");
+                }
                 // Both API replicas admit the same terminal observation; only the owner may apply it.
                 String event = UUID.randomUUID().toString();
                 String callbackToken = adapter.path("callback_token").asText();
                 var simultaneous = new CyclicBarrier(2);
                 try (var pool = Executors.newFixedThreadPool(2)) {
-                    var left = pool.submit(() -> {
+                    var callbackLeft = pool.submit(() -> {
                         simultaneous.await(5, TimeUnit.SECONDS);
                         return callback(apiPort, run, gate, callbackToken, event);
                     });
-                    var right = pool.submit(() -> {
+                    var callbackRight = pool.submit(() -> {
                         simultaneous.await(5, TimeUnit.SECONDS);
                         return callback(replicaPort, run, gate, callbackToken, event);
                     });
-                    assertThat(List.of(left.get(12, TimeUnit.SECONDS), right.get(12, TimeUnit.SECONDS)))
+                    assertThat(List.of(callbackLeft.get(12, TimeUnit.SECONDS), callbackRight.get(12, TimeUnit.SECONDS)))
                             .containsExactlyInAnyOrder("accepted", "duplicate");
                 }
                 waitForRunStatus(run, Duration.ofSeconds(15), RunStatus.COMPLETED);
-                assertCompletedRunEvent(firstStream, run);
-                assertCompletedRunEvent(secondStream, run);
+                var completedFirst = assertRunUpdate(firstStream, run, update ->
+                        RunStatus.COMPLETED.name().equals(update.path("status").asText()));
+                var completedSecond = assertRunUpdate(secondStream, run, update ->
+                        RunStatus.COMPLETED.name().equals(update.path("status").asText()));
+                assertThat(hookRequested.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(data(request(apiPort, "GET", "/api/runs/" + run + "/outbound-records",
+                        token, null, null), 200).isEmpty()).isTrue();
+                releaseHook.countDown();
+                var deliveredFirst = assertSectionUpdate(firstStream, run, completedFirst, "outboundHooks");
+                var deliveredSecond = assertSectionUpdate(secondStream, run, completedSecond, "outboundHooks");
+                assertThat(sectionRevisions(deliveredFirst)).isEqualTo(sectionRevisions(deliveredSecond));
+                for (String section : List.of("audit", "externalGate")) {
+                    assertThat(sectionRevisions(completedFirst).path(section).asLong())
+                            .isGreaterThan(sectionRevisions(waitingFirst).path(section).asLong());
+                    assertThat(sectionRevisions(completedSecond).path(section).asLong())
+                            .isGreaterThan(sectionRevisions(waitingSecond).path(section).asLong());
+                }
                 assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM external_gate_callback WHERE execution_id=?",
                         Integer.class, gate)).isEqualTo(1);
                 assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='external_gate_resolved'",
@@ -1177,11 +1305,16 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 assertThat(posts.get()).isEqualTo(1);
                 assertThat(publicRunStatus(apiPort, token, run)).isEqualTo("completed");
                 assertThat(publicRunStatus(replicaPort, token, run)).isEqualTo("completed");
+                assertCallbackRunReads(apiPort, token, run);
+                assertCallbackRunReads(replicaPort, token, run);
             } finally {
                 first.disconnect();
                 second.disconnect();
             }
+            assertRunEventsRecovery(replica, token, run);
+            return run;
         } finally {
+            releaseHook.countDown();
             properties.setPublicBaseUrl(oldBaseUrl);
             provider.stop(0);
         }
@@ -1199,17 +1332,41 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         return connection;
     }
 
-    private void assertRunSnapshot(BufferedReader stream, UUID run) throws IOException {
+    private JsonNode assertRunSnapshot(int api, String token, UUID run, RunStatus status) throws IOException {
+        var connection = openRunEvents(api, token, run);
+        try (var stream = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
+            return assertRunSnapshot(stream, run, status);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private void assertHiddenRunSnapshot(int api, String token, UUID run) throws IOException {
+        var connection = openRunEvents(api, token, run);
+        try (var stream = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
+            assertThat(stream.readLine()).isEqualTo("event:run.snapshot");
+            String data = stream.readLine();
+            assertThat(data).startsWith("data:");
+            assertThat(objectMapper.readTree(data.substring("data:".length())).path("runs")).isEmpty();
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private JsonNode assertRunSnapshot(BufferedReader stream, UUID run, RunStatus status) throws IOException {
         assertThat(stream.readLine()).isEqualTo("event:run.snapshot");
         String data = stream.readLine();
         assertThat(data).startsWith("data:");
         var snapshot = objectMapper.readTree(data.substring("data:".length()));
         assertThat(snapshot.path("runs").size()).isEqualTo(1);
         assertThat(snapshot.path("runs").get(0).path("runId").asText()).isEqualTo(run.toString());
-        assertThat(snapshot.path("runs").get(0).path("status").asText()).isEqualTo(RunStatus.WAITING_EXTERNAL_GATE.name());
+        var projection = snapshot.path("runs").get(0);
+        assertThat(projection.path("status").asText()).isEqualTo(status.name());
+        sectionRevisions(projection);
+        return projection;
     }
 
-    private void assertCompletedRunEvent(BufferedReader stream, UUID run) throws IOException {
+    private JsonNode assertRunUpdate(BufferedReader stream, UUID run, Predicate<JsonNode> expected) throws IOException {
         long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
         while (System.nanoTime() < deadline) {
             String line = stream.readLine();
@@ -1219,9 +1376,219 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(data).startsWith("data:");
             var update = objectMapper.readTree(data.substring("data:".length()));
             assertThat(update.path("runId").asText()).isEqualTo(run.toString());
-            if (RunStatus.COMPLETED.name().equals(update.path("status").asText())) return;
+            sectionRevisions(update);
+            if (expected.test(update)) return update;
         }
-        throw new AssertionError("The API replica did not stream the completed Run " + run);
+        throw new AssertionError("The API replica did not stream the expected update for Run " + run);
+    }
+
+    private JsonNode sectionRevisions(JsonNode projection) {
+        var sections = projection.path("sectionRevisions");
+        assertThat(sections.path("schemaVersion").asInt()).isEqualTo(1);
+        for (String section : List.of("gate", "audit", "externalGate", "outboundHooks", "pullRequests")) {
+            assertThat(sections.path(section).asLong(-1)).isBetween(0L, projection.path("revision").asLong());
+        }
+        return sections;
+    }
+
+    private JsonNode assertSectionUpdate(BufferedReader stream, UUID run, JsonNode previous, String section) throws IOException {
+        long revision = sectionRevisions(previous).path(section).asLong();
+        return assertRunUpdate(stream, run, update -> sectionRevisions(update).path(section).asLong() > revision);
+    }
+
+    private void assertCallbackRunReads(int api, String token, UUID run) throws Exception {
+        assertThat(publicRunStatus(api, token, run)).isEqualTo("completed");
+        assertThat(audit(api, token, run)).anySatisfy(entry ->
+                assertThat(entry.path("event_type").asText()).isEqualTo("external_gate_resolved"));
+        UUID approval = jdbcTemplate.queryForObject("SELECT id FROM gate_instances WHERE run_id=?", UUID.class, run);
+        String gatePath = "/api/runtime/gates/" + approval;
+        assertThat(data(request(api, "GET", gatePath + "/review", token, null, null), 200).path("phase").asText())
+                .isEqualTo("APPROVED");
+        var comments = data(request(api, "GET", gatePath + "/review-comments", token, null, null), 200);
+        assertThat(comments).hasSize(1);
+        assertThat(comments.get(0).path("body").asText()).isEqualTo("cluster comment");
+        assertThat(comments.get(0).path("replies").get(0).path("body").asText()).isEqualTo("cluster reply");
+        var externalGates = data(request(api, "GET", "/api/runs/" + run + "/external-gates", token, null, null), 200);
+        assertThat(externalGates).hasSize(1);
+        assertThat(externalGates.get(0).path("route").asText()).isEqualTo("on_success");
+        var records = data(request(api, "GET", "/api/runs/" + run + "/outbound-records", token, null, null), 200);
+        assertThat(records).hasSize(1);
+        assertThat(records.get(0).path("http_status").asInt()).isEqualTo(204);
+    }
+
+    private void assertRunEventsRecovery(ConfigurableApplicationContext replica, String token, UUID run) throws Exception {
+        int replicaPort = port(replica);
+        var firstFeed = apiContext.getBean(RunEventFeed.class);
+        var secondFeed = replica.getBean(RunEventFeed.class);
+        long firstGeneration = firstFeed.state().generation();
+        long secondGeneration = secondFeed.state().generation();
+        var firstConnection = openRunEvents(apiPort, token, run);
+        var secondConnection = openRunEvents(replicaPort, token, run);
+        try (var firstStream = new BufferedReader(new InputStreamReader(firstConnection.getInputStream(), StandardCharsets.UTF_8));
+             var secondStream = new BufferedReader(new InputStreamReader(secondConnection.getInputStream(), StandardCharsets.UTF_8))) {
+            assertRunSnapshot(firstStream, run, RunStatus.COMPLETED);
+            assertRunSnapshot(secondStream, run, RunStatus.COMPLETED);
+            var terminated = jdbcTemplate.queryForList("""
+                    SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+                      WHERE application_name = 'hgsdlc-event-listener'
+                    """, Boolean.class);
+            assertThat(terminated).hasSizeGreaterThanOrEqualTo(2).containsOnly(true);
+            assertResyncEvent(firstStream);
+            assertResyncEvent(secondStream);
+        } finally {
+            firstConnection.disconnect();
+            secondConnection.disconnect();
+        }
+        await().atMost(Duration.ofSeconds(15)).until(() -> firstFeed.state().ready() && secondFeed.state().ready()
+                && firstFeed.state().generation() > firstGeneration && secondFeed.state().generation() > secondGeneration);
+        var first = assertRunSnapshot(apiPort, token, run, RunStatus.COMPLETED);
+        var second = assertRunSnapshot(replicaPort, token, run, RunStatus.COMPLETED);
+        assertThat(sectionRevisions(first)).isEqualTo(sectionRevisions(second));
+
+        try {
+            setting("runtime.events.runs.enabled", "false");
+            await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                assertThat(runEventsStatus(apiPort, token, run)).isEqualTo(204);
+                assertThat(runEventsStatus(replicaPort, token, run)).isEqualTo(204);
+            });
+            assertCallbackRunReads(apiPort, token, run);
+            assertCallbackRunReads(replicaPort, token, run);
+        } finally {
+            setting("runtime.events.runs.enabled", "true");
+        }
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            assertThat(runEventsStatus(apiPort, token, run)).isEqualTo(200);
+            assertThat(runEventsStatus(replicaPort, token, run)).isEqualTo(200);
+        });
+        assertThat(sectionRevisions(assertRunSnapshot(replicaPort, token, run, RunStatus.COMPLETED)))
+                .isEqualTo(sectionRevisions(first));
+    }
+
+    private void assertResyncEvent(BufferedReader stream) throws IOException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+        while (System.nanoTime() < deadline) {
+            String line = stream.readLine();
+            if (line == null) break;
+            if (line.equals("event:run.resync-required")) return;
+        }
+        throw new AssertionError("The API replica did not invalidate its Run event subscription");
+    }
+
+    private void assertRunEventsRevoked(int replicaPort, String token, UUID actor, UUID otherTeam, UUID run)
+            throws Exception {
+        var first = openRunEvents(apiPort, token, run);
+        var second = openRunEvents(replicaPort, token, run);
+        try (var firstStream = new BufferedReader(new InputStreamReader(first.getInputStream(), StandardCharsets.UTF_8));
+             var secondStream = new BufferedReader(new InputStreamReader(second.getInputStream(), StandardCharsets.UTF_8))) {
+            assertRunSnapshot(firstStream, run, RunStatus.COMPLETED);
+            assertRunSnapshot(secondStream, run, RunStatus.COMPLETED);
+            jdbcTemplate.update("UPDATE users SET team_id=? WHERE id=?", otherTeam, actor);
+            assertResyncEvent(firstStream);
+            assertResyncEvent(secondStream);
+        } finally {
+            first.disconnect();
+            second.disconnect();
+        }
+        for (int api : List.of(apiPort, replicaPort)) {
+            assertThat(request(api, "GET", "/api/runs/" + run + "/outbound-records", token, null, null).statusCode())
+                    .isEqualTo(404);
+            assertHiddenRunSnapshot(api, token, run);
+        }
+    }
+
+    private int runEventsStatus(int api, String token, UUID run) throws IOException {
+        var connection = (HttpURLConnection) URI.create("http://127.0.0.1:" + api + "/api/events/runs?runId=" + run)
+                .toURL().openConnection();
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        connection.setRequestProperty("Accept", "text/event-stream");
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(5000);
+        try {
+            return connection.getResponseCode();
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private JsonNode assertPartialPrObservation(int replicaPort, String token, UUID run, UUID scmProvider,
+                                                WorkerNode owner, JdbcSchedulerInvocationJournal journal,
+                                                SchedulerTarget target, HttpSchedulerWorkerDelivery delivery) throws Exception {
+        var scm = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        var requests = new AtomicInteger();
+        scm.createContext("/repos/org/main/pulls/1", exchange -> {
+            requests.incrementAndGet();
+            byte[] body = """
+                    {"merged":true,"state":"closed","merge_commit_sha":"abc123"}
+                    """.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(body);
+            }
+        });
+        scm.createContext("/repos/org/web/pulls/2", exchange -> {
+            requests.incrementAndGet();
+            byte[] body = """
+                    {"merged":false,"state":"open"}
+                    """.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(body);
+            }
+        });
+        scm.start();
+        try {
+            jdbcTemplate.update("UPDATE scm_providers SET api_base_url=? WHERE id=?",
+                    "http://127.0.0.1:" + scm.getAddress().getPort(), scmProvider);
+            // Arrange an awaiting-merge PR group. The real scheduler still fetches and commits its observations.
+            var bindings = owner.context().getBean(RunRepositoryRepository.class);
+            var firstRepo = bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(run).getFirst();
+            bindings.updatePublishState(run, firstRepo.getAlias(), RunPublishStatus.SUCCEEDED, RunPublishStatus.SUCCEEDED,
+                    RunPublishStatus.SUCCEEDED, "source-sha", "https://github.com/org/main/pull/1", 1);
+            bindings.saveAll(List.of(RunRepositoryEntity.builder().id(UUID.randomUUID()).runId(run).alias("web")
+                    .repoUrl("https://github.com/org/web.git").targetBranch("main").workBranch("work").selectionOrder(1)
+                    .publishStatus(RunPublishStatus.SUCCEEDED).pushStatus(RunPublishStatus.SUCCEEDED)
+                    .prStatus(RunPublishStatus.SUCCEEDED).prUrl("https://github.com/org/web/pull/2").prNumber(2)
+                    .createdAt(Instant.now()).updatedAt(Instant.now()).build()));
+            jdbcTemplate.update("UPDATE runs SET status='AWAITING_MERGE', publish_status='RUNNING' WHERE id=?", run);
+
+            var first = openRunEvents(apiPort, token, run);
+            var second = openRunEvents(replicaPort, token, run);
+            try (var firstStream = new BufferedReader(new InputStreamReader(first.getInputStream(), StandardCharsets.UTF_8));
+                 var secondStream = new BufferedReader(new InputStreamReader(second.getInputStream(), StandardCharsets.UTF_8))) {
+                var previousFirst = assertRunSnapshot(firstStream, run, RunStatus.AWAITING_MERGE);
+                var previousSecond = assertRunSnapshot(secondStream, run, RunStatus.AWAITING_MERGE);
+                var task = SchedulerTaskData.create(SchedulerJobName.PR_QUEUE, target.workerId(), Instant.now());
+                journal.createOrRead(task);
+                journal.bindTarget(task.invocationId(), target);
+                assertThat(delivery.execute(task, target).httpStatus()).isIn(200, 202);
+                await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                        assertThat(journal.find(task.invocationId()).orElseThrow().state())
+                                .isEqualTo(SchedulerExecutionState.SUCCEEDED));
+                var observedFirst = assertSectionUpdate(firstStream, run, previousFirst, "pullRequests");
+                var observedSecond = assertSectionUpdate(secondStream, run, previousSecond, "pullRequests");
+                assertThat(sectionRevisions(observedFirst)).isEqualTo(sectionRevisions(observedSecond));
+                assertThat(observedFirst.path("status").asText()).isEqualTo(RunStatus.AWAITING_MERGE.name());
+                assertThat(observedSecond.path("status").asText()).isEqualTo(RunStatus.AWAITING_MERGE.name());
+                var states = prStates(apiPort, token, run);
+                assertThat(states).hasSize(2);
+                assertThat(states.get(0).path("merged").asBoolean()).isTrue();
+                assertThat(states.get(0).path("merge_commit_sha").asText()).isEqualTo("abc123");
+                assertThat(states.get(1).path("merged").asBoolean()).isFalse();
+                assertThat(states.get(1).path("unavailable").asBoolean()).isFalse();
+                assertThat(prStates(replicaPort, token, run)).isEqualTo(states);
+                assertThat(requests.get()).isEqualTo(2);
+                return states;
+            } finally {
+                first.disconnect();
+                second.disconnect();
+            }
+        } finally {
+            scm.stop(0);
+        }
+    }
+
+    private JsonNode prStates(int api, String token, UUID run) throws Exception {
+        return data(request(api, "GET", "/api/runs/" + run + "/pr-states", token, null, null), 200);
     }
 
     private String callback(int port, UUID run, UUID gate, String token, String event) throws Exception {

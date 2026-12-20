@@ -20,6 +20,18 @@ public interface RunRepositoryJpaRepository extends JpaRepository<RunRepositoryE
 
     Optional<RunRepositoryEntity> findByRunIdAndAlias(UUID runId, String alias);
 
+    interface PrIdentityRow {
+        String getPrStatus();
+        String getPrUrl();
+        Integer getPrNumber();
+    }
+
+    @Query(value = """
+            SELECT pr_status AS "prStatus", pr_url AS "prUrl", pr_number AS "prNumber"
+            FROM run_repositories WHERE run_id = :runId AND alias = :alias FOR UPDATE
+            """, nativeQuery = true)
+    Optional<PrIdentityRow> lockPrIdentity(@Param("runId") UUID runId, @Param("alias") String alias);
+
     @Modifying
     @Query("""
             update RunRepositoryEntity repo

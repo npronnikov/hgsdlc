@@ -3,6 +3,7 @@ package ru.hgd.sdlc.bootstrap;
 import ru.hgd.sdlc.application.execution.service.WorkspaceCleanupLogViews;
 import jakarta.persistence.EntityManager;
 import ru.hgd.sdlc.application.execution.port.in.BenchmarkSourceRuns;
+import ru.hgd.sdlc.application.execution.port.in.GateReadMetadataChanges;
 import ru.hgd.sdlc.application.execution.port.in.WorkerRunProcessState;
 import ru.hgd.sdlc.application.execution.port.in.WorkerQueuedRunCounts;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -43,6 +44,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepos
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkspaceCleanupQueueImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.events.GateReadMetadataChangesImpl;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
@@ -64,6 +66,11 @@ import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
         GateReviewCommentRepositoryImpl.class, GateReviewCycleRepositoryImpl.class, GateReviewSlotRepositoryImpl.class,
         WorkspaceCleanupQueueImpl.class, GateChatStoreImpl.class})
 public class OrchestrationPersistenceConfiguration {
+    @Bean
+    GateReadMetadataChanges gateReadMetadataChanges(NamedParameterJdbcTemplate jdbc, RunChangeRecorder changes) {
+        return new GateReadMetadataChangesImpl(jdbc, changes);
+    }
+
     @Bean
     public BenchmarkSourceRuns benchmarkSourceRuns(ExecutionRunRepository runs, RunRepositoryRepository repositories) {
         return new BenchmarkSourceRunsService(runs, repositories);

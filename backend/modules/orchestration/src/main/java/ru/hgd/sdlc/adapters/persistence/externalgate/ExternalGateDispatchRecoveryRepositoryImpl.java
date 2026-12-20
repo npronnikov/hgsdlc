@@ -3,7 +3,7 @@ package ru.hgd.sdlc.adapters.persistence.externalgate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
-import ru.hgd.sdlc.application.execution.event.RunChangeKind;
+import ru.hgd.sdlc.application.execution.event.RunReadSection;
 import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -67,7 +67,7 @@ public class ExternalGateDispatchRecoveryRepositoryImpl implements ExternalGateD
                 """, Map.of("executionId", interrupted.executionId(), "runId", fence.runId(),
                 "attemptId", fence.attemptId())) == 1;
         if (changed) {
-            changes.record(fence.runId(), RunChangeKind.GATE_CHANGED);
+            changes.record(fence.runId(), RunReadSection.EXTERNAL_GATE);
         }
         return changed;
     }

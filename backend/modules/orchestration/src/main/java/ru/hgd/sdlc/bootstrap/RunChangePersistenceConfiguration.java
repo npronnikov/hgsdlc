@@ -11,6 +11,8 @@ import ru.hgd.sdlc.adapters.persistence.execution.events.HibernateRunChanges;
 import ru.hgd.sdlc.adapters.persistence.execution.events.RunReadRevisions;
 import ru.hgd.sdlc.adapters.persistence.execution.events.TransactionalRunChanges;
 import ru.hgd.sdlc.application.execution.port.out.RunEventPublisher;
+import ru.hgd.sdlc.application.execution.event.RunReadSection;
+import ru.hgd.sdlc.application.execution.port.in.RunOutboundRecordChanges;
 
 import java.util.List;
 
@@ -19,14 +21,19 @@ public class RunChangePersistenceConfiguration {
     @Bean
     @DependsOnDatabaseInitialization
     RunReadRevisions runReadRevisions(JdbcTemplate jdbc) {
-        // A newly deployed Worker must wait for the API migration and the new table grant.
-        jdbc.query("SELECT run_id FROM run_read_revisions WHERE 1 = 0", rs -> { });
+        // A newly deployed Worker must wait for the API migration and its table grant.
+        jdbc.query("SELECT read_state_json FROM run_read_revisions WHERE 1 = 0", rs -> { });
         return new RunReadRevisions(jdbc, RuntimePersistenceDialect.from(jdbc));
     }
 
     @Bean
     TransactionalRunChanges transactionalRunChanges(RunReadRevisions revisions, RunEventPublisher publisher) {
         return new TransactionalRunChanges(revisions, publisher);
+    }
+
+    @Bean
+    RunOutboundRecordChanges runOutboundRecordChanges(TransactionalRunChanges changes) {
+        return ids -> ids.forEach(id -> changes.record(id, RunReadSection.OUTBOUND_HOOKS));
     }
 
     @Bean

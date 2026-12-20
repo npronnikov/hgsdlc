@@ -24,6 +24,8 @@ import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.OwnedGateInputCommand;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
+import ru.hgd.sdlc.adapters.persistence.execution.events.RunReadState;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -293,12 +295,25 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         insertRun(worker, awaitingRun, awaitingAttempt, RunStatus.AWAITING_MERGE, "SUCCEEDED");
         setFixtureNodeKind(awaitingRun, awaitingAttempt, "terminal");
         jdbcTemplate.update("UPDATE runs SET publish_mode='PR', publish_status='SUCCEEDED' WHERE id=?", awaitingRun);
+        jdbcTemplate.update("""
+                INSERT INTO run_repositories (id, run_id, alias, repo_url, target_branch, work_branch,
+                    publish_status, push_status, pr_status, pr_url, pr_number, created_at, updated_at)
+                VALUES (?, ?, 'main', 'https://scm.invalid/main.git', 'main', 'work', 'SUCCEEDED',
+                    'SUCCEEDED', 'SUCCEEDED', 'https://scm.invalid/main/pulls/1', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, UUID.randomUUID(), awaitingRun);
         var merge = queue.findOwnedAwaitingMerge(worker, null, 50).stream()
                 .filter(work -> work.runId().equals(awaitingRun)).findFirst().orElseThrow();
         stops.requestStop(awaitingRun, null, locked -> {});
 
-        assertFalse(publishing.completeOwnedMerge(merge, 1));
-        assertFalse(publishing.rejectOwnedMerge(merge, List.of("main"), 1));
+        var merged = new RunPrStateView(
+                "main", "https://scm.invalid/main/pulls/1", 1, true, true, "sha-1", false);
+        var rejected = new RunPrStateView(
+                "main", "https://scm.invalid/main/pulls/1", 1, false, true, null, false);
+        assertFalse(publishing.observeOwnedMerge(merge, List.of(merged)));
+        assertFalse(publishing.observeOwnedMerge(merge, List.of(rejected)));
+        var readState = jdbcTemplate.queryForObject("SELECT revision, read_state_json FROM run_read_revisions WHERE run_id=?",
+                (rs, row) -> RunReadState.read(awaitingRun, rs.getLong(1), rs.getString(2)).orElseThrow(), awaitingRun);
+        assertTrue(readState.pullRequests().isEmpty());
         assertEquals(RunPublishStatus.SUCCEEDED, runRepository.findById(awaitingRun).orElseThrow().getPublishStatus());
         assertRunStillStopping(awaitingRun, awaitingAttempt, "SUCCEEDED");
     }

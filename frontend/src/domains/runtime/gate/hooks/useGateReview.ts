@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { idempotencyHeader, useRunPolling } from '@shared/index';
+import { useGateReadBarrier } from './useGateReadBarrier';
+import { idempotencyHeader, useRunSectionRefresh } from '@shared/index';
 import { approveGate, loadGateReview, reworkGate, startGateReview, submitGateReviewDecision } from '../api/gateApi';
 import type { ReworkRequest } from '../api/gateApi';
 import { isGateCommandReceipt, isReviewClosed } from '../model/reviewTypes';
@@ -8,6 +9,8 @@ import type { GateActionReceipt, GateReview, GateReviewState, ReviewVerdict, Sta
 
 export interface UseGateReviewArgs {
   gateId?: string | null;
+  runId?: string | null;
+  active?: boolean;
   enabled: boolean;
   actorId?: string;
   onResolved?: () => void | Promise<void>;
@@ -24,8 +27,8 @@ interface PendingCommand {
   startsReworkReview?: boolean;
   send: () => Promise<GateReviewState | GateActionReceipt>;
 }
-export function useGateReview({ gateId, actorId, enabled, onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand }: UseGateReviewArgs) {
-  const context = `${actorId || ''}:${gateId}`;
+export function useGateReview({ gateId, runId, active = true, actorId, enabled, onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand }: UseGateReviewArgs) {
+  const context = JSON.stringify([actorId, runId, gateId]);
   const contextRef = useRef(context);
   contextRef.current = context;
   const stateContextRef = useRef('');
@@ -39,6 +42,9 @@ export function useGateReview({ gateId, actorId, enabled, onResolved, onRefreshC
   const selectedRef = useRef(gateId);
   selectedRef.current = gateId;
   const sequence = useRef(0);
+  const readBarrier = useGateReadBarrier();
+  const readTrusted = useRef(false);
+  const failedRead = useRef<Error | null>(null);
   const selectionEpoch = useRef(0);
   const pending = useRef<PendingCommand | null>(null);
   const busy = useRef(false);
@@ -46,26 +52,41 @@ export function useGateReview({ gateId, actorId, enabled, onResolved, onRefreshC
   const callbacks = useRef({ onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand });
   callbacks.current = { onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand };
 
-  const load = useCallback(async (signal?: AbortSignal): Promise<GateReview | null> => {
+  const load = useCallback(async (signal?: AbortSignal, retryOnError = false): Promise<GateReview | null> => {
     if (!enabled || !gateId) return null;
+    const manual = signal ? undefined : readBarrier.beginManual();
+    signal ??= manual?.signal;
     const request = ++sequence.current;
     try {
       const next = await loadGateReview(gateId, signal);
       if (signal?.aborted || request !== sequence.current || contextRef.current !== context || selectedRef.current !== gateId) return null;
+      if (next.gate_id !== gateId || (runId && next.run_id !== runId)) throw new Error('Gate review identity does not match');
+      readTrusted.current = true;
+      const previousReadError = failedRead.current;
+      failedRead.current = null;
+      if (previousReadError) setError(previous => previous === previousReadError ? null : previous);
       stateContextRef.current = context;
       setState(next);
       return next;
     } catch (err) {
-      if (!signal?.aborted && contextRef.current === context && selectedRef.current === gateId && request === sequence.current) setError(err as Error);
+      if (!signal?.aborted && contextRef.current === context && selectedRef.current === gateId && request === sequence.current) {
+        failedRead.current = err as Error;
+        setError(err as Error);
+      }
+      if (retryOnError) throw err;
       return null;
     } finally {
+      manual?.finish();
       if (contextRef.current === context && request === sequence.current && selectedRef.current === gateId) setLoading(false);
     }
-  }, [enabled, gateId, context]);
+  }, [enabled, gateId, context, runId, readBarrier]);
 
   useEffect(() => {
     ++sequence.current;
     ++selectionEpoch.current;
+    readTrusted.current = false;
+    failedRead.current = null;
+    readBarrier.cancelManual();
     pending.current = null;
     busy.current = false;
     resolved.current = false;
@@ -76,11 +97,25 @@ export function useGateReview({ gateId, actorId, enabled, onResolved, onRefreshC
     setCanRetry(false);
     setSubmitting(null);
     setLoading(enabled && !!gateId);
-    return () => { ++selectionEpoch.current; ++sequence.current; };
-  }, [enabled, gateId, context]);
+    return () => { ++selectionEpoch.current; ++sequence.current; readBarrier.cancelManual(); };
+  }, [enabled, gateId, context, readBarrier]);
 
-  useRunPolling(async (signal) => { await load(signal); }, [gateId, actorId], {
-    intervalMs: 2000, enabled: enabled && !!gateId && !isReviewClosed(state?.phase),
+  useRunSectionRefresh(async (signal) => {
+    await readBarrier.runAutomatic(signal, () => load(signal, true));
+  }, {
+    runId: runId ?? state?.run_id, section: 'gate', resourceKey: context,
+    intervalMs: 2000, enabled: enabled && active && !!gateId,
+    repeat: !isReviewClosed(state?.phase),
+    onInvalidate: () => {
+      ++sequence.current;
+      readBarrier.cancelManual();
+      readTrusted.current = false;
+      failedRead.current = null;
+      stateContextRef.current = '';
+      setState(null);
+      setLoading(enabled && !!gateId);
+      setError(null);
+    },
   });
 
   const refreshComments = useCallback(async (clearConflict = false): Promise<boolean> => {
@@ -159,7 +194,7 @@ export function useGateReview({ gateId, actorId, enabled, onResolved, onRefreshC
     if (selectedRef.current !== command.gateId || command.epoch !== selectionEpoch.current) return false;
     pending.current = null;
     setCanRetry(false);
-    if (isGateCommandReceipt(receipt)) callbacks.current.onAcceptedCommand?.(receipt);
+    if (readTrusted.current && isGateCommandReceipt(receipt)) callbacks.current.onAcceptedCommand?.(receipt);
     const next = await load();
     if (command.epoch !== selectionEpoch.current) return false;
     busy.current = false;

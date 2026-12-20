@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { idempotencyHeader, useRunPolling } from '@shared/index';
+import { useGateReadBarrier } from './useGateReadBarrier';
+import { idempotencyHeader, useRunSectionRefresh } from '@shared/index';
 import type { FileSelectionContext } from '@domains/runtime/code';
 import { confirmGateReviewCommentContext, createGateReviewComment, createGateReviewReply, loadGateReviewComments } from '../api/gateApi';
 import { commentSelectionRequest } from '../model/commentTypes';
@@ -9,6 +10,8 @@ import type { GateReview } from '../model/reviewTypes';
 
 export interface UseGateReviewCommentsArgs {
   gateId?: string | null;
+  runId?: string | null;
+  active?: boolean;
   enabled: boolean;
   actorId?: string;
   review: GateReview | null;
@@ -59,7 +62,7 @@ function orderedUnique(comments: GateReviewComment[]): GateReviewComment[] {
   return [...merged.values()]
     .sort(chronological);
 }
-export function useGateReviewComments({ gateId, actorId, enabled, review, input, canSend, onSaved, onRefresh, onSourceRefresh, onConflict }: UseGateReviewCommentsArgs) {
+export function useGateReviewComments({ gateId, runId, active = true, actorId, enabled, review, input, canSend, onSaved, onRefresh, onSourceRefresh, onConflict }: UseGateReviewCommentsArgs) {
   const [discussion, setDiscussion] = useState<{ comments: GateReviewComment[]; version?: string; confirmedContextRequired: boolean }>(
     { comments: [], confirmedContextRequired: false });
   const comments = discussion.comments;
@@ -99,7 +102,9 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, input,
   const refreshBusy = useRef(false);
   const epoch = useRef(0);
   const sequence = useRef(0);
-  const actorContext = `${actorId || ''}:${gateId}:${enabled}`;
+  const readBarrier = useGateReadBarrier();
+  const readTrusted = useRef(false);
+  const actorContext = JSON.stringify([actorId, runId, gateId, enabled]);
   const actorContextRef = useRef(actorContext);
   if (actorContextRef.current !== actorContext) {
     actorContextRef.current = actorContext;
@@ -116,13 +121,16 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, input,
   const valid = useCallback((selection: number, id: string) => epoch.current === selection && selected.current === id, []);
 
   const load = useCallback(async (signal?: AbortSignal) => {
-    if (!enabled || !gateId) return false;
+    if (!enabled || !gateId || actorContextRef.current !== actorContext) return false;
+    const manual = signal ? undefined : readBarrier.beginManual();
+    signal ??= manual?.signal;
     const selection = epoch.current;
     const request = ++sequence.current;
     try {
       const { comments: list, discussion_version: discussionVersion, confirmed_context_required: confirmedContextRequired } =
         await loadGateReviewComments(gateId, signal);
       if (signal?.aborted || !valid(selection, gateId) || request !== sequence.current) return false;
+      readTrusted.current = true;
       const version = ++readVersion.current;
       for (const root of list) {
         fetchedAuthors.current.set(root.id, { version, name: root.author_display_name });
@@ -143,30 +151,48 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, input,
       if (!signal?.aborted && valid(selection, gateId) && request === sequence.current) setLoadError(failure as Error);
       throw failure;
     } finally {
+      manual?.finish();
       if (valid(selection, gateId) && request === sequence.current) setLoading(false);
     }
-  }, [enabled, gateId, actorId, valid, publishComments]);
+  }, [enabled, gateId, actorContext, valid, publishComments, readBarrier]);
 
   useEffect(() => {
     ++epoch.current; ++sequence.current;
+    readTrusted.current = false;
+    readBarrier.cancelManual();
     refreshBusy.current = false; setRefreshing(false); setRefreshFailed(false);
     busy.current = false; pending.current = null; generalPending.current = null; accepted.current = [];
     readVersion.current = 0; fetchedAuthors.current.clear();
     setGeneralBody(''); setGeneralError(null); setGeneralSubmitting(false); setGeneralCanRetry(false); setGeneralSavedVersion(0);
     publishComments([], undefined, false); setDraft(null); setConfirming(false); setError(null); setLoadError(null); setConflict(false); setSourceConflict(false); setRebinding(false); setCanRetry(false); setSubmitting(false);
     setLoading(enabled && !!gateId);
-    const controller = new AbortController();
-    void load(controller.signal).catch(() => {});
     return () => {
-      controller.abort();
+      readBarrier.cancelManual();
       contextConfirmation.current?.abort();
       contextConfirmation.current = null;
       ++epoch.current;
       ++sequence.current;
     };
-  }, [enabled, gateId, actorId, load, publishComments]);
-  useRunPolling(async (signal) => { await load(signal); }, [gateId, actorId], { intervalMs: 2000,
-    enabled: enabled && !!gateId && (input ? ['AWAITING_INPUT', 'FAILED_VALIDATION'].includes(input.phase.toUpperCase()) : !!review && !isReviewClosed(review.phase)) });
+  }, [enabled, gateId, actorId, runId, load, publishComments, readBarrier]);
+  useRunSectionRefresh(async (signal) => {
+    await readBarrier.runAutomatic(signal, () => load(signal));
+  }, {
+    runId: runId ?? review?.run_id, section: 'gate', resourceKey: actorContext,
+    intervalMs: 2000, enabled: enabled && active && !!gateId,
+    repeat: input ? ['AWAITING_INPUT', 'FAILED_VALIDATION'].includes(input.phase.toUpperCase()) : !!review && !isReviewClosed(review.phase),
+    onInvalidate: () => {
+      ++sequence.current;
+      readBarrier.cancelManual();
+      contextConfirmation.current?.abort();
+      contextConfirmation.current = null;
+      setConfirming(false);
+      readTrusted.current = false;
+      fetchedAuthors.current.clear();
+      publishComments([], undefined, false);
+      setLoading(enabled && !!gateId);
+      setLoadError(null);
+    },
+  });
 
   /** Only an explicit successful refresh clears a rejected command, never polling. */
   const refresh = useCallback(async () => {
@@ -201,8 +227,8 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, input,
   const replyPending = useRef<Record<string, PendingReply>>({});
   useEffect(() => {
     setReplyDrafts({}); setReplyErrors({}); setReplyCanRetry({}); setReplySubmitting(null); replyPending.current = {};
-  }, [enabled, gateId, actorId]);
-  const discussionAllowed = enabled && (input ? input.gate_id === gateId && input.permissions.can_comment === true
+  }, [enabled, gateId, actorId, runId]);
+  const discussionAllowed = readTrusted.current && enabled && (input ? input.gate_id === gateId && input.permissions.can_comment === true
     && ['AWAITING_INPUT', 'FAILED_VALIDATION'].includes(input.phase.toUpperCase()) : !!review && review.gate_id === gateId
     && review.permissions?.can_comment === true && !isReviewClosed(review.phase));
   const canCreateMessage = discussionAllowed && canSend && !refreshing && !submitting && !generalSubmitting
@@ -220,7 +246,7 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, input,
       body: { body, client_request_id: idempotencyHeader() } });
   };
   // A completed receipt can replay after closure, but only in the same readable actor context.
-  const replayAvailable = enabled && (input?.gate_id ?? review?.gate_id) === gateId && !loading && !loadError;
+  const replayAvailable = readTrusted.current && enabled && (input?.gate_id ?? review?.gate_id) === gateId && !loading && !loadError;
   const retryReply = async (rootId: string) => {
     const command = replyPending.current[rootId];
     return replayAvailable && replyCanRetry[rootId] && command ? execute(command) : false;
@@ -348,7 +374,7 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, input,
         }
       }
       accepted.current = orderedUnique([...accepted.current, ...updated.filter((root) => root.id === rootId)]);
-      publishComments(updated);
+      if (readTrusted.current) publishComments(updated);
       try {
         await callbacks.current.onSaved?.();
         if (!valid(command.epoch, command.gateId)) return false;

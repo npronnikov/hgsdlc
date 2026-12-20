@@ -33,7 +33,6 @@ import {
   useThemeMode,
 } from '@shared/index';
 import { useNodeDetail } from '../hooks/useNodeDetail';
-import { usePrStates } from '../hooks/usePrStates';
 import { ExternalGatePanel } from './ExternalGatePanel';
 import { useRunPublishActions } from '../hooks/useRunPublishActions';
 import {
@@ -129,6 +128,12 @@ function NodeDetailPanelImpl({
   const { t } = useTranslation();
   const monacoTheme = getMonacoThemeName(isDark);
   const [logControlsContainer, setLogControlsContainer] = useState<HTMLDivElement | null>(null);
+  const [uncontrolledTab, setUncontrolledTab] = useState<string | null>(null);
+  const visibleTab = activeTabKey ?? uncontrolledTab ?? (nodeModel ? 'config' : 'run-info');
+  const handleTabChange = useCallback((key: string) => {
+    setUncontrolledTab(key);
+    onTabChange?.(key);
+  }, [onTabChange]);
 
   const nodeKind = nodeModel?.data?.nodeKind || nodeModel?.nodeKind || '';
   const normalizedNodeKind = String(nodeKind || '').toLowerCase();
@@ -145,6 +150,7 @@ function NodeDetailPanelImpl({
     runId,
     isAiNode,
     isArtifactsTabEligibleNode,
+    promptVisible: panelVisible && (visibleTab === 'prompt' || visibleTab === 'info'),
   });
 
   const { retryPublish, retryPublishLoading, recoverRun, recoverRunLoading } = useRunPublishActions({
@@ -152,16 +158,9 @@ function NodeDetailPanelImpl({
     onRunUpdated,
   });
 
-  // Живой статус PR в репо-строках publish-таба: поллинг только пока ран ждёт
-  // мёрджа (awaiting_merge); после флипа в completed шедулером состояние гасится.
-  const { prStates } = usePrStates({
-    runId,
-    enabled: showPublicationTab && run?.status === 'awaiting_merge',
-  });
-
   const { outboundRecords, loading: hooksLoading } = useRunHooksPolling(runId, {
-    enabled: activeTabKey === 'hooks',
-    poll: isRunActive(run?.status ?? ''),
+    enabled: panelVisible && !nodeModel && visibleTab === 'hooks',
+    poll: true,
   });
 
   const fullUserRequest = String(run?.feature_request || '');
@@ -226,7 +225,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
             run={run}
             repositories={runRepositories}
             publishPhaseVisible={publishPhaseVisible}
-            prStates={prStates}
+            visible={panelVisible}
             retryPublishLoading={retryPublishLoading}
             onRetryPublish={retryPublish}
           />
@@ -240,6 +239,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
             runId={runId}
             nodeExecutions={nodeExecutions}
             autoRefresh={runActive}
+            enabled={panelVisible}
             refreshIntervalMs={2000}
           />
         ),
@@ -270,15 +270,15 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
       },
     ];
 
-    const runActiveTab = activeTabKey && runTabItems.some((item) => item.key === activeTabKey)
-      ? activeTabKey
-      : undefined;
+    const runActiveTab = runTabItems.some((item) => item.key === visibleTab)
+      ? visibleTab
+      : 'run-info';
 
     return (
       <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
         <Tabs
           activeKey={runActiveTab}
-          onChange={onTabChange || undefined}
+          onChange={handleTabChange}
           destroyOnHidden
           style={{ flex: 1, overflow: 'auto', padding: '0 8px' }}
           items={runTabItems}
@@ -390,7 +390,8 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
               key={nodeExecution.node_execution_id}
               runId={runId}
               nodeExecutionId={String(nodeExecution.node_execution_id ?? '')}
-              active={runActive && (activeTabKey === null || activeTabKey === 'info')}
+              active={runActive}
+              visible={panelVisible}
             />
           </Descriptions.Item>
         )}
@@ -479,6 +480,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
       preFilterNodeExecutionId={nodeExecution.node_execution_id}
       hideNodeExecutionFilter
       autoRefresh={runActive}
+      enabled={panelVisible}
       refreshIntervalMs={2000}
     />
   ) : (
@@ -605,15 +607,15 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
     { key: 'audit', label: t('runDetail.tabAudit'), children: auditTab },
   ];
 
-  const detailActiveTab = activeTabKey && detailTabItems.some((item) => item.key === activeTabKey)
-    ? activeTabKey
-    : undefined;
+  const detailActiveTab = detailTabItems.some((item) => item.key === visibleTab)
+    ? visibleTab
+    : 'config';
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <Tabs
         activeKey={detailActiveTab}
-        onChange={onTabChange || undefined}
+        onChange={handleTabChange}
         destroyOnHidden
         className="node-detail-tabs"
         tabBarExtraContent={<div ref={setLogControlsContainer} className="node-detail-log-controls-host" />}

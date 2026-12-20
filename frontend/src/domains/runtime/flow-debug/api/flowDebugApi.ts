@@ -93,13 +93,12 @@ export async function startDebugRun(args: StartDebugRunArgs): Promise<{ run_id: 
 }
 
 /** Загрузить список debug-runs (GET /runs/debug?canonicalName=...&limit=50). */
-export async function loadDebugRuns(canonicalName: string | null): Promise<DebugRunEntry[]> {
+export async function loadDebugRuns(canonicalName: string | null, signal?: AbortSignal): Promise<DebugRunEntry[]> {
   if (!canonicalName) {
     return [];
   }
-  const data = await apiRequest<DebugRunEntry[]>(
-    `/runs/debug?canonicalName=${encodeURIComponent(canonicalName)}&limit=50`,
-  );
+  const path = `/runs/debug?canonicalName=${encodeURIComponent(canonicalName)}&limit=50`;
+  const data = await (signal ? apiRequest<DebugRunEntry[]>(path, { signal }) : apiRequest<DebugRunEntry[]>(path));
   return data || [];
 }
 

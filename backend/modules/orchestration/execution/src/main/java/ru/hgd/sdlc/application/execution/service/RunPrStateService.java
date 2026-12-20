@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunPrMergeTransitions;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
+import ru.hgd.sdlc.application.execution.support.RunPrObservationIdentity;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrState;
@@ -68,7 +69,7 @@ public class RunPrStateService implements LocalRunPrStateReader {
                 try {
                     var current = workerQueue.findOwnedRun(owner, work.runId()).orElse(null);
                     if (current != null && current.status() == RunStatus.AWAITING_MERGE && current.fence().equals(work)) {
-                        finalizeIfAllPrsMerged(work, transitions);
+                        transitions.observeOwnedMerge(work, fetchPrStates(work.runId()));
                     }
                 } catch (SchedulerLeaseLostException stale) {
                     throw stale;
@@ -78,32 +79,6 @@ public class RunPrStateService implements LocalRunPrStateReader {
                 after = work.runId();
             }
         } while (page.size() == MERGE_PAGE_SIZE);
-    }
-
-    /**
-     * Барьер «все PR группы смёрджены» → ран завершается; PR, закрытый без мёрджа,
-     * разваливает группу → ран уходит в PUBLISH_FAILED (PR_CLOSED_WITHOUT_MERGE, доступен
-     * retry-publish — он не переиспользует закрытый PR). Группа из открытых PR просто ждёт,
-     * недоступное состояние пропускает тик. Событие-причина и финальный статус идут одной
-     * транзакцией с проверкой владельца — при конкурентном cancel не пишется ни того,
-     * ни другого.
-     */
-    private void finalizeIfAllPrsMerged(RunWork work, RunPrMergeTransitions transitions) {
-        List<RunPrStateView> states = fetchPrStates(work.runId());
-        if (states.isEmpty() || states.stream().anyMatch(RunPrStateView::unavailable)) {
-            return;
-        }
-        if (states.stream().allMatch((state) -> Boolean.TRUE.equals(state.merged()))) {
-            transitions.completeOwnedMerge(work, states.size());
-            return;
-        }
-        List<String> rejectedAliases = states.stream()
-                .filter((state) -> Boolean.TRUE.equals(state.closed()) && !Boolean.TRUE.equals(state.merged()))
-                .map(RunPrStateView::alias)
-                .toList();
-        if (!rejectedAliases.isEmpty()) {
-            transitions.rejectOwnedMerge(work, rejectedAliases, states.size());
-        }
     }
 
     /** Живое состояние PR по репо-строкам рана; сбой fetch по репозиторию → unavailable=true. */
@@ -130,7 +105,7 @@ public class RunPrStateService implements LocalRunPrStateReader {
             }
             if (TextUtil.trimToNull(repository.getPrUrl()) == null || token == null
                     || apiBaseUrl == null || apiBaseUrl.isBlank()) {
-                states.add(unavailable(repository));
+                states.add(RunPrObservationIdentity.unavailable(repository));
                 continue;
             }
             try {
@@ -139,7 +114,7 @@ public class RunPrStateService implements LocalRunPrStateReader {
                         ? null
                         : scmPrService.fetchPrState(coordinates, token, provider, apiBaseUrl, gitUsername);
                 if (state == null) {
-                    states.add(unavailable(repository));
+                    states.add(RunPrObservationIdentity.unavailable(repository));
                 } else {
                     states.add(new RunPrStateView(
                             repository.getAlias(),
@@ -153,16 +128,12 @@ public class RunPrStateService implements LocalRunPrStateReader {
                 }
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
-                states.add(unavailable(repository));
+                states.add(RunPrObservationIdentity.unavailable(repository));
             } catch (Exception ex) {
-                states.add(unavailable(repository));
+                states.add(RunPrObservationIdentity.unavailable(repository));
             }
         }
         return states;
-    }
-
-    private RunPrStateView unavailable(RunRepositoryEntity repository) {
-        return new RunPrStateView(repository.getAlias(), repository.getPrUrl(), repository.getPrNumber(), null, null, null, true);
     }
 
     /** Резолв SCM-провайдера проекта рана; null/сбой → все статусы unavailable (ран не трогаем). */

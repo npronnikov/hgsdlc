@@ -211,6 +211,7 @@ export interface AuditTabProps {
   preFilterNodeExecutionId?: string | null;
   hideNodeExecutionFilter?: boolean;
   autoRefresh?: boolean;
+  enabled?: boolean;
   refreshIntervalMs?: number;
 }
 

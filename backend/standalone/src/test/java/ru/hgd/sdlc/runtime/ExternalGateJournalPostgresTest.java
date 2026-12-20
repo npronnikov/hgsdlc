@@ -22,6 +22,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
+import ru.hgd.sdlc.adapters.persistence.execution.events.RunReadState;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
@@ -193,16 +194,54 @@ class ExternalGateJournalPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test void journalFailureRollsBackGenericCallbackAndRetryCanResolve() {
+        long before = externalGateRevision();
         doThrow(new IllegalStateException("injected exchange failure")).when(exchanges).save(any());
         assertThrows(org.springframework.dao.InvalidDataAccessApiUsageException.class, () -> deliver("failed-write", true));
         assertTrue(callbackRows.findByExecutionIdAndDedupeKey(gateId, "failed-write").isEmpty());
         assertTrue(exchanges.findByExecutionIdOrderBySequenceNo(gateId).isEmpty());
         assertTrue(ownedCallbacks.findResult(gateId).isEmpty());
+        assertEquals(before, externalGateRevision());
         verifyNoInteractions(wake);
         doCallRealMethod().when(exchanges).save(any());
         assertEquals(ACCEPTED, deliver("failed-write", true).result());
         assertTrue(ownedCallbacks.findResult(gateId).isPresent());
         verify(wake).wakeAfterCommit(runId);
+        assertTrue(externalGateRevision() > before);
+    }
+
+    @Test void exchangeInsertUpdateAndDeleteInvalidateOnlyExternalGate() {
+        long initial = externalGateRevision();
+        long gate = sectionRevision("gate");
+        journal.appendExchange(outbound(gateId));
+        long inserted = externalGateRevision();
+        assertTrue(inserted > initial);
+        var exchange = exchanges.findByExecutionIdOrderBySequenceNo(gateId).getFirst();
+        var tx = new TransactionTemplate(transactionManager);
+        tx.executeWithoutResult(status -> {
+            var managed = exchanges.findById(exchange.getId()).orElseThrow();
+            managed.setDuplicateCount(1);
+        });
+        long updated = externalGateRevision();
+        assertTrue(updated > inserted);
+        tx.executeWithoutResult(status -> {
+            exchanges.deleteById(exchange.getId());
+            status.setRollbackOnly();
+        });
+        assertEquals(updated, externalGateRevision());
+        exchanges.deleteById(exchange.getId());
+        assertTrue(externalGateRevision() > updated);
+        assertEquals(gate, sectionRevision("gate"));
+    }
+
+    private long externalGateRevision() {
+        return sectionRevision("externalGate");
+    }
+
+    private long sectionRevision(String section) {
+        return jdbcTemplate.queryForObject("""
+                SELECT revision, read_state_json FROM run_read_revisions WHERE run_id=?
+                """, (rs, row) -> RunReadState.read(runId, rs.getLong(1), rs.getString(2)).orElseThrow()
+                .sectionRevisions().get(section), runId);
     }
 
     @Test void replayAfterJournalCommitCanResolveWithoutInsertingAgain() {

@@ -1,0 +1,30 @@
+id: run-console-sse-log
+version: "0.1"
+canonical_name: run-console-sse-log@0.1
+title: Run Console visible log polling
+start_node_id: logger
+failure_node_id: fail
+nodes:
+  - id: logger
+    type: command
+    title: Active log
+    execution_context: []
+    instruction: |
+      echo 'log started'
+      sleep 60
+    produced_artifacts: []
+    expected_mutations: []
+    on_success:
+      transition: done
+  - id: done
+    type: terminal
+    title: Done
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+  - id: fail
+    type: terminal
+    title: Fail
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

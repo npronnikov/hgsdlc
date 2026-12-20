@@ -3,7 +3,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Modal } from 'antd';
+import type { PropsWithChildren } from 'react';
 import { ApiRequestError, apiRequest } from '@shared/api/request';
+import { streamSseEvents } from '@shared/api/sse';
+import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
 import { fetchRuntimeSettingsLookup, i18n, message } from '@shared/index';
 import { useRunPolling } from '@shared/lib/useRunPolling';
 import { isSamePollPayload } from '@domains/runtime/lib';
@@ -72,6 +75,7 @@ vi.mock('../api', async () => {
 });
 
 vi.mock('@shared/api/request', async () => ({ ...await vi.importActual('@shared/api/request'), apiRequest: vi.fn() }));
+vi.mock('@shared/api/sse', async () => ({ ...await vi.importActual('@shared/api/sse'), streamSseEvents: vi.fn() }));
 
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
@@ -417,10 +421,10 @@ describe('useRunDetail.test', () => {
       ({ runId }) => useRunDetail({ runId }),
       { initialProps: { runId: 'run-a' } },
     );
-    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledWith('run-a', undefined));
+    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledWith('run-a', expect.any(AbortSignal)));
 
     rerender({ runId: 'run-b' });
-    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledWith('run-b', undefined));
+    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledWith('run-b', expect.any(AbortSignal)));
     expect(result.current.run).toBeNull();
     expect(result.current.nodes).toEqual([]);
     expect(result.current.loading).toBe(true);
@@ -551,7 +555,7 @@ describe('useRunDetail.test', () => {
     );
     const staleReload = result.current.reload;
     rerender({ runId: 'run-b' });
-    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledWith('run-b', undefined));
+    await waitFor(() => expect(fetchRunMock).toHaveBeenCalledWith('run-b', expect.any(AbortSignal)));
 
     let staleCompletion!: Promise<void>;
     act(() => {
@@ -1017,9 +1021,9 @@ describe('useRunList.test', () => {
       statuses: null,
       search: null,
       debugMode: false,
-    });
-    expect(fetchRunListCountsMock).toHaveBeenCalledWith(expect.objectContaining({ debugMode: false }));
-    expect(fetchRunCreatorsMock).toHaveBeenCalledWith(false);
+    }, expect.any(AbortSignal));
+    expect(fetchRunListCountsMock).toHaveBeenCalledWith(expect.objectContaining({ debugMode: false }), expect.any(AbortSignal));
+    expect(fetchRunCreatorsMock).toHaveBeenCalledWith(false, expect.any(AbortSignal));
     expect(result.current.total).toBe(12);
     expect(result.current.creators).toEqual(['admin', 'igor']);
     expect(result.current.stats).toEqual({
@@ -1036,17 +1040,17 @@ describe('useRunList.test', () => {
 
     await act(async () => { result.current.applyFilters({ status: 'active' }); });
     await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ statuses: ACTIVE_RUN_STATUSES }),
+      expect.objectContaining({ statuses: ACTIVE_RUN_STATUSES }), expect.any(AbortSignal),
     ));
 
     await act(async () => { result.current.applyFilters({ status: 'failed_group' }); });
     await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ statuses: FAILED_GROUP_STATUSES }),
+      expect.objectContaining({ statuses: FAILED_GROUP_STATUSES }), expect.any(AbortSignal),
     ));
 
     await act(async () => { result.current.applyFilters({ status: 'waiting_gate' }); });
     await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ statuses: ['waiting_gate'] }),
+      expect.objectContaining({ statuses: ['waiting_gate'] }), expect.any(AbortSignal),
     ));
   });
 
@@ -1055,12 +1059,12 @@ describe('useRunList.test', () => {
 
     await act(async () => { result.current.onPageChange(3, RUN_LIST_PAGE_SIZE); });
     await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 2 }),
+      expect.objectContaining({ page: 2 }), expect.any(AbortSignal),
     ));
 
     await act(async () => { result.current.applyFilters({ createdBy: 'igor' }); });
     await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 0, createdBy: 'igor' }),
+      expect.objectContaining({ page: 0, createdBy: 'igor' }), expect.any(AbortSignal),
     ));
   });
 
@@ -1069,7 +1073,7 @@ describe('useRunList.test', () => {
 
     await act(async () => { result.current.onPageChange(2, 50); });
     await waitFor(() => expect(fetchRunsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 1, size: 50 }),
+      expect.objectContaining({ page: 1, size: 50 }), expect.any(AbortSignal),
     ));
     expect(result.current.pageSize).toBe(50);
   });
@@ -1081,7 +1085,7 @@ describe('useRunList.test', () => {
     const { result } = await renderSettled({ initialStatusFilter: 'active' });
 
     expect(fetchRunsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ statuses: expect.arrayContaining(['stopping']) }),
+      expect.objectContaining({ statuses: expect.arrayContaining(['stopping']) }), expect.any(AbortSignal),
     );
     expect(result.current.stats.active).toBe(1);
   });
@@ -1094,5 +1098,64 @@ describe('useRunList.test', () => {
     const { result } = await renderSettled();
 
     expect(result.current.stats.active).toBe(ACTIVE_RUN_STATUSES.length);
+  });
+
+  it('polls the list and counts even when the current page is empty or terminal', async () => {
+    vi.useFakeTimers();
+    useRunPollingMock.mockImplementation((...args) => useRunPollingActual.useRunPolling!(...args));
+    fetchRunsMock.mockResolvedValueOnce([]).mockResolvedValue([{ run_id: 'r-1', status: 'completed' }]);
+    fetchRunListCountsMock.mockResolvedValueOnce({ count: 0 }).mockResolvedValue({ count: 1, by_status: { completed: 1 } });
+    const { result, unmount } = renderHook(() => useRunList());
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(result.current.total).toBe(0);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(result.current.runs).toEqual([{ run_id: 'r-1', status: 'completed' }]);
+      expect(result.current.stats.completed).toBe(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(fetchRunsMock).toHaveBeenCalledTimes(3);
+      expect(fetchRunListCountsMock).toHaveBeenCalledTimes(3);
+      expect(fetchProjectsMock).toHaveBeenCalledTimes(1);
+      expect(fetchRunCreatorsMock).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops list fallback after a full SSE snapshot and resumes after the stream becomes disabled', async () => {
+    vi.useFakeTimers();
+    useRunPollingMock.mockImplementation((...args) => useRunPollingActual.useRunPolling!(...args));
+    let connected: Parameters<typeof streamSseEvents>[0] | undefined;
+    let disconnect: (() => void) | undefined;
+    vi.mocked(streamSseEvents).mockReset().mockResolvedValueOnce('disabled').mockImplementationOnce((options) => {
+      connected = options;
+      return new Promise((resolve) => {
+        disconnect = () => resolve('closed');
+        options.signal.addEventListener('abort', disconnect, { once: true });
+      });
+    }).mockResolvedValue('disabled');
+    const wrapper = ({ children }: PropsWithChildren) => <RunEventSessionContext.Provider value="list-session">{children}</RunEventSessionContext.Provider>;
+    const { result, unmount } = renderHook(() => useRunList(), { wrapper });
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(fetchRunsMock).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(36_000); });
+      expect(connected).toBeDefined();
+      act(() => connected!.onEvent({ event: 'run.snapshot', data: JSON.stringify({
+        schemaVersion: 1, snapshotId: 'snapshot', part: 0, complete: true, runs: [],
+        counts: { total: 0, byStatus: {} },
+      }) }));
+      const duringSse = fetchRunsMock.mock.calls.length;
+      expect(result.current.total).toBe(0);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(fetchRunsMock).toHaveBeenCalledTimes(duringSse);
+      await act(async () => { disconnect!(); await vi.advanceTimersByTimeAsync(7000); });
+      expect(fetchRunsMock.mock.calls.length).toBeGreaterThan(duringSse);
+      expect(result.current.total).toBe(12);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
   });
 });

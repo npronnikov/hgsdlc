@@ -148,6 +148,9 @@ import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
+import ru.hgd.sdlc.adapters.persistence.execution.events.RunReadState;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -3346,6 +3349,14 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     void onlyCurrentOwnerCanRecordTheMergeOutcomeOnce() throws Exception {
         var owner = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
+        var firstRepo = runBindings.findByRunIdOrderBySelectionOrderAscAliasAsc(runId).getFirst();
+        runBindings.updatePublishState(runId, firstRepo.getAlias(), RunPublishStatus.SUCCEEDED, RunPublishStatus.SUCCEEDED,
+                RunPublishStatus.SUCCEEDED, "source-sha", "https://scm.invalid/first/pulls/1", 1);
+        runBindings.saveAll(List.of(RunRepositoryEntity.builder().id(UUID.randomUUID()).runId(runId).alias("web")
+                .repoUrl("https://scm.invalid/web.git").targetBranch("main").workBranch("work").selectionOrder(1)
+                .publishStatus(RunPublishStatus.SUCCEEDED).pushStatus(RunPublishStatus.SUCCEEDED)
+                .prStatus(RunPublishStatus.SUCCEEDED).prUrl("https://scm.invalid/web/pulls/2").prNumber(2)
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build()));
         var other = registerWorker("worker-2", "compatible", settingsRevision());
         jdbcTemplate.update("UPDATE runs SET status = 'AWAITING_MERGE', publish_status = 'RUNNING' WHERE id = ?", runId);
 
@@ -3355,19 +3366,59 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertTrue(queue.findOwnedAwaitingMerge(other, null, 1).isEmpty());
         var foreign = new RunWork(runId, other.workerId(), other.incarnationId(), waiting.resourceVersion(),
                 waiting.nodeId(), waiting.attemptId());
-        assertFalse(publication.completeOwnedMerge(foreign, 2));
+        var merged = new RunPrStateView(firstRepo.getAlias(), "https://scm.invalid/first/pulls/1", 1, true, true, "sha-1", false);
+        var open = new RunPrStateView("web", "https://scm.invalid/web/pulls/2", 2, false, false, null, false);
+        var unavailable = new RunPrStateView("web", open.prUrl(), open.prNumber(), null, null, null, true);
+        var partial = List.of(merged, open);
+        assertFalse(publication.observeOwnedMerge(foreign, partial));
+        assertTrue(runReadState(runId).pullRequests().isEmpty());
+        var closed = new RunPrStateView(merged.alias(), merged.prUrl(), merged.prNumber(), false, true, null, false);
+        assertTrue(publication.observeOwnedMerge(waiting, List.of(closed, unavailable)));
+        assertEquals(RunStatus.AWAITING_MERGE, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(List.of(closed, unavailable), runReadState(runId).pullRequests().orElseThrow());
+        assertTrue(publication.observeOwnedMerge(waiting, List.of(merged, unavailable)));
+        assertEquals(RunStatus.AWAITING_MERGE, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(List.of(merged, unavailable), runReadState(runId).pullRequests().orElseThrow());
+        assertTrue(publication.observeOwnedMerge(waiting, partial));
+        assertEquals(partial, runReadState(runId).pullRequests().orElseThrow());
+        long partialRevision = runReadState(runId).sectionRevisions().get("pullRequests");
+        long revision = runReadRevision(runId);
+        assertTrue(publication.observeOwnedMerge(waiting, partial));
+        assertEquals(revision, runReadRevision(runId));
+        assertEquals(partialRevision, runReadState(runId).sectionRevisions().get("pullRequests"));
+        assertEquals(waiting, queue.findOwnedAwaitingMerge(owner, null, 1).getFirst());
 
         var replacement = replaceOwnedInputWorker(owner);
         assertTrue(queue.findOwnedAwaitingMerge(owner, null, 1).isEmpty());
-        assertFalse(publication.completeOwnedMerge(waiting, 2));
+        assertFalse(publication.observeOwnedMerge(waiting, partial));
         var current = queue.findOwnedAwaitingMerge(replacement, null, 1).getFirst();
-        assertTrue(publication.completeOwnedMerge(current, 2));
-        assertFalse(publication.completeOwnedMerge(current, 2));
-        assertFalse(publication.rejectOwnedMerge(current, List.of("main"), 2));
+        // A PR may have been replaced without changing the execution fence.
+        runBindings.updatePublishState(runId, "web", RunPublishStatus.SUCCEEDED, RunPublishStatus.SUCCEEDED,
+                RunPublishStatus.SUCCEEDED, "source-sha", "https://scm.invalid/web/pulls/3", 3);
+        assertTrue(runReadState(runId).pullRequests().isEmpty());
+        var stale = List.of(merged, new RunPrStateView("web", open.prUrl(), open.prNumber(), true, true, "sha-2", false));
+        assertFalse(publication.observeOwnedMerge(current, stale));
+        assertEquals(RunStatus.AWAITING_MERGE, runRepository.findById(runId).orElseThrow().getStatus());
+        assertTrue(runReadState(runId).pullRequests().isEmpty());
+        var complete = List.of(merged, new RunPrStateView("web", "https://scm.invalid/web/pulls/3", 3, true, true, "sha-3", false));
+        assertTrue(publication.observeOwnedMerge(current, complete));
+        assertFalse(publication.observeOwnedMerge(current, complete));
+        assertFalse(publication.observeOwnedMerge(current,
+                List.of(merged, new RunPrStateView("web", "https://scm.invalid/web/pulls/3", 3, false, true, null, false))));
         assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(complete, runReadState(runId).pullRequests().orElseThrow());
         assertEquals(1, jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM audit_events WHERE run_id = ? AND event_type = 'publish_pr_group_merged'
                 """, Integer.class, runId));
+    }
+
+    private long runReadRevision(UUID runId) {
+        return jdbcTemplate.queryForObject("SELECT revision FROM run_read_revisions WHERE run_id = ?", Long.class, runId);
+    }
+
+    private RunReadState runReadState(UUID runId) {
+        return jdbcTemplate.queryForObject("SELECT revision, read_state_json FROM run_read_revisions WHERE run_id = ?",
+                (rs, row) -> RunReadState.read(runId, rs.getLong(1), rs.getString(2)).orElseThrow(), runId);
     }
 
     @Test

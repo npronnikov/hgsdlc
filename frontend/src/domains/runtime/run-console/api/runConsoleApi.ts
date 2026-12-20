@@ -60,22 +60,25 @@ function runListQueryString(query: RunListQuery): string {
 /**
  * Страница списка прогонов (серверная пагинация/фильтрация).
  */
-export function fetchRuns(query: RunListQuery = {}): Promise<unknown[]> {
-  return apiRequest<unknown[]>(`/runs${runListQueryString(query)}`);
+export function fetchRuns(query: RunListQuery = {}, signal?: AbortSignal): Promise<unknown[]> {
+  const path = `/runs${runListQueryString(query)}`;
+  return signal ? apiRequest<unknown[]>(path, { signal }) : apiRequest<unknown[]>(path);
 }
 
 /**
  * Счётчики текущего фильтра: total + разбивка по статусам (карточки-сводки).
  */
-export function fetchRunListCounts(query: RunListQuery = {}): Promise<RunListCountsResponse> {
-  return apiRequest<RunListCountsResponse>(`/runs/count${runListQueryString(query)}`);
+export function fetchRunListCounts(query: RunListQuery = {}, signal?: AbortSignal): Promise<RunListCountsResponse> {
+  const path = `/runs/count${runListQueryString(query)}`;
+  return signal ? apiRequest<RunListCountsResponse>(path, { signal }) : apiRequest<RunListCountsResponse>(path);
 }
 
 /**
  * Уникальные авторы доступных ранов (опции фильтра по пользователю).
  */
-export function fetchRunCreators(debugMode?: boolean): Promise<string[]> {
-  return apiRequest<string[]>(`/runs/creators${debugMode == null ? '' : `?debug_mode=${debugMode}`}`);
+export function fetchRunCreators(debugMode?: boolean, signal?: AbortSignal): Promise<string[]> {
+  const path = `/runs/creators${debugMode == null ? '' : `?debug_mode=${debugMode}`}`;
+  return signal ? apiRequest<string[]>(path, { signal }) : apiRequest<string[]>(path);
 }
 
 /**
@@ -83,8 +86,8 @@ export function fetchRunCreators(debugMode?: boolean): Promise<string[]> {
  * Делегирует к @shared/api/lookups; сохранён прежний return-тип unknown[] (caller'ы
  * useRunProjects/useRunList делают find по id+name — этого хватает, овертайпить не нужно).
  */
-export function fetchProjects(): Promise<unknown[]> {
-  return fetchProjectsLookup();
+export function fetchProjects(signal?: AbortSignal): Promise<unknown[]> {
+  return signal ? fetchProjectsLookup({ signal }) : fetchProjectsLookup();
 }
 
 /**

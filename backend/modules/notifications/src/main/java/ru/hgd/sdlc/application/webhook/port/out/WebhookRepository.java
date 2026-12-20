@@ -13,8 +13,10 @@ public interface WebhookRepository {
     List<OutboundHookEntity> findOutboundHooksByProjectId(UUID projectId);
     List<OutboundHookEntity> findOutboundHooksByProjectIdAndEvent(UUID projectId, WebhookEvent event);
     Optional<OutboundHookEntity> findOutboundHookById(UUID id);
+    Optional<OutboundHookEntity> findOutboundHookForUpdate(UUID projectId, UUID id);
     Optional<OutboundHookEntity> findOutboundHookByProjectIdAndName(UUID projectId, String name);
     OutboundHookEntity saveOutboundHook(OutboundHookEntity entity);
+    void invalidateOutboundHookRecords(UUID hookId);
     void deleteOutboundHook(OutboundHookEntity entity);
 
 

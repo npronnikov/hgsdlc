@@ -76,6 +76,13 @@ public class HookManagementService implements WebhookUseCase {
                 .orElseThrow(() -> new NotFoundException("Outbound hook not found: " + id));
     }
 
+    private OutboundHookEntity requireHookForUpdate(UUID projectId, UUID id) {
+        requireProject(projectId);
+        // Compare and change the name under the same lock as the FK checks of new deliveries.
+        return webhookRepository.findOutboundHookForUpdate(projectId, id)
+                .orElseThrow(() -> new NotFoundException("Outbound hook not found: " + id));
+    }
+
     @Transactional
     public HookView updateOutbound(
             UUID projectId,
@@ -88,13 +95,16 @@ public class HookManagementService implements WebhookUseCase {
             String headerName,
             String token
     ) {
-        OutboundHookEntity entity = requireHook(projectId, id);
+        OutboundHookEntity entity = requireHookForUpdate(projectId, id);
         String normalizedName = normalizeName(name);
         webhookRepository.findOutboundHookByProjectIdAndName(projectId, normalizedName)
                 .filter(existing -> !existing.getId().equals(id))
                 .ifPresent(existing -> {
                     throw new ValidationException("Outbound hook already exists: " + normalizedName);
                 });
+        if (!normalizedName.equals(entity.getName())) {
+            webhookRepository.invalidateOutboundHookRecords(id);
+        }
         entity.setName(normalizedName);
         entity.setDisplayName(nonBlank(displayName, "display_name"));
         entity.setUrl(nonBlank(url, "url"));
@@ -107,7 +117,7 @@ public class HookManagementService implements WebhookUseCase {
 
     @Transactional
     public void deleteOutbound(UUID projectId, UUID id) {
-        webhookRepository.deleteOutboundHook(requireHook(projectId, id));
+        webhookRepository.deleteOutboundHook(requireHookForUpdate(projectId, id));
     }
 
     public WebhookSettings settings(UUID projectId) {

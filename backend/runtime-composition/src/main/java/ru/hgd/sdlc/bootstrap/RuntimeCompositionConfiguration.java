@@ -18,6 +18,8 @@ import ru.hgd.sdlc.bootstrap.scheduling.SchedulerReceiverConfiguration;
         RuntimePersistenceConfiguration.class,
         ru.hgd.sdlc.bootstrap.analytics.WorkerMetricBindingsConfiguration.class,
         ru.hgd.sdlc.bootstrap.notifications.NotificationContextAdapter.class,
+        ru.hgd.sdlc.bootstrap.notifications.OutboundRecordChangeBridge.class,
+        GateReviewReadInvalidationConfiguration.class,
         BenchmarkOwnerReadQueriesConfiguration.class,
         ScmReadConfiguration.class,
         WorkerWriterFenceHealthIndicator.class,

@@ -263,6 +263,7 @@ export function AuditTab({
   preFilterNodeExecutionId,
   hideNodeExecutionFilter = false,
   autoRefresh = false,
+  enabled = true,
   refreshIntervalMs = 2000,
 }: AuditTabProps): JSX.Element {
   const { t } = useTranslation();
@@ -272,6 +273,7 @@ export function AuditTab({
     preFilterNodeExecutionId,
     hideNodeExecutionFilter,
     autoRefresh,
+    enabled,
     refreshIntervalMs,
   });
 

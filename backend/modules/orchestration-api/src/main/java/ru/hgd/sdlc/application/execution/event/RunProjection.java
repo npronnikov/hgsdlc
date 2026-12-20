@@ -40,6 +40,7 @@ public record RunProjection(
         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean attemptsComplete,
         List<Repository> repositories,
         boolean repositoriesComplete,
+        @JsonInclude(JsonInclude.Include.NON_NULL) SectionRevisions sectionRevisions,
         @JsonInclude(JsonInclude.Include.NON_NULL) Set<RunChangeKind> changes
 ) {
     public RunProjection withChildren(Gate gate, List<Attempt> nodes, Boolean nodesComplete,
@@ -48,7 +49,7 @@ public record RunProjection(
                 queuedReason, queuedGateId, createdAt, startedAt, finishedAt, clearedAt, createdBy, flowCanonicalName,
                 launchSource, debugMode, targetBranch, workBranch, publishMode, publishStatus, publishErrorStep,
                 errorCode, workerId, featureRequestPreview, resourceVersion, audit, gate, nodes, nodesComplete, repos,
-                reposComplete, changes);
+                reposComplete, sectionRevisions, changes);
     }
 
     public RunProjection withChanges(Set<RunChangeKind> kinds) {
@@ -56,8 +57,11 @@ public record RunProjection(
                 queuedReason, queuedGateId, createdAt, startedAt, finishedAt, clearedAt, createdBy, flowCanonicalName,
                 launchSource, debugMode, targetBranch, workBranch, publishMode, publishStatus, publishErrorStep,
                 errorCode, workerId, featureRequestPreview, resourceVersion, auditCount, currentGate, attempts,
-                attemptsComplete, repositories, repositoriesComplete, kinds);
+                attemptsComplete, repositories, repositoriesComplete, sectionRevisions, kinds);
     }
+
+    public record SectionRevisions(int schemaVersion, long gate, long audit, long externalGate,
+                                   long outboundHooks, long pullRequests) {}
 
     public record Gate(UUID gateId, UUID nodeExecutionId, String nodeId, String gateKind,
                        String status, String assigneeRole, Instant openedAt, Instant closedAt, long resourceVersion) {}

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { streamSseEvents } from '@shared/api/sse';
+import { ApiRequestError } from '@shared/api/request';
 import { EMPTY_RUN_FEED, RunFeedReducer, runEventPath, subscribeRunFeed, type RunFeedState, type RunProjection } from './runEventFeed';
 import { mergeAttemptProjections, mergeRunPage, mergeRunProjection, runDetailChanged } from './runEventProjection';
 
@@ -15,6 +16,10 @@ const projection = (revision: number, patch: Partial<RunProjection> = {}): RunPr
   resourceVersion: revision, currentGate: null, repositories: [], repositoriesComplete: true, ...patch,
 });
 const frame = (event: string, data: unknown) => ({ event, data: JSON.stringify(data) });
+const sections = (patch: Partial<NonNullable<RunProjection['sectionRevisions']>> = {}):
+NonNullable<RunProjection['sectionRevisions']> => ({
+  schemaVersion: 1, gate: 0, audit: 0, externalGate: 0, outboundHooks: 0, pullRequests: 0, ...patch,
+});
 const snapshot = (runs: RunProjection[], extra: Record<string, unknown> = {}) => frame('run.snapshot', {
   schemaVersion: 1, snapshotId: 'snap', part: 0, complete: true, runs, ...extra,
 });
@@ -84,6 +89,39 @@ describe('Run event reducer', () => {
       .toBe('/events/runs?runId=a&runId=b&projectId=p&status=completed%2Cfailed');
     expect(runEventPath({ view: 'overview' })).toBe('/events/runs?view=overview');
   });
+
+  it('uses the complete section projection to retain coalesced changes and ignores older updates', () => {
+    const reducer = new RunFeedReducer(true);
+    expect(reducer.accept(snapshot([projection(2, { sectionRevisions: sections({ gate: 2 }) })],
+      { complete: false }))).toBe(EMPTY_RUN_FEED);
+    const ready = reducer.accept(snapshot([], { part: 1 }));
+    expect(ready.sectionReadyRunIds).toEqual(['run-1']);
+    const next = reducer.accept(frame('run.updated', projection(4, { changes: ['GATE_CHANGED'],
+      sectionRevisions: sections({ gate: 3, audit: 4 }) })));
+    expect(next.sectionReadyRunIds).toEqual(['run-1']);
+    expect(next.runs[0]?.sectionRevisions).toMatchObject({ gate: 3, audit: 4 });
+    expect(reducer.accept(frame('run.updated', projection(3, { sectionRevisions: sections({ gate: 3 }) })))).toBe(next);
+  });
+
+  it('does not trust sections in old or malformed projections until another complete snapshot', () => {
+    const reducer = new RunFeedReducer(true);
+    expect(reducer.accept(snapshot([projection(1)])).sectionReadyRunIds).toEqual([]);
+    expect(reducer.accept(frame('run.updated', projection(2, { sectionRevisions: sections({ gate: 2 }) })))
+      .sectionReadyRunIds).toEqual([]);
+    expect(reducer.accept(snapshot([projection(2, { sectionRevisions: sections({ gate: 2 }) })]))
+      .sectionReadyRunIds).toEqual(['run-1']);
+    const invalid = reducer.accept(frame('run.updated', projection(3, { sectionRevisions: sections({ audit: 4 }) })));
+    expect(invalid.ready).toBe(true);
+    expect(invalid.runs[0]?.sectionRevisions).toBeUndefined();
+    expect(invalid.sectionReadyRunIds).toEqual([]);
+    expect(reducer.accept(frame('run.updated', projection(4, { sectionRevisions: sections({ gate: 2, audit: 4 }) })))
+      .sectionReadyRunIds).toEqual([]);
+    expect(reducer.accept(snapshot([projection(4, { sectionRevisions: sections({ gate: 2, audit: 4 }) })]))
+      .sectionReadyRunIds).toEqual(['run-1']);
+    const regressed = reducer.accept(frame('run.updated', projection(5, { sectionRevisions: sections({ gate: 1, audit: 4 }) })));
+    expect(regressed.ready).toBe(true);
+    expect(regressed.sectionReadyRunIds).toEqual([]);
+  });
 });
 
 describe('Run projection merging', () => {
@@ -115,6 +153,20 @@ describe('Run projection merging', () => {
     expect(mergeRunPage([rest], [projection(10)])).toHaveLength(1);
     expect(runDetailChanged(projection(5), projection(6, { resourceVersion: 5, changes: ['RUN_CHANGED'] }))).toBe(true);
     expect(runDetailChanged(projection(5), projection(6, { changes: ['AUDIT_CHANGED'] }))).toBe(false);
+  });
+
+  it('refreshes real repository changes but skips an observation-only PR event', () => {
+    const first = projection(1, { sectionRevisions: sections({ pullRequests: 1 }), resourceVersion: 1,
+      repositories: [{ alias: 'main', publishStatus: 'SUCCEEDED', pushStatus: 'SUCCEEDED', prStatus: 'CREATED',
+        publishCommitSha: 'sha', prNumber: 1, resourceVersion: 1 }] });
+    const observed = { ...first, revision: 2, changes: ['REPOSITORY_CHANGED'],
+      sectionRevisions: sections({ pullRequests: 2 }) };
+    expect(runDetailChanged(first, observed)).toBe(false);
+    expect(runDetailChanged(first, { ...observed, sectionRevisions: undefined })).toBe(true);
+    expect(runDetailChanged(first, { ...observed, changes: ['RUN_CHANGED'] })).toBe(true);
+    // The local change kind may be from an earlier notification than the actual projection.
+    expect(runDetailChanged(first, { ...observed, changes: ['GATE_CHANGED'],
+      repositories: [{ ...first.repositories[0]!, prNumber: 3, resourceVersion: 2 }] })).toBe(true);
   });
 });
 
@@ -170,5 +222,44 @@ describe('shared stream subscriptions', () => {
     expect(states.at(-1)?.ready).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(vi.mocked(streamSseEvents)).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears previously authorized data on 204 after a healthy connection', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    let deliver!: Parameters<typeof streamSseEvents>[0]['onEvent'];
+    let disconnect!: () => void;
+    vi.mocked(streamSseEvents).mockReset()
+      .mockImplementationOnce((options) => new Promise((resolve) => {
+        deliver = options.onEvent;
+        disconnect = () => resolve('closed');
+      }))
+      .mockResolvedValue('disabled');
+    const states: RunFeedState[] = [];
+    subscriber('session', '/events/runs?runId=run-1', states);
+    deliver(snapshot([projection(2, { sectionRevisions: sections({ gate: 2 }) })]));
+    expect(states.at(-1)?.sectionReadyRunIds).toEqual(['run-1']);
+    disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(states.at(-1)).toMatchObject({ ready: false, invalidated: true, runs: [] });
+  });
+
+  it('invalidates protected data on a forbidden reconnect response', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    let deliver!: Parameters<typeof streamSseEvents>[0]['onEvent'];
+    let disconnect!: () => void;
+    vi.mocked(streamSseEvents).mockReset()
+      .mockImplementationOnce((options) => new Promise((resolve) => {
+        deliver = options.onEvent;
+        disconnect = () => resolve('closed');
+      }))
+      .mockRejectedValue(new ApiRequestError('Forbidden', undefined, [], 403));
+    const states: RunFeedState[] = [];
+    subscriber('session', '/events/runs?runId=run-1', states);
+    deliver(snapshot([projection(2)]));
+    disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(states.at(-1)).toMatchObject({ ready: false, invalidated: true, runs: [] });
   });
 });

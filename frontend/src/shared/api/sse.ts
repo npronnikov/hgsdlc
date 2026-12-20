@@ -8,6 +8,7 @@
 
 import {
   API_PREFIX,
+  ApiRequestError,
   TOKEN_KEY,
   notifyUnauthorized,
   unauthorizedError,
@@ -81,7 +82,7 @@ export async function streamSseEvents({
     if (response.status === 401) notifyUnauthorized(path);
     const text = await response.text();
     if (response.status === 401) throw unauthorizedError(text);
-    throw new Error(text || response.statusText);
+    throw new ApiRequestError(text || response.statusText, undefined, [], response.status);
   }
 
   const contentType = response.headers.get('content-type') ?? '';

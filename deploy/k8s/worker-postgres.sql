@@ -40,7 +40,7 @@ GRANT UPDATE (last_error) ON workspace_cleanup_jobs TO hgsdlc_worker;
 GRANT SELECT, INSERT ON audit_events, benchmark_case_evidence, benchmark_process_metrics,
   outbound_hook_record, run_external_gate_binding, run_input_files, worker_metric_samples TO hgsdlc_worker;
 GRANT SELECT, INSERT ON run_read_revisions TO hgsdlc_worker;
-GRANT UPDATE (project_id, revision) ON run_read_revisions TO hgsdlc_worker;
+GRANT UPDATE (project_id, revision, read_state_json) ON run_read_revisions TO hgsdlc_worker;
 
 -- A Worker may create an assigned benchmark candidate and update the execution's mutable ORM fields.
 -- Rebinding the permanent owner and changing immutable launch fields are not Worker operations.

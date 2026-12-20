@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.webhook.NotificationOutbox;
@@ -29,8 +30,9 @@ public class WebhookPersistenceConfiguration {
     public WebhookRepository webhookRepository(
             OutboundHookJpaRepository outboundHooks,
             RunOutboundHookJpaRepository runOutboundHooks,
-            OutboundHookRecordJpaRepository outboundRecords
+            OutboundHookRecordJpaRepository outboundRecords,
+            ApplicationEventPublisher events
     ) {
-        return new WebhookRepositoryImpl(outboundHooks, runOutboundHooks, outboundRecords);
+        return new WebhookRepositoryImpl(outboundHooks, runOutboundHooks, outboundRecords, events);
     }
 }

@@ -119,6 +119,17 @@ export function mergeRunPage<T extends object>(previous: readonly T[], projectio
 
 const TERMINAL = new Set(['COMPLETED', 'FAILED', 'PUBLISH_FAILED', 'CANCELLED', 'CRASHED', 'SUCCEEDED']);
 
+function repositoriesChanged(previous: RunProjection, next: RunProjection): boolean {
+  if (previous.repositoriesComplete !== next.repositoriesComplete
+      || previous.repositories.length !== next.repositories.length) return true;
+  return next.repositories.some((repo, index) => {
+    const old = previous.repositories[index];
+    return !old || old.alias !== repo.alias || old.resourceVersion !== repo.resourceVersion || old.publishStatus !== repo.publishStatus
+      || old.pushStatus !== repo.pushStatus || old.prStatus !== repo.prStatus
+      || old.publishCommitSha !== repo.publishCommitSha || old.prNumber !== repo.prNumber;
+  });
+}
+
 /** Rich metadata changes are fetched only by the active detail surface, not by list subscribers. */
 export function runDetailChanged(previous: RunProjection | undefined, next: RunProjection): boolean {
   if (!previous || previous.runId !== next.runId || next.revision <= previous.revision) return false;
@@ -127,7 +138,11 @@ export function runDetailChanged(previous: RunProjection | undefined, next: RunP
   if (previous.errorCode !== next.errorCode || previous.clearedAt !== next.clearedAt
       || previous.status !== next.status && TERMINAL.has(next.status.toUpperCase())) return true;
   if (next.debugMode && previous.resourceVersion !== next.resourceVersion) return true;
-  if (next.changes?.includes('REPOSITORY_CHANGED')) return true;
+  if (previous.sectionRevisions != null && next.sectionRevisions != null && repositoriesChanged(previous, next)) return true;
+  if (next.changes?.includes('REPOSITORY_CHANGED')
+      && (previous.sectionRevisions == null || next.sectionRevisions == null
+        || previous.sectionRevisions.pullRequests === next.sectionRevisions.pullRequests
+        || repositoriesChanged(previous, next))) return true;
   if (next.changes?.includes('RUN_CHANGED') && previous.resourceVersion === next.resourceVersion) return true;
   // Reconnect snapshot has no change kinds. Refresh rich details once after a missed revision.
   return next.changes == null;

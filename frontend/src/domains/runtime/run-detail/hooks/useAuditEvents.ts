@@ -5,9 +5,11 @@
  * Перенос useEffect/useCallback из v1 AuditTab в dedicated hook.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
+import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
+import { useRunSectionRefresh } from '@shared/lib/useRunSectionRefresh';
 import { fetchAuditEvents } from '../api';
 import type { AuditEvent, NodeExecutionLike } from '../model';
 
@@ -17,6 +19,7 @@ export interface UseAuditEventsArgs {
   preFilterNodeExecutionId?: string | null;
   hideNodeExecutionFilter?: boolean;
   autoRefresh?: boolean;
+  enabled?: boolean;
   refreshIntervalMs?: number;
 }
 
@@ -43,6 +46,7 @@ export function useAuditEvents({
   preFilterNodeExecutionId,
   hideNodeExecutionFilter = false,
   autoRefresh = false,
+  enabled = true,
   refreshIntervalMs = 2000,
 }: UseAuditEventsArgs): UseAuditEventsResult {
   const [events, setEvents] = useState<AuditEvent[]>([]);
@@ -55,6 +59,7 @@ export function useAuditEvents({
   const [loading, setLoading] = useState(false);
 
   const { t } = useTranslation();
+  const session = useContext(RunEventSessionContext);
 
   const nodeExecutionOptions = useMemo(() => {
     const seen = new Map<string, { value: string; label: string }>();
@@ -81,52 +86,111 @@ export function useAuditEvents({
     ? (preFilterNodeExecutionId || undefined)
     : filterNodeExecutionId;
 
-  const fetchMore = useCallback(
-    async (cursor: string | null) => {
-      if (!runId) {
-        setEvents([]);
-        setNextCursor(null);
-        setHasMore(false);
-        return;
+  const context = JSON.stringify([runId, session, effectiveNodeExecutionId, filterEventType, filterActorType]);
+  const pages = useRef(1);
+  const sequence = useRef(0);
+  const pagination = useRef<AbortController | null>(null);
+  const activeRead = useRef(false);
+  const contextRef = useRef(context);
+  contextRef.current = context;
+  const clearRead = useCallback(() => {
+    sequence.current += 1;
+    pagination.current?.abort();
+    pagination.current = null;
+    activeRead.current = false;
+    pages.current = 1;
+    setEvents([]);
+    setNextCursor(null);
+    setHasMore(false);
+    setLoading(false);
+    setExpandedEventKeys([]);
+  }, []);
+
+  useLayoutEffect(() => {
+    clearRead();
+    return () => {
+      sequence.current += 1;
+      pagination.current?.abort();
+      activeRead.current = false;
+    };
+  }, [context, enabled, clearRead]);
+
+  const readPage = useCallback((cursor: string | null, signal: AbortSignal) =>
+    fetchAuditEvents(runId!, {
+      nodeExecutionId: effectiveNodeExecutionId || undefined,
+      eventType: filterEventType,
+      actorType: filterActorType,
+      cursor,
+      limit: 50,
+    }, signal), [runId, effectiveNodeExecutionId, filterEventType, filterActorType]);
+
+  const refresh = useRunSectionRefresh(async (signal) => {
+    if (!runId) return;
+    pagination.current?.abort();
+    pagination.current = null;
+    const request = ++sequence.current;
+    const owns = () => !signal.aborted && contextRef.current === context && sequence.current === request;
+    activeRead.current = true;
+    setLoading(true);
+    try {
+      const loaded: AuditEvent[] = [];
+      let cursor: string | null = null;
+      let more = false;
+      for (let page = 0; page < pages.current; page += 1) {
+        const data = await readPage(cursor, signal);
+        if (!owns()) return;
+        loaded.push(...(data.events || []));
+        cursor = data.next_cursor || null;
+        more = Boolean(data.has_more);
+        if (!more || !cursor) break;
       }
-      setLoading(true);
-      try {
-        const data = await fetchAuditEvents(runId, {
-          nodeExecutionId: effectiveNodeExecutionId || undefined,
-          eventType: filterEventType,
-          actorType: filterActorType,
-          cursor,
-          limit: 50,
-        });
-        if (cursor) {
-          setEvents((prev) => [...prev, ...(data.events || [])]);
-        } else {
-          setEvents(data.events || []);
-        }
-        setNextCursor(data.next_cursor || null);
-        setHasMore(Boolean(data.has_more));
-      } catch (err) {
+      if (owns()) {
+        setEvents(loaded);
+        setNextCursor(cursor);
+        setHasMore(more);
+      }
+    } catch (err) {
+      if (owns()) {
         message.errorFrom(err, t('runInfo.failedToLoadAudit'));
-      } finally {
+        if ([401, 403].includes((err as { status?: number }).status ?? 0)) clearRead();
+        throw err;
+      }
+    } finally {
+      if (owns()) {
+        activeRead.current = false;
         setLoading(false);
       }
-    },
-    [effectiveNodeExecutionId, filterActorType, filterEventType, runId, t],
-  );
-
-  useEffect(() => {
-    fetchMore(null);
-  }, [fetchMore]);
-
-  useEffect(() => {
-    if (!autoRefresh || !runId) {
-      return undefined;
     }
-    const timerId = window.setInterval(() => {
-      fetchMore(null);
-    }, Math.max(1000, refreshIntervalMs));
-    return () => window.clearInterval(timerId);
-  }, [autoRefresh, fetchMore, refreshIntervalMs, runId]);
+  }, {
+    runId, section: 'audit', resourceKey: JSON.stringify([context, autoRefresh]), enabled: enabled && Boolean(runId),
+    repeat: autoRefresh, intervalMs: Math.max(1000, refreshIntervalMs), onInvalidate: clearRead,
+  });
+
+  const fetchMore = useCallback(async (cursor: string | null) => {
+    if (!cursor) return refresh();
+    if (!runId || !enabled || activeRead.current || pagination.current) return;
+    const controller = new AbortController();
+    pagination.current = controller;
+    const request = ++sequence.current;
+    const owns = () => !controller.signal.aborted && contextRef.current === context && sequence.current === request;
+    setLoading(true);
+    try {
+      const data = await readPage(cursor, controller.signal);
+      if (!owns()) return;
+      pages.current += 1;
+      setEvents((prev) => [...prev, ...(data.events || [])]);
+      setNextCursor(data.next_cursor || null);
+      setHasMore(Boolean(data.has_more));
+    } catch (err) {
+      if (owns()) {
+        message.errorFrom(err, t('runInfo.failedToLoadAudit'));
+        if ([401, 403].includes((err as { status?: number }).status ?? 0)) clearRead();
+      }
+    } finally {
+      if (pagination.current === controller) pagination.current = null;
+      if (owns()) setLoading(false);
+    }
+  }, [context, enabled, readPage, refresh, runId, t, clearRead]);
 
   useEffect(() => {
     setExpandedEventKeys([]);

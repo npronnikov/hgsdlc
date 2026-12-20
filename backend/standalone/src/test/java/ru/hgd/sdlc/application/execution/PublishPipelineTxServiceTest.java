@@ -10,6 +10,8 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -106,7 +108,8 @@ class PublishPipelineTxServiceTest {
                 Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class),
-                Mockito.mock(RunWorkerQueueRepository.class)
+                Mockito.mock(RunWorkerQueueRepository.class),
+                Mockito.mock(RunChangeRecorder.class)
         );
 
         RunEntity updated = service.markPublishAwaitingMerge(run.getId());
@@ -131,19 +134,26 @@ class PublishPipelineTxServiceTest {
         var work = new RunWork(runId, "worker-1", UUID.randomUUID(), run.getResourceVersion(), run.getCurrentNodeId(), null);
         RunWorkerQueueRepository queue = Mockito.mock(RunWorkerQueueRepository.class);
         Mockito.when(queue.lockForTransition(work, RunStatus.AWAITING_MERGE)).thenReturn(true);
+        var api = repository(runId, "api", 7);
+        var web = repository(runId, "web", 9);
+        var observations = List.of(view(api, true, true, "sha"), view(web, true, true, "sha"));
+        RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
+        Mockito.when(runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId)).thenReturn(List.of(api, web));
+        RunChangeRecorder changes = Mockito.mock(RunChangeRecorder.class);
         PublishPipelineTxService service = new PublishPipelineTxService(
                 runRepository,
                 Mockito.mock(ExecutionRunScheduleRepository.class),
                 Mockito.mock(ExecutionNodeExecutionRepository.class),
                 auditEventRepository,
-                Mockito.mock(RunRepositoryRepository.class),
+                runRepositoryRepository,
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class),
-                queue
+                queue, changes
         );
 
-        Assertions.assertTrue(service.completeOwnedMerge(work, 2));
+        Assertions.assertTrue(service.observeOwnedMerge(work, observations));
         Mockito.verify(queue).lockForTransition(work, RunStatus.AWAITING_MERGE);
+        Mockito.verify(changes).recordPullRequests(runId, observations);
 
         Assertions.assertEquals(RunStatus.COMPLETED, run.getStatus());
         ArgumentCaptor<AuditEventEntity> auditCaptor = ArgumentCaptor.forClass(AuditEventEntity.class);
@@ -164,6 +174,7 @@ class PublishPipelineTxServiceTest {
         var work = new RunWork(runId, "worker-1", UUID.randomUUID(), run.getResourceVersion(), run.getCurrentNodeId(), null);
         RunWorkerQueueRepository queue = Mockito.mock(RunWorkerQueueRepository.class);
         Mockito.when(queue.lockForTransition(work, RunStatus.AWAITING_MERGE)).thenReturn(false);
+        RunChangeRecorder changes = Mockito.mock(RunChangeRecorder.class);
         PublishPipelineTxService service = new PublishPipelineTxService(
                 runRepository,
                 Mockito.mock(ExecutionRunScheduleRepository.class),
@@ -172,11 +183,12 @@ class PublishPipelineTxServiceTest {
                 Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class),
-                queue
+                queue, changes
         );
 
-        Assertions.assertFalse(service.completeOwnedMerge(work, 2));
+        Assertions.assertFalse(service.observeOwnedMerge(work, List.of(view(repository(runId, "api", 7), true, true, "sha"))));
         Mockito.verify(queue).lockForTransition(work, RunStatus.AWAITING_MERGE);
+        Mockito.verifyNoInteractions(changes);
 
         Assertions.assertEquals(RunStatus.CANCELLED, run.getStatus());
         Mockito.verify(auditEventRepository, Mockito.never()).save(ArgumentMatchers.any(AuditEventEntity.class));
@@ -200,6 +212,11 @@ class PublishPipelineTxServiceTest {
         var work = new RunWork(runId, "worker-1", UUID.randomUUID(), run.getResourceVersion(), run.getCurrentNodeId(), null);
         RunWorkerQueueRepository queue = Mockito.mock(RunWorkerQueueRepository.class);
         Mockito.when(queue.lockForTransition(work, RunStatus.AWAITING_MERGE)).thenReturn(true);
+        var api = repository(runId, "api", 7);
+        var web = repository(runId, "web", 9);
+        var observations = List.of(view(api, true, true, "sha"), view(web, false, true, null));
+        Mockito.when(runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId)).thenReturn(List.of(api, web));
+        RunChangeRecorder changes = Mockito.mock(RunChangeRecorder.class);
         PublishPipelineTxService service = new PublishPipelineTxService(
                 runRepository,
                 Mockito.mock(ExecutionRunScheduleRepository.class),
@@ -208,11 +225,12 @@ class PublishPipelineTxServiceTest {
                 runRepositoryRepository,
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class),
-                queue
+                queue, changes
         );
 
-        Assertions.assertTrue(service.rejectOwnedMerge(work, List.of("web"), 2));
+        Assertions.assertTrue(service.observeOwnedMerge(work, observations));
         Mockito.verify(queue).lockForTransition(work, RunStatus.AWAITING_MERGE);
+        Mockito.verify(changes).recordPullRequests(runId, observations);
 
         Assertions.assertEquals(RunStatus.PUBLISH_FAILED, run.getStatus());
         Assertions.assertEquals(RunPublishStatus.FAILED, run.getPublishStatus());
@@ -257,6 +275,9 @@ class PublishPipelineTxServiceTest {
         var work = new RunWork(runId, "worker-1", UUID.randomUUID(), run.getResourceVersion(), run.getCurrentNodeId(), null);
         RunWorkerQueueRepository queue = Mockito.mock(RunWorkerQueueRepository.class);
         Mockito.when(queue.lockForTransition(work, RunStatus.AWAITING_MERGE)).thenReturn(true);
+        Mockito.when(runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId)).thenReturn(List.of(webRepository));
+        var observations = List.of(view(webRepository, false, true, null));
+        RunChangeRecorder changes = Mockito.mock(RunChangeRecorder.class);
         PublishPipelineTxService service = new PublishPipelineTxService(
                 runRepository,
                 Mockito.mock(ExecutionRunScheduleRepository.class),
@@ -265,11 +286,12 @@ class PublishPipelineTxServiceTest {
                 runRepositoryRepository,
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class),
-                queue
+                queue, changes
         );
 
-        Assertions.assertTrue(service.rejectOwnedMerge(work, List.of("web"), 1));
+        Assertions.assertTrue(service.observeOwnedMerge(work, observations));
         Mockito.verify(queue).lockForTransition(work, RunStatus.AWAITING_MERGE);
+        Mockito.verify(changes).recordPullRequests(runId, observations);
 
         Mockito.verify(runRepositoryRepository).updatePublishState(
                 runId,
@@ -294,6 +316,7 @@ class PublishPipelineTxServiceTest {
         var work = new RunWork(runId, "worker-1", UUID.randomUUID(), run.getResourceVersion(), run.getCurrentNodeId(), null);
         RunWorkerQueueRepository queue = Mockito.mock(RunWorkerQueueRepository.class);
         Mockito.when(queue.lockForTransition(work, RunStatus.AWAITING_MERGE)).thenReturn(false);
+        RunChangeRecorder changes = Mockito.mock(RunChangeRecorder.class);
         PublishPipelineTxService service = new PublishPipelineTxService(
                 runRepository,
                 Mockito.mock(ExecutionRunScheduleRepository.class),
@@ -302,11 +325,12 @@ class PublishPipelineTxServiceTest {
                 Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class),
-                queue
+                queue, changes
         );
 
-        Assertions.assertFalse(service.rejectOwnedMerge(work, List.of("web"), 1));
+        Assertions.assertFalse(service.observeOwnedMerge(work, List.of(view(repository(runId, "web", 9), false, true, null))));
         Mockito.verify(queue).lockForTransition(work, RunStatus.AWAITING_MERGE);
+        Mockito.verifyNoInteractions(changes);
 
         Assertions.assertEquals(RunStatus.COMPLETED, run.getStatus());
         Mockito.verify(runRepository, Mockito.never()).save(ArgumentMatchers.any(RunEntity.class));
@@ -338,8 +362,19 @@ class PublishPipelineTxServiceTest {
                 Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(AfterCommitHookDispatcher.class),
-                Mockito.mock(RunWorkerQueueRepository.class)
+                Mockito.mock(RunWorkerQueueRepository.class),
+                Mockito.mock(RunChangeRecorder.class)
         );
+    }
+
+    private RunRepositoryEntity repository(UUID runId, String alias, int prNumber) {
+        return RunRepositoryEntity.builder().id(UUID.randomUUID()).runId(runId).alias(alias)
+                .prUrl("https://gitverse.com/owner/" + alias + "/pulls/" + prNumber).prNumber(prNumber)
+                .prStatus(RunPublishStatus.SUCCEEDED).build();
+    }
+
+    private RunPrStateView view(RunRepositoryEntity repository, boolean merged, boolean closed, String sha) {
+        return new RunPrStateView(repository.getAlias(), repository.getPrUrl(), repository.getPrNumber(), merged, closed, sha, false);
     }
 
     private RunEntity baseRun(UUID runId, RunPublishMode publishMode) {

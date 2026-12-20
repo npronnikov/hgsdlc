@@ -77,6 +77,23 @@ class RunEventSubscriptionsTest {
     }
 
     @Test
+    void newerProjectionCarriesAllSectionVersionsEvenWhenOlderNotificationArrivesFirst() {
+        when(query.snapshot(details, team)).thenReturn(snapshot(1));
+        var client = open(details);
+        snapshots.getFirst().run();
+        when(query.changedRuns(anyCollection(), eq(true))).thenReturn(List.of(projection(3,
+                new RunProjection.SectionRevisions(1, 2, 3, 1, 1, 1))));
+        subscriptions.onChanges(batch(2, RunChangeKind.GATE_CHANGED));
+        var update = (RunProjection) client.deliveries.getLast().payload();
+        assertEquals(3L, update.revision());
+        assertEquals(Set.of(RunChangeKind.GATE_CHANGED), update.changes());
+        assertEquals(new RunProjection.SectionRevisions(1, 2, 3, 1, 1, 1), update.sectionRevisions());
+        subscriptions.onChanges(batch(3, RunChangeKind.AUDIT_CHANGED));
+        subscriptions.onChanges(batch(2, RunChangeKind.GATE_CHANGED));
+        assertEquals(List.of("run.snapshot", "run.updated"), client.names());
+    }
+
+    @Test
     void singleProjectionAcrossSubscribersAndNoReadWithoutSubscribers() {
         subscriptions.onChanges(batch(2, RunChangeKind.RUN_CHANGED));
         verifyNoInteractions(query);
@@ -177,10 +194,14 @@ class RunEventSubscriptionsTest {
     }
 
     private RunEventProjectionQuery.ScopedProjection projection(long revision) {
+        return projection(revision, new RunProjection.SectionRevisions(1, revision, revision, revision, revision, revision));
+    }
+
+    private RunEventProjectionQuery.ScopedProjection projection(long revision, RunProjection.SectionRevisions sections) {
         return new RunEventProjectionQuery.ScopedProjection(new RunProjection(1, run, project, "Project", revision,
                 "QUEUED", "node", null, null, Instant.EPOCH, null, null, null, "alice", "flow@1", "RUN_CONSOLE",
                 false, "main", "work", "LOCAL", "PENDING", null, null, "worker-1", "request", 1, 0L,
-                null, List.of(), true, List.of(), true, null), team);
+                null, List.of(), true, List.of(), true, sections, null), team);
     }
 
     private static final class Client {

@@ -49,7 +49,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String SERVER_METRIC_INTERVAL_SECONDS_KEY = "runtime.server_metric_interval_seconds";
     public static final String SERVER_METRIC_RETENTION_DAYS_KEY = "runtime.server_metric_retention_days";
     public static final String ALLOW_PARALLEL_RUNS_KEY = RunParallelismSetting.KEY;
-    public static final String RUN_EVENTS_ENABLED_KEY = "runtime.events.runs.enabled";
+    public static final String RUN_EVENTS_ENABLED_KEY = RunEventsSetting.KEY;
     public static final String PROMPT_LANGUAGE_KEY = WorkerExecutionSettings.PROMPT_LANGUAGE_KEY;
     public static final String BENCH_JUDGE_FLOW_KEY = "bench.judge.flow";
     public static final String CATALOG_REPO_URL_KEY = WorkerExecutionSettings.CATALOG_REPO_URL_KEY;

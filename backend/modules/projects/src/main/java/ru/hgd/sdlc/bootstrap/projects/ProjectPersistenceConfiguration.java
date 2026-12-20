@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap.projects;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -21,8 +22,8 @@ import ru.hgd.sdlc.application.project.port.out.ProjectLaunchProfileRepository;
 @Import(ProjectAuthorization.class)
 public class ProjectPersistenceConfiguration {
     @Bean
-    ProjectRepository projectRepository(ProjectJpaRepository repository) {
-        return new ProjectRepositoryImpl(repository);
+    ProjectRepository projectRepository(ProjectJpaRepository repository, ApplicationEventPublisher events) {
+        return new ProjectRepositoryImpl(repository, events);
     }
 
     @Bean

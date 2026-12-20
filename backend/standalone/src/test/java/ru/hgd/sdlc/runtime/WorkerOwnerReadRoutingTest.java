@@ -43,6 +43,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeReader;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
+import ru.hgd.sdlc.application.execution.port.out.RunPrObservationReader;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -118,6 +119,7 @@ class WorkerOwnerReadRoutingTest {
     @Mock LocalRunCodeReader localFiles;
     @Mock ExecutionRunRepository runs;
     @Mock RunPrStateService localPrStates;
+    @Mock RunPrObservationReader observations;
     @Mock RunCodeEditService localEdits;
     @Mock GateAssigneePolicy assignees;
     @Mock ExecutionGateInstanceRepository gates;
@@ -127,7 +129,7 @@ class WorkerOwnerReadRoutingTest {
 
     private RunOwnerDataQueryService ownerDataQueries(Optional<RunOwnerWorkspaceReader> client, String role) {
         return new RunOwnerDataQueryService(authorization, runs, gates, new HumanApprovalContract(new JsonPayloads(new ObjectMapper())),
-                Optional.empty(), Optional.of(localPrStates), Optional.empty(), Optional.empty(), client, role);
+                Optional.empty(), Optional.of(localPrStates), Optional.empty(), Optional.empty(), client, observations, role);
     }
 
     private MockMvc ownerDataMvc(RunOwnerDataQueryService queries) {
@@ -249,6 +251,25 @@ class WorkerOwnerReadRoutingTest {
         verify(localPrStates, times(1)).fetchPrStates(runId);
         workerMvc.perform(workerRequest).andExpect(status().isOk()).andExpect(jsonPath("$[0].merged").value(false));
         verify(localPrStates, times(2)).fetchPrStates(runId);
+    }
+
+    @Test
+    void storedPrObservationRemainsReadableWithoutTheOwnerAndRequiresCurrentAccess() throws Exception {
+        UUID runId = UUID.randomUUID();
+        var actor = mock(User.class);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
+        var owner = mock(RunOwnerWorkspaceReader.class);
+        var observed = new RunPrStateView("main", "https://scm.example/pull/42", 42, true, false, "merge-sha", false);
+        when(observations.find(runId)).thenReturn(Optional.of(List.of(observed))).thenReturn(Optional.of(List.of()));
+        var mvc = ownerDataMvc(ownerDataQueries(Optional.of(owner), "api"));
+        var request = get("/api/runs/{runId}/pr-states", runId).header("Authorization", "Bearer client-test-token");
+        mvc.perform(request).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].merged").value(true)).andExpect(jsonPath("$.data[0].merge_commit_sha").value("merge-sha"));
+        mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        when(authorization.requireRunView(runId, actor)).thenThrow(new AccessDeniedException("Run access revoked"));
+        mvc.perform(request).andExpect(status().isForbidden());
+        verify(observations, times(2)).find(runId);
+        verifyNoInteractions(owner, localPrStates);
     }
 
     @Test

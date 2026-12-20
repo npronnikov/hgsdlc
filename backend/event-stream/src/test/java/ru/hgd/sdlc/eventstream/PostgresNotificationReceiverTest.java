@@ -59,7 +59,12 @@ class PostgresNotificationReceiverTest {
             assertNull(second.changes.poll(150, TimeUnit.MILLISECONDS));
 
             var committed = change(run, project, 2);
-            notify(writer, RunChangedEvent.CHANNEL, mapper.writeValueAsString(committed));
+            String payload = mapper.writeValueAsString(committed);
+            assertTrue(payload.length() < 1024);
+            assertEquals(Set.of("schemaVersion", "runId", "projectId", "revision", "changes", "occurredAt"),
+                    mapper.readTree(payload).properties().stream()
+                            .map(java.util.Map.Entry::getKey).collect(java.util.stream.Collectors.toSet()));
+            notify(writer, RunChangedEvent.CHANNEL, payload);
             writer.commit();
             assertEquals(committed, receive(first));
             assertEquals(committed, receive(second));

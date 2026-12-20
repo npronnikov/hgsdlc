@@ -3,7 +3,7 @@ package ru.hgd.sdlc.adapters.persistence.externalgate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
-import ru.hgd.sdlc.application.execution.event.RunChangeKind;
+import ru.hgd.sdlc.application.execution.event.RunReadSection;
 import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
 
@@ -45,7 +45,7 @@ public class OwnedExternalGateCallbackRepositoryImpl implements OwnedExternalGat
                 WHERE id = ? AND callback_result_json IS NULL
                 """, exchangeId, resultJson, executionId) == 1;
         if (changed) {
-            changes.record(findRunId(executionId).orElseThrow(), RunChangeKind.GATE_CHANGED);
+            changes.record(findRunId(executionId).orElseThrow(), RunReadSection.EXTERNAL_GATE);
         }
         return changed;
     }

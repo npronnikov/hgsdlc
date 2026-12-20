@@ -9,8 +9,9 @@
  * Машиная граница: хук ВЫЗЫВАЕТ только api/runDetailApi, НЕ делает apiRequest напрямую.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useRunSectionRefresh } from '@shared/lib/useRunSectionRefresh';
 import {
   fetchAiExecutionDetails,
   fetchArtifactContent,
@@ -35,6 +36,7 @@ export interface UseNodeDetailArgs {
   runId: string | null | undefined;
   isAiNode: boolean;
   isArtifactsTabEligibleNode: boolean;
+  promptVisible?: boolean;
 }
 
 export interface UseNodeDetailResult {
@@ -77,6 +79,7 @@ export function useNodeDetail({
   runId,
   isAiNode,
   isArtifactsTabEligibleNode,
+  promptVisible = true,
 }: UseNodeDetailArgs): UseNodeDetailResult {
   const { t } = useTranslation();
   // AI execution details state.
@@ -90,6 +93,7 @@ export function useNodeDetail({
   const [skillsError, setSkillsError] = useState('');
   const executionStatusRef = useRef(nodeExecution?.status);
   executionStatusRef.current = nodeExecution?.status;
+  const promptRead = useRef(false);
 
   // Artifacts state.
   const [artifactList, setArtifactList] = useState<ArtifactLoad<NodeArtifact[]>>({
@@ -141,63 +145,12 @@ export function useNodeDetail({
     });
   }, [nodeModel?.data?.executionContext, nodeModel?.executionContext]);
 
-  // Load AI execution details (rendered prompt + skill refs) + skill contents.
-  useEffect(() => {
-    let cancelled = false;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    const targetRunId = runId;
-    const targetExecutionId = nodeExecution?.node_execution_id;
-    const loadAiExecutionDetails = async (): Promise<void> => {
-      if (!targetRunId || !targetExecutionId) return;
-      let retryScheduled = false;
-      try {
-        const data = await fetchAiExecutionDetails(targetRunId, String(targetExecutionId));
-        if (cancelled) {
-          return;
-        }
-        // The execution row can become visible before prompt_package_built is committed.
-        if (!data.renderedPrompt && ['created', 'running'].includes(executionStatusRef.current || '')) {
-          retryScheduled = true;
-          retryTimer = setTimeout(() => {
-            retryTimer = null;
-            void loadAiExecutionDetails();
-          }, 2000);
-          return;
-        }
-        setRenderedPrompt(data.renderedPrompt);
-        setExecutionSkillRefs(data.skillRefs);
-        setExecutionSubagentRefs(data.subagentRefs);
-
-        if (data.skillRefs.length === 0) {
-          return;
-        }
-
-        setSkillsLoading(true);
-        const loadedSkills = await Promise.all(
-          data.skillRefs.map(async (skillRef): Promise<LoadedSkill> => {
-            const parsed = parseCanonicalSkillRef(skillRef);
-            if (!parsed) {
-              return makeErroredSkill(skillRef, t('runInfo.invalidSkillRef', { ref: skillRef }));
-            }
-            return loadSkillContent(parsed);
-          }),
-        );
-        if (!cancelled) {
-          setSkillContents(loadedSkills);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setPromptError((err as Error)?.message || t('runInfo.failedToLoadPrompt'));
-          setSkillsError((err as Error)?.message || t('runInfo.failedToLoadSkills'));
-        }
-      } finally {
-        if (!cancelled && !retryScheduled) {
-          setPromptLoading(false);
-          setSkillsLoading(false);
-        }
-      }
-    };
-
+  const targetExecutionId = nodeExecution?.node_execution_id;
+  const promptKey = JSON.stringify([runId, targetExecutionId, isAiNode]);
+  const promptEnabled = promptVisible && isAiNode && Boolean(runId && targetExecutionId);
+  const waitingForPrompt = ['created', 'running'].includes(nodeExecution?.status || '');
+  const clearPrompt = useCallback(() => {
+    promptRead.current = false;
     setRenderedPrompt('');
     setPromptError('');
     setExecutionSkillRefs([]);
@@ -205,17 +158,58 @@ export function useNodeDetail({
     setSkillContents([]);
     setSkillsError('');
     setSkillsLoading(false);
-    if (isAiNode && targetRunId && targetExecutionId) {
-      setPromptLoading(true);
-      void loadAiExecutionDetails();
-    } else {
-      setPromptLoading(false);
+    setPromptLoading(false);
+  }, []);
+
+  useLayoutEffect(() => {
+    clearPrompt();
+  }, [promptKey, promptVisible, clearPrompt]);
+
+  // The execution row may precede the committed prompt. Wait on the audit section,
+  // polling only while the attempt is active and the prompt has not appeared.
+  useRunSectionRefresh(async (signal) => {
+    if (!runId || !targetExecutionId || promptRead.current) return;
+    setPromptLoading(true);
+    let waiting = false;
+    try {
+      const data = await fetchAiExecutionDetails(runId, String(targetExecutionId), signal);
+      if (signal.aborted) return;
+      waiting = !data.renderedPrompt && ['created', 'running'].includes(executionStatusRef.current || '');
+      if (waiting) return;
+      setRenderedPrompt(data.renderedPrompt);
+      setExecutionSkillRefs(data.skillRefs);
+      setExecutionSubagentRefs(data.subagentRefs);
+      setPromptError('');
+      setSkillsError('');
+
+      if (data.skillRefs.length) {
+        setSkillsLoading(true);
+        const loadedSkills = await Promise.all(data.skillRefs.map(async (skillRef): Promise<LoadedSkill> => {
+          const parsed = parseCanonicalSkillRef(skillRef);
+          if (!parsed) return makeErroredSkill(skillRef, t('runInfo.invalidSkillRef', { ref: skillRef }));
+          return loadSkillContent(parsed, signal);
+        }));
+        if (signal.aborted) return;
+        setSkillContents(loadedSkills);
+      }
+      promptRead.current = Boolean(data.renderedPrompt);
+    } catch (err) {
+      if (!signal.aborted) {
+        setPromptError((err as Error)?.message || t('runInfo.failedToLoadPrompt'));
+        setSkillsError((err as Error)?.message || t('runInfo.failedToLoadSkills'));
+        throw err;
+      }
+    } finally {
+      if (!signal.aborted && !waiting) {
+        setPromptLoading(false);
+        setSkillsLoading(false);
+      }
     }
-    return () => {
-      cancelled = true;
-      if (retryTimer !== null) clearTimeout(retryTimer);
-    };
-  }, [isAiNode, nodeExecution?.node_execution_id, runId, t]);
+  }, {
+    runId, section: 'audit', resourceKey: JSON.stringify([promptKey, waitingForPrompt]),
+    enabled: promptEnabled, repeat: waitingForPrompt && !renderedPrompt, intervalMs: 2000,
+    onInvalidate: clearPrompt,
+  });
 
   // Load node artifacts (only for artifacts-eligible nodes with producedArtifacts).
   useEffect(() => {

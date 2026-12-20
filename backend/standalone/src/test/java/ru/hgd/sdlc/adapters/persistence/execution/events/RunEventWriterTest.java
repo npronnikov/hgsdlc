@@ -28,22 +28,33 @@ import ru.hgd.sdlc.adapters.persistence.execution.OwnedGateInputRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedRunCreationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.RunRepositoryJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.RunRepositoryRepositoryImpl;
 import ru.hgd.sdlc.application.execution.event.RunChangeKind;
 import ru.hgd.sdlc.application.execution.event.RunChangedEvent;
+import ru.hgd.sdlc.application.execution.event.RunReadSection;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.bootstrap.RunEventPublicationConfiguration;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateReviewCommentEntity;
+import ru.hgd.sdlc.domain.execution.GateReviewReplyEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import jakarta.persistence.EntityManager;
@@ -53,6 +64,8 @@ import java.sql.DriverManager;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -80,6 +93,9 @@ class RunEventWriterTest {
     @Autowired OwnedRunCreationRepository creation;
     @Autowired OwnedGateInputRepository gateInput;
     @Autowired EntityManager entityManager;
+    @Autowired RunChangeRecorder changes;
+    @Autowired RunRepositoryRepository runRepositories;
+    @Autowired RunReadRevisions readRevisions;
     @Autowired Receiver receiver;
     @Autowired ObjectMapper mapper;
     @Autowired Environment environment;
@@ -133,6 +149,7 @@ class RunEventWriterTest {
         });
         assertThat(revision(runId)).isEqualTo(1);
         assertThat(runVersion(runId)).isZero();
+        assertThat(readState(runId).sectionRevisions()).containsEntry("gate", 1L).containsEntry("audit", 0L);
         assertOnly(runId, 1, RunChangeKind.CREATED, RunChangeKind.ATTEMPT_CHANGED, RunChangeKind.GATE_CHANGED);
 
         tx.executeWithoutResult(status -> {
@@ -177,25 +194,81 @@ class RunEventWriterTest {
         assertThat(drain()).isEmpty();
         tx.executeWithoutResult(status -> assertThat(gateInput.clearPendingGate(runId, gateId)).isTrue());
         assertOnly(runId, 3, RunChangeKind.GATE_CHANGED);
+        assertThat(readState(runId).sectionRevisions()).containsEntry("gate", 3L);
+    }
+
+    @Test
+    void commentsAndRepliesInvalidateGateWithoutUpdatingRunFence() throws Exception {
+        UUID runId = create();
+        UUID attemptId = UUID.randomUUID(), gateId = UUID.randomUUID();
+        UUID commentId = UUID.randomUUID(), author = UUID.randomUUID();
+        tx.executeWithoutResult(status -> {
+            attempts.save(attempt(attemptId, runId));
+            gates.save(gate(gateId, runId, attemptId));
+        });
+        assertOnly(runId, 2, RunChangeKind.ATTEMPT_CHANGED, RunChangeKind.GATE_CHANGED);
+        tx.executeWithoutResult(status -> entityManager.persist(GateReviewCommentEntity.builder()
+                .id(commentId).gateId(gateId).authorUserId(author).authorUsername("reviewer").authorRole("QA")
+                .body("Review").createdAt(NOW).clientRequestId(UUID.randomUUID()).build()));
+        assertOnly(runId, 3, RunChangeKind.GATE_CHANGED);
+        assertThat(readState(runId).sectionRevisions()).containsEntry("gate", 3L);
+        var reply = GateReviewReplyEntity.builder().id(UUID.randomUUID()).gateId(gateId).rootCommentId(commentId)
+                .authorUserId(author).authorUsername("reviewer").authorRole("QA").body("Reply")
+                .createdAt(NOW).clientRequestId(UUID.randomUUID()).build();
+        tx.executeWithoutResult(status -> {
+            entityManager.persist(reply);
+            status.setRollbackOnly();
+        });
+        assertThat(revision(runId)).isEqualTo(3);
+        assertThat(drain()).isEmpty();
+        tx.executeWithoutResult(status -> entityManager.persist(reply));
+        assertOnly(runId, 4, RunChangeKind.GATE_CHANGED);
+        assertThat(readState(runId).sectionRevisions()).containsEntry("gate", 4L);
+        assertThat(runVersion(runId)).isZero();
+    }
+
+    @Test
+    void commandReceiptChangesInvalidateGateEvenWhenStatusDoesNotChange() throws Exception {
+        UUID runId = create();
+        UUID attemptId = UUID.randomUUID(), gateId = UUID.randomUUID();
+        tx.executeWithoutResult(status -> {
+            attempts.save(attempt(attemptId, runId));
+            gates.save(gate(gateId, runId, attemptId));
+        });
+        assertOnly(runId, 2, RunChangeKind.ATTEMPT_CHANGED, RunChangeKind.GATE_CHANGED);
+        UUID commandId = UUID.randomUUID();
+        for (String commandStatus : List.of("ACCEPTED", "APPLIED")) {
+            String payload = "{\"worker_commands\":[{\"commandId\":\"%s\",\"status\":\"%s\"}]}".formatted(commandId, commandStatus);
+            tx.executeWithoutResult(status -> gates.findById(gateId).orElseThrow().setPayloadJson(payload));
+            long expected = commandStatus.equals("ACCEPTED") ? 3L : 4L;
+            assertOnly(runId, expected, RunChangeKind.GATE_CHANGED);
+            assertThat(readState(runId).sectionRevisions()).containsEntry("gate", expected);
+        }
+        assertThat(runVersion(runId)).isZero();
     }
 
     @Test
     void rollbackAndRequiresNewHaveIndependentChanges() throws Exception {
         UUID runId = create();
         UUID innerRunId = UUID.randomUUID();
+        String oldState = stateJson(runId);
         tx.executeWithoutResult(status -> {
             runs.findById(runId).orElseThrow().setStatus(RunStatus.RUNNING);
+            changes.record(runId, RunReadSection.AUDIT);
             entityManager.flush();
             status.setRollbackOnly();
         });
         assertThat(revision(runId)).isEqualTo(1);
+        assertThat(stateJson(runId)).isEqualTo(oldState);
         assertThat(drain()).isEmpty();
         tx.executeWithoutResult(status -> {
             runs.findById(runId).orElseThrow().setStatus(RunStatus.RUNNING);
+            changes.record(runId, RunReadSection.OUTBOUND_HOOKS);
             inner.executeWithoutResult(nested -> creation.insertRun(run(innerRunId), workerId));
             status.setRollbackOnly();
         });
         assertThat(revision(runId)).isEqualTo(1);
+        assertThat(stateJson(runId)).isEqualTo(oldState);
         assertOnly(innerRunId, 1, RunChangeKind.CREATED);
         tx.executeWithoutResult(status -> {
             runs.findById(runId).orElseThrow().setStatus(RunStatus.RUNNING);
@@ -207,6 +280,185 @@ class RunEventWriterTest {
         });
         assertThat(revision(innerRunId)).isEqualTo(1);
         assertOnly(runId, 2, RunChangeKind.RUN_CHANGED);
+    }
+
+    @Test
+    void concurrentGateAndAuditWritersMergeTheirSectionRevisions() throws Exception {
+        verifyConcurrentSectionWriters(false);
+    }
+
+    @Test
+    void concurrentSectionWritersInitializeMissingRevisionRow() throws Exception {
+        verifyConcurrentSectionWriters(true);
+    }
+
+    private void verifyConcurrentSectionWriters(boolean missingRow) throws Exception {
+        UUID runId = create();
+        UUID attemptId = UUID.randomUUID(), gateId = UUID.randomUUID();
+        tx.executeWithoutResult(status -> {
+            attempts.save(attempt(attemptId, runId));
+            gates.save(gate(gateId, runId, attemptId));
+        });
+        assertOnly(runId, 2, RunChangeKind.ATTEMPT_CHANGED, RunChangeKind.GATE_CHANGED);
+        if (missingRow) jdbc.update("DELETE FROM run_read_revisions WHERE run_id = ?", runId);
+        long baseline = missingRow ? 0 : 2;
+
+        var bothFlushed = new CountDownLatch(2);
+        List<Runnable> writes = List.of(
+                () -> gates.findById(gateId).orElseThrow().setStatus(GateStatus.APPROVED),
+                () -> entityManager.persist(AuditEventEntity.builder().id(UUID.randomUUID()).runId(runId)
+                        .eventType("test_event").eventTime(NOW).actorType(ActorType.SYSTEM).build()));
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var tasks = writes.stream().map(write -> workers.submit(() -> tx.executeWithoutResult(status -> {
+                write.run();
+                entityManager.flush();
+                bothFlushed.countDown();
+                try {
+                    if (!bothFlushed.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Concurrent writes did not reach commit");
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+            }))).toList();
+            for (var task : tasks) task.get(15, TimeUnit.SECONDS);
+        }
+        assertThat(revision(runId)).isEqualTo(baseline + 2);
+        Map<String, Long> sections = readState(runId).sectionRevisions();
+        assertThat(List.of(sections.get("gate"), sections.get("audit")))
+                .containsExactlyInAnyOrder(baseline + 1, baseline + 2);
+        assertThat(drain()).hasSize(2).allSatisfy(event -> assertThat(event.changes()).hasSize(1));
+        assertThat(runVersion(runId)).isZero();
+    }
+
+    @Test
+    void historicalEmptyStateAndGapRecoveryPreserveExtraFieldsAndDiscardStalePrs() throws Exception {
+        UUID runId = create();
+        jdbc.update("UPDATE run_read_revisions SET revision=17, read_state_json='{}' WHERE run_id=?", runId);
+        assertThat(readState(runId).sectionRevisions().values()).containsOnly(17L);
+        var pr = new RunPrStateView("main", "https://scm.invalid/pr/1", 1, false, false, null, false);
+        tx.executeWithoutResult(status -> changes.recordPullRequests(runId, List.of(pr)));
+        assertOnly(runId, 18, RunChangeKind.REPOSITORY_CHANGED);
+        assertThat(readState(runId).pullRequests()).contains(List.of(pr));
+
+        var json = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(stateJson(runId));
+        json.put("futureExtension", true);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) json.get("revisions")).put("futureSection", 17);
+        jdbc.update("UPDATE run_read_revisions SET revision=19, read_state_json=? WHERE run_id=?", json.toString(), runId);
+        assertThat(RunReadState.read(runId, revision(runId), stateJson(runId))).isEmpty();
+
+        tx.executeWithoutResult(status -> changes.record(runId, RunChangeKind.RUN_CHANGED));
+        assertOnly(runId, 20, RunChangeKind.RUN_CHANGED);
+        assertThat(readState(runId).sectionRevisions().values()).containsOnly(20L);
+        assertThat(readState(runId).pullRequests()).isEmpty();
+        var recovered = mapper.readTree(stateJson(runId));
+        assertThat(recovered.path("futureExtension").booleanValue()).isTrue();
+        assertThat(recovered.path("revisions").path("futureSection").longValue()).isEqualTo(17);
+    }
+
+    @Test
+    void incompatibleOrCorruptStateStaysIntactWhileBusinessTransactionCommits() throws Exception {
+        UUID runId = create();
+        for (String invalid : List.of("{broken", "{\"schemaVersion\":2}", "{\"schemaVersion\":1,\"trackedRevision\":1}")) {
+            long oldRevision = revision(runId);
+            jdbc.update("UPDATE run_read_revisions SET read_state_json=? WHERE run_id=?", invalid, runId);
+            tx.executeWithoutResult(status -> changes.record(runId, RunChangeKind.AUDIT_CHANGED));
+            assertOnly(runId, oldRevision + 1, RunChangeKind.AUDIT_CHANGED);
+            assertThat(stateJson(runId)).isEqualTo(invalid);
+            assertThat(RunReadState.read(runId, revision(runId), stateJson(runId))).isEmpty();
+        }
+        assertThat(RunReadState.read(UUID.randomUUID(), null, null)).isEmpty();
+    }
+
+    @Test
+    void observingSamePrStateDoesNotAdvanceAndAbsentDiffersFromEmpty() throws Exception {
+        UUID runId = create();
+        var first = new RunPrStateView("a", "https://scm.invalid/pr/1", 1, false, false, null, false);
+        var second = new RunPrStateView("b", "https://scm.invalid/pr/2", 2, null, null, null, true);
+        tx.executeWithoutResult(status -> changes.recordPullRequests(runId, List.of(first, second)));
+        assertOnly(runId, 2, RunChangeKind.REPOSITORY_CHANGED);
+        tx.executeWithoutResult(status -> changes.recordPullRequests(runId, List.of(second, first)));
+        assertThat(revision(runId)).isEqualTo(2);
+        assertThat(drain()).isEmpty();
+        tx.executeWithoutResult(status -> {
+            changes.recordPullRequests(runId, List.of());
+            status.setRollbackOnly();
+        });
+        assertThat(revision(runId)).isEqualTo(2);
+        assertThat(readState(runId).pullRequests()).contains(List.of(first, second));
+        assertThat(drain()).isEmpty();
+        tx.executeWithoutResult(status -> changes.recordPullRequests(runId, List.of()));
+        assertOnly(runId, 3, RunChangeKind.REPOSITORY_CHANGED);
+        assertThat(readState(runId).pullRequests()).contains(List.of());
+        tx.executeWithoutResult(status -> changes.clearPullRequests(runId));
+        assertOnly(runId, 4, RunChangeKind.REPOSITORY_CHANGED);
+        assertThat(readState(runId).pullRequests()).isEmpty();
+        tx.executeWithoutResult(status -> changes.clearPullRequests(runId));
+        assertThat(revision(runId)).isEqualTo(4);
+        assertThat(drain()).isEmpty();
+    }
+
+    @Test
+    void outboundHistorySignalDoesNotInvalidateAuditOrAdvanceTheRunFence() throws Exception {
+        UUID runId = create();
+        long audit = readState(runId).sectionRevisions().get("audit");
+        tx.executeWithoutResult(status -> changes.record(runId, RunReadSection.OUTBOUND_HOOKS));
+        assertOnly(runId, 2, RunChangeKind.AUDIT_CHANGED);
+        assertThat(readState(runId).sectionRevisions()).containsEntry("outboundHooks", 2L)
+                .containsEntry("audit", audit);
+        assertThat(runVersion(runId)).isZero();
+    }
+
+    @Test
+    void publicationIdentityInvalidatesAStoredObservationButKeepsTheFinalMatchingObservation() throws Exception {
+        UUID runId = create();
+        UUID repositoryId = UUID.randomUUID();
+        String oldUrl = "https://scm.invalid/pr/1";
+        String newUrl = "https://scm.invalid/pr/2";
+        var oldPr = new RunPrStateView("main", oldUrl, 1, false, true, null, false);
+        var newPr = new RunPrStateView("main", newUrl, 2, false, false, null, false);
+        tx.executeWithoutResult(status -> runRepositories.saveAll(List.of(RunRepositoryEntity.builder()
+                .id(repositoryId).runId(runId).alias("main").repoUrl("https://scm.invalid/main.git")
+                .targetBranch("main").workBranch("work").prUrl(oldUrl).prNumber(1)
+                .publishStatus(RunPublishStatus.SUCCEEDED).pushStatus(RunPublishStatus.SUCCEEDED)
+                .prStatus(RunPublishStatus.SUCCEEDED).createdAt(NOW).updatedAt(NOW).build())));
+        assertOnly(runId, 2, RunChangeKind.REPOSITORY_CHANGED);
+        assertThat(readState(runId).sectionRevisions()).containsEntry("pullRequests", 2L);
+        assertThat(readState(runId).pullRequests()).isEmpty();
+
+        tx.executeWithoutResult(status -> {
+            runRepositories.updatePublishState(runId, "main", RunPublishStatus.SUCCEEDED,
+                    RunPublishStatus.SUCCEEDED, RunPublishStatus.FAILED, null, oldUrl, 1);
+            changes.recordPullRequests(runId, List.of(oldPr));
+        });
+        assertOnly(runId, 3, RunChangeKind.REPOSITORY_CHANGED);
+        assertThat(readState(runId).pullRequests()).contains(List.of(oldPr));
+
+        tx.executeWithoutResult(status -> runRepositories.updatePublishState(runId, "main", RunPublishStatus.SUCCEEDED,
+                RunPublishStatus.SUCCEEDED, RunPublishStatus.SUCCEEDED, null, oldUrl, 1));
+        assertOnly(runId, 4, RunChangeKind.REPOSITORY_CHANGED);
+        assertThat(readState(runId).sectionRevisions()).containsEntry("pullRequests", 3L);
+        assertThat(readState(runId).pullRequests()).contains(List.of(oldPr));
+
+        tx.executeWithoutResult(status -> runRepositories.updatePublishState(runId, "main", RunPublishStatus.SUCCEEDED,
+                RunPublishStatus.SUCCEEDED, RunPublishStatus.SUCCEEDED, null, newUrl, 2));
+        assertOnly(runId, 5, RunChangeKind.REPOSITORY_CHANGED);
+        assertThat(readState(runId).sectionRevisions()).containsEntry("pullRequests", 5L);
+        assertThat(readState(runId).pullRequests()).isEmpty();
+
+        tx.executeWithoutResult(status -> {
+            changes.recordPullRequests(runId, List.of(newPr));
+            entityManager.find(RunRepositoryEntity.class, repositoryId).setPrStatus(RunPublishStatus.SKIPPED);
+        });
+        assertOnly(runId, 6, RunChangeKind.REPOSITORY_CHANGED);
+        assertThat(readState(runId).pullRequests()).isEmpty();
+
+        tx.executeWithoutResult(status -> {
+            changes.recordPullRequests(runId, List.of(newPr));
+            entityManager.find(RunRepositoryEntity.class, repositoryId).setPrStatus(RunPublishStatus.SUCCEEDED);
+        });
+        assertOnly(runId, 7, RunChangeKind.REPOSITORY_CHANGED);
+        assertThat(readState(runId).pullRequests()).contains(List.of(newPr));
+        assertThat(readState(runId).sectionRevisions()).containsEntry("pullRequests", 7L);
     }
 
     @Test
@@ -284,6 +536,19 @@ class RunEventWriterTest {
         assertThat(drain()).isEmpty();
     }
 
+    @Test
+    void metadataWriterWithStaleProjectIdentityDoesNotRecreatePurgedRevisionRow() throws Exception {
+        UUID runId = create();
+        UUID knownProject = readRevisions.projectId(runId).orElseThrow();
+        jdbc.update("DELETE FROM run_read_revisions WHERE run_id = ?", runId);
+        tx.executeWithoutResult(status -> runs.deleteByIdIn(List.of(runId)));
+        assertOnly(runId, 1, RunChangeKind.REMOVED);
+        tx.executeWithoutResult(status -> assertThat(readRevisions.advance(runId, knownProject,
+                Set.of(RunReadSection.OUTBOUND_HOOKS), true, false, null)).isEmpty());
+        assertThat(revision(runId)).isNull();
+        assertThat(drain()).isEmpty();
+    }
+
     private UUID create() throws Exception {
         UUID runId = UUID.randomUUID();
         tx.executeWithoutResult(status -> creation.insertRun(run(runId), workerId));
@@ -312,6 +577,14 @@ class RunEventWriterTest {
     private Long revision(UUID runId) {
         return jdbc.queryForList("SELECT revision FROM run_read_revisions WHERE run_id = ?", Long.class, runId)
                 .stream().findFirst().orElse(null);
+    }
+
+    private String stateJson(UUID runId) {
+        return jdbc.queryForObject("SELECT read_state_json FROM run_read_revisions WHERE run_id = ?", String.class, runId);
+    }
+
+    private RunReadState readState(UUID runId) {
+        return RunReadState.read(runId, revision(runId), stateJson(runId)).orElseThrow();
     }
 
     private long runVersion(UUID runId) {
@@ -383,6 +656,9 @@ class RunEventWriterTest {
         }
         @Bean ExecutionGateInstanceRepository gates(GateInstanceJpaRepository repository) {
             return new GateInstanceRepositoryImpl(repository);
+        }
+        @Bean RunRepositoryRepository runRepositories(RunRepositoryJpaRepository repository, RunChangeRecorder changes) {
+            return new RunRepositoryRepositoryImpl(repository, changes);
         }
         @Bean Receiver receiver() { return new Receiver(); }
     }

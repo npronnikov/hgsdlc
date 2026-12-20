@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.result;
 
 /**
- * Живое состояние одного PR из репо-строки рана: источник — SCM-хост
+ * Наблюдаемое состояние одного PR из репо-строки рана: источник — SCM-хост
  * ({@code ScmPrService.fetchPrState}), а не локальное поле рана.
  *
  * @param alias         алиас репозитория в ране (repо-строка)

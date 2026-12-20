@@ -51,6 +51,7 @@ export function fetchNodeExecutionLog(
 export function fetchAiExecutionDetails(
   runId: string,
   nodeExecutionId: string,
+  signal?: AbortSignal,
 ): Promise<AiExecutionDetails> {
   const params = new URLSearchParams({
     nodeExecutionId: String(nodeExecutionId),
@@ -59,6 +60,7 @@ export function fetchAiExecutionDetails(
   });
   return apiRequest<{ events?: Array<{ payload?: Record<string, unknown> }> }>(
     `/runs/${runId}/audit/query?${params.toString()}`,
+    signal ? { signal } : undefined,
   ).then((data) => {
     const events = Array.isArray(data?.events) ? data.events : [];
     const payload = events[0]?.payload || {};
@@ -83,19 +85,20 @@ interface SkillContentResponse {
   text_content?: string;
 }
 
-export async function loadSkillContent(parsed: ParsedSkillRef): Promise<LoadedSkill> {
+export async function loadSkillContent(parsed: ParsedSkillRef, signal?: AbortSignal): Promise<LoadedSkill> {
   const encodedSkillId = encodeURIComponent(parsed.skillId);
   const encodedVersion = encodeURIComponent(parsed.version);
   try {
     const files = await apiRequest<SkillFile[]>(
       `/skills/${encodedSkillId}/versions/${encodedVersion}/files`,
+      signal ? { signal } : undefined,
     );
     const availableFiles = Array.isArray(files) ? files : [];
     const preferredFile = availableFiles.find((file) => file?.path === 'SKILL.md') || availableFiles[0];
     const selectedPath = preferredFile?.path || 'SKILL.md';
     const contentResponse = await apiRequest<SkillContentResponse>(
       `/skills/${encodedSkillId}/versions/${encodedVersion}/files/content`,
-      { method: 'POST', body: { path: selectedPath } },
+      { method: 'POST', body: { path: selectedPath }, ...(signal ? { signal } : {}) },
     );
     return {
       ref: parsed.ref,
@@ -151,6 +154,7 @@ export interface AuditQueryParams {
 export function fetchAuditEvents(
   runId: string,
   params: AuditQueryParams,
+  signal?: AbortSignal,
 ): Promise<AuditQueryResponse> {
   const search = new URLSearchParams();
   if (params.nodeExecutionId) search.set('nodeExecutionId', params.nodeExecutionId);
@@ -158,5 +162,8 @@ export function fetchAuditEvents(
   if (params.actorType) search.set('actorType', params.actorType);
   if (params.cursor) search.set('cursor', String(params.cursor));
   search.set('limit', String(params.limit ?? 50));
-  return apiRequest<AuditQueryResponse>(`/runs/${runId}/audit/query?${search.toString()}`);
+  return apiRequest<AuditQueryResponse>(
+    `/runs/${runId}/audit/query?${search.toString()}`,
+    signal ? { signal } : undefined,
+  );
 }

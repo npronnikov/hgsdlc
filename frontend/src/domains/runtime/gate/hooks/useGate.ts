@@ -39,8 +39,14 @@ export interface UseGateArgs {
 export function useGate({ runId, gateId, active = true, onResolved, onRefreshComments, onSourceRefresh }: UseGateArgs) {
   const { user, token } = useAuth();
   const actorId = `${token || ''}:${typeof user?.id === 'string' ? user.id : user?.username || ''}`;
-  const run = useGateRun({ runId, gateId, onResolved });
+  const run = useGateRun({ runId, gateId, active, onResolved });
+  const selectedRunId = runId ?? run.run?.run_id ?? run.run?.id;
   const commandScope = JSON.stringify([actorId, runId, gateId]);
+  const knownGateKind = useRef<{ scope: string; kind?: string }>({ scope: commandScope });
+  if (knownGateKind.current.scope !== commandScope) knownGateKind.current = { scope: commandScope };
+  if (run.gate?.gate_id === gateId && run.gate?.gate_kind) knownGateKind.current.kind = run.gate.gate_kind;
+  const knownApproval = knownGateKind.current.kind === 'human_approval';
+  const knownInput = knownGateKind.current.kind === 'human_input';
   const [receipt, setReceipt] = useState<{ scope: string; value: GateCommandReceipt }>();
   const onAcceptedCommand = (value: GateCommandReceipt) => setReceipt({ scope: commandScope, value });
   const localCommand = receipt?.scope === commandScope ? receipt.value : undefined;
@@ -48,7 +54,7 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
   const serverHasLatest = !!serverCommandId && (!localCommand || serverCommandId === localCommand.command_id
     || Number(run.gate?.resource_version) >= Number(localCommand.resource_version));
   const commandId = serverHasLatest ? serverCommandId : localCommand?.command_id;
-  const commandStatus = useGateCommandStatus(commandScope, gateId, commandId, active, commandId === localCommand?.command_id);
+  const commandStatus = useGateCommandStatus(commandScope, gateId, commandId, active, commandId === localCommand?.command_id, selectedRunId);
   const commentsRef = useRef<UseGateReviewCommentsResult | null>(null);
   const resetRework = useRef<() => void>(() => {});
   const refreshComments = useCallback(async (clearConflict = false) => {
@@ -56,17 +62,17 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     if (updated) await onRefreshComments?.();
     return updated ?? false;
   }, [onRefreshComments]);
-  const review = useGateReview({ gateId, actorId, enabled: run.isApproval, onResolved,
+  const review = useGateReview({ runId: selectedRunId, gateId, actorId, active, enabled: knownApproval, onResolved,
     onRefreshComments: refreshComments, onReworkConflict: () => resetRework.current(), onAcceptedCommand });
   const inputDiscussionRef = useRef<{ identity: string; permissions: InputGatePermissions } | null>(null);
-  const discussionIdentity = JSON.stringify([gateId, actorId]);
-  if (inputDiscussionRef.current?.identity !== discussionIdentity) inputDiscussionRef.current = null;
+  const discussionIdentity = JSON.stringify([runId, gateId, actorId]);
+  if (inputDiscussionRef.current?.identity !== discussionIdentity || run.readInvalidated) inputDiscussionRef.current = null;
   if (run.isInput && run.inputPermissions) inputDiscussionRef.current = { identity: discussionIdentity, permissions: run.inputPermissions };
-  const retainedInput = !run.gate && inputDiscussionRef.current?.permissions;
+  const retainedInput = !run.gate && !run.loading && inputDiscussionRef.current?.permissions;
   const discussionInput = run.isInput ? run.inputPermissions ?? (inputDiscussionRef.current ? { ...inputDiscussionRef.current.permissions,
     permissions: { ...inputDiscussionRef.current.permissions.permissions, can_comment: false } } : null) : retainedInput
     ? { ...retainedInput, phase: 'closed', permissions: { ...retainedInput.permissions, can_comment: false, can_submit: false, can_rework: false } } : undefined;
-  const comments = useGateReviewComments({ gateId, actorId, enabled: run.isApproval || run.isInput || !!retainedInput, review: review.state, input: discussionInput,
+  const comments = useGateReviewComments({ runId: selectedRunId, gateId, actorId, active, enabled: knownApproval || knownInput || !!retainedInput, review: review.state, input: discussionInput,
     canSend: discussionInput ? !run.loading : review.canSend, onSaved: run.isInput ? run.refresh : review.refresh,
     onRefresh: run.isInput ? async () => { await run.refresh(); return refreshComments(true); } : async () => !!(await review.refresh({ requireComments: true })),
     onSourceRefresh,
@@ -88,7 +94,7 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     run: run.run,
     changes: run.changes,
     runScopeChanges: run.runScopeChanges,
-    isInput: run.isInput,
+    isInput: knownInput,
     reworkResumeAvailable: run.isApproval ? review.state?.rework_resume_available : undefined,
     persistedCommentCount: comments.comments.length,
     hasFileComments: comments.comments.some((comment) => !!comment.file_path || comment.context_type === 'RUN_ARTIFACT'),

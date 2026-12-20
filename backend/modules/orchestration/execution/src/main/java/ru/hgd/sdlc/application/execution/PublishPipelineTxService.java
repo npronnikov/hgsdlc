@@ -9,13 +9,16 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunChangeRecorder;
 import ru.hgd.sdlc.application.execution.port.out.RunPrMergeTransitions;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository.PushIntent;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunPrObservationIdentity;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.application.webhook.port.in.NotificationDispatch;
 import ru.hgd.sdlc.application.scheduling.WorkerSchedulerFence;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -53,6 +56,7 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
     private final JsonPayloads jsonPayloads;
     private final NotificationDispatch hookDispatcher;
     private final RunWorkerQueueRepository workerQueue;
+    private final RunChangeRecorder changes;
 
     public PublishPipelineTxService(
             ExecutionRunRepository runRepository,
@@ -62,7 +66,8 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
             RunRepositoryRepository runRepositoryRepository,
             JsonPayloads jsonPayloads,
             NotificationDispatch hookDispatcher,
-            RunWorkerQueueRepository workerQueue
+            RunWorkerQueueRepository workerQueue,
+            RunChangeRecorder changes
     ) {
         this.runRepository = runRepository;
         this.runScheduleRepository = runScheduleRepository;
@@ -72,6 +77,7 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
         this.jsonPayloads = jsonPayloads;
         this.hookDispatcher = hookDispatcher;
         this.workerQueue = workerQueue;
+        this.changes = changes;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -346,23 +352,30 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean completeOwnedMerge(RunWork work, int totalRepositories) {
+    public boolean observeOwnedMerge(RunWork work, List<RunPrStateView> observations) {
         WorkerSchedulerFence.guardTransaction();
         if (!workerQueue.lockForTransition(work, RunStatus.AWAITING_MERGE)) {
             return false;
         }
-        markPublishCompleted(work.runId(), "publish_pr_group_merged", Map.of("repositories", totalRepositories));
-        return true;
-    }
-
-    @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean rejectOwnedMerge(RunWork work, List<String> rejectedAliases, int totalRepositories) {
-        WorkerSchedulerFence.guardTransaction();
-        if (!workerQueue.lockForTransition(work, RunStatus.AWAITING_MERGE)) {
+        var repositories = runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(work.runId());
+        if (!RunPrObservationIdentity.matches(repositories, observations)) {
             return false;
         }
-        markPublishPrRejected(work.runId(), rejectedAliases, totalRepositories);
+        changes.recordPullRequests(work.runId(), observations);
+        if (observations.isEmpty() || observations.stream().anyMatch(RunPrStateView::unavailable)) {
+            return true;
+        }
+        if (observations.stream().allMatch(state -> Boolean.TRUE.equals(state.merged()))) {
+            markPublishCompleted(work.runId(), "publish_pr_group_merged", Map.of("repositories", observations.size()));
+            return true;
+        }
+        List<String> rejectedAliases = observations.stream()
+                .filter(state -> Boolean.TRUE.equals(state.closed()) && !Boolean.TRUE.equals(state.merged()))
+                .map(RunPrStateView::alias)
+                .toList();
+        if (!rejectedAliases.isEmpty()) {
+            markPublishPrRejected(work.runId(), rejectedAliases, observations.size());
+        }
         return true;
     }
 

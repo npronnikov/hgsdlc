@@ -29,8 +29,8 @@ import type { GateReview, GateReviewState, StartGateReviewRequest, GateReviewDec
 
 // ───────── GET ─────────
 
-export function loadRun(runId: string): Promise<GateRun> {
-  return apiRequest<GateRun>(`/runs/${runId}`);
+export function loadRun(runId: string, signal?: AbortSignal): Promise<GateRun> {
+  return signal ? apiRequest<GateRun>(`/runs/${runId}`, { signal }) : apiRequest<GateRun>(`/runs/${runId}`);
 }
 
 export function loadRunGates(runId: string, signal?: AbortSignal): Promise<Gate[]> {
@@ -73,8 +73,8 @@ export function loadInputGatePermissions(gateId: string, signal?: AbortSignal): 
   return apiRequest<InputGatePermissions>(`/runtime/gates/${gateId}/permissions`, { signal });
 }
 
-export function loadGateChanges(gateId: string): Promise<GateChangesResponse> {
-  return apiRequest<GateChangesResponse>(`/gates/${gateId}/changes`);
+export function loadGateChanges(gateId: string, signal?: AbortSignal): Promise<GateChangesResponse> {
+  return signal ? apiRequest<GateChangesResponse>(`/gates/${gateId}/changes`, { signal }) : apiRequest<GateChangesResponse>(`/gates/${gateId}/changes`);
 }
 
 export interface ChatModelsResponse {

@@ -109,7 +109,8 @@ class RunPrStateServiceTest {
 
         fx.poll();
 
-        Mockito.verify(fx.transitions).completeOwnedMerge(fx.work, 2);
+        Mockito.verify(fx.transitions).observeOwnedMerge(fx.work,
+                List.of(view(first, true, true, "sha"), view(second, true, true, "sha")));
         Mockito.verifyNoMoreInteractions(fx.transitions);
     }
 
@@ -126,7 +127,8 @@ class RunPrStateServiceTest {
 
         fx.poll();
 
-        Mockito.verify(fx.transitions).rejectOwnedMerge(fx.work, List.of("web"), 2);
+        Mockito.verify(fx.transitions).observeOwnedMerge(fx.work,
+                List.of(view(first, true, true, "sha"), view(second, false, true, null)));
         Mockito.verifyNoMoreInteractions(fx.transitions);
     }
 
@@ -140,7 +142,8 @@ class RunPrStateServiceTest {
 
         fx.poll();
 
-        Mockito.verifyNoInteractions(fx.transitions);
+        Mockito.verify(fx.transitions).observeOwnedMerge(fx.work, List.of(view(repository, false, false, null)));
+        Mockito.verifyNoMoreInteractions(fx.transitions);
     }
 
     @Test
@@ -151,14 +154,32 @@ class RunPrStateServiceTest {
 
         fx.poll();
 
-        Mockito.verifyNoInteractions(fx.scmPrService, fx.transitions);
+        Mockito.verifyNoInteractions(fx.scmPrService);
+        Mockito.verify(fx.transitions).observeOwnedMerge(fx.work,
+                List.of(new RunPrStateView(repository.getAlias(), repository.getPrUrl(), repository.getPrNumber(), null, null, null, true)));
+        Mockito.verifyNoMoreInteractions(fx.transitions);
+    }
+
+    @Test
+    void ownerPollRecordsAnExplicitEmptyObservationWhenAllPrsAreSkipped() {
+        UUID runId = UUID.randomUUID();
+        RunRepositoryEntity skipped = repository(runId, "docs", 0);
+        skipped.setPrStatus(RunPublishStatus.SKIPPED);
+        Fixture fx = fixture(runId, List.of(skipped));
+
+        fx.poll();
+
+        Mockito.verify(fx.transitions).observeOwnedMerge(fx.work, List.of());
+        Mockito.verifyNoMoreInteractions(fx.transitions);
+        Mockito.verifyNoInteractions(fx.scmPrService);
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void workerPollOnlyFetchesScmForItsCurrentMergeWork(boolean current) throws Exception {
         UUID runId = UUID.randomUUID();
-        Fixture fx = fixture(runId, List.of(repository(runId, "api", 7)));
+        var repository = repository(runId, "api", 7);
+        Fixture fx = fixture(runId, List.of(repository));
         var owner = fx.registration.identity();
         var work = fx.work;
         var latest = current ? work : new RunWork(runId, owner.workerId(), owner.incarnationId(), 2, work.nodeId(), work.attemptId());
@@ -172,7 +193,7 @@ class RunPrStateServiceTest {
 
         if (current) {
             Mockito.verify(fx.scmPrService).fetchPrState(coordinates, "token", "gitverse", "https://api", "user");
-            Mockito.verify(fx.transitions).completeOwnedMerge(work, 1);
+            Mockito.verify(fx.transitions).observeOwnedMerge(work, List.of(view(repository, true, true, "sha")));
         } else {
             Mockito.verifyNoInteractions(fx.scmPrService, fx.transitions);
         }
@@ -287,5 +308,10 @@ class RunPrStateServiceTest {
                 .publishStatus(RunPublishStatus.SUCCEEDED)
                 .createdAt(Instant.now())
                 .build();
+    }
+
+    private RunPrStateView view(RunRepositoryEntity repository, boolean merged, boolean closed, String sha) {
+        return new RunPrStateView(repository.getAlias(), repository.getPrUrl(), repository.getPrNumber(),
+                merged, closed, sha, false);
     }
 }

@@ -1,4 +1,9 @@
 import { streamSseEvents, type SseEvent } from '@shared/api/sse';
+import { ApiRequestError } from '@shared/api/request';
+
+const SECTION_KEYS = ['gate', 'audit', 'externalGate', 'outboundHooks', 'pullRequests'] as const;
+export type RunReadSection = typeof SECTION_KEYS[number];
+export type RunSectionRevisions = { schemaVersion: 1 } & Record<RunReadSection, number>;
 
 export interface RunGateProjection {
   gateId: string;
@@ -70,6 +75,7 @@ export interface RunProjection {
   repositories: RunRepositoryProjection[];
   repositoriesComplete: boolean;
   auditCount?: number | null;
+  sectionRevisions?: RunSectionRevisions | null;
   changes?: string[];
 }
 
@@ -94,6 +100,8 @@ export interface RunFeedState {
   counts?: RunEventCounts;
   overview?: unknown;
   invalidated?: boolean;
+  /** Run IDs whose section revisions have remained valid since a complete snapshot. */
+  sectionReadyRunIds?: readonly string[];
 }
 
 export const EMPTY_RUN_FEED: RunFeedState = { ready: false, runs: [] };
@@ -124,6 +132,19 @@ function validRevision(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
+function validSectionRevisions(value: unknown, runRevision: number): value is RunSectionRevisions {
+  return isRecord(value) && value.schemaVersion === 1 && SECTION_KEYS.every((key) => {
+    const revision = value[key];
+    return validRevision(revision) && revision <= runRevision;
+  });
+}
+
+function sectionRevisionsAdvance(previous: RunProjection, next: RunProjection): boolean {
+  const before = previous.sectionRevisions;
+  const after = next.sectionRevisions;
+  return before != null && after != null && SECTION_KEYS.every((key) => after[key] >= before[key]);
+}
+
 function requireProjection(value: unknown): RunProjection {
   if (!isRecord(value) || value.schemaVersion !== 1 || typeof value.runId !== 'string'
       || typeof value.projectId !== 'string' || typeof value.status !== 'string' || !validRevision(value.revision)
@@ -136,13 +157,18 @@ function requireProjection(value: unknown): RunProjection {
       || !Array.isArray(value.repositories) || !value.repositories.every((repo) => isRecord(repo) && typeof repo.alias === 'string')) {
     throw new Error('Invalid Run projection');
   }
-  return value as unknown as RunProjection;
+  const projection = value as unknown as RunProjection;
+  if (projection.sectionRevisions != null && !validSectionRevisions(projection.sectionRevisions, projection.revision)) {
+    return { ...projection, sectionRevisions: undefined };
+  }
+  return projection;
 }
 
 interface Snapshot {
   id: string;
   nextPart: number;
   runs: Map<string, RunProjection>;
+  sectionReadyRunIds: Set<string>;
   counts?: RunEventCounts;
   overview?: unknown;
 }
@@ -173,16 +199,21 @@ export class RunFeedReducer {
     if (previous && revision <= previous.revision) return this.state;
     this.remember(runId, revision, frame.event === 'run.removed');
     if (frame.event === 'run.removed') {
-      this.state = { ...this.state, runs: this.state.runs.filter((run) => run.runId !== runId) };
+      this.state = { ...this.state, runs: this.state.runs.filter((run) => run.runId !== runId),
+        sectionReadyRunIds: this.state.sectionReadyRunIds?.filter((id) => id !== runId) };
     } else {
       const run = requireProjection(data);
       const index = this.state.runs.findIndex((item) => item.runId === runId);
       // Membership of paginated/filtered list is authoritative in grouped snapshots.
       if (index < 0 && !this.detail) return this.state;
       const runs = [...this.state.runs];
+      let sectionReadyRunIds = this.state.sectionReadyRunIds;
+      if (sectionReadyRunIds?.includes(runId) && (index < 0 || !sectionRevisionsAdvance(runs[index]!, run))) {
+        sectionReadyRunIds = sectionReadyRunIds.filter((id) => id !== runId);
+      }
       if (index < 0) runs.push(run);
       else runs[index] = run;
-      this.state = { ...this.state, runs };
+      this.state = { ...this.state, runs, sectionReadyRunIds };
     }
     return this.state;
   }
@@ -192,7 +223,7 @@ export class RunFeedReducer {
     const part = data.part;
     if (typeof id !== 'string' || !validRevision(part) || typeof data.complete !== 'boolean'
         || !Array.isArray(data.runs)) throw new Error('Invalid Run snapshot');
-    if (part === 0) this.snapshot = { id, nextPart: 0, runs: new Map() };
+    if (part === 0) this.snapshot = { id, nextPart: 0, runs: new Map(), sectionReadyRunIds: new Set() };
     const snapshot = this.snapshot;
     if (!snapshot || snapshot.id !== id || snapshot.nextPart !== part) throw new Error('Incomplete Run snapshot');
     snapshot.nextPart++;
@@ -209,11 +240,21 @@ export class RunFeedReducer {
       const current = this.state.runs.find((item) => item.runId === run.runId);
       if (!current && known && known.revision > run.revision) throw new Error('Run snapshot regressed');
       snapshot.runs.set(run.runId, current && current.revision > run.revision ? current : run);
+      if (run.sectionRevisions != null && (!current || (run.revision >= current.revision
+          && (current.sectionRevisions == null || sectionRevisionsAdvance(current, run))))) {
+        snapshot.sectionReadyRunIds.add(run.runId);
+      } else {
+        snapshot.sectionReadyRunIds.delete(run.runId);
+      }
       if (snapshot.runs.size > MAX_RUNS) throw new Error('Run snapshot exceeds limit');
     }
-    if (!data.complete) return this.state;
+    if (!data.complete) {
+      if (this.state.sectionReadyRunIds?.length) this.state = { ...this.state, sectionReadyRunIds: [] };
+      return this.state;
+    }
     for (const run of snapshot.runs.values()) this.remember(run.runId, run.revision, false);
-    this.state = { ready: true, runs: [...snapshot.runs.values()], counts: snapshot.counts, overview: snapshot.overview };
+    this.state = { ready: true, runs: [...snapshot.runs.values()], counts: snapshot.counts, overview: snapshot.overview,
+      sectionReadyRunIds: [...snapshot.sectionReadyRunIds] };
     this.snapshot = null;
     return this.state;
   }
@@ -235,6 +276,7 @@ class RunEventConnection {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private failures = 0;
+  private hasSnapshot = false;
 
   constructor(private readonly path: string, private readonly detail: boolean) {
     document.addEventListener('visibilitychange', this.visibilityChanged);
@@ -271,6 +313,11 @@ class RunEventConnection {
     this.subscribers.forEach((subscriber) => subscriber(state));
   }
 
+  private invalidate(): void {
+    this.hasSnapshot = false;
+    if (!this.state.invalidated) this.publish({ ...EMPTY_RUN_FEED, invalidated: true });
+  }
+
   private async open(): Promise<void> {
     const controller = new AbortController();
     this.controller = controller;
@@ -291,17 +338,21 @@ class RunEventConnection {
           if (state.ready) {
             clearTimeout(snapshotTimer);
             this.failures = 0;
+            this.hasSnapshot = true;
             this.publish(state);
           }
         },
       }) === 'disabled';
+      if (disabled && this.hasSnapshot) this.invalidate();
     } catch (error) {
       if (!controller.signal.aborted && error instanceof RunResyncError && error.scopeChanged) {
-        this.publish({ ...EMPTY_RUN_FEED, invalidated: true });
+        this.invalidate();
       }
       if (!controller.signal.aborted && (error as Error)?.message?.startsWith('401')) {
-        this.publish({ ...EMPTY_RUN_FEED, invalidated: true });
+        this.invalidate();
         this.close();
+      } else if (!controller.signal.aborted && error instanceof ApiRequestError && error.status === 403) {
+        this.invalidate();
       }
     } finally {
       if (idleTimer !== null) clearTimeout(idleTimer);

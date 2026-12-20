@@ -39,3 +39,5 @@ databaseChangeLog:
       file: db/changelog/155-idempotency-actor-user-id.sql
   - include:
       file: db/changelog/156-benchmark-report-revision.sql
+  - include:
+      file: db/changelog/157-run-read-state.sql

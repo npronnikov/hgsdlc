@@ -488,6 +488,8 @@ describe('useGate', () => {
       { initialProps: { runId: 'run-1', gateId: 'gate-1' } },
     );
 
+    // Ensure the old selection's scheduled read actually started.
+    await waitFor(() => expect(resolveStale).toEqual(expect.any(Function)));
     // Панель переехала на другой ран, не размонтируясь (keep-alive табов); зависший
     // ответ run-1 вернулся с уже «чужими» данными.
     rerender({ runId: 'run-2', gateId: 'gate-2' });
@@ -807,7 +809,7 @@ it.each([
   expect(result.current.gate).toBeNull();
   expect(result.current.canUseRework).toBe(false);
   expect(result.current.editablePaths).toEqual([]);
-  expect(apiRequest).not.toHaveBeenCalledWith('/gates/input/changes');
+  expect(apiRequest).not.toHaveBeenCalledWith('/gates/input/changes', expect.anything());
 });
 
 it.each(['unmount', 'different selection', 'A-B-A selection', 'newer refresh'])('ignores obsolete input resolution after %s', async (change) => {
@@ -823,6 +825,7 @@ it.each(['unmount', 'different selection', 'A-B-A selection', 'newer refresh'])(
   const onResolved = vi.fn();
   const { result, rerender, unmount } = renderHook(({ gateId }) => useGateRun({ runId: 'run', gateId, onResolved }),
     { initialProps: { gateId: 'input' } });
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(1));
   if (change === 'unmount') unmount();
   else if (change === 'newer refresh') await act(async () => { await result.current.refresh(); });
   else {
@@ -1720,7 +1723,11 @@ describe('immediate persisted review comments', () => {
     // Closed phase disables the polling scheduler, so exactly one GET belongs to each selection lifetime.
     review = reviewFixture({ phase: 'APPROVED' });
     const hook = renderHook(({ gateId }) => useGateReviewComments({ gateId, enabled: true, review, canSend: false }), { initialProps: { gateId: 'gate-1' } });
-    hook.rerender({ gateId: 'gate-2' }); hook.rerender({ gateId: 'gate-1' });
+    await waitFor(() => expect(reads).toHaveLength(1));
+    hook.rerender({ gateId: 'gate-2' });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    hook.rerender({ gateId: 'gate-1' });
+    await waitFor(() => expect(reads).toHaveLength(3));
     await act(async () => { reads[2]!([commentFixture({ id: 'new' })]); });
     await act(async () => { reads[0]!([commentFixture({ id: 'stale' })]); reads[1]!([commentFixture({ id: 'other' })]); });
     expect(hook.result.current.comments.map((comment) => comment.id)).toEqual(['new']);

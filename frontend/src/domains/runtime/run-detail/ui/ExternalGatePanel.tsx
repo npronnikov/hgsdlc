@@ -3,7 +3,7 @@
  * deadline, ссылка на внешнюю систему и журнал HTTP-обменов.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 import { CopyOutlined } from '@ant-design/icons';
 import { App, Button, Descriptions, Modal, Space, Table, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { apiRequest } from '@shared/index';
 import { formatDateTimeRu } from '@shared/lib/format';
 import { TESTIDS } from '@shared/testids/testids';
-import { useRunPolling } from '@shared/lib/useRunPolling';
+import { useRunSectionRefresh } from '@shared/lib/useRunSectionRefresh';
 
 export interface StepSummaryFailure {
   class_name?: string;
@@ -85,6 +85,7 @@ interface ExternalGatePanelProps {
   runId: string | null | undefined;
   nodeExecutionId: string;
   active: boolean;
+  visible?: boolean;
 }
 
 function formatExchangeBody(body: string): string {
@@ -95,7 +96,7 @@ function formatExchangeBody(body: string): string {
   }
 }
 
-export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGatePanelProps): JSX.Element | null {
+export function ExternalGatePanel({ runId, nodeExecutionId, active, visible = true }: ExternalGatePanelProps): JSX.Element | null {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [execution, setExecution] = useState<ExternalGateExecutionView | null>(null);
@@ -103,24 +104,52 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
   const [retrying, setRetrying] = useState(false);
   const [selectedBody, setSelectedBody] = useState<{ kind: 'request' | 'response'; body: string } | null>(null);
 
-  useEffect(() => {
+  const clearRead = useCallback(() => {
     setExecution(null);
     setExchanges([]);
     setSelectedBody(null);
-  }, [runId, nodeExecutionId]);
+  }, []);
+  useLayoutEffect(clearRead, [runId, nodeExecutionId, visible, clearRead]);
 
-  const reload = useRunPolling(async (signal): Promise<void> => {
+  const reload = useRunSectionRefresh(async (signal): Promise<void> => {
     if (!runId || !nodeExecutionId) return;
+    let current: ExternalGateExecutionView | null;
     try {
       const data = await apiRequest<ExternalGateExecutionView[]>(
         `/runs/${runId}/external-gates?nodeExecutionId=${encodeURIComponent(nodeExecutionId)}`,
         { signal },
       );
-      if (!signal.aborted) setExecution(Array.isArray(data) ? data[0] ?? null : null);
-    } catch {
-      if (!signal.aborted) setExecution(null);
+      if (signal.aborted) return;
+      current = Array.isArray(data) ? data[0] ?? null : null;
+    } catch (error) {
+      if (!signal.aborted) {
+        clearRead();
+        throw error;
+      }
+      return;
     }
-  }, [runId, nodeExecutionId, active], { intervalMs: 5000, enabled: Boolean(runId && nodeExecutionId), repeat: active });
+    setExecution(current);
+    if (!current) {
+      setExchanges([]);
+      setSelectedBody(null);
+      return;
+    }
+    try {
+      const journal = await apiRequest<ExternalGateExchangeView[]>(
+        `/external-gates/executions/${current.id}/exchanges`, { signal },
+      );
+      if (!signal.aborted) setExchanges(Array.isArray(journal) ? journal : []);
+    } catch (error) {
+      if (!signal.aborted) {
+        setExchanges([]);
+        if ([401, 403].includes((error as { status?: number }).status ?? 0)) clearRead();
+        throw error;
+      }
+    }
+  }, {
+    runId, section: 'externalGate', resourceKey: JSON.stringify([nodeExecutionId, active]),
+    intervalMs: 5000, enabled: visible && Boolean(runId && nodeExecutionId), repeat: active, onInvalidate: clearRead,
+  });
 
   const retryDispatch = useCallback(async (executionId: string): Promise<void> => {
     setRetrying(true);
@@ -143,29 +172,6 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active }: ExternalGa
       message.error(t('runDetail.externalGateBodyCopyFailed'));
     }
   }, [message, t]);
-
-  useEffect(() => {
-    // Exchange-журнал грузим, когда известен execution: на активном ране execution
-    // обновляется поллингом выше (каждый тик — новый объект → эффект перезапускается),
-    // на завершённом — ровно один раз. Бэкенд отдаёт exchanges для любого рана.
-    if (!execution) {
-      setExchanges([]);
-      return;
-    }
-    const controller = new AbortController();
-    void apiRequest<ExternalGateExchangeView[]>(`/external-gates/executions/${execution.id}/exchanges`, { signal: controller.signal })
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setExchanges(Array.isArray(data) ? data : []);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setExchanges([]);
-        }
-      });
-    return () => controller.abort();
-  }, [execution]);
 
   if (!execution) {
     return null;

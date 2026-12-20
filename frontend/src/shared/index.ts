@@ -122,6 +122,7 @@ export {
 } from '@shared/lib/format';
 
 export { type PollingOptions, useRunPolling } from '@shared/lib/useRunPolling';
+export { type RunSectionRefreshOptions, type RunSectionRefreshReason, useRunSectionRefresh } from '@shared/lib/useRunSectionRefresh';
 export { type MonacoLogFollowingOptions, useMonacoLogFollowing } from '@shared/lib/useMonacoLogFollowing';
 export { useFullscreen } from '@shared/lib/useFullscreen';
 export {
