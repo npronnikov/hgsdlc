@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":modules:orchestration-api"))
     implementation(project(":modules:projects"))
     implementation(project(":shared-kernel"))
+    implementation("org.springframework.boot:spring-boot")
     implementation("org.springframework:spring-context")
     implementation("org.springframework:spring-tx")
     compileOnly("org.projectlombok:lombok:1.18.42")

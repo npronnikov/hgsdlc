@@ -1,20 +1,40 @@
 package ru.hgd.sdlc.application.settings;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.in.CodingAgentModelCatalogCommands;
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 @Component
 public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.settings.port.out.CatalogRuntimeSettingsReader {
+
+    private static final Logger log = LoggerFactory.getLogger(RuntimeSettingsAssembler.class);
+    /** Значение настройки-секрета хранится ссылкой на зашифрованное значение, а не открытым текстом. */
+    static final String SECRET_REFERENCE_PREFIX = "encdb://";
+    /**
+     * Ключи настроек, значение которых — секрет каталога (закрытые ключи и их парольная фраза):
+     * в {@code system_settings} лежит только ссылка.
+     */
+    static final Set<String> SECRET_SETTING_KEYS = Set.of(
+            SettingsService.CATALOG_GIT_CERTIFICATE_KEY,
+            SettingsService.CATALOG_GIT_SSH_PRIVATE_KEY,
+            SettingsService.CATALOG_GIT_SSH_PASSPHRASE);
 
     private final SystemSettingStore systemSettingStore;
     private final SettingsNormalizer normalizer;
@@ -24,6 +44,9 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
     private final CatalogDestinationChangeGuard catalogDestinationGuard;
     private final CodingAgentModelCatalogCommands modelCatalog;
     private final boolean apiRole;
+    /** Хранилище секретов адаптеров: в нём же лежат закрытые ключи каталога и их парольная фраза. */
+    @Autowired(required = false)
+    private SecretStorePort secretStore;
     private final java.util.concurrent.locks.ReentrantLock runtimeUpdateLock = new java.util.concurrent.locks.ReentrantLock();
 
     public RuntimeSettingsAssembler(SystemSettingStore systemSettingStore, SettingsNormalizer normalizer,
@@ -134,11 +157,11 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                 strOr(all, SettingsService.CATALOG_DEFAULT_BRANCH_KEY, ""),
                 boolOr(all, SettingsService.CATALOG_VERIFY_CHECKSUM_KEY, true),
                 normalizer.normalizePublishMode(str(all, SettingsService.CATALOG_PUBLISH_MODE_KEY, null)),
-                strOr(all, SettingsService.CATALOG_GIT_SSH_PRIVATE_KEY, ""),
+                revealSecret(strOr(all, SettingsService.CATALOG_GIT_SSH_PRIVATE_KEY, "")),
                 strOr(all, SettingsService.CATALOG_GIT_SSH_PUBLIC_KEY, ""),
-                strOr(all, SettingsService.CATALOG_GIT_SSH_PASSPHRASE, ""),
+                revealSecret(strOr(all, SettingsService.CATALOG_GIT_SSH_PASSPHRASE, "")),
                 strOr(all, SettingsService.CATALOG_GIT_CERTIFICATE, ""),
-                strOr(all, SettingsService.CATALOG_GIT_CERTIFICATE_KEY, ""),
+                revealSecret(strOr(all, SettingsService.CATALOG_GIT_CERTIFICATE_KEY, "")),
                 uuidOrNull(str(all, SettingsService.CATALOG_SCM_PROVIDER_ID_KEY, null)),
                 normalizer.normalizeLocalGitUsername(str(all, SettingsService.GIT_LOCAL_IDENTITY_NAME_KEY, null)),
                 normalizer.normalizeLocalGitEmail(str(all, SettingsService.GIT_LOCAL_IDENTITY_EMAIL_KEY, null)),
@@ -427,6 +450,8 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
             String actorId
     ) {
         SystemSetting revision = systemSettingStore.lockExecutionRevision();
+        // секрет, записанный открытым текстом до защиты, тем же сохранением уходит в зашифрованное хранилище
+        protectLegacySettingSecrets(actorId);
         String previousCatalogRepoUrl = currentSettingValue(SettingsService.CATALOG_REPO_URL_KEY);
         String resolvedCatalogRepoUrl = catalogRepoUrl == null ? previousCatalogRepoUrl : catalogRepoUrl.trim();
         String previousCatalogDefaultBranch = currentSettingValue(SettingsService.CATALOG_DEFAULT_BRANCH_KEY);
@@ -445,21 +470,15 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
         String resolvedPublishMode = publishMode == null
                 ? systemSettingStore.getCatalogPublishMode()
                 : normalizer.normalizePublishMode(publishMode);
-        String resolvedGitSshPrivateKey = gitSshPrivateKey == null
-                ? currentSettingValue(SettingsService.CATALOG_GIT_SSH_PRIVATE_KEY)
-                : gitSshPrivateKey;
+        String resolvedGitSshPrivateKey = protectIfGiven(SettingsService.CATALOG_GIT_SSH_PRIVATE_KEY, gitSshPrivateKey);
         String resolvedGitSshPublicKey = gitSshPublicKey == null
                 ? currentSettingValue(SettingsService.CATALOG_GIT_SSH_PUBLIC_KEY)
                 : gitSshPublicKey;
-        String resolvedGitSshPassphrase = gitSshPassphrase == null
-                ? currentSettingValue(SettingsService.CATALOG_GIT_SSH_PASSPHRASE)
-                : gitSshPassphrase;
+        String resolvedGitSshPassphrase = protectIfGiven(SettingsService.CATALOG_GIT_SSH_PASSPHRASE, gitSshPassphrase);
         String resolvedGitCertificate = gitCertificate == null
                 ? currentSettingValue(SettingsService.CATALOG_GIT_CERTIFICATE)
                 : gitCertificate;
-        String resolvedGitCertificateKey = gitCertificateKey == null
-                ? currentSettingValue(SettingsService.CATALOG_GIT_CERTIFICATE_KEY)
-                : gitCertificateKey;
+        String resolvedGitCertificateKey = protectIfGiven(SettingsService.CATALOG_GIT_CERTIFICATE_KEY, gitCertificateKey);
         if (resolvedCatalogScmProviderId != null) {
             if (resolvedCatalogScmProviderId.equals(currentCatalogScmProviderId)) {
                 scmProviderConfigService.validateExists(resolvedCatalogScmProviderId);
@@ -533,6 +552,86 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
         return systemSettingStore.findSetting(key)
                 .map(SystemSetting::getSettingValue)
                 .orElse("");
+    }
+
+    /**
+     * При старте узла секрет настройки, записанный открытым текстом (до защиты), переносится
+     * в зашифрованное хранилище. Повторный запуск ничего не меняет.
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    @Transactional
+    public void protectLegacySettingSecretsAtStartup() {
+        if (secretStore == null) {
+            return;
+        }
+        systemSettingStore.lockExecutionRevision();
+        try {
+            int moved = protectLegacySettingSecrets("system");
+            if (moved > 0) {
+                log.info("setting_secrets_protected count={}", moved);
+            }
+        } catch (RuntimeException failure) {
+            // значение остаётся как было; перенос повторится при следующем старте или сохранении настроек
+            log.warn("setting_secrets_not_protected failure={}", failure.getClass().getSimpleName());
+        }
+    }
+
+    /** Вызывается под замком правки настроек: открытое значение заменяется ссылкой, пустое и ссылка не трогаются. */
+    int protectLegacySettingSecrets(String actorId) {
+        if (secretStore == null) {
+            return 0;
+        }
+        int moved = 0;
+        for (String key : SECRET_SETTING_KEYS) {
+            String stored = currentSettingValue(key);
+            if (stored.isBlank() || isSecretReference(stored)) {
+                continue;
+            }
+            systemSettingStore.upsert(key, secretStore.store(stored.getBytes(StandardCharsets.UTF_8)), actorId);
+            moved++;
+        }
+        return moved;
+    }
+
+    /** Секретная настройка остаётся прежней, если в запросе не задана; заданная — защищается. */
+    private String protectIfGiven(String key, String value) {
+        String previous = currentSettingValue(key);
+        return value == null ? previous : protectSecret(value, previous);
+    }
+
+    /** Новое значение секрета — ссылкой; пустое очищает настройку. Прежняя ссылка удаляется. */
+    private String protectSecret(String value, String previousReference) {
+        String reference = value == null || value.isBlank() ? "" : secretStore().store(value.getBytes(StandardCharsets.UTF_8));
+        if (isSecretReference(previousReference) && !previousReference.equals(reference)) {
+            secretStore().delete(previousReference.trim());
+        }
+        return reference;
+    }
+
+    /** Открытое значение секрета для нужд продукта: ссылка раскрывается, записанный открытым текстом — как есть. */
+    private String revealSecret(String stored) {
+        if (stored == null || !isSecretReference(stored)) {
+            return stored;
+        }
+        try {
+            return new String(secretStore().resolve(stored.trim()), StandardCharsets.UTF_8);
+        } catch (RuntimeException unreadable) {
+            // ключ шифрования сменён или потерян: значение недоступно, настройка читается пустой — ключ вводят заново
+            log.warn("setting_secret_unreadable keys={}", SECRET_SETTING_KEYS);
+            return "";
+        }
+    }
+
+    private SecretStorePort secretStore() {
+        if (secretStore == null) {
+            // секрет не сохраняется открытым текстом: без хранилища настройка недоступна для записи
+            throw new IllegalStateException("Secret store is not available");
+        }
+        return secretStore;
+    }
+
+    static boolean isSecretReference(String value) {
+        return value != null && value.trim().startsWith(SECRET_REFERENCE_PREFIX);
     }
 
     private String strOr(Map<String, SystemSetting> m, String key, String def) {

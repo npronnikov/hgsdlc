@@ -153,6 +153,7 @@ public class RunRecoveryTxService implements OwnedRunRecoveryState {
                 jsonPayloads.mapOf(
                         "previous_run_status", RunStatus.RUNNING.name().toLowerCase(Locale.ROOT),
                         "current_node_id", run.getCurrentNodeId(),
+                        "error_code", run.getErrorCode(),
                         "crashed_node_execution_id", crashedExecution == null ? null : crashedExecution.getId(),
                         "reason", TextUtil.trimToNull(reason) == null ? "backend_restart_reconciliation" : TextUtil.trimToNull(reason)
                 )
@@ -247,11 +248,20 @@ public class RunRecoveryTxService implements OwnedRunRecoveryState {
             execution.setStatus(NodeExecutionStatus.CANCELLED);
             execution.setFinishedAt(now);
             nodeExecutionRepository.save(execution);
+            appendAuditInternal(runId, execution.getId(), null, "node_execution_cancelled", actorType, actorId,
+                    jsonPayloads.mapOf("node_id", execution.getNodeId(), "node_kind", execution.getNodeKind(),
+                            "reason", operatorStop ? RunStopReason.WORKER_OPERATOR_SHUTDOWN.name()
+                                    : "Run cancelled by user"));
         }
 
         var details = jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT));
         if (operatorStop) {
             details.put("reason", RunStopReason.WORKER_OPERATOR_SHUTDOWN.name());
+        }
+        if (fromStatus == RunStatus.STOPPING) {
+            // запуск останавливает нить, которой комментарий запроса не передавался: он взят из события запроса
+            audit.lastPayloadText(runId, AuditEvent.RUN_STOP_REQUESTED, "comment")
+                    .ifPresent(comment -> details.put("comment", comment));
         }
         appendAuditInternal(runId, null, null, AuditEvent.RUN_CANCELLED, actorType, actorId, details);
         return run;

@@ -11,7 +11,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 
 vi.mock('../api', () => ({
@@ -33,6 +33,18 @@ vi.mock('@domains/runtime/run-launch/api/launchProfilesApi', async () => {
   return { ...actual, fetchProjectLaunchProfiles: vi.fn() };
 });
 
+/** Конфигурации подтверждений, которые хук отдал модальному окну: содержание и обработчик кнопки. */
+type StopConfirmation = { content: unknown; onOk: (close: () => void) => unknown };
+const stopConfirmations = vi.hoisted((): StopConfirmation[] => []);
+const modalUpdates = vi.hoisted((): Array<unknown> => []);
+vi.mock('@shared/rbac/PermissionModal', () => ({
+  usePermissionModal: () => ({ confirm: (config: StopConfirmation) => {
+    stopConfirmations.push(config);
+    // antd: кнопка «ОК» с аргументом close закрывает диалог сам; update меняет её состояние
+    return { destroy: vi.fn(), update: (next: unknown) => modalUpdates.push(next) };
+  } }),
+}));
+
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
   return {
@@ -44,6 +56,7 @@ vi.mock('@shared/index', async () => {
   };
 });
 
+import { ApiRequestError, message } from '@shared/index';
 import * as pipelineApi from '../api';
 import { fetchProjectLaunchProfiles } from '@domains/runtime/run-launch/api/launchProfilesApi';
 import type { LoadProjectPipelineResult, PipelineProject, PipelineFlow, RunRecord } from '../api';
@@ -93,6 +106,8 @@ async function flush(): Promise<void> {
 describe('useProductPipeline — characterization', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    stopConfirmations.length = 0;
+    modalUpdates.length = 0;
     vi.mocked(pipelineApi.loadProjectPipeline).mockResolvedValue(makeCatalog());
     vi.mocked(pipelineApi.projectRepositories).mockReturnValue([REPO]);
     vi.mocked(fetchProjectLaunchProfiles).mockReset().mockResolvedValue([PROFILE] as never);
@@ -165,6 +180,98 @@ describe('useProductPipeline — characterization', () => {
     // run-runtime подгружен после старта.
     expect(pipelineApi.getRun).toHaveBeenCalledWith('run-1', expect.any(AbortSignal));
     expect(pipelineApi.getRunNodes).toHaveBeenCalledWith('run-1', expect.any(AbortSignal));
+  });
+
+  it.each([
+    ['  wrong branch  ', '  wrong branch  '],
+    ['', ''],
+  ])('requestStopRun sends the cancel comment %j with the stop', async (typed, sent) => {
+    stopConfirmations.length = 0;
+    const { result } = renderHook(() => useProductPipeline(), { wrapper });
+    await waitFor(() => expect(result.current.profiles).toHaveLength(1));
+    act(() => { result.current.setTask('do the thing'); result.current.setSelectedProfileId('profile-1'); });
+    await act(async () => { await result.current.startRun(); });
+    await flush();
+
+    act(() => result.current.requestStopRun());
+    // подтверждение отмены: пояснение и необязательное поле комментария
+    const content = stopConfirmations[0]?.content as ReactElement<{ children: [
+      ReactElement<{ children?: unknown }>,
+      ReactElement<{ onChange?: (event: { target: { value: string } }) => void }>,
+    ] }>;
+    const [explanation, comment] = content.props.children;
+    expect(explanation.props.children).toBe('Current run will be stopped. Do you want to continue?');
+    comment.props.onChange?.({ target: { value: typed } });
+    const close = vi.fn();
+
+    // кнопка «Отменить сценарий»: диалог закрывается сам — после принятой сервером отмены
+    await act(async () => { stopConfirmations[0]?.onOk?.(close); });
+
+    expect(pipelineApi.cancelRun).toHaveBeenCalledWith('run-1', sent);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('requestStopRun reports the cancellation only after the server accepted it', async () => {
+    const { result } = renderHook(() => useProductPipeline(), { wrapper });
+    await waitFor(() => expect(result.current.profiles).toHaveLength(1));
+    act(() => { result.current.setTask('do the thing'); result.current.setSelectedProfileId('profile-1'); });
+    await act(async () => { await result.current.startRun(); });
+    await flush();
+    let accept: () => void = () => undefined;
+    vi.mocked(pipelineApi.cancelRun).mockImplementation(() => new Promise<void>((resolve) => { accept = resolve; }));
+    act(() => result.current.requestStopRun());
+    const close = vi.fn();
+
+    act(() => { stopConfirmations[0]?.onOk?.(close); });
+    // запрос ещё в полёте: ни успеха, ни закрытого диалога, запуск ещё идёт
+    expect(pipelineApi.cancelRun).toHaveBeenCalledTimes(1);
+    expect(message.success).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(result.current.activeRunId).toBe('run-1');
+    expect(modalUpdates).toContainEqual({ okButtonProps: { danger: true, loading: true } });
+
+    await act(async () => { accept(); });
+
+    expect(message.success).toHaveBeenCalledWith(expect.objectContaining({ message: 'Run cancelled' }));
+    expect(close).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(result.current.state).toBe('IDLE'));
+  });
+
+  it('requestStopRun keeps the confirmation with the typed comment and reports the refusal when the server rejects the cancellation', async () => {
+    // ответ 503 GlobalExceptionHandler.handleJournalUnavailable: отмена не записана в журнал — и не выполнена
+    vi.mocked(pipelineApi.cancelRun).mockRejectedValue(new ApiRequestError(
+      'audit_journal_unavailable: The operation is rejected: the activity journal is unavailable and cannot record it. Try again later.',
+      'audit_journal_unavailable', [], 503,
+    ));
+    const { result } = renderHook(() => useProductPipeline(), { wrapper });
+    await waitFor(() => expect(result.current.profiles).toHaveLength(1));
+    act(() => { result.current.setTask('do the thing'); result.current.setSelectedProfileId('profile-1'); });
+    await act(async () => { await result.current.startRun(); });
+    await flush();
+    act(() => result.current.requestStopRun());
+    const content = stopConfirmations[0]?.content as ReactElement<{ children: [unknown, ReactElement<{ 'data-testid'?: string; onChange?: (event: { target: { value: string } }) => void }>] }>;
+    const comment = content.props.children[1];
+    // поле комментария находимо e2e по data-testid
+    expect(comment.props['data-testid']).toBe('pipeline-cancel-comment');
+    comment.props.onChange?.({ target: { value: 'wrong branch' } });
+    const close = vi.fn();
+
+    await act(async () => { stopConfirmations[0]?.onOk?.(close); });
+
+    // отказ показан, успех не заявлен, диалог не закрыт — запуск продолжает идти
+    expect(message.errorFrom).toHaveBeenCalledWith(expect.objectContaining({ code: 'audit_journal_unavailable' }), 'Failed to cancel run');
+    expect(message.success).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(result.current.activeRunId).toBe('run-1');
+    expect(modalUpdates).toContainEqual({ okButtonProps: { danger: true, loading: false } });
+
+    // повтор в том же диалоге несёт введённый комментарий
+    vi.mocked(pipelineApi.cancelRun).mockResolvedValue(undefined);
+    await act(async () => { stopConfirmations[0]?.onOk?.(close); });
+
+    expect(pipelineApi.cancelRun).toHaveBeenLastCalledWith('run-1', 'wrong branch');
+    expect(message.success).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it('openLaunchConfirmation requires an opened configuration', async () => {

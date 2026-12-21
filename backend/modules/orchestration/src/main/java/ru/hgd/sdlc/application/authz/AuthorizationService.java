@@ -25,6 +25,7 @@ import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.ForeignObjectDeniedException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.team.Team;
 
@@ -177,7 +178,8 @@ public class AuthorizationService implements RunAccess {
     public RunEntity requireRunOperate(UUID runId, User user) {
         RunEntity run = requireScopedRun(runId, user);
         if (!canUseRunConsole(user)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot operate runs from run console");
+            throw new ForbiddenException("PRODUCT_OWNER cannot operate runs from run console",
+                    IdentityAuthorization.OPERATOR_OR_TEAM_MEMBER);
         }
         return run;
     }
@@ -189,7 +191,7 @@ public class AuthorizationService implements RunAccess {
                     .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         }
         return gateRepository.findByIdAndProjectTeamId(gateId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+                .orElseThrow(() -> foreignDenied(gateRepository.findById(gateId).isPresent(), "Gate not found: " + gateId));
     }
 
     public RunScheduleEntity requireScheduleOperate(UUID scheduleId, User user) {
@@ -199,9 +201,12 @@ public class AuthorizationService implements RunAccess {
                     .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
         }
         RunScheduleEntity schedule = scheduleRepository.findByIdAndProjectTeamId(scheduleId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
+                .orElseThrow(() -> foreignDenied(scheduleRepository.existsById(scheduleId),
+                        "Run schedule not found: " + scheduleId));
         if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot manage run schedules");
+            // операторы платформы уже прошли выше: остаётся роль участника команды
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage run schedules",
+                    IdentityAuthorization.TEAM_MEMBERS);
         }
         return schedule;
     }
@@ -371,7 +376,12 @@ public class AuthorizationService implements RunAccess {
                     .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
         }
         return runRepository.findByIdAndProjectTeamId(runId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+                .orElseThrow(() -> foreignDenied(runRepository.findById(runId).isPresent(), "Run not found: " + runId));
+    }
+
+    /** Объект есть, но не в команде актёра: ответ тот же, а журнал узнаёт об отказе. */
+    private static NotFoundException foreignDenied(boolean exists, String notFoundMessage) {
+        return exists ? new ForeignObjectDeniedException(notFoundMessage) : new NotFoundException(notFoundMessage);
     }
 
     public record ProjectTeamRef(UUID teamId, String teamName) {
@@ -379,4 +389,5 @@ public class AuthorizationService implements RunAccess {
             return new ProjectTeamRef(null, null);
         }
     }
+
 }

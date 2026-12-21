@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":modules:user-activity-api"))
     implementation(project(":shared-kernel"))
     api("jakarta.persistence:jakarta.persistence-api")
     api("org.springframework.data:spring-data-commons")

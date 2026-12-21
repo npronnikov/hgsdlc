@@ -151,12 +151,15 @@ class ApiModuleContextTest {
             assertSharedApiComposition(context);
             assertThat(context.getBeansOfType(SchedulerEngine.class)).hasSize(1);
             assertThat(context.getBean(SchedulerEngine.class).isRunning()).isTrue();
-            assertThat(context.getBean(JobRegistry.class).registrations()).isEmpty();
+// плановые задачи идут через планировщик БД; в локальном реестре — только проверка истёкших сессий
+            assertThat(context.getBean(JobRegistry.class).registrations())
+                    .extracting(registration -> registration.job().name()).containsExactly("session-expiry-sweep");
             assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
                     .extracting(ScheduledJobHandler::job)
                     .containsExactlyInAnyOrder(SchedulerJobName.RUN_SCHEDULE_DISPATCH,
                             SchedulerJobName.CATALOG_PR_QUEUE, SchedulerJobName.ASSISTANT_CHAT_EXPIRY,
                             SchedulerJobName.SYSTEM_DATA_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
+                            SchedulerJobName.USER_ACTIVITY_CLEANUP, SchedulerJobName.USER_ACTIVITY_INTEGRITY_CHECK,
                             SchedulerJobName.NOTIFICATION_DELIVERY, SchedulerJobName.SCHEDULER_WORKER_SYNC,
                             SchedulerJobName.RUN_RETENTION_PURGE);
             assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
@@ -444,7 +447,9 @@ class ApiModuleContextTest {
             assertSharedApiComposition(context);
             assertThat(context.getBeansOfType(SchedulerEngine.class)).isEmpty();
             assertThat(context.getBeansOfType(ScheduledJobHandler.class)).isEmpty();
-            assertThat(context.getBean(JobRegistry.class).registrations()).isEmpty();
+// плановые задачи идут через планировщик БД; в локальном реестре — только проверка истёкших сессий
+            assertThat(context.getBean(JobRegistry.class).registrations())
+                    .extracting(registration -> registration.job().name()).containsExactly("session-expiry-sweep");
         }
     }
 
@@ -456,9 +461,9 @@ class ApiModuleContextTest {
         assertThat(context.getBeansOfType(DataSource.class)).containsOnlyKeys("dataSource");
         assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");
         var entities = context.getBean(EntityManagerFactory.class).getMetamodel().getEntities();
-        assertThat(entities).hasSize(51);
+        assertThat(entities).hasSize(52);
         assertThat(context.getBeansOfType(PlatformTransactionManager.class)).containsOnlyKeys("transactionManager");
-        assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(50)
+        assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(51)
                 .extracting(factory -> factory.getRepositoryInformation().getRepositoryInterface())
                 .doesNotHaveDuplicates();
         var loader = ApiApplication.class.getClassLoader();

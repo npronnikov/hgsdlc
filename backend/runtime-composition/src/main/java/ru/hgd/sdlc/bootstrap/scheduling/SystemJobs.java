@@ -11,6 +11,12 @@ public final class SystemJobs {
     private static final String SPRING = "taskScheduler";
     public static final String WORKER_TIMERS = "owned-worker-timer";
 
+    // Записывает в журнал действий сессии входа с истёкшим сроком, даже если с таким токеном больше не пришли.
+    // По умолчанию раз в минуту, первый вызов через минуту.
+    public static final FixedDelay SESSION_EXPIRY_SWEEP = springDelay("session-expiry-sweep",
+            "${audit.user-activity.session-expiry-sweep-interval-ms:60000}",
+            "${audit.user-activity.session-expiry-sweep-initial-delay-ms:60000}");
+
     // Повторяет отложенную очистку ресурсов процессов ACP. Раз в минуту, первый вызов через минуту.
     public static final FixedDelay ACP_DEFERRED_CLEANUP = springDelay("acp-deferred-cleanup", "60000", "60000");
 

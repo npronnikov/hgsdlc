@@ -8,4 +8,7 @@ import java.util.Optional;
 public interface ApiKeyQueryUseCase {
     List<ApiKeyEntity> listApiKeys();
     Optional<ApiKeyEntity> authenticateApiKey(String rawToken);
+
+    /** То же, что {@link #authenticateApiKey}, но отказ называет его причину — её записывает журнал действий. */
+    ApiKeyAuthentication checkApiKey(String rawToken);
 }

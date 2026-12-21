@@ -2,6 +2,7 @@ package ru.hgd.sdlc.runtime;
 
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import ru.hgd.sdlc.application.auth.AuthService;
 import ru.hgd.sdlc.application.auth.SessionTokenHasher;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationExecutor;
 import ru.hgd.sdlc.application.scheduling.SchedulerInvocationJournal;
@@ -43,7 +44,11 @@ final class SystemDataPrunePersistenceChecks {
         var settings = context.getBean(SystemSettingStore.class);
         settings.updateServerMetricRetentionDays(30, "test");
         settings.updateSchedulerHistoryRetentionDays(30, "test");
-        assertThat(run(context, now)).isEqualTo(processed(4));
+        // журнал действий: истечение сессии сначала записывает плановая проверка, и только тогда очистка удаляет строку
+        assertThat(run(context, now)).isEqualTo(processed(3));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM sessions WHERE id=?", Integer.class, expiredSession)).isEqualTo(1);
+        assertThat(context.getBean(AuthService.class).reportExpiredSessions()).isGreaterThanOrEqualTo(1);
+        assertThat(run(context, now)).isEqualTo(processed(1));
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sessions WHERE id=?", Integer.class, expiredSession)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sessions WHERE user_id=?", Integer.class, user)).isEqualTo(1);

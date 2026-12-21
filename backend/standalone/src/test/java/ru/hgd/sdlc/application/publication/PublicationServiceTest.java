@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService.CallScope;
 import ru.hgd.sdlc.application.settings.CatalogOperations;
 import ru.hgd.sdlc.application.settings.port.out.CatalogOperationLeaseStore.Kind;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsAssembler;
@@ -508,8 +509,8 @@ class PublicationServiceTest {
         String oldRepository = "https://example.test/team/catalog.git";
         String replacement = "https://example.test/team/replacement.git";
         String endpoint = "https://example.test/api";
-        var provider = ScmProviderConfig.builder().id(UUID.randomUUID()).scmProvider("github").apiBaseUrl(endpoint)
-                .username("catalog-bot").apiToken("test-token").build();
+        var provider = ScmProviderConfig.builder().id(UUID.randomUUID()).name("Catalog SCM").scmProvider("github")
+                .apiBaseUrl(endpoint).username("catalog-bot").apiToken("test-token").build();
         var request = pendingRequest("catalog-item", "1.0", PublicationEntityType.SKILL, "test");
         request.setStatus(PublicationStatus.FAILED);
         var job = PublicationJob.builder().id(UUID.randomUUID()).requestId(request.getId()).entityType(request.getEntityType())
@@ -538,9 +539,9 @@ class PublicationServiceTest {
                     return Optional.of(job.getCommitSha());
                 });
         var scm = Mockito.mock(ScmPrService.class);
-        Mockito.when(scm.createOrFindPullRequest(Mockito.anyString(), Mockito.anyString(), Mockito.anyString(),
+        Mockito.when(scm.createOrFindPullRequest(Mockito.any(CallScope.class), Mockito.anyString(), Mockito.anyString(),
                         Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(),
-                        Mockito.anyString(), Mockito.anyString()))
+                        Mockito.anyString(), Mockito.anyString(), Mockito.anyString()))
                 .thenReturn(new PrResult("https://example.test/team/catalog/pull/42", 42));
         var tx = new PublicationTxService(publicationRepository, skillRepository, subagentRepository, workflowRepository,
                 storedSettings, catalogScmProviderResolver, Mockito.mock(CatalogPublicationStateStore.class), operations);
@@ -558,8 +559,9 @@ class PublicationServiceTest {
             var sequence = Mockito.inOrder(storedSettings, publicationRepository, scm);
             sequence.verify(storedSettings).lockCatalogDestination();
             sequence.verify(publicationRepository).saveJob(job);
-            sequence.verify(scm).createOrFindPullRequest(oldRepository, "main", "github", endpoint,
-                    provider.getApiToken(), provider.getUsername(), job.getBranchName(),
+            // публикация каталога идёт вне запуска, но адресатом в журнале зовётся имя провайдера из настроек
+            sequence.verify(scm).createOrFindPullRequest(new CallScope(null, null, "Catalog SCM"), oldRepository, "main",
+                    "github", endpoint, provider.getApiToken(), provider.getUsername(), job.getBranchName(),
                     "Publish catalog-item@1.0", "Automated publication from SDLC");
         }
     }

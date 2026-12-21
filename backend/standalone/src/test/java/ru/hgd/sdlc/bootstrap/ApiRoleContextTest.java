@@ -127,8 +127,9 @@ class ApiRoleContextTest {
         assertThat(context.getBeansOfType(SystemMetricsPort.class)).isEmpty();
         assertThat(context.getBeansOfType(ServerMetricQueryService.class)).hasSize(1);
         assertThat(context.getBeansOfType(RuntimeExecutorSizing.class)).isEmpty();
+        // роли, владеющие сессиями входа, раз в минуту записывают истёкшие сессии в журнал действий
         assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
-                .isEmpty();
+                .containsExactly("session-expiry-sweep");
         assertThat(context.getBeansOfType(SchedulerEngine.class)).hasSize(1);
         assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
                 .extracting(ScheduledJobHandler::job)

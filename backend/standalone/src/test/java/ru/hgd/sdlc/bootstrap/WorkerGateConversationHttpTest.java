@@ -13,6 +13,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import ru.hgd.sdlc.application.auth.WorkerIdentityQueries;
+import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
@@ -76,7 +77,7 @@ class WorkerGateConversationHttpTest {
         var token = UUID.randomUUID().toString();
         var actor = mock(User.class);
         when(actor.isEnabled()).thenReturn(true);
-        when(sessions.authenticate(token)).thenReturn(actor);
+        when(sessions.authenticateSession(token)).thenReturn(new AuthQueryUseCase.AuthenticatedSession(actor, null));
         var base = "/internal/worker/runs/" + runId + "/gates/" + gateId;
         String body = """
                 {"worker_id":"%s","incarnation_id":"%s","question":"why","session_id":"active"}
@@ -139,7 +140,7 @@ class WorkerGateConversationHttpTest {
         var token = UUID.randomUUID().toString();
         var actor = mock(User.class);
         when(actor.isEnabled()).thenReturn(true);
-        when(sessions.authenticate(token)).thenReturn(actor);
+        when(sessions.authenticateSession(token)).thenReturn(new AuthQueryUseCase.AuthenticatedSession(actor, null));
 
         mvc.perform(post("/internal/worker/runs/" + UUID.randomUUID() + "/tree")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).header(VERSION_HEADER, versions.toArray())
@@ -162,7 +163,7 @@ class WorkerGateConversationHttpTest {
         var token = UUID.randomUUID().toString();
         var actor = mock(User.class);
         when(actor.isEnabled()).thenReturn(true);
-        when(sessions.authenticate(token)).thenReturn(actor);
+        when(sessions.authenticateSession(token)).thenReturn(new AuthQueryUseCase.AuthenticatedSession(actor, null));
 
         mvc.perform(get("/").header(VERSION_HEADER, "2"))
                 .andExpect(status().isOk()).andExpect(header().doesNotExist(VERSION_HEADER));

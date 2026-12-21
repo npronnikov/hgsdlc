@@ -153,9 +153,9 @@ class RoleCompositionInventoryTest {
             assertThat(context.getType(admissionDefinition.getFactoryBeanName())).isEqualTo(RuntimeStartupConfiguration.class);
             assertThat(context.getBeansOfType(DataSource.class)).containsOnlyKeys("dataSource");
             assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");
-            assertThat(context.getBean(EntityManagerFactory.class).getMetamodel().getEntities()).hasSize(51);
+            assertThat(context.getBean(EntityManagerFactory.class).getMetamodel().getEntities()).hasSize(52);
             assertThat(context.getBeansOfType(PlatformTransactionManager.class)).containsOnlyKeys("transactionManager");
-            assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(50)
+            assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(51)
                     .extracting(factory -> factory.getRepositoryInformation().getRepositoryInterface())
                     .doesNotHaveDuplicates();
             assertThat(context.getBeansOfType(FailureSnapshotRepository.class)).containsOnlyKeys("failureSnapshotRepository");

@@ -57,7 +57,8 @@ import ru.hgd.sdlc.scheduler.SchedulerRuntimeConfiguration;
         AnalyticsMetricConfiguration.class, ApiDashboardConfiguration.class, ApiServerStateConfiguration.class,
         ApiObservabilityConfiguration.class, HealthController.class, AppVersionController.class, AppVersionService.class,
         RoleRunScheduleConfiguration.class, RunScheduleViews.class, RunScheduleController.class, RunScheduleRestMapper.class,
-        SchedulerRuntimeConfiguration.class, ApiSchedulerDomainConfiguration.class, EventStreamConfiguration.class
+        SchedulerRuntimeConfiguration.class, ApiSchedulerDomainConfiguration.class, EventStreamConfiguration.class,
+        ApiUserActivityConfiguration.class
 })
 public class ApiModuleConfiguration {
 }

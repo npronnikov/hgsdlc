@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.auth;
 
+import ru.hgd.sdlc.application.auth.port.in.ApiKeyAuthentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
@@ -31,16 +32,36 @@ final class IdentityAuthentication {
 
     static Optional<ApiKeyEntity> authenticateApiKey(ApiKeyRepository repository, PasswordEncoder passwordEncoder,
                                                      String rawToken) {
+        return accepted(checkApiKey(repository, passwordEncoder, rawToken));
+    }
+
+    /** Ключ из итога проверки — только если проверка прошла: у отказа ключ приложен лишь для журнала. */
+    static Optional<ApiKeyEntity> accepted(ApiKeyAuthentication result) {
+        return result.authenticated() ? Optional.of(result.key()) : Optional.empty();
+    }
+
+    /** Проверка ключа с причиной отказа: без неё журнал не отличит подбор от отозванного ключа. */
+    static ApiKeyAuthentication checkApiKey(ApiKeyRepository repository, PasswordEncoder passwordEncoder,
+                                            String rawToken) {
         if (rawToken == null || !rawToken.startsWith(TOKEN_PREFIX)) {
-            return Optional.empty();
+            return ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.MALFORMED);
         }
         String hexPart = rawToken.substring(TOKEN_PREFIX.length());
         if (hexPart.length() < PREFIX_HEX_LENGTH) {
-            return Optional.empty();
+            return ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.MALFORMED);
         }
         String prefix = hexPart.substring(0, PREFIX_HEX_LENGTH);
-        return repository.findByKeyPrefix(prefix)
-                .filter(entity -> entity.isActive(Instant.now()))
-                .filter(entity -> passwordEncoder.matches(rawToken, entity.getKeyHash()));
+        Optional<ApiKeyEntity> found = repository.findByKeyPrefix(prefix);
+        if (found.isEmpty()) {
+            return ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.UNKNOWN);
+        }
+        ApiKeyEntity entity = found.get();
+        if (!entity.isActive(Instant.now())) {
+            return ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.INACTIVE, entity);
+        }
+        if (!passwordEncoder.matches(rawToken, entity.getKeyHash())) {
+            return ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.MISMATCH, entity);
+        }
+        return ApiKeyAuthentication.authenticated(entity);
     }
 }

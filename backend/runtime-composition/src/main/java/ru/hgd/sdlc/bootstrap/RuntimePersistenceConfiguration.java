@@ -31,7 +31,8 @@ import ru.hgd.sdlc.bootstrap.projects.ProjectPersistenceConfiguration;
         "ru.hgd.sdlc.domain.assistant", // ProposalKindConverter
         "ru.hgd.sdlc.domain.webhook",
         "ru.hgd.sdlc.domain.serverstate",
-        "ru.hgd.sdlc.domain.shared.persistence" // StringListJsonConverter
+        "ru.hgd.sdlc.domain.shared.persistence", // StringListJsonConverter
+        "ru.hgd.sdlc.domain.useractivity" // UserActivityEventEntity
 })
 @EnableJpaRepositories(basePackages = {
         "ru.hgd.sdlc.adapters.persistence.auth",
@@ -47,7 +48,8 @@ import ru.hgd.sdlc.bootstrap.projects.ProjectPersistenceConfiguration;
         "ru.hgd.sdlc.adapters.persistence.catalog.workflow",
         "ru.hgd.sdlc.adapters.persistence.publication",
         "ru.hgd.sdlc.adapters.persistence.assistant",
-        "ru.hgd.sdlc.adapters.persistence.webhook"
+        "ru.hgd.sdlc.adapters.persistence.webhook",
+        "ru.hgd.sdlc.adapters.persistence.useractivity"
 })
 @Import({ConfigurationPersistence.class, OrchestrationPersistenceConfiguration.class, IdentityPersistenceConfiguration.class, ProjectPersistenceConfiguration.class, CatalogRuntimePersistenceConfiguration.class, ScmPersistenceConfiguration.class, AssistantPersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class,
         RunEventPublicationConfiguration.class, SecretStoreConfiguration.class, SecretStoreRepositoryImpl.class})

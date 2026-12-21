@@ -237,7 +237,8 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
                 .containsExactlyInAnyOrder("acp-deferred-cleanup",
-                        "server-metric-sample", "workspace-cleanup-queue", "worker-heartbeat", "worker-run-queue")
+                        "server-metric-sample", "workspace-cleanup-queue", "worker-heartbeat", "worker-run-queue",
+                        "session-expiry-sweep")
                 .doesNotContain("api-key-cleanup", "worker-stale-heartbeat-sweep", "worker-route-refresh",
                         "worker-external-gate-queue", "run-workspace-retention", "worker-operator-shutdown",
                         "worker-failure-snapshot-recovery", "external-adapter-secret-cleanup",

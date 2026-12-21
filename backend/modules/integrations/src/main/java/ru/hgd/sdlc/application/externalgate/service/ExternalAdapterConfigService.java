@@ -9,17 +9,23 @@ import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterUsageQueries;
 import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
+import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.useractivity.ActivityResult;
+import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -38,6 +44,15 @@ public class ExternalAdapterConfigService {
     private final SecretStorePort secretStore;
     private final ExternalGateCallbackTokenService callbackTokenService;
     private final ExternalGateProperties properties;
+
+    /** Код проверки связи, который означает, что адаптер недоступен; остальные коды — ответ адаптера по делу. */
+    private static final String UNREACHABLE = "UNREACHABLE";
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UserActivityRecorder activityRecorder;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ru.hgd.sdlc.application.useractivity.service.ComponentAvailabilityTracker availability;
 
     public ExternalAdapterConfigService(
             ExternalAdapterConfigRepository configRepository,
@@ -146,7 +161,12 @@ public class ExternalAdapterConfigService {
                 .updatedAt(now)
                 .build();
         try {
-            return new MutationResult(configRepository.save(entity), token == null ? null : token.plaintext());
+            ExternalAdapterConfigEntity saved = configRepository.save(entity);
+            recordCallbackTokenIssued(saved, token == null ? null : token.plaintext(), "created");
+            if (token == null) {
+                recordMutation(saved, "create", true);
+            }
+            return new MutationResult(saved, token == null ? null : token.plaintext());
         } catch (RuntimeException ex) {
             // уникальны и id, и (project, provider_type, display_name) — называем оба,
             // иначе конфликт display name маскируется под «id уже занят»
@@ -165,6 +185,8 @@ public class ExternalAdapterConfigService {
     @Transactional
     public MutationResult updateWithToken(String id, UpdateCommand command) {
         ExternalAdapterConfigEntity entity = lockAvailable(id);
+        // журнал сравнивает состояние до и после: снимок берётся, пока сущность не изменена
+        Map<String, Object> stateBefore = auditedState(entity);
         if (command.status() != null && command.status() != ExternalAdapterStatus.ACTIVE) {
             throw new ValidationException("Use DELETE to remove an adapter");
         }
@@ -223,6 +245,10 @@ public class ExternalAdapterConfigService {
         if (replacedSecretRef != null) {
             secretStore.delete(replacedSecretRef);
         }
+        recordCallbackTokenIssued(saved, token == null ? null : token.plaintext(), "reissued");
+        if (token == null) {
+            recordUpdate(saved, stateBefore, replacedSecretRef != null);
+        }
         return new MutationResult(saved, token == null ? null : token.plaintext());
     }
 
@@ -236,7 +262,101 @@ public class ExternalAdapterConfigService {
         entity.setCallbackTokenHash(token.hash());
         entity.setCallbackTokenIssuedAt(Instant.now());
         entity.setUpdatedAt(Instant.now());
-        return new MutationResult(configRepository.save(entity), token.plaintext());
+        ExternalAdapterConfigEntity saved = configRepository.save(entity);
+        recordCallbackTokenIssued(saved, token.plaintext(), "rotated");
+        return new MutationResult(saved, token.plaintext());
+    }
+
+    /**
+     * Callback-токен человек видит один раз — в ответе этого запроса. Событие журнала пишется
+     * вместе с токеном в одной транзакции: доказательное событие не расходится с фактом выдачи.
+     * Сам токен в журнал не попадает.
+     */
+    private void recordCallbackTokenIssued(ExternalAdapterConfigEntity adapter, String tokenOnce, String verb) {
+        if (tokenOnce == null || activityRecorder == null) { return; }
+        activityRecorder.record(UserActivityRecord.builder()
+                .type(UserActivityType.SECRET_VIEW)
+                .action("external_gate.callback_token." + verb)
+                .entityType("external_gate_adapter")
+                .entityId(adapter.getId())
+                .entityTitle(adapter.getDisplayName())
+                .projectId(adapter.getProjectId())
+                .build());
+    }
+
+    /** Поля адаптера, по которым журнал показывает «было — стало»: параметры, без секрета и YAML конфигурации. */
+    private static Map<String, Object> auditedState(ExternalAdapterConfigEntity adapter) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("display_name", adapter.getDisplayName());
+        state.put("completion_mode", String.valueOf(adapter.getCompletionMode()));
+        state.put("completion_timeout_seconds", adapter.getCompletionTimeoutSeconds());
+        state.put("status", String.valueOf(adapter.getStatus()));
+        state.put("config_sha256", adapter.getConfigSha256());
+        return state;
+    }
+
+    private static Map<String, Object> changedFields(Map<String, Object> before, Map<String, Object> after) {
+        Map<String, Object> changes = new LinkedHashMap<>();
+        after.forEach((field, value) -> {
+            if (!value.equals(before.get(field)) && !"config_sha256".equals(field)) {
+                changes.put(field, Map.of("old", before.get(field), "new", value));
+            }
+        });
+        return changes;
+    }
+
+    /**
+     * Изменение адаптера без выдачи callback-токена. Запрос, ничего не поменявший, событием
+     * не становится; замена секрета и конфигурации названа фактом — их содержимое не переносится.
+     */
+    private void recordUpdate(ExternalAdapterConfigEntity adapter, Map<String, Object> stateBefore,
+                              boolean secretChanged) {
+        if (activityRecorder == null) {
+            return;
+        }
+        Map<String, Object> changes = changedFields(stateBefore, auditedState(adapter));
+        boolean configChanged = !adapter.getConfigSha256().equals(stateBefore.get("config_sha256"));
+        if (changes.isEmpty() && !secretChanged && !configChanged) {
+            return;
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("changes", changes);
+        details.put("config_changed", configChanged);
+        details.put("key_replaced", secretChanged);
+        activityRecorder.record(UserActivityRecord.builder()
+                .type(UserActivityType.USER_MUTATION)
+                .action("projects.external_gates.adapters.update")
+                .entityType("external_gate_adapter")
+                .entityId(adapter.getId())
+                .entityTitle(adapter.getDisplayName())
+                .projectId(adapter.getProjectId())
+                .details(details)
+                .build());
+    }
+
+    /**
+     * Создание адаптера без выдачи callback-токена: маршрут в таблице журнала пропущен, поэтому
+     * событие изменения пишет служба — вместе с адаптером. Секрет и адрес конфигурации не
+     * переносятся. Выдача токена записана отдельным событием {@link #recordCallbackTokenIssued}.
+     */
+    private void recordMutation(ExternalAdapterConfigEntity adapter, String verb, boolean secretChanged) {
+        if (activityRecorder == null) {
+            return;
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("provider_type", adapter.getProviderType());
+        details.put("completion_mode", String.valueOf(adapter.getCompletionMode()));
+        details.put("status", String.valueOf(adapter.getStatus()));
+        details.put("key_replaced", secretChanged);
+        activityRecorder.record(UserActivityRecord.builder()
+                .type(UserActivityType.USER_MUTATION)
+                .action("projects.external_gates.adapters." + verb)
+                .entityType("external_gate_adapter")
+                .entityId(adapter.getId())
+                .entityTitle(adapter.getDisplayName())
+                .projectId(adapter.getProjectId())
+                .details(details)
+                .build());
     }
 
     private ExternalAdapterConfigEntity lockAvailable(String id) {
@@ -279,6 +399,12 @@ public class ExternalAdapterConfigService {
     /** Безопасный GET метаданных job: не запускает job и не раскрывает секрет. */
     public TestConnectionResult testConnection(String id) {
         ExternalAdapterConfigEntity entity = get(id);
+        TestConnectionResult result = checkConnection(entity);
+        recordConnectionTest(entity, result);
+        return result;
+    }
+
+    private TestConnectionResult checkConnection(ExternalAdapterConfigEntity entity) {
         ExternalGateProviderPort provider = providerRegistry.require(entity.getProviderType());
         ExternalGateProviderPort.ProviderConfig config = provider.parseAndValidate(entity.getConfigYaml());
         String secret = resolveSecretValue(entity);
@@ -308,6 +434,41 @@ public class ExternalAdapterConfigService {
                     "HTTP " + response.statusCode(), null);
         } catch (ExternalHttpTransportPort.ExternalGateTransportException ex) {
             return new TestConnectionResult(false, "UNREACHABLE", ex.getMessage(), null);
+        }
+    }
+
+    /**
+     * Проверка связи отвечает 200 и при отказе ({@code ok: false}): её исход знает только служба,
+     * поэтому успех и отказ записывает она — с теми кодом и текстом, что видит интерфейс.
+     */
+    private void recordConnectionTest(ExternalAdapterConfigEntity adapter, TestConnectionResult result) {
+        if (activityRecorder == null) {
+            return;
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("provider_type", adapter.getProviderType());
+        details.put("code", result.code());
+        activityRecorder.record(UserActivityRecord.builder()
+                .type(UserActivityType.USER_MUTATION)
+                .action("projects.external_gates.adapters.test_connection")
+                .entityType("external_gate_adapter")
+                .entityId(adapter.getId())
+                .entityTitle(adapter.getDisplayName())
+                .projectId(adapter.getProjectId())
+                .result(result.ok() ? ActivityResult.SUCCESS : ActivityResult.FAILURE)
+                .errorCode(result.ok() ? null : result.code())
+                .errorMessage(result.ok() ? null : result.message())
+                .details(details)
+                .build());
+        // недоступный адаптер — тот же компонент, что и в исходящем вызове: проверка связи открывает или закрывает серию отказов
+        if (availability != null) {
+            if (result.ok() || !UNREACHABLE.equals(result.code())) {
+                availability.succeeded(ru.hgd.sdlc.application.useractivity.service.ComponentAvailabilityTracker.ComponentKind.EXTERNAL_GATE_ADAPTER,
+                        adapter.getId().toString(), adapter.getProjectId());
+            } else {
+                availability.failed(ru.hgd.sdlc.application.useractivity.service.ComponentAvailabilityTracker.ComponentKind.EXTERNAL_GATE_ADAPTER,
+                        adapter.getId().toString(), adapter.getProjectId(), result.code(), result.message());
+            }
         }
     }
 

@@ -46,6 +46,17 @@ runtime:
     # Только для изолированных тестовых БД; не использовать для реальных секретов.
     secret-store-encryption-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
+# Политика журнала по умолчанию (application.yml) — обязательные категории, минимальный срок и
+# просмотры. Тесты, проверяющие переключатели категорий, работают на пустой политике; политику
+# по умолчанию проверяет DefaultJournalPolicyIntegrationTest со своим контекстом.
+audit:
+  user-activity:
+    mandatory-categories: ""
+    min-retention-days: 0
+    events:
+      user-view:
+        enabled: false
+
 # Прогон тестов не нуждается в INFO-шуме приложения (runtime_event, liquibase,
 # hibernate): синхронный лог на каждый чих — это заметные секунды на сьют
 logging:

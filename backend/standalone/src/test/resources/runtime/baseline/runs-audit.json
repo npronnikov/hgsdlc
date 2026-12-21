@@ -367,11 +367,11 @@
     "actor_type" : "system",
     "event_id" : "<uuid>",
     "event_time" : "<instant>",
-    "event_type" : "publish_commit_succeeded",
+    "event_type" : "publish_commit_skipped",
     "gate_id" : null,
     "node_execution_id" : null,
     "payload" : {
-      "publish_commit_sha" : "<hex>"
+      "reason" : "nothing_to_commit"
     },
     "run_id" : "<uuid>",
     "sequence_no" : "<seq>"

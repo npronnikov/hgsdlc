@@ -13,7 +13,8 @@ export {
 
 export { type MaybeUser, type PermissionHaver, hasPermission,
   canManageCatalog, canViewPublicationQueue, canEditSettings, canManageUsers, canUseProductLaunch, canUseRunList, canUseRunConsole, canUseBenchmark, canCreateProject, canEditProjectSettings, canEditCatalog, canViewCatalog, canEditMcpSettings, canAssignProjectTeam, canViewCrossTeam, canDebugFlow,
-  isAdmin
+  canViewUserActivity,
+  isAdmin, isAuditor, landingPath
 } from '@shared/rbac/roleModel';
 export type { RoleCatalog, RoleDescriptor, PermissionKey } from '@shared/auth/types';
 
@@ -24,6 +25,7 @@ export {
   RequireRunConsole,
   RequireRunList,
   RequireBenchmark,
+  LandingRedirect,
 } from '@shared/rbac/guards';
 
 export {
@@ -83,6 +85,7 @@ export {
   type ApiRequestOptions,
   apiRequest,
   apiRequestBlob,
+  apiRequestBlobResponse,
   type StreamAssistantEvent,
   streamAssistantChat,
 } from '@shared/api/request';
@@ -155,7 +158,7 @@ export {
   HG_MONACO_LIGHT,
   HG_MONACO_DARK,
 } from '@shared/lib/monacoTheme';
-export { toRussianError } from '@shared/lib/errorMessages';
+export { apiErrorCode, errorText, knownErrorText, serverErrorDetail, toRussianError } from '@shared/lib/errorMessages';
 export { ensureCryptoRandomUUID } from '@shared/lib/ensureCryptoRandomUUID';
 
 export { TESTIDS, type TestIds } from '@shared/testids';

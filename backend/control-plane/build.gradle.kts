@@ -8,6 +8,8 @@ springBoot {
 }
 
 dependencies {
+    implementation(project(":modules:user-activity-api"))
+    implementation(project(":modules:user-activity"))
     implementation(project(":modules:scheduling"))
     implementation(project(":modules:notifications"))
     implementation(project(":modules:analytics"))

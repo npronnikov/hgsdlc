@@ -280,8 +280,8 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         stops.requestStop(run, null, locked -> {});
 
         assertThrows(ConflictException.class, () -> publishing.applyOwnedPublishStep(publish, tx -> tx.markPublishRunning(run)));
-        assertThrows(ConflictException.class, () -> publishing.applyOwnedPublishStep(publish, tx -> tx.markPublishCommitSucceeded(run, "late")));
-        assertThrows(ConflictException.class, () -> publishing.applyOwnedPublishStep(publish, tx -> tx.markPublishPushSucceeded(run)));
+        assertThrows(ConflictException.class, () -> publishing.applyOwnedPublishStep(publish, tx -> tx.markPublishCommitSucceeded(run,"main", "late")));
+        assertThrows(ConflictException.class, () -> publishing.applyOwnedPublishStep(publish, tx -> tx.markPublishPushSucceeded(run,java.util.List.of("main"))));
         assertThrows(ConflictException.class, () -> publishing.applyOwnedPublishStep(publish, tx -> tx.markPublishAwaitingMerge(run)));
         assertThrows(ConflictException.class, () -> publishing.applyOwnedPublishStep(publish,
                 tx -> tx.markPublishFailed(run, "push", "LATE_ERROR", "Late result")));

@@ -1,16 +1,31 @@
 package ru.hgd.sdlc.application.authz;
 
 import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /** Identity-owned actor and RBAC policy, independent of protected resource persistence. */
 public final class IdentityAuthorization {
+    /** Роли, которых не хватило, — в отказе доступа одним перечнем через запятую. */
+    public static final String PLATFORM_OPERATORS = "ADMIN, FLOW_CONFIGURATOR";
+    /** Оператор платформы или участник команды: роли, которым открыто то, что закрыто владельцу продукта. */
+    public static final String OPERATOR_OR_TEAM_MEMBER =
+            PLATFORM_OPERATORS + ", " + names(RoleAssignments.TEAM_MEMBER_ROLES);
+    /** Командные роли без владельца продукта. */
+    public static final String TEAM_MEMBERS = names(RoleAssignments.TEAM_MEMBER_ROLES);
+    /** Любая командная роль: достаточно быть отнесённым к команде. */
+    public static final String ANY_TEAM_ROLE = names(List.of(TeamRole.values()));
+    /** Все роли продукта, кроме аудитора: его доступ ограничен журналом действий. */
+    public static final String ANY_ROLE_BUT_AUDITOR = PLATFORM_OPERATORS + ", " + ANY_TEAM_ROLE;
+
     private IdentityAuthorization() {}
 
     public static void requireUsersManage(User user) {
@@ -19,7 +34,7 @@ public final class IdentityAuthorization {
 
     public static void requirePlatformOperator(User user, String message) {
         if (!isPlatformOperator(user)) {
-            throw new ForbiddenException(message);
+            throw new ForbiddenException(message, PLATFORM_OPERATORS);
         }
     }
 
@@ -71,9 +86,12 @@ public final class IdentityAuthorization {
         boolean active = isActive(user);
         boolean operator = isPlatformOperator(user);
         boolean admin = active && user.hasGlobalRole(GlobalRole.ADMIN);
+        boolean auditor = isAuditor(user);
         boolean scoped = operator || (active && user.isTeamUser() && user.getTeamId() != null);
         Map<String, Boolean> result = new LinkedHashMap<>();
-        result.put("catalog_view", active);
+        // Каталог глобально читаем любым активным пользователем, кроме аудитора:
+        // его доступ к платформе ограничен журналом действий
+        result.put("catalog_view", active && !auditor);
         result.put("catalog_edit", operator);
         result.put("publication_view", operator);
         result.put("settings_edit", operator);
@@ -88,7 +106,28 @@ public final class IdentityAuthorization {
         result.put("project_team_assign", operator);
         result.put("cross_team_view", operator);
         result.put("flow_debug", operator);
+        result.put("user_activity_view", admin || auditor);
         return Map.copyOf(result);
+    }
+
+    /** Аудитор: глобальная роль с доступом только к журналу действий пользователей. */
+    public static boolean isAuditor(User user) {
+        return isActive(user) && user.hasGlobalRole(GlobalRole.AUDITOR);
+    }
+
+    /** Журнал действий доступен только администратору и аудитору, остальным он закрыт. */
+    public static boolean canViewUserActivity(User user) {
+        return isActive(user) && (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.AUDITOR));
+    }
+
+    /** Переключатели и сроки хранения журнала меняет только администратор. */
+    public static void requireUserActivitySettingsManage(User user) {
+        requireGlobalRole(user, GlobalRole.ADMIN, "User activity settings require admin access");
+    }
+
+    /** Целостность журнала проверяет только администратор: аудитор журнал читает, но не сверяет. */
+    public static void requireUserActivityIntegrityCheck(User user) {
+        requireGlobalRole(user, GlobalRole.ADMIN, "User activity integrity check requires admin access");
     }
 
     public static boolean canUseProductLaunch(User user) {
@@ -108,7 +147,7 @@ public final class IdentityAuthorization {
     public static UUID requireTeamId(User user) {
         requireAuthenticated(user, "Authentication is required");
         if (!user.isTeamUser() || user.getTeamId() == null) {
-            throw new ForbiddenException("Actor is not assigned to a team");
+            throw new ForbiddenException("Actor is not assigned to a team", ANY_TEAM_ROLE);
         }
         return user.getTeamId();
     }
@@ -121,12 +160,16 @@ public final class IdentityAuthorization {
 
     private static void requireGlobalRole(User user, GlobalRole role, String message) {
         if (!isActive(user) || !user.hasGlobalRole(role)) {
-            throw new ForbiddenException(message);
+            throw new ForbiddenException(message, role.name());
         }
     }
 
     public static boolean hasTeamMemberCapabilities(User user) {
         return user != null && user.getTeamRole() != null
                 && ru.hgd.sdlc.domain.auth.RoleAssignments.TEAM_MEMBER_ROLES.contains(user.getTeamRole());
+    }
+
+    private static String names(List<? extends Enum<?>> roles) {
+        return roles.stream().map(Enum::name).collect(Collectors.joining(", "));
     }
 }

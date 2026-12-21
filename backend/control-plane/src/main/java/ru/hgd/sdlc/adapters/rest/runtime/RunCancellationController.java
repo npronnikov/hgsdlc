@@ -1,10 +1,12 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
@@ -34,10 +36,10 @@ public class RunCancellationController {
     }
 
     @PostMapping("/api/runs/{runId}/cancel")
-    public ResponseEntity<RuntimeController.RunResponse> cancelRun(
-            @PathVariable UUID runId, @AuthenticationPrincipal User user) {
+    public ResponseEntity<RuntimeController.RunResponse> cancelRun(@PathVariable UUID runId,
+            @RequestBody(required = false) CancelRunRequest request, @AuthenticationPrincipal User user) {
         authorization.requireRunOperateSnapshot(runId, user);
-        var run = cancellation.cancelRunView(runId, user);
+        var run = cancellation.cancelRunView(runId, user, request == null ? null : request.comment());
         var gate = runs.findCurrentGateView(runId).orElse(null);
         var team = authorization.resolveProjectTeamRef(run.projectId());
         var repositories = runs.findRepositoryViews(runId);
@@ -46,5 +48,9 @@ public class RunCancellationController {
                 snapshots.failureSnapshotAvailabilityForResponse(run, repositories, null, false));
         return ResponseEntity.status(run.status() == RunStatus.STOPPING ? HttpStatus.ACCEPTED : HttpStatus.OK)
                 .body(response);
+    }
+
+    /** Тело отмены необязательно; комментарий остаётся в аудите запуска и в журнале действий. */
+    record CancelRunRequest(@JsonProperty("comment") String comment) {
     }
 }

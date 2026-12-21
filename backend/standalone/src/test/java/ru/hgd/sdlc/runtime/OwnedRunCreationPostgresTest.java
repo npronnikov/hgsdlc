@@ -4164,6 +4164,22 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(2, jdbcTemplate.queryForObject("""
                 SELECT count(*) FROM audit_events WHERE node_execution_id = ? AND event_type = 'agent_invocation_finished'
                 """, Integer.class, finished.getId()));
+        // продолжение по ответу на уточнение — отдельный вызов агента: у каждого конца вызова своё начало
+        assertEquals(2, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE node_execution_id = ? AND event_type = 'agent_invocation_started'
+                """, Integer.class, finished.getId()));
+        var starts = jdbcTemplate.queryForList("""
+                SELECT payload_json FROM audit_events
+                WHERE node_execution_id = ? AND event_type = 'agent_invocation_started' ORDER BY sequence_no
+                """, String.class, finished.getId());
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var continuationStart = mapper.readTree(starts.get(1));
+        assertEquals(2, continuationStart.path("turn_no").asInt());
+        assertEquals("clarification-session", continuationStart.path("session_id").asText());
+        assertFalse(continuationStart.has("continuation_no"));
+        // тот же агент, что и в начале первого turn-а
+        assertEquals(mapper.readTree(starts.get(0)).path("coding_agent").asText(),
+                continuationStart.path("coding_agent").asText());
     }
 
     @ParameterizedTest

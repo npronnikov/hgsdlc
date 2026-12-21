@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -15,8 +16,10 @@ import ru.hgd.sdlc.application.webhook.port.out.NotificationOutboxPort;
 import ru.hgd.sdlc.application.webhook.port.in.NotificationDeliveryUseCase;
 import ru.hgd.sdlc.application.webhook.port.out.NotificationContext;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
+import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.OutboundHookRecordEntity;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
+import ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder;
 
 import java.io.IOException;
 import java.net.URI;
@@ -34,6 +37,10 @@ import java.util.UUID;
 
 @Service
 public class HookDispatchService implements NotificationDeliveryUseCase {
+    /** Журнал действий: необязательная зависимость — сервис собирается вручную в тестах. */
+    @Autowired(required = false)
+    private IntegrationCallRecorder integrationCalls;
+
     private static final Logger log = LoggerFactory.getLogger(HookDispatchService.class);
     private static final int MAX_ATTEMPTS = 12;
     private final WebhookRepository hooks;
@@ -134,6 +141,7 @@ public class HookDispatchService implements NotificationDeliveryUseCase {
             } catch (RuntimeException invalid) {
                 error = "INVALID_DESTINATION";
             }
+            journalCall(claim, status, error);
             if (retry && claim.attempt() < MAX_ATTEMPTS) {
                 long seconds = Math.min(900, 5L << Math.min(claim.attempt() - 1, 8));
                 return outbox.retry(claim, Duration.ofSeconds(seconds)) ? Outcome.DEFERRED : Outcome.SKIPPED;
@@ -145,6 +153,28 @@ public class HookDispatchService implements NotificationDeliveryUseCase {
             // A claim without a committed outcome becomes due again when its lease expires.
             log.warn("Notification delivery {} deferred ({})", id, unavailable.getClass().getSimpleName());
             return Outcome.DEFERRED;
+        }
+    }
+
+    /**
+     * Попытка доставки — исходящий вызов в другую систему: событие журнала действий с итогом попытки.
+     * Адрес и заголовки не переносятся — только имя вебхука: в них бывают токены.
+     */
+    private void journalCall(NotificationOutboxPort.Claim claim, Integer status, String error) {
+        if (integrationCalls == null) {
+            return;
+        }
+        try {
+            OutboundHookEntity hook = hooks.findOutboundHookById(claim.hookId()).orElse(null);
+            String name = hook == null ? claim.hookId().toString()
+                    : hook.getDisplayName() == null || hook.getDisplayName().isBlank()
+                    ? hook.getName() : hook.getDisplayName();
+            boolean delivered = status != null && status >= 200 && status < 300;
+            integrationCalls.call("webhook", name, claim.runId(), hook == null ? null : hook.getProjectId(), delivered,
+                    status == null ? "transport_error" : "http_" + status,
+                    error == null && !delivered ? "HTTP " + status : error);
+        } catch (RuntimeException journalFailure) {
+            log.warn("webhook_activity_record_failed hook_id={}", claim.hookId(), journalFailure);
         }
     }
 

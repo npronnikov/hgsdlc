@@ -233,7 +233,7 @@ class ArchitectureTest {
     void assistantPersistenceIsPrivateToAssistant() {
         for (String repository : java.util.List.of("AssistantConversationRepository", "AssistantChatMessageRepository",
                 "AssistantProposalRepository", "AssistantConversationOwnerStore", "AssistantConversationCleanup")) {
-            noClasses().that().resideOutsideOfPackages(
+            noClasses().that(DescribedPredicate.not(journalReader())).and().resideOutsideOfPackages(
                             "ru.hgd.sdlc.application.assistant..",
                             "ru.hgd.sdlc.adapters.persistence.assistant..",
                             "ru.hgd.sdlc.bootstrap.assistant..")
@@ -252,21 +252,21 @@ class ArchitectureTest {
 
     @Test
     void projectRepositoriesArePrivateToProjects() {
-        noClasses().that().resideOutsideOfPackages(
+        noClasses().that(DescribedPredicate.not(journalReader())).and().resideOutsideOfPackages(
                         "ru.hgd.sdlc.application.project..",
                         "ru.hgd.sdlc.adapters.persistence.project..",
                         "ru.hgd.sdlc.bootstrap.projects..")
                 .should().dependOnClassesThat().haveFullyQualifiedName(
                         "ru.hgd.sdlc.application.project.port.out.ProjectRepository")
                 .check(CLASSES);
-        noClasses().that().resideOutsideOfPackages(
+        noClasses().that(DescribedPredicate.not(journalReader())).and().resideOutsideOfPackages(
                         "ru.hgd.sdlc.application.project..",
                         "ru.hgd.sdlc.adapters.persistence.project..",
                         "ru.hgd.sdlc.bootstrap.projects..")
                 .should().dependOnClassesThat().haveFullyQualifiedName(
                         "ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository")
                 .check(CLASSES);
-        noClasses().that().resideOutsideOfPackages(
+        noClasses().that(DescribedPredicate.not(journalReader())).and().resideOutsideOfPackages(
                         "ru.hgd.sdlc.application.project..",
                         "ru.hgd.sdlc.adapters.persistence.project..",
                         "ru.hgd.sdlc.bootstrap.projects..")
@@ -304,7 +304,7 @@ class ArchitectureTest {
                 "ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository",
                 "ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository",
                 "ru.hgd.sdlc.application.publication.port.out.PublicationRepository");
-        noClasses().that(outsideModules(Set.of(catalog, authoring)))
+        noClasses().that(outsideModules(Set.of(catalog, authoring)).and(DescribedPredicate.not(journalReader())))
                 .should().dependOnClassesThat(named("catalog repositories", repositories)).check(CLASSES);
         noClasses().that(outsideModules(Set.of(catalog)))
                 .should().dependOnClassesThat().resideInAnyPackage(
@@ -329,7 +329,7 @@ class ArchitectureTest {
                 "ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingPersistenceEntity",
                 "ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretPersistenceEntity");
         repositories.forEach(name -> assertTrue(CLASSES.contain(name), name));
-        noClasses().that(outsideModules(Set.of(integrations)))
+        noClasses().that(outsideModules(Set.of(integrations)).and(DescribedPredicate.not(journalReader())))
                 .should().dependOnClassesThat(named("integration persistence", repositories)).check(CLASSES);
     }
 
@@ -350,7 +350,7 @@ class ArchitectureTest {
                 "ru.hgd.sdlc.domain.webhook.OutboundHookEntity",
                 "ru.hgd.sdlc.domain.webhook.RunOutboundHookEntity",
                 "ru.hgd.sdlc.domain.webhook.OutboundHookRecordEntity");
-        noClasses().that(outsideModules(Set.of(notifications)))
+        noClasses().that(outsideModules(Set.of(notifications)).and(DescribedPredicate.not(journalReader())))
                 .should().dependOnClassesThat(named("notification persistence", privateTypes)).check(CLASSES);
         noClasses().that(outsideModules(Set.of(notifications)))
                 .should().dependOnClassesThat().resideInAPackage("ru.hgd.sdlc.adapters.persistence.webhook..")
@@ -366,7 +366,7 @@ class ArchitectureTest {
                 "ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository");
         noClasses().that(new DescribedPredicate<JavaClass>("API or physical process adapter") {
                     @Override public boolean test(JavaClass type) {
-                        return moduleOrigin(type).equals(api)
+                        return (moduleOrigin(type).equals(api) && !journalReader().test(type))
                                 || type.getName().startsWith("ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter")
                                 || type.getName().startsWith("ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager");
                     }
@@ -394,6 +394,55 @@ class ArchitectureTest {
         return new DescribedPredicate<>(description) {
             @Override public boolean test(JavaClass type) {
                 return names.contains(type.getName());
+            }
+        };
+    }
+
+    @Test
+    void journalReadsOwnersThroughPortsOnly() {
+        JOURNAL_READERS.forEach(name -> assertTrue(CLASSES.contain(name), name));
+        noClasses().that(journalReader())
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "ru.hgd.sdlc.adapters.persistence..", "ru.hgd.sdlc.adapters.plugin..")
+                .check(CLASSES);
+    }
+
+    /**
+     * Readers of the activity journal: to name an entity, project its change or tell who acted they read the
+     * owners' repositories. Together with the composition they are the only classes outside an owner that
+     * may use its repository ports; {@link #journalReadsOwnersThroughPortsOnly()} keeps them on the ports.
+     */
+    private static final Set<String> JOURNAL_READERS = Set.of(
+            "ru.hgd.sdlc.adapters.http.useractivity.ActivityEntityProjection",
+            "ru.hgd.sdlc.adapters.http.useractivity.RepositoryActivityEntityResolver",
+            "ru.hgd.sdlc.adapters.rest.useractivity.UserActivityHttpInterceptor",
+            "ru.hgd.sdlc.adapters.rest.auth.LoginFailureAdvice",
+            "ru.hgd.sdlc.application.useractivity.service.DefaultUserActivityRecorder",
+            "ru.hgd.sdlc.application.useractivity.service.RunAuditJournalBridge");
+
+    private static DescribedPredicate<JavaClass> journalReader() {
+        return new DescribedPredicate<>("activity journal reader") {
+            @Override public boolean test(JavaClass type) {
+                String name = type.getName();
+                return JOURNAL_READERS.stream().anyMatch(reader -> name.equals(reader) || name.startsWith(reader + "$"));
+            }
+        };
+    }
+
+    /** Composition of a role: bootstrap packages may reach every owner's persistence. */
+    private static DescribedPredicate<JavaClass> composition() {
+        return new DescribedPredicate<>("composition") {
+            @Override public boolean test(JavaClass type) {
+                return type.getPackageName().startsWith("ru.hgd.sdlc.bootstrap");
+            }
+        };
+    }
+
+    /** REST of the activity journal (control-plane): the only classes outside the journal module that read its rows. */
+    private static DescribedPredicate<JavaClass> journalRest() {
+        return new DescribedPredicate<>("activity journal REST") {
+            @Override public boolean test(JavaClass type) {
+                return type.getPackageName().startsWith("ru.hgd.sdlc.adapters.rest.useractivity");
             }
         };
     }
@@ -467,10 +516,15 @@ class ArchitectureTest {
                 .collect(Collectors.groupingBy(ArchitectureTest::moduleOrigin,
                         Collectors.mapping(JavaClass::getName, Collectors.toSet())));
         assertTrue(entitiesByOrigin.containsKey(orchestration));
+        String journal = moduleOrigin(CLASSES.get("ru.hgd.sdlc.domain.useractivity.UserActivityEventEntity"));
         assertTrue(entitiesByOrigin.size() > 1);
         entitiesByOrigin.forEach((origin, managedTypes) -> {
             Set<String> ownerArtifacts = origin.equals(orchestration) ? Set.of(origin, execution) : Set.of(origin);
-            noClasses().that(outsideModules(ownerArtifacts))
+            // The composition (bootstrap packages) wires owners' persistence, as for repository ports; the REST layer
+            // of the activity journal lives with the other REST (control-plane) and reads the journal's own rows.
+            boolean ownRows = origin.equals(journal);
+            noClasses().that(outsideModules(ownerArtifacts).and(DescribedPredicate.not(composition()))
+                    .and(DescribedPredicate.not(ownRows ? journalRest() : journalReader())))
                     .should().dependOnClassesThat(named("entities owned by " + origin, managedTypes))
                     .check(CLASSES);
         });
@@ -497,7 +551,8 @@ class ArchitectureTest {
             noClasses().that(new DescribedPredicate<JavaClass>("outside the owner and role composition") {
                         @Override public boolean test(JavaClass type) {
                             return !ownerArtifacts.contains(moduleOrigin(type))
-                                    && !type.getPackageName().startsWith("ru.hgd.sdlc.bootstrap");
+                                    && !type.getPackageName().startsWith("ru.hgd.sdlc.bootstrap")
+                                    && !journalReader().test(type);
                         }
                     })
                     .should().dependOnClassesThat(named("repository ports owned by " + origin, repositoryPorts))
@@ -542,7 +597,7 @@ class ArchitectureTest {
 
     @Test
     void identityPersistenceIsPrivateToIdentity() {
-        noClasses().that().resideOutsideOfPackages(
+        noClasses().that(DescribedPredicate.not(journalReader())).and().resideOutsideOfPackages(
                         "ru.hgd.sdlc.application.auth..",
                         "ru.hgd.sdlc.application.team..",
                         "ru.hgd.sdlc.adapters.persistence.auth..",

@@ -78,7 +78,7 @@ class WorkerOwnerRetryRoutingTest {
         when(queue.findOwner(runId)).thenReturn(Optional.of(identity.workerId()));
         when(registry.findRoutes()).thenReturn(List.of(new Route(identity,
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort()), State.READY)));
-        var commands = new RoutedRunContinuation(authorization, new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper));
+        var commands = new RoutedRunContinuation(authorization, new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper), null);
         when(authorization.requireRunOperateSnapshot(runId, actor)).thenAnswer(invocation -> RuntimeViewMapper.run(stored.get()));
         when(authorization.resolveProjectTeamRef(projectId)).thenReturn(new AuthorizationService.ProjectTeamRef(null, null));
         try {

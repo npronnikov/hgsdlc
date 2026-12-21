@@ -17,6 +17,7 @@ import ru.hgd.sdlc.domain.auth.IdentityLinkEntity;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
 import java.util.Arrays;
@@ -48,27 +49,32 @@ public class OidcUserResolver {
     private final IdentityLinkRepository identityLinkRepository;
     private final AuthProperties properties;
     private final boolean allowProvision;
+    private final OidcLoginJournal loginJournal;
 
     public OidcUserResolver(
             UserRepository userRepository,
             IdentityLinkRepository identityLinkRepository,
-            AuthProperties properties
+            AuthProperties properties,
+            OidcLoginJournal loginJournal
     ) {
-        this(userRepository, identityLinkRepository, properties, true);
+        this(userRepository, identityLinkRepository, properties, true, loginJournal);
     }
 
     @Autowired
     public OidcUserResolver(UserRepository userRepository, IdentityLinkRepository identityLinkRepository,
-                            AuthProperties properties, Environment environment) {
-        this(userRepository, identityLinkRepository, properties, IdentityCommandRoleCondition.commandsAvailable(environment));
+                            AuthProperties properties, Environment environment,
+                            OidcLoginJournal loginJournal) {
+        this(userRepository, identityLinkRepository, properties,
+                IdentityCommandRoleCondition.commandsAvailable(environment), loginJournal);
     }
 
     private OidcUserResolver(UserRepository userRepository, IdentityLinkRepository identityLinkRepository,
-                             AuthProperties properties, boolean allowProvision) {
+                             AuthProperties properties, boolean allowProvision, OidcLoginJournal loginJournal) {
         this.userRepository = userRepository;
         this.identityLinkRepository = identityLinkRepository;
         this.properties = properties;
         this.allowProvision = allowProvision;
+        this.loginJournal = loginJournal;
     }
 
     /**
@@ -90,13 +96,20 @@ public class OidcUserResolver {
         User user = userRepository.findByIdentityLink(issuer, subject).orElse(null);
         if (user == null) {
             if (!allowProvision || !oidc.getJitProvision().isEnabled()) {
-                log.warn("OIDC login rejected: no identity link for sub={} and JIT provisioning is disabled", subject);
+                log.warn("OIDC login rejected: no identity link for sub={} and JIT provisioning is disabled",
+                        TextUtil.singleLine(subject));
+                loginJournal.loginRejected("identity_not_linked");
                 return null;
             }
-            user = provision(jwt, issuer, subject, tokenGlobalRole, oidc);
+            boolean[] provisioned = new boolean[1];
+            user = provision(jwt, issuer, subject, tokenGlobalRole, oidc, provisioned);
+            if (provisioned[0]) {
+                loginJournal.accountProvisioned(user, issuer);
+            }
         }
         if (!user.isEnabled()) {
             log.warn("OIDC login denied: user disabled for username={}", user.getUsername());
+            loginJournal.loginRejected("user_disabled");
             throw new AccountDisabledException("User is disabled");
         }
         return withTokenGlobalRole(user, tokenGlobalRole, extracted.claimsPresent());
@@ -104,7 +117,7 @@ public class OidcUserResolver {
 
     /** Первый вход: линка нет — создаём пользователя (или линкуем существующего с тем же username). */
     private User provision(Jwt jwt, String issuer, String subject, GlobalRole tokenGlobalRole,
-                           AuthProperties.OidcProperties oidc) {
+                           AuthProperties.OidcProperties oidc, boolean[] provisioned) {
         String username = normalizeUsername(jwt.getClaimAsString(oidc.getUsernameClaim()), subject);
         String displayName = normalizeDisplayName(jwt.getClaimAsString(oidc.getDisplayNameClaim()), username);
         // Существующий пользователь с тем же username — тот же человек (домен имён
@@ -124,7 +137,8 @@ public class OidcUserResolver {
                     .enabled(true)
                     .createdAt(Instant.now())
                     .build();
-            log.info("OIDC JIT-provisioned user: username={}, subject={}", username, subject);
+            log.info("OIDC JIT-provisioned user: username={}, subject={}", username, TextUtil.singleLine(subject));
+            provisioned[0] = true;
             return userRepository.save(created);
         });
         linkIdentity(user, issuer, subject);

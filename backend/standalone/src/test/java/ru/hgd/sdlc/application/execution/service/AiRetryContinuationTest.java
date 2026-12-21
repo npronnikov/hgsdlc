@@ -589,6 +589,127 @@ class AiRetryContinuationTest {
 
 
     /** Первые {@code times} проверок выходов падают со списком {@code missing}, затем проходят. */
+    // --- Журнал действий: вызов агента на владельском пути — один акт с началом и концом ---
+
+    @Test
+    void everyOwnedTurnIsAuditedAsAnInvocationOfItsOwn() throws Exception {
+        failValidationTimes(1, missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
+
+        Assertions.assertEquals(StepResult.ROUTED, executeOwned());
+
+        List<Object> started = auditedPayloads("agent_invocation_started", 2);
+        Map<?, ?> firstStart = (Map<?, ?>) started.get(0);
+        Assertions.assertEquals(1, firstStart.get("turn_no"));
+        Assertions.assertFalse(firstStart.containsKey("continuation_no"));
+        Map<?, ?> continuation = (Map<?, ?>) started.get(1);
+        Assertions.assertEquals(2, continuation.get("turn_no"));
+        Assertions.assertEquals(1, continuation.get("continuation_no"));
+        Assertions.assertEquals("draft", continuation.get("node_id"));
+        Assertions.assertEquals("model-a", continuation.get("node_model"));
+        Assertions.assertEquals("codex", continuation.get("coding_agent"));
+        // успешный конец turn-а записывается той же транзакцией, что и результат turn-а
+        auditedPayloads("agent_invocation_finished", 0);
+        List<Object> finished = recordedFinishes(2);
+        for (int turn = 0; turn < 2; turn++) {
+            Map<?, ?> finish = (Map<?, ?>) finished.get(turn);
+            Assertions.assertEquals(turn + 1, finish.get("turn_no"));
+            Assertions.assertEquals("ok", finish.get("status"));
+            Assertions.assertEquals("codex", finish.get("coding_agent"));
+        }
+        assertAudited("ai_retry_continuation_succeeded");
+    }
+
+    @Test
+    void ownedTurnWithoutACommittedAttemptLeavesNoInvocationEvents() throws Exception {
+        // фиксация попытки не удалась: стартёр записывает начало только после неё — нет начала, нет и конца
+        Mockito.when(nodeExecutionTxService.recordStart(Mockito.eq(queued), Mockito.any(), Mockito.any())).thenReturn(false);
+
+        Assertions.assertEquals(StepResult.NO_CONFIRMED_ADVANCE, executeOwned());
+
+        assertAudited("agent_invocation_started", 0);
+        assertAudited("agent_invocation_finished", 0);
+    }
+
+    @Test
+    void ownedTurnLostAfterItsStartWasWrittenIsAuditedAsCancelled() throws Exception {
+        // запуск или попытка перестали быть текущими, когда начало вызова уже записано
+        Mockito.when(transitions.isCurrentOwnedRun(active)).thenReturn(false);
+
+        Assertions.assertEquals(StepResult.NO_CONFIRMED_ADVANCE, executeOwned());
+
+        assertAudited("agent_invocation_started", 1);
+        assertCancelledFinishes(1);
+    }
+
+    @Test
+    void ownedTurnWhoseSuccessfulEndWasNotRecordedIsAuditedAsCancelled() throws Exception {
+        Mockito.when(nodeExecutionTxService.recordOwnedTurnFinished(Mockito.eq(active), Mockito.any(), Mockito.anyLong(),
+                Mockito.anyString(), Mockito.any())).thenReturn(false);
+
+        Assertions.assertEquals(StepResult.NO_CONFIRMED_ADVANCE, executeOwned());
+
+        // запуск или попытка перестали быть текущими: успешного конца у вызова нет
+        assertAudited("agent_invocation_started", 1);
+        assertCancelledFinishes(1);
+    }
+
+    @Test
+    void ownedFailedContinuationClosesItsTurnWithTheError() throws Exception {
+        failValidationTimes(1, missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
+        correctionResult = () -> {
+            throw new AcpRuntimeException("ACP_TIMEOUT", "ACP call timed out");
+        };
+
+        Assertions.assertEquals(StepResult.NO_CONFIRMED_ADVANCE, executeOwned());
+
+        assertAudited("agent_invocation_started", 2);
+        // первый turn завершён успешно, продолжающий — с ошибкой агента
+        recordedFinishes(1);
+        Map<?, ?> failed = (Map<?, ?>) auditedPayloads("agent_invocation_finished", 1).get(0);
+        Assertions.assertEquals(2, failed.get("turn_no"));
+        Assertions.assertEquals("failed", failed.get("status"));
+        Assertions.assertEquals("ACP_TIMEOUT", failed.get("error_code"));
+        Assertions.assertEquals("ACP call timed out", failed.get("error_message"));
+        assertAudited("ai_retry_continuation_failed");
+        Mockito.verify(transitions).finishOwnedFailure(Mockito.eq(active), Mockito.argThat(failure ->
+                "NODE_VALIDATION_FAILED".equals(failure.getErrorCode())));
+    }
+
+    @Test
+    void ownedContinuationThatCouldNotBeSentClosesItsTurnAsFailed() throws Exception {
+        failValidationTimes(1, missing("task-key.md", "run", "Required produced artifact missing: task-key.md"));
+        // сессия не приняла повтор: подготовка продолжения окончилась без него
+        Mockito.when(acpRuntimePort.prepareNodeTurn(Mockito.any())).thenAnswer(call -> new AcpPreparedTurn(SESSION_ID, null,
+                initialResult, () -> {}, () -> {}, next -> null));
+
+        Assertions.assertEquals(StepResult.NO_CONFIRMED_ADVANCE, executeOwned());
+
+        assertAudited("agent_invocation_started", 2);
+        recordedFinishes(1);
+        Map<?, ?> failed = (Map<?, ?>) auditedPayloads("agent_invocation_finished", 1).get(0);
+        Assertions.assertEquals(2, failed.get("turn_no"));
+        Assertions.assertEquals("failed", failed.get("status"));
+        Assertions.assertEquals("NullPointerException", failed.get("error_code"));
+        assertAudited("ai_retry_continuation_failed");
+    }
+
+    /** Успешные концы turn-ов: полезные нагрузки, переданные записи результата той же транзакцией. */
+    private List<Object> recordedFinishes(int expectedCount) {
+        ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(nodeExecutionTxService, Mockito.times(expectedCount)).recordOwnedTurnFinished(
+                Mockito.any(), Mockito.any(), Mockito.anyLong(), Mockito.any(), captor.capture());
+        return captor.getAllValues();
+    }
+
+    private void assertCancelledFinishes(int expectedCount) {
+        for (Object payload : auditedPayloads("agent_invocation_finished", expectedCount)) {
+            Map<?, ?> finish = (Map<?, ?>) payload;
+            Assertions.assertEquals("cancelled", finish.get("status"));
+            Assertions.assertNull(finish.get("error_code"));
+            Assertions.assertEquals("codex", finish.get("coding_agent"));
+        }
+    }
+
     private void failValidationTimes(int times, Map<String, Object>... missing) {
         AtomicInteger calls = new AtomicInteger();
         Mockito.doAnswer(invocation -> {
@@ -644,9 +765,19 @@ class AiRetryContinuationTest {
         Mockito.verify(acpRuntimePort).prepareNodeTurn(captor.capture());
         Mockito.verify(acpRuntimePort, Mockito.times(expectedCount)).prompt(Mockito.any());
         Mockito.verify(nodeExecutionTxService).recordStart(Mockito.eq(queued), Mockito.any(),
-                Mockito.eq(new NodeExecutionTxService.SessionRef(SESSION_ID, node.getModel(), null, null)));
+                // журнал действий: выбор сессии называет и агента, которому она выделена
+                Mockito.eq(new NodeExecutionTxService.SessionRef(SESSION_ID, node.getModel(), null, null, "codex")));
         Assertions.assertEquals(expectedCount - 1, corrections.size());
         return captor.getValue();
+    }
+
+    /** Полезные нагрузки событий вызова агента за попытку, в порядке записи. */
+    private List<Object> auditedPayloads(String eventType, int expectedCount) {
+        ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
+        Mockito.verify(auditTxService, Mockito.times(expectedCount)).appendAudit(
+                Mockito.eq(run.getId()), Mockito.eq(execution.getId()), Mockito.isNull(),
+                Mockito.eq(eventType), Mockito.any(), Mockito.any(), captor.capture());
+        return captor.getAllValues();
     }
 
     private void assertAudited(String eventType) {

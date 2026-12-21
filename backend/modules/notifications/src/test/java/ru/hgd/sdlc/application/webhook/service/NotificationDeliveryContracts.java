@@ -2,37 +2,39 @@ package ru.hgd.sdlc.application.webhook.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionTemplate;
-import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
-import ru.hgd.sdlc.application.shared.secret.SecretNotFoundException;
-import ru.hgd.sdlc.application.shared.secret.SecretUnavailableException;
-import ru.hgd.sdlc.adapters.persistence.webhook.NotificationOutbox;
-import ru.hgd.sdlc.application.webhook.port.out.NotificationContext;
-import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
-import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
-import ru.hgd.sdlc.domain.webhook.OutboundHookRecordEntity;
-import ru.hgd.sdlc.domain.webhook.WebhookEvent;
-
-import javax.sql.DataSource;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.ArgumentCaptor;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.adapters.persistence.webhook.NotificationOutbox;
+import ru.hgd.sdlc.application.shared.secret.SecretNotFoundException;
+import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
+import ru.hgd.sdlc.application.shared.secret.SecretUnavailableException;
+import ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder;
+import ru.hgd.sdlc.application.webhook.port.out.NotificationContext;
+import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
+import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
+import ru.hgd.sdlc.domain.webhook.OutboundHookRecordEntity;
+import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static ru.hgd.sdlc.application.webhook.port.out.NotificationOutboxPort.PauseReason.SECRET_UNAVAILABLE;
@@ -312,6 +314,54 @@ abstract class NotificationDeliveryContracts {
         assertThat(requests).isEmpty();
         assertThat(outbox.pausedCount(hook.getId())).isEqualTo(1);
         verify(secrets, times(1)).resolve(ref);
+    }
+
+    /**
+     * Журнал действий: каждая попытка доставки — исходящий вызов в другую систему. В журнале итог попытки и имя
+     * вебхука, но не адрес и не то, что лежит в его пути.
+     */
+    @Test void deliveryAttemptsAreJournaledByOutcomeWithoutTheAddress() {
+        var integrationCalls = mock(IntegrationCallRecorder.class);
+        ReflectionTestUtils.setField(service, "integrationCalls", integrationCalls);
+
+        // успех: код ответа
+        var delivered = run(true);
+        var deliveredHook = hook(delivered, WebhookEvent.RUN_COMPLETED);
+        deliveredHook.setDisplayName("Deploy done");
+        dispatcher.dispatch(delivered.id(), WebhookEvent.RUN_COMPLETED);
+        verify(integrationCalls).call("webhook", "Deploy done", delivered.id(), delivered.projectId(), true, "http_204", null);
+
+        // ответ с ошибкой: неудачная попытка, код и текст ответа
+        responseStatus.set(500);
+        var failed = run(true);
+        hook(failed, WebhookEvent.RUN_FAILED).setDisplayName("Deploy failed");
+        dispatcher.dispatch(failed.id(), WebhookEvent.RUN_FAILED);
+        verify(integrationCalls).call("webhook", "Deploy failed", failed.id(), failed.projectId(), false, "http_500", "HTTP 500");
+
+        // адрес, из которого не строится запрос: сбой записан без адреса и того, что лежит в его пути
+        String token = "tok-canary-" + UUID.randomUUID();
+        var broken = run(true);
+        var unbuildable = hook(broken, WebhookEvent.RUN_STARTED);
+        unbuildable.setDisplayName("Deploy broken");
+        // адрес доставки берётся из строки вебхука в момент получения задания — меняем его в базе
+        String unbuildableUrl = "https://ci.example.com/ok/" + token + " tail";
+        unbuildable.setUrl(unbuildableUrl);
+        jdbc.update("UPDATE outbound_hook SET url=? WHERE id=?", unbuildableUrl, unbuildable.getId());
+        dispatcher.dispatch(broken.id(), WebhookEvent.RUN_STARTED);
+        assertThat(requests).hasSize(2);
+        var messages = ArgumentCaptor.forClass(String.class);
+        verify(integrationCalls).call(eq("webhook"), eq("Deploy broken"), eq(broken.id()), eq(broken.projectId()), eq(false),
+                eq("transport_error"), messages.capture());
+        assertThat(messages.getValue()).isEqualTo("INVALID_DESTINATION");
+        // ни одна попытка не унесла в журнал адрес или токен из пути
+        verify(integrationCalls, times(3)).call(any(), any(), any(), any(), anyBoolean(), any(), any());
+        var destinations = ArgumentCaptor.forClass(String.class);
+        var errors = ArgumentCaptor.forClass(String.class);
+        verify(integrationCalls, times(3)).call(any(), destinations.capture(), any(), any(), anyBoolean(), any(), errors.capture());
+        assertThat(destinations.getAllValues()).doesNotContain(token).noneMatch(value -> value != null && value.contains("ci.example.com"));
+        assertThat(errors.getAllValues()).doesNotContain(token).noneMatch(value -> value != null && value.contains("ci.example.com"));
+        // записи о доставке — данные продукта, они сохраняются как прежде: у доставленной и у неразборчивой, не у ждущей повтора
+        assertThat(records()).containsExactlyInAnyOrder(deliveredHook.getId(), unbuildable.getId());
     }
 
     private NotificationContext.RunSnapshot run(boolean enabled) {

@@ -5,7 +5,10 @@ import ru.hgd.sdlc.application.auth.SessionTokenHasher;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.domain.auth.AuthSession;
 
+import org.springframework.data.domain.PageRequest;
+
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 @Transactional
@@ -40,11 +43,21 @@ public class AuthSessionRepositoryImpl implements AuthSessionRepository {
         repository.deleteById(session.getId());
     }
     @Override
-    public void deleteByUserId(UUID userId) {
-        repository.deleteByUserId(userId);
+    public long deleteByUserId(UUID userId) {
+        return repository.deleteByUserId(userId);
     }
     @Override
     public int deleteExpired(Instant cutoff, int limit) {
         return repository.deleteExpired(cutoff, limit);
+    }
+    @Override
+    public List<AuthSession> findExpiredUnreported(Instant now, int limit) {
+        return repository.findExpiredUnreported(now, PageRequest.of(0, limit)).stream()
+                .map(AuthSessionPersistenceEntity::toDomain)
+                .toList();
+    }
+    @Override
+    public boolean markExpiredReported(UUID sessionId, Instant reportedAt) {
+        return repository.markExpiredReported(sessionId, reportedAt) > 0;
     }
 }

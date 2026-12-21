@@ -77,6 +77,8 @@ dependencies {
     testImplementation(project(":modules:projects"))
     testImplementation(project(":modules:runtime-settings"))
     testImplementation(project(":modules:scheduling:receiver"))
+    testImplementation(project(":modules:user-activity-api"))
+    testImplementation(project(":modules:user-activity"))
     testRuntimeOnly(project(":database-schema"))
     testImplementation("org.apache.poi:poi:5.5.1")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
@@ -84,7 +86,10 @@ dependencies {
     testImplementation("org.liquibase:liquibase-core")
     testImplementation("org.testcontainers:junit-jupiter")
     testImplementation("org.testcontainers:postgresql")
+    testImplementation("org.testcontainers:kafka")
     testImplementation("org.postgresql:postgresql")
+    // Тесты собирают адаптеры журнала действий в Kafka вручную (UserActivityStoreConfigTest, круговой тест)
+    testImplementation("org.springframework.kafka:spring-kafka")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -108,10 +113,14 @@ val postgresMigrationTests = listOf(
     "ClusterConfigurationMigrationPostgresTest",
     "AuthSessionTokenHashMigrationPostgresTest",
     "UnifiedSecretStoreMigrationPostgresTest",
+    "UserActivityMigrationPostgresTest",
+    "UserActivityWriterPostgresTest",
 )
 
 tasks.named<Test>("test") {
     postgresMigrationTests.forEach { exclude("**/$it.class") }
+    // Поднимает Kafka в контейнере: отдельно от основного прогона, как миграции на Postgres
+    exclude("**/UserActivityKafkaRoundTripTest.class")
     mapOf("api" to ":control-plane", "worker" to ":worker").forEach { (role, modulePath) ->
         val roleTestClasspath = project(modulePath).extensions.getByType<SourceSetContainer>()
             .getByName("test").runtimeClasspath
@@ -257,4 +266,19 @@ tasks.named<BootRun>("bootRun") {
         ?: System.getenv("SPRING_PROFILES_ACTIVE")?.takeIf { it.isNotBlank() }
         ?: "local,postgres"
     systemProperty("spring.profiles.active", activeProfiles)
+}
+
+// Адаптеры журнала действий в Kafka на настоящем брокере: площадка пишет в топик,
+// читатель кладёт прочитанное в базу.
+tasks.register<Test>("auditKafkaTest") {
+    description = "Runs the user activity journal Kafka adapters against a real broker"
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    workingDir = rootProject.projectDir
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*.UserActivityKafkaRoundTripTest")
+    }
+    maxParallelForks = 1
 }

@@ -17,6 +17,8 @@ public enum SchedulerJobName {
     WORKER_METRIC_PRUNE("worker-metric-prune", Scope.GLOBAL, false),
     IDEMPOTENCY_PRUNE("idempotency-prune", Scope.GLOBAL, false),
     SYSTEM_DATA_PRUNE("system-data-prune", Scope.GLOBAL),
+    USER_ACTIVITY_CLEANUP("user-activity-cleanup", Scope.GLOBAL),
+    USER_ACTIVITY_INTEGRITY_CHECK("user-activity-integrity-check", Scope.GLOBAL),
     RUN_RETENTION_PURGE("run-retention-purge", Scope.GLOBAL),
     NOTIFICATION_DELIVERY("notification-delivery", Scope.GLOBAL),
     SCHEDULER_WORKER_SYNC("scheduler-worker-sync", Scope.GLOBAL),

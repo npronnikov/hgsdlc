@@ -109,8 +109,16 @@ public class AssistantStreamHandler {
         private final CancelRunner cancelRunner;
     }
 
+    /**
+     * Терминальная строка потока — то, что получил клиент. Поток отвечает 200, поэтому исход хода
+     * известен только отсюда.
+     */
+    public record Outcome(String errorCode, String errorMessage) {
+        public static final Outcome DONE = new Outcome(null, null);
+    }
+
     /** Drive one streaming turn end-to-end. */
-    public void streamTurn(StreamTurnRequest req) {
+    public Outcome streamTurn(StreamTurnRequest req) {
         OutputStream out = req.out;
         // StringBuffer + synchronized(out): append and snapshot share one monitor.
         StringBuffer collected = new StringBuffer();
@@ -190,6 +198,7 @@ public class AssistantStreamHandler {
                 writeQuiet(out, persistFailedEvent());
             }
             ndjson.writeLine(out, doneEvent(stopReason));
+            return Outcome.DONE;
         } catch (Exception ex) {
             // Как в рантайме рана (error_code + error_message в аудите): код и редлагированный
             // корневой диагноз — на WARN, полный стек — на DEBUG.
@@ -220,6 +229,8 @@ public class AssistantStreamHandler {
                 }
                 writeQuiet(out, AssistantNdjson.errorEvent(AcpClientErrors.errorCode(ex), AcpClientErrors.safeErrorMessage(ex), safeErrorDetail(ex)));
             }
+            // отключившийся клиент терминальной строки не получает, а частичный ответ сохранён как воспроизводимый
+            return gone ? Outcome.DONE : new Outcome(AcpClientErrors.errorCode(ex), AcpClientErrors.safeErrorMessage(ex));
         } finally {
             terminated.set(true);
             heartbeat.cancel(false);

@@ -139,9 +139,12 @@ export async function startProfileRun(args: StartProfileRunArgs): Promise<{
   return { runResponse, flowDetails };
 }
 
-/** POST /runs/:id/cancel — best-effort отмена. */
-export async function cancelRun(runId: string): Promise<void> {
-  await apiRequest(`/runs/${runId}/cancel`, { method: 'POST' });
+/** POST /runs/:id/cancel — best-effort отмена; необязательный комментарий уходит в журнал действий. */
+export async function cancelRun(runId: string, comment?: string): Promise<void> {
+  const text = (comment || '').trim();
+  await apiRequest(`/runs/${runId}/cancel`, text
+    ? { method: 'POST', body: JSON.stringify({ comment: text }) }
+    : { method: 'POST' });
 }
 
 /** GET /runs/:id. */

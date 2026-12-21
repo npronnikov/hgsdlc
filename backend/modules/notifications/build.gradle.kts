@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":modules:user-activity-api"))
     implementation(project(":modules:notifications-api"))
     implementation(project(":shared-kernel"))
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")

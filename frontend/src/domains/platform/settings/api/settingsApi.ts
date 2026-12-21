@@ -5,6 +5,7 @@
  * Idempotency: createApiKey — через idempotencyHeader() (POST /settings/api-keys).
  */
 
+import type { ActivityCategorySettings } from '@domains/activity';
 import { apiRequest, withIdempotencyKey, fetchProjectsLookup, fetchRuntimeSettingsLookup } from '@shared/index';
 import type {
   RuntimeSettingsData,
@@ -396,4 +397,26 @@ export function getServerStateMetrics(
   const query = new URLSearchParams({ from, to });
   if (workerId != null) query.set('worker_id', workerId);
   return apiRequest<ServerStateMetrics>(`/runtime/server-state/metrics?${query}`, { signal });
+}
+
+// ----- Журнал действий пользователей: включение и срок хранения на каждый тип -----
+
+export interface UpdateUserActivityCategoryPatch {
+  enabled?: boolean;
+  retention_days?: number;
+  [key: string]: unknown;
+}
+
+export function listUserActivitySettings(): Promise<ActivityCategorySettings[]> {
+  return apiRequest<ActivityCategorySettings[]>('/settings/user-activity');
+}
+
+export function updateUserActivityCategory(
+  category: string,
+  patch: UpdateUserActivityCategoryPatch,
+): Promise<ActivityCategorySettings> {
+  return apiRequest<ActivityCategorySettings>(`/settings/user-activity/${encodeURIComponent(category)}`, {
+    method: 'PATCH',
+    body: patch,
+  });
 }

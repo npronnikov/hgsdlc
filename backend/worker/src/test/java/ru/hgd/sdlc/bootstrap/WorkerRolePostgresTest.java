@@ -187,9 +187,9 @@ class WorkerRolePostgresTest {
             assertThat(secretStore.resolve(secretReference)).isEqualTo(value);
             assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");
             var entities = context.getBean(EntityManagerFactory.class).getMetamodel().getEntities();
-            assertThat(entities).hasSize(51);
+            assertThat(entities).hasSize(52);
             assertThat(context.getBeansOfType(PlatformTransactionManager.class)).containsOnlyKeys("transactionManager");
-            assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(50)
+            assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(51)
                     .extracting(factory -> factory.getRepositoryInformation().getRepositoryInterface())
                     .doesNotHaveDuplicates();
             assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);

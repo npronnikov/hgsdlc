@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":modules:user-activity-api"))
     implementation(project(":modules:catalog"))
     implementation(project(":modules:configuration"))
     implementation(project(":modules:evaluation"))

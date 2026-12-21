@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
+import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.util.Map;
@@ -41,8 +42,10 @@ public class RunTerminalService {
         if (!nodeExecutionTxService.recordOwnedTerminalStart(work, plan)) {
             return false;
         }
-        if (resolveTerminalStatus(work.runId()) == RunStatus.FAILED) {
-            nodeTransitions.completeOwnedTerminalFailure(work, plan.attemptId());
+        TerminalOutcome terminal = resolveTerminal(work.runId());
+        if (terminal.status() == RunStatus.FAILED) {
+            nodeTransitions.completeOwnedTerminalFailure(work, plan.attemptId(), terminal.errorCode(),
+                    terminal.errorMessage());
         } else {
             publishPipelineTxService.queueOwnedTerminalPublish(work, plan.attemptId());
         }
@@ -50,21 +53,51 @@ public class RunTerminalService {
     }
 
     public RunStatus resolveTerminalStatus(UUID runId) {
+        return resolveTerminal(runId).status();
+    }
+
+    record TerminalOutcome(RunStatus status, String errorCode, String errorMessage) {
+        static final TerminalOutcome COMPLETED = new TerminalOutcome(RunStatus.COMPLETED, null, null);
+    }
+
+    /**
+     * Маршрут {@code on_timeout} ведёт в терминал после таймаута внешнего гейта, не оставляя
+     * запуску своего кода ошибки: причина отказа берётся из события таймаута.
+     */
+    TerminalOutcome resolveTerminal(UUID runId) {
         if (auditEventRepository.existsByRunIdAndEventType(runId, "run_give_up_requested")) {
-            return RunStatus.FAILED;
+            return new TerminalOutcome(RunStatus.FAILED, null, null);
         }
         return auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, "transition_applied")
                 .map(event -> {
-                    try {
-                        Map<String, Object> payload = objectMapper.readValue(event.getPayloadJson(),
-                                new TypeReference<>() {
-                                });
-                        String transition = String.valueOf(payload.getOrDefault("transition", ""));
-                        return FAILURE_TRANSITIONS.contains(transition) ? RunStatus.FAILED : RunStatus.COMPLETED;
-                    } catch (Exception ex) {
-                        return RunStatus.COMPLETED;
+                    Map<String, Object> payload = payload(event);
+                    String transition = String.valueOf(payload.getOrDefault("transition", ""));
+                    if (!FAILURE_TRANSITIONS.contains(transition)) {
+                        return TerminalOutcome.COMPLETED;
                     }
+                    Map<String, Object> reason = TransitionName.ON_TIMEOUT.equals(transition)
+                            ? gateTimeoutReason(runId) : Map.of();
+                    return new TerminalOutcome(RunStatus.FAILED, text(reason.get("error_code")),
+                            text(reason.get("error_message")));
                 })
-                .orElse(RunStatus.COMPLETED);
+                .orElse(TerminalOutcome.COMPLETED);
+    }
+
+    private Map<String, Object> gateTimeoutReason(UUID runId) {
+        return auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, "external_gate_timed_out")
+                .map(this::payload).orElse(Map.of());
+    }
+
+    private Map<String, Object> payload(AuditEventEntity event) {
+        try {
+            return objectMapper.readValue(event.getPayloadJson(), new TypeReference<>() {
+            });
+        } catch (Exception ex) {
+            return Map.of();
+        }
+    }
+
+    private static String text(Object value) {
+        return value instanceof String string ? string : null;
     }
 }

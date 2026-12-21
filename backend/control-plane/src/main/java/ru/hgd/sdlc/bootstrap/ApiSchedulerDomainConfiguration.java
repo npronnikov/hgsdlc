@@ -30,6 +30,8 @@ import ru.hgd.sdlc.application.scheduling.SchedulerLeaseLostException;
 import ru.hgd.sdlc.application.serverstate.port.in.ServerMetricStore;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityCleanupJob;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityIntegrityService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.webhook.port.in.NotificationDeliveryUseCase;
 import ru.hgd.sdlc.scheduler.SchedulerHistoryCleanup;
@@ -101,6 +103,24 @@ public class ApiSchedulerDomainConfiguration {
     ScheduledJobHandler scheduledSystemDataPrune(AuthSessionCleanup sessions, ServerMetricStore samples,
             ServerMetricSettings settings, IdempotencyRepository receipts, SchedulerHistoryCleanup history) {
         return new SystemDataPruneHandler(sessions, samples, settings, receipts, history);
+    }
+
+    @Bean
+    ScheduledJobHandler scheduledUserActivityCleanup(UserActivityCleanupJob cleanup) {
+        return new Handler(SchedulerJobName.USER_ACTIVITY_CLEANUP, invocation -> {
+            if (!invocation.ownsLease()) throw new SchedulerLeaseLostException();
+            cleanup.cleanup();
+            return SchedulerJobResult.succeeded(SchedulerJobResult.Summary.EMPTY);
+        });
+    }
+
+    @Bean
+    ScheduledJobHandler scheduledUserActivityIntegrityCheck(UserActivityIntegrityService integrity) {
+        return new Handler(SchedulerJobName.USER_ACTIVITY_INTEGRITY_CHECK, invocation -> {
+            if (!invocation.ownsLease()) throw new SchedulerLeaseLostException();
+            integrity.check();
+            return SchedulerJobResult.succeeded(SchedulerJobResult.Summary.EMPTY);
+        });
     }
 
     @Bean

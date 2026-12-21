@@ -3,6 +3,8 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":modules:user-activity-api"))
+    implementation(project(":modules:user-activity"))
     implementation(project(":modules:analytics:observability"))
     implementation(project(":modules:evaluation:workflow"))
     implementation(project(":modules:runtime-settings"))
@@ -36,6 +38,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework:spring-tx")
+    // Журнал действий: адаптеры записи в топик и чтения из него (UserActivityStoreConfig)
+    implementation("org.springframework.kafka:spring-kafka")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.testcontainers:junit-jupiter")

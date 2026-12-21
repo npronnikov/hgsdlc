@@ -48,6 +48,24 @@ class ScmRequestTimeoutTest {
 
     @ParameterizedTest
     @MethodSource("providers")
+    void transportFailureWithoutAMessageIsNamedByItsKind(Function<ScmProviderProperties, ScmApiClient> factory)
+            throws Exception {
+        ScmApiClient client = factory.apply(ScmProviderTestProperties.create());
+        HttpClient http = org.mockito.Mockito.mock(HttpClient.class);
+        // отказ соединения у JDK приходит без сообщения — в журнале оставался текст «PR creation failed: null»
+        when(http.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenThrow(new java.net.ConnectException());
+        try (MockedStatic<HttpClient> clients = mockStatic(HttpClient.class)) {
+            clients.when(HttpClient::newHttpClient).thenReturn(http);
+
+            ValidationException failure = assertThrows(ValidationException.class, () -> createPullRequest(client));
+
+            assertEquals("PR creation failed: connection to the SCM API refused or host unreachable", failure.getMessage());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("providers")
     void stateFetchUsesGlobalTimeout(Function<ScmProviderProperties, ScmApiClient> factory) throws Exception {
         ScmApiClient client = factory.apply(properties("1750ms"));
         HttpClient http = httpClientResponding(404);

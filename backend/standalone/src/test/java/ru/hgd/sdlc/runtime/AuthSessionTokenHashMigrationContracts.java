@@ -105,7 +105,9 @@ abstract class AuthSessionTokenHashMigrationContracts {
             assertThat(jdbc.queryForList("""
                     SELECT LOWER(column_name) FROM information_schema.columns
                     WHERE LOWER(table_schema)='public' AND LOWER(table_name)='sessions'
-                    """, String.class)).containsExactlyInAnyOrder("id", "user_id", "token_hash", "expires_at", "created_at");
+                    """, String.class)).containsExactlyInAnyOrder("id", "user_id", "token_hash", "expires_at", "created_at",
+                    // журнал действий: отметка, что истечение сессии записано (строка не удаляется до отметки)
+                    "expired_reported_at");
             assertThat(jdbc.queryForObject("SELECT password_hash FROM users WHERE id=?", String.class, user)).isEqualTo(passwordHash);
             assertThat(jdbc.queryForList("SELECT role FROM user_roles WHERE user_id=?", String.class, user)).containsExactly("ADMIN");
             assertThat(jdbc.queryForObject("SELECT subject FROM user_identity_links WHERE user_id=?", String.class, user)).isEqualTo("migration-subject");

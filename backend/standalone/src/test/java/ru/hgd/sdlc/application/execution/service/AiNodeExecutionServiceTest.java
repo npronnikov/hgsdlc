@@ -672,8 +672,9 @@ class AiNodeExecutionServiceTest {
         Assertions.assertEquals("new".equals(sessionSource) ? AcpSessionOperation.NEW_SESSION : AcpSessionOperation.LOAD_SESSION,
                 turn.getValue().sessionOperation());
         Assertions.assertEquals("new".equals(sessionSource) ? null : session, turn.getValue().sessionId());
+        // журнал действий пишет в событии начала узла, каким агентом выполнен turn: ссылка на сессию несёт и его
         Mockito.verify(nodeExecutionTxService).recordStart(Mockito.eq(queued), Mockito.any(),
-                Mockito.eq(new NodeExecutionTxService.SessionRef(session, node.getModel(), null, null)));
+                Mockito.eq(new NodeExecutionTxService.SessionRef(session, node.getModel(), null, null, "codex")));
         Mockito.verify(acpRuntimePort).prompt(Mockito.any());
         Mockito.verify(tokenUsageCaptureService).captureOwnedAiTurn(Mockito.eq(active), Mockito.eq(execution),
                 Mockito.eq("codex"), Mockito.any(), Mockito.any(), Mockito.isNull(), Mockito.eq(1), Mockito.eq(0L), Mockito.eq(0L));

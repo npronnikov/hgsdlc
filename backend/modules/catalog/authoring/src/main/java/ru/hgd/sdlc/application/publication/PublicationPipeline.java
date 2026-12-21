@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.settings.CatalogOperations;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService.CallScope;
 import ru.hgd.sdlc.application.settings.port.out.CatalogScmProviderLookup;
 import ru.hgd.sdlc.application.settings.port.out.CatalogRuntimeSettingsReader;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -258,9 +259,11 @@ public class PublicationPipeline implements CatalogPublicationExecution {
             throw failure;
         }
         operations.checkCurrent();
-        PrResult result = scmPrService.createOrFindPullRequest(settings.repoUrl(), settings.defaultBranch(),
-                settings.scmProvider(), settings.scmApiBaseUrl(), settings.scmApiToken(), settings.gitUsername(),
-                job.getBranchName(), "Publish " + canonicalName, "Automated publication from SDLC");
+        PrResult result = scmPrService.createOrFindPullRequest(
+                new CallScope(null, null, settings.providerName()), settings.repoUrl(),
+                settings.defaultBranch(), settings.scmProvider(), settings.scmApiBaseUrl(), settings.scmApiToken(),
+                settings.gitUsername(), job.getBranchName(), "Publish " + canonicalName,
+                "Automated publication from SDLC");
         if (!hasPullRequestUrl(result)) {
             throw new ConflictException("SCM did not confirm the publication pull request");
         }
@@ -307,6 +310,7 @@ public class PublicationPipeline implements CatalogPublicationExecution {
                 gitUsername,
                 normalizedProvider,
                 provider.getId(),
+                provider.getName(),
                 scmApiBaseUrl,
                 scmApiToken
         );
@@ -326,6 +330,7 @@ public class PublicationPipeline implements CatalogPublicationExecution {
             String gitUsername,
             String scmProvider,
             UUID providerId,
+            String providerName,
             String scmApiBaseUrl,
             String scmApiToken
     ) {

@@ -50,7 +50,8 @@ class RunPublishServiceGitHistoryIntegrationTest {
         Assertions.assertEquals(List.of("fixture", "fixture@example.com", "fixture", "fixture@example.com"),
                 git(fixture.root, "show", "-s", "--format=%an%n%ae%n%cn%n%ce", "HEAD")
                         .trim().lines().toList());
-        Mockito.verify(fixture.pipeline).markPublishCommitSucceeded(fixture.run.getId(), git(fixture.root, "rev-parse", "HEAD").trim());
+        Mockito.verify(fixture.pipeline).markPublishCommitSucceeded(fixture.run.getId(), "main",
+                git(fixture.root, "rev-parse", "HEAD").trim());
     }
 
     @Test
@@ -61,7 +62,8 @@ class RunPublishServiceGitHistoryIntegrationTest {
         fixture.publish();
         Assertions.assertEquals("2", git(fixture.root, "rev-list", "--count", "main..HEAD").trim());
         Assertions.assertEquals(fixture.commitC, git(fixture.root, "rev-parse", "HEAD").trim());
-        Mockito.verify(fixture.pipeline, Mockito.times(2)).markPublishCommitSucceeded(fixture.run.getId(), fixture.commitC);
+        // журнал действий: повтор без нового коммита не пишет второго события об успехе этапа коммита
+        Mockito.verify(fixture.pipeline).markPublishCommitSucceeded(fixture.run.getId(), "main", fixture.commitC);
         Mockito.verify(fixture.sync).pushCommitWithLease(fixture.run, fixture.repository, "origin", fixture.repository.workBranch(),
                 fixture.commitC, null, false);
     }
@@ -106,7 +108,9 @@ class RunPublishServiceGitHistoryIntegrationTest {
         fixture.publish();
 
         Assertions.assertEquals(head, git(fixture.root, "rev-parse", "HEAD").trim());
-        Mockito.verify(fixture.pipeline).markPublishCommitSucceeded(fixture.run.getId(), head);
+        Mockito.verify(fixture.pipeline).markPublishCommitSkipped(fixture.run.getId(), "nothing_to_commit");
+        Mockito.verify(fixture.pipeline, Mockito.never())
+                .markPublishCommitSucceeded(Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(fixture.pipeline, Mockito.never())
                 .markPublishFailed(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     }
@@ -183,7 +187,7 @@ class RunPublishServiceGitHistoryIntegrationTest {
                 fixture.commitB, null, null);
         Mockito.verify(fixture.repositoryStates, Mockito.never()).updatePublishState(Mockito.eq(fixture.run.getId()), Mockito.eq("main"),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.eq(fixture.commitC), Mockito.any(), Mockito.any());
-        Mockito.verify(fixture.pipeline).markPublishCommitSucceeded(fixture.run.getId(), fixture.commitB);
+        Mockito.verify(fixture.pipeline).markPublishCommitSucceeded(fixture.run.getId(),"main", fixture.commitB);
         Assertions.assertEquals(fixture.commitC, git(fixture.root, "rev-parse", "HEAD").trim());
     }
 
@@ -226,12 +230,17 @@ class RunPublishServiceGitHistoryIntegrationTest {
 
         Mockito.verify(changed.sync, Mockito.never()).pushCommitWithLease(Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
-        Mockito.verify(changed.pipeline).markPublishCommitSucceeded(runId, git(empty.root, "rev-parse", "HEAD").trim());
+        // журнал действий: событие об успехе этапа коммита называет репозиторий и коммит, сохранённый в намерении
+        // публикации; для репозитория без изменений этап ничего не коммитил — успеха с его HEAD нет
+        Mockito.verify(changed.pipeline).markPublishCommitSucceeded(runId, "main", changed.commitB);
+        Mockito.verify(changed.pipeline, Mockito.never()).markPublishCommitSucceeded(Mockito.eq(runId), Mockito.eq("docs"),
+                Mockito.any());
         Mockito.verify(changed.repositoryStates, Mockito.never()).updatePublishState(Mockito.eq(runId), Mockito.eq("main"),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.eq(changed.commitC), Mockito.any(), Mockito.any());
         Mockito.verify(changed.prService, Mockito.never()).createOrFindPullRequest(Mockito.any(), Mockito.any(),
-                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verify(changed.pipeline).markPublishPrSucceeded(runId, url, 7);
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any());
+        Mockito.verify(changed.pipeline).markPublishPrSucceeded(runId, "main", url, 7);
         Mockito.verify(changed.pipeline).markPublishAwaitingMerge(runId);
     }
 
@@ -250,7 +259,7 @@ class RunPublishServiceGitHistoryIntegrationTest {
         Mockito.verify(fixture.repositoryStates).updatePublishState(runId, "main", RunPublishStatus.SUCCEEDED,
                 RunPublishStatus.SKIPPED, RunPublishStatus.SUCCEEDED, head, url, 7);
         Mockito.verify(fixture.sync, Mockito.never()).pushCommitWithLease(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
-        Mockito.verify(fixture.pipeline).markPublishPrSucceeded(runId, url, 7);
+        Mockito.verify(fixture.pipeline).markPublishPrSucceeded(runId,"main", url, 7);
         Mockito.verify(fixture.pipeline).markPublishAwaitingMerge(runId);
     }
 
@@ -272,19 +281,32 @@ class RunPublishServiceGitHistoryIntegrationTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
         Mockito.verify(a.repositoryStates, Mockito.never()).updatePublishState(Mockito.eq(runId), Mockito.eq("main"),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verify(a.prService).createOrFindPullRequest(Mockito.eq(second.repoUrl()), Mockito.any(), Mockito.any(),
+        Mockito.verify(a.prService).createOrFindPullRequest(Mockito.any(),Mockito.eq(second.repoUrl()), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verify(a.prService, Mockito.never()).createOrFindPullRequest(Mockito.eq(a.repository.repoUrl()),
+        Mockito.verify(a.prService, Mockito.never()).createOrFindPullRequest(Mockito.any(), Mockito.eq(a.repository.repoUrl()),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(a.pipeline).appendPublishAuditEvent(runId, "publish_stale_pr_recreated",
                 Map.of("stale_pr_url", "https://example.com/pr/8"));
         Mockito.verify(a.pipeline, Mockito.never()).appendPublishAuditEvent(runId, "publish_stale_pr_recreated",
                 Map.of("stale_pr_url", "https://example.com/pr/7"));
-        Mockito.verify(a.pipeline).markPublishPrSucceeded(runId, "https://example.com/pr/1", 1);
+        Mockito.verify(a.pipeline).markPublishPushSucceeded(runId, List.of("docs"));
+        Mockito.verify(a.pipeline).markPublishPrSucceeded(runId, "docs", "https://example.com/pr/1", 1);
         Mockito.verify(a.pipeline).markPublishAwaitingMerge(runId);
     }
 
     @Test
+    void pullRequestCallCarriesTheRunItsProjectAndTheProvidersName() throws Exception {
+        Fixture f = fixture(true);
+
+        f.publish();
+
+        Mockito.verify(f.prService).createOrFindPullRequest(
+                Mockito.eq(new ScmPrService.CallScope(f.run.getId(), f.run.getProjectId(), "Project SCM")),
+                Mockito.eq(f.repository.repoUrl()), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+
     void retryDoesNotAttributeNewHeadToMergedPr() throws Exception {
         Fixture f = fixture(true);
         squashAndAdvanceTarget(f);
@@ -297,9 +319,9 @@ class RunPublishServiceGitHistoryIntegrationTest {
 
         Mockito.verify(f.sync, Mockito.never()).pushCommitWithLease(Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
-        Mockito.verify(f.prService, Mockito.never()).createOrFindPullRequest(Mockito.any(), Mockito.any(), Mockito.any(),
+        Mockito.verify(f.prService, Mockito.never()).createOrFindPullRequest(Mockito.any(),Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verify(f.pipeline).markPublishCommitSucceeded(f.run.getId(), f.commitC);
+        Mockito.verify(f.pipeline).markPublishCommitSucceeded(f.run.getId(),"main", f.commitC);
         Mockito.verify(f.pipeline).markPublishCompleted(f.run.getId());
         Assertions.assertNotEquals(f.commitC, git(f.root, "rev-parse", "HEAD").trim());
         Mockito.verify(f.pipeline, Mockito.never()).appendPublishAuditEvent(Mockito.any(),
@@ -321,8 +343,8 @@ class RunPublishServiceGitHistoryIntegrationTest {
         Mockito.verify(f.sync, Mockito.never()).pushCommitWithLease(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
         git(f.root, "update-ref", "refs/heads/work/test", f.commitC);
         f.publish();
-        Mockito.verify(f.pipeline).markPublishCommitSucceeded(f.run.getId(), f.commitC);
-        Mockito.verify(f.pipeline).markPublishPrSucceeded(f.run.getId(), "https://example.com/pr/7", 7);
+        Mockito.verify(f.pipeline).markPublishCommitSucceeded(f.run.getId(),"main", f.commitC);
+        Mockito.verify(f.pipeline).markPublishPrSucceeded(f.run.getId(),"main", "https://example.com/pr/7", 7);
     }
 
     @Test
@@ -352,8 +374,8 @@ class RunPublishServiceGitHistoryIntegrationTest {
 
         f.publish();
 
-        Mockito.verify(f.pipeline).markPublishCommitSucceeded(id, f.commitB);
-        Mockito.verify(f.pipeline).markPublishPrSucceeded(id, url, 7);
+        Mockito.verify(f.pipeline).markPublishCommitSucceeded(id,"main", f.commitB);
+        Mockito.verify(f.pipeline).markPublishPrSucceeded(id,"main", url, 7);
         Mockito.verify(f.pipeline).markPublishAwaitingMerge(id);
         Mockito.verify(f.pipeline, Mockito.never()).markPublishFailed(Mockito.eq(id), Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(f.repositoryStates, Mockito.never()).updatePublishState(Mockito.eq(id), Mockito.eq("main"),
@@ -424,6 +446,7 @@ class RunPublishServiceGitHistoryIntegrationTest {
                 .gateCommitIdentityMode(GateCommitIdentityMode.PLATFORM_USER).build();
         Mockito.when(projects.findById(projectId)).thenReturn(Optional.of(project));
         ScmProviderConfig provider = new ScmProviderConfig();
+        provider.setName("Project SCM");
         provider.setUsername("bot"); provider.setApiToken("token");
         ScmProviderConfigReader configs = Mockito.mock(ScmProviderConfigReader.class);
         Mockito.when(configs.getRequired(Mockito.any())).thenReturn(provider);
@@ -431,7 +454,7 @@ class RunPublishServiceGitHistoryIntegrationTest {
         Mockito.when(registry.normalizeScmProvider(Mockito.any())).thenReturn("GITHUB");
         Mockito.when(registry.normalizeScmApiBaseUrl(Mockito.any(), Mockito.any())).thenReturn("https://api.example.com");
         ScmPrService prService = Mockito.mock(ScmPrService.class);
-        Mockito.when(prService.createOrFindPullRequest(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+        Mockito.when(prService.createOrFindPullRequest(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
                 .thenReturn(new PrResult("https://example.com/pr/1", 1));
         RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);

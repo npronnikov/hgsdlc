@@ -436,7 +436,7 @@ class ApiCatalogClusterPostgresTest extends RuntimeIntegrationTestBase {
         var coordinates = coordinates(remote);
         String url = prUrl(coordinates);
         var scm = mock(ScmPrService.class);
-        when(scm.createOrFindPullRequest(anyString(), anyString(), anyString(), anyString(), anyString(), anyString(),
+        when(scm.createOrFindPullRequest(org.mockito.ArgumentMatchers.any(),anyString(), anyString(), anyString(), anyString(), anyString(), anyString(),
                 anyString(), anyString(), anyString())).thenReturn(new PrResult(url, 42));
         when(scm.parsePrUrl(url)).thenReturn(coordinates);
         try (var replica = startApiReplica(scm)) {
@@ -472,7 +472,8 @@ class ApiCatalogClusterPostgresTest extends RuntimeIntegrationTestBase {
         var scm = mock(ScmPrService.class, invocation -> switch (invocation.getMethod().getName()) {
             case "createOrFindPullRequest" -> {
                 prCreations.incrementAndGet();
-                branchWithPr.set(invocation.getArgument(6));
+                // журнал действий: первым идёт CallScope, ветка — восьмой аргумент
+                branchWithPr.set(invocation.getArgument(7));
                 throw new ValidationException("Simulated lost SCM response");
             }
             case "findExistingPullRequest" -> Optional.of(existing);

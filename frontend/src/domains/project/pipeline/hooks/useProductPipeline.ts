@@ -9,14 +9,16 @@
  */
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ChangeEvent, createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { Input } from 'antd';
 import { useTranslation } from 'react-i18next';
 import {
   HumanFormViewer,
   isHumanForm,
   message,
   ApiRequestError,
+  TESTIDS,
   useAuth,
   validateHumanForm,
   writeLastRunId,
@@ -147,6 +149,8 @@ export function useProductPipeline(): ProductPipelineState {
   const composerRef = useRef<HTMLDivElement>(null);
   const launchAttemptRef = useRef(0);
   const stopResetTimerRef = useRef<number | null>(null);
+  // запрос отмены уже ушёл: пока он не вернулся, второй не отправляется
+  const cancelPendingRef = useRef(false);
 
   const [state, setState] = useState<AppState>(APP_STATES.IDLE);
   const [task, setTask] = useState('');
@@ -609,9 +613,22 @@ export function useProductPipeline(): ProductPipelineState {
     setLaunchConfirmOpen(false);
   }, [startRunFn]);
 
-  const stopRun = useCallback(() => {
-    if (stopping) {
-      return;
+  // отменяет запуск и говорит, принял ли сервер отмену: успех сообщает ответ сервера, а не нажатие кнопки
+  const stopRun = useCallback(async (comment?: string): Promise<boolean> => {
+    if (stopping || cancelPendingRef.current) {
+      return false;
+    }
+    if (activeRunId && activeRun && isRunActive(activeRun.status)) {
+      cancelPendingRef.current = true;
+      try {
+        await cancelRun(activeRunId, comment);
+      } catch (err) {
+        // отказ не глотается: запуск продолжает идти, а введённый комментарий остаётся в открытом диалоге
+        message.errorFrom(err, t('pipeline.cancelRunFailed'));
+        return false;
+      } finally {
+        cancelPendingRef.current = false;
+      }
     }
     launchAttemptRef.current += 1;
     clearTimers();
@@ -620,11 +637,6 @@ export function useProductPipeline(): ProductPipelineState {
       message: t('pipeline.runCancelled'),
       duration: 2,
     });
-    if (activeRunId && activeRun && isRunActive(activeRun.status)) {
-      cancelRun(activeRunId).catch(() => {
-        // keep UI responsive: cancel request is best-effort and runs in background
-      });
-    }
     clearRunRuntime();
     setStageReady(false);
     setRevealHeadlineOnStop(false);
@@ -645,19 +657,44 @@ export function useProductPipeline(): ProductPipelineState {
       setStopping(false);
       stopResetTimerRef.current = null;
     }, COMPOSER_MOVE_MS);
+    return true;
   }, [activeRun, activeRunId, clearRunRuntime, clearTimers, setSearchParams, stopping, t]);
 
   const requestStopRun = useCallback(() => {
     if (stopping || isFlowFinished) {
       return;
     }
-    modal.confirm({
+    // комментарий читается в момент подтверждения: у диалога подтверждения нет своей формы
+    let comment = '';
+    // диалог закрывается только по принятой сервером отмене: при отказе комментарий остаётся в поле
+    const dialog = modal.confirm({
       title: t('pipeline.cancelFlowTitle'),
-      content: t('pipeline.cancelFlowContent'),
+      content: createElement(
+        'div',
+        null,
+        createElement('p', null, t('pipeline.cancelFlowContent')),
+        createElement(Input, {
+          'data-testid': TESTIDS.pipeline.cancelComment,
+          maxLength: 500,
+          autoComplete: 'off',
+          placeholder: t('pipeline.cancelFlowCommentPlaceholder'),
+          'aria-label': t('pipeline.cancelFlowCommentLabel'),
+          onChange: (event: ChangeEvent<HTMLInputElement>) => { comment = event.target.value; },
+        }),
+      ),
       okText: t('pipeline.cancelFlow'),
       okButtonProps: { danger: true },
       cancelText: t('pipeline.keepRunning'),
-      onOk: stopRun,
+      onOk: (close: () => void) => {
+        dialog.update({ okButtonProps: { danger: true, loading: true } });
+        void stopRun(comment).then((stopped) => {
+          if (stopped) {
+            close();
+            return;
+          }
+          dialog.update({ okButtonProps: { danger: true, loading: false } });
+        });
+      },
     });
   }, [isFlowFinished, modal, stopRun, stopping, t]);
 

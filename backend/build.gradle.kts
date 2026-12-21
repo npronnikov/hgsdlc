@@ -25,6 +25,7 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
             ":modules:integrations", ":modules:notifications", ":modules:notifications-api",
             ":modules:orchestration", ":modules:orchestration-api", ":modules:projects",
             ":modules:runtime-settings", ":modules:scheduling", ":modules:scheduling:receiver",
+            ":modules:user-activity-api", ":modules:user-activity",
             ":runtime-composition", ":shared-kernel",
         ),
     ),
@@ -62,6 +63,9 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
     ":modules:assistant" to mapOf(
         "api" to setOf(
             ":modules:identity", ":shared-kernel",
+        ),
+        "implementation" to setOf(
+            ":modules:user-activity-api",
         ),
     ),
     ":modules:catalog:authoring" to mapOf(
@@ -102,17 +106,20 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
     ":modules:http-streaming" to emptyMap(),
     ":modules:identity" to mapOf(
         "implementation" to setOf(
-            ":shared-kernel",
+            ":modules:user-activity-api", ":shared-kernel",
         ),
     ),
     ":modules:integrations" to mapOf(
         "api" to setOf(
             ":modules:identity", ":shared-kernel",
         ),
+        "implementation" to setOf(
+            ":modules:user-activity-api",
+        ),
     ),
     ":modules:notifications" to mapOf(
         "implementation" to setOf(
-            ":modules:notifications-api", ":shared-kernel",
+            ":modules:notifications-api", ":modules:user-activity-api", ":shared-kernel",
         ),
         "testImplementation" to setOf(
             ":database-schema",
@@ -126,14 +133,14 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
             ":modules:orchestration-api", ":modules:projects", ":modules:scheduling:receiver", ":shared-kernel",
         ),
         "implementation" to setOf(
-            ":modules:notifications-api",
+            ":modules:notifications-api", ":modules:user-activity-api",
         ),
     ),
     ":modules:orchestration:execution" to mapOf(
         "implementation" to setOf(
             ":modules:catalog", ":modules:configuration", ":modules:evaluation", ":modules:identity",
             ":modules:integrations", ":modules:notifications-api", ":modules:orchestration", ":modules:orchestration-api",
-            ":modules:projects", ":modules:scheduling:receiver", ":shared-kernel",
+            ":modules:projects", ":modules:scheduling:receiver", ":modules:user-activity-api", ":shared-kernel",
         ),
     ),
     ":modules:orchestration-api" to mapOf(
@@ -178,7 +185,8 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
             ":modules:analytics:observability", ":modules:assistant", ":modules:catalog",
             ":modules:configuration", ":modules:evaluation", ":modules:evaluation:workflow", ":modules:identity",
             ":modules:integrations", ":modules:notifications-api", ":modules:orchestration", ":modules:orchestration-api", ":modules:projects",
-            ":modules:runtime-settings", ":modules:scheduling:receiver", ":shared-kernel",
+            ":modules:runtime-settings", ":modules:scheduling:receiver", ":modules:user-activity-api",
+            ":modules:user-activity", ":shared-kernel",
         ),
         "runtimeOnly" to setOf(
             ":database-schema",
@@ -197,12 +205,30 @@ val expectedDirectDependencies: Map<String, Map<String, Set<String>>> = mapOf(
             ":modules:evaluation:execution", ":modules:evaluation:workflow", ":modules:integrations",
             ":modules:notifications", ":modules:notifications-api", ":modules:projects",
             ":modules:runtime-settings", ":modules:scheduling", ":modules:scheduling:receiver",
+            ":modules:user-activity-api", ":modules:user-activity",
         ),
         "testRuntimeOnly" to setOf(
             ":database-schema",
         ),
         "e2eImplementation" to setOf(
             ":modules:configuration", ":modules:runtime-settings",
+        ),
+    ),
+    ":modules:user-activity" to mapOf(
+        "api" to setOf(
+            ":modules:user-activity-api",
+        ),
+        "implementation" to setOf(
+            ":modules:assistant", ":modules:configuration", ":modules:identity", ":modules:orchestration",
+            ":modules:runtime-settings", ":shared-kernel",
+        ),
+        "testImplementation" to setOf(
+            ":database-schema",
+        ),
+    ),
+    ":modules:user-activity-api" to mapOf(
+        "implementation" to setOf(
+            ":shared-kernel",
         ),
     ),
     ":worker" to mapOf(

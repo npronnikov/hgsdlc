@@ -73,12 +73,15 @@ class ApiRolePostgresTest {
                 "--auth.seed-users[0].password=postgres-role-password",
                 "--auth.seed-users[0].global-role=ADMIN");
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
-            assertThat(context.getBean(JobRegistry.class).registrations()).isEmpty();
+// плановые задачи идут через планировщик БД; в локальном реестре — только проверка истёкших сессий
+            assertThat(context.getBean(JobRegistry.class).registrations())
+                    .extracting(registration -> registration.job().name()).containsExactly("session-expiry-sweep");
             assertThat(context.getBeansOfType(ScheduledJobHandler.class).values())
                     .extracting(ScheduledJobHandler::job)
                     .containsExactlyInAnyOrder(SchedulerJobName.RUN_SCHEDULE_DISPATCH,
                             SchedulerJobName.CATALOG_PR_QUEUE, SchedulerJobName.ASSISTANT_CHAT_EXPIRY,
                             SchedulerJobName.SYSTEM_DATA_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
+                            SchedulerJobName.USER_ACTIVITY_CLEANUP, SchedulerJobName.USER_ACTIVITY_INTEGRITY_CHECK,
                             SchedulerJobName.NOTIFICATION_DELIVERY, SchedulerJobName.SCHEDULER_WORKER_SYNC,
                             SchedulerJobName.RUN_RETENTION_PURGE);
             var http = new TestRestTemplate();

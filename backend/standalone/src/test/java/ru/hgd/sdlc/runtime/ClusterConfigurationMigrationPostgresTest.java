@@ -71,9 +71,10 @@ class ClusterConfigurationMigrationPostgresTest {
             "outbound_hook", "project_launch_profile", "project_publication_templates", "project_repositories", "projects",
             "publication_approvals", "publication_jobs", "publication_requests", "run_schedules", "scm_providers",
             "skill_files", "skills", "subagents", "system_settings", "tags", "teams", "user_identity_links", "user_roles", "users");
+    // Журнал действий появляется при обновлении (165–169 идут в корне master после 164) и не очищается переходом
     private static final List<String> ADDED = List.of(
-            "run_workers", "run_input_files", "workspace_cleanup_jobs", "agent_model_catalog", "catalog_operation_lease",
-            "run_read_revisions", "scheduled_tasks", "scheduler_job_executions", "scheduler_delivery_attempts", "notification_deliveries");
+            "run_read_revisions", "scheduled_tasks", "scheduler_job_executions", "scheduler_delivery_attempts", "notification_deliveries",
+            "user_activity_events", "user_activity_chain_head", "user_activity_chain_gaps", "user_activity_job_lease");
     private static final List<String> CHANGELOG = List.of("databasechangelog", "databasechangeloglock");
     private static final String MARKER_FAILURE = "worker-v2 fixture failure before cutover marker";
     private static final byte[] TEST_KEY = new byte[32];

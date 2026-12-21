@@ -21,6 +21,7 @@ export const SETTINGS_SECTIONS = [
   { key: 'mcp', titleKey: 'settingsPage.sectionMcp', descKey: 'settingsPage.sectionMcpDesc' },
   { key: 'api-keys', titleKey: 'settingsPage.sectionApiKeys', descKey: 'settingsPage.sectionApiKeysDesc' },
   { key: 'cleanup-metrics', titleKey: 'settingsPage.sectionServerSettings', descKey: 'settingsPage.sectionServerSettingsDesc' },
+  { key: 'user-activity', titleKey: 'settingsPage.sectionUserActivity', descKey: 'settingsPage.sectionUserActivityDesc' },
   { key: 'background-jobs', titleKey: 'settingsPage.sectionBackgroundJobs', descKey: 'settingsPage.sectionBackgroundJobsDesc' },
   { key: 'workers', titleKey: 'settingsPage.sectionWorkers', descKey: 'settingsPage.sectionWorkersDesc' },
 ] as const;

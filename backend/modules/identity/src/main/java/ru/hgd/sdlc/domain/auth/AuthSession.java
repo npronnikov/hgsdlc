@@ -18,4 +18,6 @@ public class AuthSession {
     private Instant expiresAt;
 
     private Instant createdAt;
+    /** Момент, когда истечение сессии записано в журнал действий; null — событие ещё не записано. */
+    private Instant expiredReportedAt;
 }

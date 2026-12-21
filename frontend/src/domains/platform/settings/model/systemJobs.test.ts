@@ -2,16 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { observeSystemJobs, retiredSchedulerJobs, systemJobCatalog, type SchedulerSchedule, type SystemJobSchedules } from './systemJobs';
 
 describe('system job catalog', () => {
-  it('covers the 13 scheduler jobs and five local jobs once with their actual sources', () => {
+  it('covers the 15 scheduler jobs and six local jobs once with their actual sources', () => {
     expect(systemJobCatalog.filter((job) => job.mechanism === 'scheduler').map((job) => job.id).sort()).toEqual([
       'assistant-chat-expiry', 'benchmark-dispatch', 'benchmark-evidence', 'benchmark-judge', 'benchmark-report',
       'catalog-pr-queue', 'notification-delivery', 'pr-queue', 'run-retention-purge', 'run-schedule-dispatch',
-      'scheduler-worker-sync', 'system-data-prune', 'worker-external-gate-poll',
+      'scheduler-worker-sync', 'system-data-prune', 'user-activity-cleanup', 'user-activity-integrity-check',
+      'worker-external-gate-poll',
     ]);
     expect(systemJobCatalog.filter((job) => job.mechanism === 'local').map((job) => job.id).sort()).toEqual([
-      'acp-deferred-cleanup', 'server-metric-sample', 'worker-heartbeat', 'worker-run-queue', 'workspace-cleanup-queue',
+      'acp-deferred-cleanup', 'server-metric-sample', 'session-expiry-sweep', 'worker-heartbeat', 'worker-run-queue',
+      'workspace-cleanup-queue',
     ]);
-    expect(new Set(systemJobCatalog.map((job) => job.id)).size).toBe(18);
+    expect(new Set(systemJobCatalog.map((job) => job.id)).size).toBe(21);
     const lookup = (id: string) => systemJobCatalog.find((job) => job.id === id);
     expect(lookup('benchmark-report')).toMatchObject({ scope: 'control-plane', group: 'benchmarks' });
     expect(lookup('benchmark-judge')?.parameters[0]).toMatchObject({

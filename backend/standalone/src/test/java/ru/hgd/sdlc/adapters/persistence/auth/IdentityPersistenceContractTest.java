@@ -24,8 +24,10 @@ import ru.hgd.sdlc.domain.team.Team;
 import ru.hgd.sdlc.domain.team.TeamStatus;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -74,7 +76,7 @@ class IdentityPersistenceContractTest {
     }
 
     @Test
-    void cleanupDeletesExpiredSessionsInBatchesAndKeepsBoundaryAndFutureSessions() {
+    void cleanupDeletesOnlyReportedExpiredSessionsInBatchesAndKeepsBoundaryAndFutureSessions() {
         Instant cutoff = Instant.parse("2000-01-01T00:00:00Z");
         var user = users.save(User.builder().id(UUID.randomUUID()).username("cleanup-" + UUID.randomUUID())
                 .displayName("Cleanup mapping").passwordHash("hash").enabled(true).createdAt(cutoff).build());
@@ -82,6 +84,22 @@ class IdentityPersistenceContractTest {
         String expired = saveSession(user, cutoff.minusSeconds(1));
         String boundary = saveSession(user, cutoff);
         String future = saveSession(user, cutoff.plusSeconds(1));
+
+        // истечение, ещё не записанное в журнал действий, не удаляется: строка ждёт плановой проверки
+        assertThat(cleanup.deleteExpired(cutoff, 1)).isZero();
+        assertThat(sessions.findByToken(oldest)).isPresent();
+        assertThat(cleanup.deleteExpired(cutoff, 1)).isZero();
+
+        // проверка берёт истёкшие сессии партией и отмечает каждую; будущее истечение она не трогает
+        List<AuthSession> reported = sessions.findExpiredUnreported(cutoff, 10);
+        assertThat(reported).extracting(AuthSession::getId)
+                .containsExactlyInAnyOrderElementsOf(Stream.of(oldest, expired, boundary)
+                        .map(token -> sessions.findByToken(token).orElseThrow().getId()).toList());
+        for (AuthSession session : reported) {
+            assertThat(sessions.markExpiredReported(session.getId(), cutoff)).isTrue();
+        }
+        assertThat(sessions.markExpiredReported(reported.get(0).getId(), cutoff)).isFalse();
+        assertThat(sessions.findExpiredUnreported(cutoff, 10)).isEmpty();
 
         assertThat(cleanup.deleteExpired(cutoff, 1)).isEqualTo(1);
         assertThat(sessions.findByToken(oldest)).isEmpty();

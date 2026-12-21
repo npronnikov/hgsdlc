@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
+import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestContextPort;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -26,6 +27,9 @@ public class GateReviewRequestReceiptService {
     private final IdempotencyRepository repository;
     private final ObjectMapper mapper;
     private final TransactionTemplate transaction;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ActivityRequestContextPort requestContext;
 
     public GateReviewRequestReceiptService(IdempotencyRepository repository, ObjectMapper mapper,
             PlatformTransactionManager manager) {
@@ -165,6 +169,8 @@ public class GateReviewRequestReceiptService {
     private <T> T replay(IdempotencyRecord receipt, String hash, Class<T> type) {
         if (!hash.equals(receipt.getRequestHash())) throw new ConflictException("Idempotency key reused with different request");
         if (receipt.getCompletedAt() == null) throw new ConflictException("Gate review request is already in progress");
+        // the stored answer is returned again: no new action happens in this request, so the journal skips it
+        if (requestContext != null) requestContext.markReplayed();
         try {
             return mapper.readValue(receipt.getResponseJson(), type);
         } catch (JsonProcessingException ex) {

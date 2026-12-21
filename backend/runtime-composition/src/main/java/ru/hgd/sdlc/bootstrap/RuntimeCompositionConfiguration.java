@@ -30,7 +30,13 @@ import ru.hgd.sdlc.bootstrap.scheduling.SchedulerReceiverConfiguration;
         RunOwnerServicesConfiguration.class,
         GlobalExceptionHandler.class,
         ApiResponseBodyAdvice.class,
-        AssistantNdjson.class
+        AssistantNdjson.class,
+        // Журнал действий: сторона записи, хранилище, контекст запроса и фильтры в цепочке безопасности
+        UserActivityConfiguration.class,
+        UserActivityPersistenceConfiguration.class,
+        UserActivityStoreConfig.class,
+        UserActivitySecurityConfiguration.class,
+        UserActivityHttpConfiguration.class
 })
 public class RuntimeCompositionConfiguration {
 }

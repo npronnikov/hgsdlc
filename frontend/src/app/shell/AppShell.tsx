@@ -3,6 +3,7 @@ import { Alert, Button, Layout, Menu, Space, Avatar, Typography, Dropdown, Spin,
 import {
   ApartmentOutlined,
   AppstoreOutlined,
+  AuditOutlined,
   BarChartOutlined,
   BulbOutlined,
   CalendarOutlined,
@@ -22,7 +23,7 @@ import {
   TeamOutlined,
   UserSwitchOutlined,
 } from '@ant-design/icons';
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   apiRequest,
@@ -35,7 +36,9 @@ import {
   canUseRunConsole,
   canViewCatalog,
   canViewPublicationQueue,
+  canViewUserActivity,
   getCurrentLocale,
+  isAuditor,
   setLocale,
   useAuth,
   useThemeMode,
@@ -91,9 +94,13 @@ export function buildNavItems(user: PermissionHaver, t: NavT): NavGroup[] {
   if (canUseBenchmark(user)) {
     execution.push({ key: '/benchmark', icon: <ExperimentOutlined />, label: t('nav.benchmark') });
   }
-  const management: NavItem[] = [
+  // Журнал действий — только администратору и аудитору; остальным он закрыт и в меню, и маршрутом
+  const journal: NavItem = { key: '/user-activity', icon: <AuditOutlined />, label: t('nav.userActivity') };
+  // Аудитору открыты только журнал и вход: остальные разделы закрывает и меню, и API
+  const management: NavItem[] = isAuditor(user) ? [journal] : [
     { key: '/projects', icon: <AppstoreOutlined />, label: t('nav.projects') },
     { key: '/analytics', icon: <BarChartOutlined />, label: t('nav.analytics') },
+    ...(canViewUserActivity(user) ? [journal] : []),
   ];
   const catalog: NavItem[] = [];
   // Пункты каталога показываем только тем, кто может открыть карточку: иначе пользователь
@@ -191,8 +198,9 @@ export function AppShell(): JSX.Element {
   const showSubagentIdCrumb = isSubagentEditorRoute && subagentIdFromPath && subagentIdFromPath !== 'create';
   const showFlowIdCrumb = isFlowEditorRoute && flowIdFromPath && flowIdFromPath !== 'create';
   const displayName = user?.username || t('user.fallbackName');
+  const auditorOnly = isAuditor(user);
   const bottomNavItems: NavItem[] = [
-    { key: '/settings', icon: <SettingOutlined />, label: t('nav.settings') },
+    ...(auditorOnly ? [] : [{ key: '/settings', icon: <SettingOutlined />, label: t('nav.settings') }]),
     ...(canManageUsers(user) ? [{ key: '/users', icon: <TeamOutlined />, label: t('nav.users') }] : []),
   ];
   const currentLocale = getCurrentLocale();
@@ -541,7 +549,10 @@ export function AppShell(): JSX.Element {
                 </div>
               )}
             >
-              <Outlet context={{ confirmLogout } satisfies ShellOutletContext} />
+              {/* Аудитор, открывший чужой маршрут по прямой ссылке, возвращается в журнал */}
+              {auditorOnly && !location.pathname.startsWith('/user-activity')
+                ? <Navigate to="/user-activity" replace />
+                : <Outlet context={{ confirmLogout } satisfies ShellOutletContext} />}
             </Suspense>
           </Content>
         </Layout>

@@ -30,6 +30,10 @@ public class AuthSessionPersistenceEntity {
     @Column(nullable = false)
     private Instant createdAt;
 
+    /** Момент, когда истечение сессии записано в журнал действий; null — событие ещё не записано. */
+    @Column(name = "expired_reported_at")
+    private Instant expiredReportedAt;
+
     static AuthSessionPersistenceEntity fromDomain(AuthSession session, UserPersistenceEntity user, String tokenHash) {
         AuthSessionPersistenceEntity entity = new AuthSessionPersistenceEntity();
         entity.id = session.getId();
@@ -42,6 +46,6 @@ public class AuthSessionPersistenceEntity {
 
     public AuthSession toDomain() {
         return AuthSession.builder().id(id).user(user.toDomain())
-                .expiresAt(expiresAt).createdAt(createdAt).build();
+                .expiresAt(expiresAt).createdAt(createdAt).expiredReportedAt(expiredReportedAt).build();
     }
 }

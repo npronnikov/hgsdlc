@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +33,7 @@ import ru.hgd.sdlc.application.project.port.in.ProjectTransactionQueries;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
+import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -45,9 +47,12 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import ru.hgd.sdlc.domain.useractivity.ActivityResult;
+import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -64,6 +69,8 @@ import java.util.function.Consumer;
 @Service
 public class RunScheduleService {
     private static final Logger log = LoggerFactory.getLogger(RunScheduleService.class);
+    /** Предел текста последней ошибки запуска в самой строке расписания. */
+    private static final int LAST_ERROR_COLUMN = 2000;
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
     private static final TypeReference<List<Map<String, String>>> OUTBOUND_HOOKS_TYPE = new TypeReference<>() {
@@ -90,6 +97,12 @@ public class RunScheduleService {
     private final IdempotencyService idempotency;
     private final IdempotencyRepository receipts;
     private final RunAccess authorization;
+
+    // Необязательные зависимости журнала действий: сервис собирается вручную в юнит-тестах без контекста
+    @Autowired(required = false)
+    private ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder activityRecorder;
+    @Autowired(required = false)
+    private ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestContextPort requestContext;
 
     public RunScheduleService(
             ExecutionRunScheduleRepository scheduleRepository,
@@ -285,32 +298,52 @@ public class RunScheduleService {
         var request = new OperationGateway.Request<>(key, "run_schedule_trigger:" + actor.getId() + ":" + scheduleId,
                 idempotency.hashPayload(Map.of("scheduleId", scheduleId)), RunScheduleEntity.class);
 
-        return operations.commandPrepared(request, () -> authorization.requireScheduleOperate(scheduleId, actor), () -> {
-            startupAdmission.requireReady();
-            RunScheduleEntity snapshot = getSchedule(scheduleId);
-            return prepareLaunch(snapshot, ownedCalendar.now(),
-                    snapshot.getStatus() != RunScheduleStatus.ACTIVE);
-        }, launch -> {
-            lockProject(launch.snapshot());
-            var persistRun = launch.lockWorkerCandidates();
-            var current = scheduleRepository.findByIdForUpdate(scheduleId)
-                    .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
-            return new LockedSchedule(current, persistRun);
-        }, (locked, launch) -> {
-            RunScheduleEntity schedule = locked.schedule();
-            if (schedule.getStatus() != RunScheduleStatus.ACTIVE) {
-                throw new ValidationException("Schedule is paused");
+        // отказ, который служба уже записала (пауза), перехватчик HTTP не повторяет
+        var recorded = new java.util.concurrent.atomic.AtomicBoolean();
+        var prepared = new java.util.concurrent.atomic.AtomicReference<RunScheduleEntity>();
+        try {
+            return operations.commandPrepared(request, () -> authorization.requireScheduleOperate(scheduleId, actor), () -> {
+                startupAdmission.requireReady();
+                RunScheduleEntity snapshot = getSchedule(scheduleId);
+                ScheduleLaunch launch = prepareLaunch(snapshot, ownedCalendar.now(),
+                        snapshot.getStatus() != RunScheduleStatus.ACTIVE);
+                prepared.set(snapshot);
+                return launch;
+            }, launch -> {
+                lockProject(launch.snapshot());
+                var persistRun = launch.lockWorkerCandidates();
+                var current = scheduleRepository.findByIdForUpdate(scheduleId)
+                        .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
+                return new LockedSchedule(current, persistRun);
+            }, (locked, launch) -> {
+                RunScheduleEntity schedule = locked.schedule();
+                if (schedule.getStatus() != RunScheduleStatus.ACTIVE) {
+                    recordRejectedTrigger(schedule);
+                    recorded.set(true);
+                    throw new ValidationException("Schedule is paused");
+                }
+                if (!sameVersion(launch.snapshot(), schedule)) {
+                    throw new ConflictException("Schedule changed during launch preparation");
+                }
+                if (isRetryableLaunchFailure(launch.failure())) {
+                    throw launch.failure();
+                }
+                launchAndMark(schedule, locked.persistRun(), launch.failure(), true, true);
+                schedule.setUpdatedAt(ownedCalendar.now());
+                return new OperationGateway.Response<>(200, scheduleRepository.saveAndFlush(schedule));
+            }).body();
+        } catch (RuntimeException failure) {
+            // запуск не создан, запрос закончился отказом (исполнитель недоступен, расписание изменилось за подготовкой):
+            // как и у срабатывания по таймеру, событие должно остаться; отказ в доступе пишет перехватчик
+            if (prepared.get() != null && !recorded.get() && !(failure instanceof ForbiddenException)
+                    && !(failure instanceof NotFoundException)) {
+                RunScheduleEntity schedule = prepared.get();
+                markCreationFailed(schedule, failure, true);
+                recordTriggerFailure(schedule, "run.launch_failed", schedule.getLastLaunchErrorCode(),
+                        schedule.getLastLaunchErrorMessage());
             }
-            if (!sameVersion(launch.snapshot(), schedule)) {
-                throw new ConflictException("Schedule changed during launch preparation");
-            }
-            if (isRetryableLaunchFailure(launch.failure())) {
-                throw launch.failure();
-            }
-            launchAndMark(schedule, locked.persistRun(), launch.failure(), true);
-            schedule.setUpdatedAt(ownedCalendar.now());
-            return new OperationGateway.Response<>(200, scheduleRepository.saveAndFlush(schedule));
-        }).body();
+            throw failure;
+        }
     }
 
     public enum CalendarOutcome { CREATED, SKIPPED, FAILED, DEFERRED }
@@ -359,12 +392,15 @@ public class RunScheduleService {
         if (!replay) {
             if (launch.waitForOverlap() || overlapBlocks(schedule)) {
                 result = LaunchResult.BLOCKED;
+                // срабатывание не создало запуск: строка та же, что у срабатывания по таймеру прежнего пути
+                recordLaunchNotCreated(schedule, false, "run.launch_blocked", "SCHEDULE_RUN_PARALLELISM_BLOCKED",
+                        launchBlockedMessage(true));
             } else {
                 if (isRetryableLaunchFailure(launch.failure())) {
                     return CalendarOutcome.DEFERRED;
                 }
                 result = launchAndMark(schedule, persistRun, launch.failure(),
-                        schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.START_ANYWAY, wake);
+                          schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.START_ANYWAY, false, wake);
                 if (result == LaunchResult.CREATED) {
                     recordCalendarLaunch(schedule, scope, key, now);
                 }
@@ -465,16 +501,23 @@ public class RunScheduleService {
 
     private enum LaunchResult { CREATED, BLOCKED, FAILED }
 
-    private LaunchResult launchAndMark(RunScheduleEntity schedule, Supplier<RunEntity> persistRun,
-            RuntimeException failure, boolean reportBlock) {
-        return launchAndMark(schedule, persistRun, failure, reportBlock, runWorkers::wakeAfterCommit);
+    /** Срабатывание не создаёт запуск по одной из двух причин: не закончился прошлый запуск или занят исполнитель. */
+    private static String launchBlockedMessage(boolean activeRun) {
+        return activeRun ? "Another run of this schedule is still active"
+                : "Executor has no free capacity for the queued run";
     }
 
     private LaunchResult launchAndMark(RunScheduleEntity schedule, Supplier<RunEntity> persistRun,
-            RuntimeException failure, boolean reportBlock, Consumer<UUID> wake) {
+            RuntimeException failure, boolean reportBlock, boolean manual) {
+        return launchAndMark(schedule, persistRun, failure, reportBlock, manual, runWorkers::wakeAfterCommit);
+    }
+
+    private LaunchResult launchAndMark(RunScheduleEntity schedule, Supplier<RunEntity> persistRun,
+            RuntimeException failure, boolean reportBlock, boolean manual, Consumer<UUID> wake) {
         try {
             if (failure != null) { throw failure; }
             RunEntity run = persistRun.get();
+            if (manual) { recordManualLaunch(schedule, run); } else { recordScheduledLaunch(schedule, run); }
             schedule.setLastRunId(run.getId());
             schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
             schedule.setLastLaunchErrorCode(null);
@@ -482,23 +525,139 @@ public class RunScheduleService {
             wake.accept(run.getId());
             return LaunchResult.CREATED;
         } catch (RunParallelismConflictException ex) {
+            String message = launchErrorMessage(ex);
             if (reportBlock) {
                 schedule.setLastLaunchErrorCode("SCHEDULE_RUN_PARALLELISM_BLOCKED");
-                schedule.setLastLaunchErrorMessage(launchErrorMessage(ex));
+                schedule.setLastLaunchErrorMessage(TextUtil.truncate(message, LAST_ERROR_COLUMN));
             }
+            recordLaunchNotCreated(schedule, manual, "run.launch_blocked", "SCHEDULE_RUN_PARALLELISM_BLOCKED", message);
             return LaunchResult.BLOCKED;
         } catch (RuntimeException ex) {
             if (failure == null) { throw ex; } // Roll back all persistence before writing diagnostics.
-            markCreationFailed(schedule, ex);
+            markCreationFailed(schedule, ex, manual);
             return LaunchResult.FAILED;
         }
     }
 
-    private void markCreationFailed(RunScheduleEntity schedule, RuntimeException failure) {
+    /**
+     * Запуск по расписанию относится к автору расписания, а не к системной учётной записи.
+     * Событие пишется после коммита этой транзакции; сбой журнала не мешает запуску.
+     */
+    private void recordScheduledLaunch(RunScheduleEntity schedule, RunEntity run) {
+        if (activityRecorder == null) { return; }
+        try {
+            activityRecorder.record(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.builder()
+                    .type(ru.hgd.sdlc.domain.useractivity.UserActivityType.SCHEDULER_MUTATION)
+                    .action("run.launched")
+                    .userId(schedule.getCreatedBy())
+                    .onBehalfOf("system")
+                    .scheduled(true)
+                    .entityType("run")
+                    .entityId(run.getId().toString())
+                    .entityTitle(schedule.getFlowCanonicalName())
+                    .projectId(schedule.getProjectId())
+                    .details(Map.of(
+                            "schedule_id", schedule.getId().toString(),
+                            "flow", schedule.getFlowCanonicalName(),
+                            "target_branch", schedule.getTargetBranch()))
+                    .build());
+        } catch (RuntimeException auditFailure) {
+            log.warn("schedule_launch_activity_record_failed schedule_id={}", schedule.getId(), auditFailure);
+        }
+    }
+
+    /**
+     * Ручной запуск — действие человека, а не планировщика: событие относится к пользователю
+     * (актёра рекордер берёт из запроса) и ссылается на созданный запуск.
+     */
+    private void recordManualLaunch(RunScheduleEntity schedule, RunEntity run) {
+        if (activityRecorder == null) { return; }
+        try {
+            activityRecorder.record(ru.hgd.sdlc.application.useractivity.model.UserActivityRecord.builder()
+                    .type(ru.hgd.sdlc.domain.useractivity.UserActivityType.USER_MUTATION)
+                    .action("run_schedules.trigger")
+                    .entityType("run")
+                    .entityId(run.getId().toString())
+                    .entityTitle(schedule.getFlowCanonicalName())
+                    .projectId(schedule.getProjectId())
+                    .details(Map.of(
+                            "schedule_id", schedule.getId().toString(),
+                            "flow", schedule.getFlowCanonicalName(),
+                            "target_branch", schedule.getTargetBranch()))
+                    .build());
+        } catch (RuntimeException auditFailure) {
+            log.warn("schedule_manual_launch_activity_record_failed schedule_id={}", schedule.getId(), auditFailure);
+        }
+    }
+
+    /**
+     * Срабатывание, не создавшее запуск: относиться событие может только к расписанию — запуска нет.
+     * Причина та же, что попадает в диагностику расписания.
+     */
+    private void recordLaunchNotCreated(RunScheduleEntity schedule, boolean manual, String action, String errorCode,
+            String errorMessage) {
+        if (activityRecorder == null) { return; }
+        try {
+            activityRecorder.record(launchNotCreated(schedule, manual, action, errorCode, errorMessage));
+        } catch (RuntimeException auditFailure) {
+            log.warn("schedule_launch_activity_record_failed schedule_id={}", schedule.getId(), auditFailure);
+        }
+    }
+
+    /**
+     * Отклонённый ручной запуск: запрос заканчивается исключением, и событие после коммита
+     * в его области видимости не дождётся коммита — пишется независимо от запроса.
+     */
+    private void recordRejectedTrigger(RunScheduleEntity schedule) {
+        recordTriggerFailure(schedule, null, "validation_error", "Schedule is paused");
+    }
+
+    /**
+     * Ручной запуск, отклонённый с исключением: событие после ответа не дождётся коммита — пишется
+     * независимо от запроса, а перехватчик HTTP узнаёт, что неудача уже записана.
+     */
+    private void recordTriggerFailure(RunScheduleEntity schedule, String action, String errorCode, String errorMessage) {
+        // отметка ставится до записи: ошибка журнала не должна давать второй строки от перехватчика
+        if (requestContext != null) {
+            requestContext.markFailureRecorded();
+        }
+        if (activityRecorder == null) { return; }
+        try {
+            activityRecorder.recordIndependent(launchNotCreated(schedule, true, action, errorCode, errorMessage));
+        } catch (RuntimeException auditFailure) {
+            log.warn("schedule_manual_launch_activity_record_failed schedule_id={}", schedule.getId(), auditFailure);
+        }
+    }
+
+    private static UserActivityRecord launchNotCreated(RunScheduleEntity schedule, boolean manual, String action,
+            String errorCode, String errorMessage) {
+        return UserActivityRecord.builder()
+                .type(manual ? UserActivityType.USER_MUTATION : UserActivityType.SCHEDULER_MUTATION)
+                .action(manual ? "run_schedules.trigger" : action)
+                .userId(manual ? null : schedule.getCreatedBy())
+                .onBehalfOf(manual ? null : "system")
+                .scheduled(!manual)
+                .entityType("run_schedule")
+                .entityId(schedule.getId().toString())
+                .entityTitle(schedule.getFlowCanonicalName())
+                .projectId(schedule.getProjectId())
+                .result(ActivityResult.FAILURE)
+                .errorCode(errorCode)
+                .errorMessage(errorMessage)
+                .details(Map.of(
+                        "schedule_id", schedule.getId().toString(),
+                        "flow", schedule.getFlowCanonicalName(),
+                        "target_branch", schedule.getTargetBranch()))
+                .build();
+    }
+
+    private void markCreationFailed(RunScheduleEntity schedule, RuntimeException failure, boolean manual) {
         log.error("schedule_run_create_failed schedule_id={}", schedule.getId(), failure);
         schedule.setLastLaunchErrorCode(failure instanceof ExternalGateScheduleBindingService.BindingException binding
                 ? binding.getErrorCode() : "SCHEDULE_RUN_CREATE_FAILED");
-        schedule.setLastLaunchErrorMessage(launchErrorMessage(failure));
+        String message = launchErrorMessage(failure);
+        schedule.setLastLaunchErrorMessage(TextUtil.truncate(message, LAST_ERROR_COLUMN));
+        recordLaunchNotCreated(schedule, manual, "run.launch_failed", schedule.getLastLaunchErrorCode(), message);
     }
 
     private List<Object> configuration(RunScheduleEntity s) {
@@ -511,12 +670,13 @@ public class RunScheduleService {
                 s.getTimezone(), s.getOverlapStrategy());
     }
 
+    /**
+     * Полный текст ошибки запуска. В журнал он идёт без усечения: фабрика события сначала маскирует
+     * его и лишь затем усекает до колонки — усечение раньше маскировки оставляло обрывок секрета.
+     */
     private String launchErrorMessage(RuntimeException ex) {
         String message = TextUtil.trimToNull(ex.getMessage());
-        if (message == null) {
-            message = ex.getClass().getSimpleName();
-        }
-        return message.length() > 2000 ? message.substring(0, 2000) : message;
+        return message == null ? ex.getClass().getSimpleName() : message;
     }
 
     private CreateRunCommand toCreateRunCommand(RunScheduleEntity schedule, Instant scheduledFor) {

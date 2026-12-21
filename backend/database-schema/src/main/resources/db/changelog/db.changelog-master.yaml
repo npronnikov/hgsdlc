@@ -55,3 +55,13 @@ databaseChangeLog:
       file: db/changelog/163-mcp-secret-reference.sql
   - include:
       file: db/changelog/164-webhook-secret-store.sql
+  - include:
+      file: db/changelog/165-user-activity-events.sql
+  - include:
+      file: db/changelog/166-user-activity-event-contract.sql
+  - include:
+      file: db/changelog/167-auth-session-expiry-reported.sql
+  - include:
+      file: db/changelog/168-user-activity-integrity.sql
+  - include:
+      file: db/changelog/169-user-activity-chain-head-binding.sql

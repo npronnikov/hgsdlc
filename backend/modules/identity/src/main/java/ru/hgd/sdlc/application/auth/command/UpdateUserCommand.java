@@ -15,6 +15,8 @@ public record UpdateUserCommand(
         GlobalRole globalRole,
         TeamRole teamRole,
         UUID teamId,
-        Boolean enabled
+        Boolean enabled,
+        /** Причина блокировки или разблокировки: остаётся только в журнале действий. */
+        String reason
 ) {
 }

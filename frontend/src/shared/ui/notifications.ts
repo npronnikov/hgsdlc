@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { App as AntdApp, notification as staticNotification } from 'antd';
 import { i18n } from '@shared/i18n';
-import { toRussianError } from '@shared/lib/errorMessages';
+import { apiErrorCode, knownErrorText, toRussianError } from '@shared/lib/errorMessages';
 
 type NotificationInstance = ReturnType<typeof AntdApp.useApp>['notification'];
 
@@ -112,7 +112,8 @@ export function formatErrorMessage(
 ): string {
   const maxReasonLength = options.maxReasonLength ?? ERROR_REASON_LIMIT;
   const normalizedFallback = normalizeReasonText(fallback);
-  const reason = shortenReason(extractErrorReason(error), maxReasonLength);
+  // отказ с известным кодом сервера — своей фразой интерфейса, а не английским текстом сервера вперемешку с кодом
+  const reason = knownErrorText(apiErrorCode(error)) || shortenReason(extractErrorReason(error), maxReasonLength);
   if (!reason) {
     return normalizedFallback;
   }

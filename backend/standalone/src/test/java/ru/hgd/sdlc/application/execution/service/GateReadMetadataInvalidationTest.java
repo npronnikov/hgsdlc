@@ -64,16 +64,16 @@ class GateReadMetadataInvalidationTest extends GateReviewDecisionTestBase {
         User candidate = createTeamUser("candidate-" + UUID.randomUUID(), "test-password", TeamRole.QA, teamId);
         assertGateAdvance(previous++);
         assertThat(query.getReview(gate.getId(), assignee).roleCandidates()).anyMatch(value -> value.userId().equals(candidate.getId()));
-        users.updateUser(new UpdateUserCommand(candidate.getId(), "admin", null, null, null, TeamRole.SA, teamId, null));
+        users.updateUser(new UpdateUserCommand(candidate.getId(), "admin", null, null, null, TeamRole.SA, teamId, null,null));
         assertGateAdvance(previous++);
-        users.updateUser(new UpdateUserCommand(candidate.getId(), "admin", null, null, null, null, null, false));
+        users.updateUser(new UpdateUserCommand(candidate.getId(), "admin", null, null, null, null, null, false,null));
         assertGateAdvance(previous++);
         assertThat(query.getReview(gate.getId(), assignee).roleCandidates()).noneMatch(value -> value.userId().equals(candidate.getId()));
-        users.updateUser(new UpdateUserCommand(candidate.getId(), "admin", null, null, null, null, null, true));
+        users.updateUser(new UpdateUserCommand(candidate.getId(), "admin", null, null, null, null, null, true,null));
         assertGateAdvance(previous++);
-        users.updateUser(new UpdateUserCommand(candidate.getId(), "admin", null, null, null, TeamRole.SA, foreignTeam.getId(), null));
+        users.updateUser(new UpdateUserCommand(candidate.getId(), "admin", null, null, null, TeamRole.SA, foreignTeam.getId(), null,null));
         assertGateAdvance(previous++);
-        users.updateUser(new UpdateUserCommand(candidate.getId(), "admin", null, null, null, TeamRole.SA, teamId, null));
+        users.updateUser(new UpdateUserCommand(candidate.getId(), "admin", null, null, null, TeamRole.SA, teamId, null,null));
         assertGateAdvance(previous++);
         users.deleteUser(new DeleteUserCommand(candidate.getId(), "admin"));
         assertGateAdvance(previous++);
@@ -100,7 +100,7 @@ class GateReadMetadataInvalidationTest extends GateReviewDecisionTestBase {
     }
 
     private void rename(User user, String name) {
-        users.updateUser(new UpdateUserCommand(user.getId(), "admin", name, null, null, null, null, null));
+        users.updateUser(new UpdateUserCommand(user.getId(), "admin", name, null, null, null, null, null,null));
     }
 
     private UUID fixtureGate(UUID projectId, RunStatus runStatus, GateStatus gateStatus) {

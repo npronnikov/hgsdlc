@@ -32,6 +32,7 @@ import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService.CallScope;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.Project;
@@ -200,13 +201,21 @@ public class RunPublishService {
         UUID runId = execution.runId;
         List<RunRepositoryWorkspace> changed = new ArrayList<>();
         PrResult primaryPr = null;
+        String primaryPrRepository = null;
         ensureOnWorkBranch(run, repositories);
         configureLocalGitIdentity(run, repositories);
 
         ProjectPublicationTemplatesResult templates = projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId());
         Map<String, PreviousPr> previousPrs = new HashMap<>();
-        Map<String, String> publishCommitShas = createFinalCommits(execution, run, repositories, templates, previousPrs);
-        execution.record(tx -> tx.markPublishCommitSucceeded(runId, publishCommitShas.values().stream().findFirst().orElse(null)));
+        FinalCommits commits = createFinalCommits(execution, run, repositories, templates, previousPrs);
+        Map<String, String> publishCommitShas = commits.shas();
+        if (commits.committedRepository() == null) {
+            execution.record(tx -> tx.markPublishCommitSkipped(runId, "nothing_to_commit"));
+        } else {
+            String committedRepository = commits.committedRepository();
+            String committedSha = publishCommitShas.get(committedRepository);
+            execution.record(tx -> tx.markPublishCommitSucceeded(runId, committedRepository, committedSha));
+        }
 
         if (run.getPublishMode() == RunPublishMode.LOCAL) {
             markPublishCompletedAndStop(execution);
@@ -244,12 +253,14 @@ public class RunPublishService {
                     sha, keepPr ? previous.pr().url() : null, keepPr ? previous.pr().number() : null));
             if (trackPr && primaryPr == null) {
                 primaryPr = previous.pr();
+                primaryPrRepository = repository.alias();
             }
         }
         if (changed.isEmpty() && primaryPr == null) {
             markPublishCompletedAndStop(execution);
             return;
         }
+        List<String> pushedRepositories = changed.stream().map(RunRepositoryWorkspace::alias).toList();
         if (!changed.isEmpty()) {
             run = getRun(runId);
             boolean direct = run.getPublishMode() == RunPublishMode.DIRECT_PUSH;
@@ -258,7 +269,7 @@ public class RunPublishService {
             }
             var prStatus = direct ? RunPublishStatus.SKIPPED : RunPublishStatus.PENDING;
             markRepositoryPushSucceeded(execution, changed, publishCommitShas, prStatus, null);
-            execution.record(tx -> tx.markPublishPushSucceeded(runId));
+            execution.record(tx -> tx.markPublishPushSucceeded(runId, pushedRepositories));
         }
 
         if (run.getPublishMode() == RunPublishMode.PR) {
@@ -286,10 +297,12 @@ public class RunPublishService {
                 }
                 if (primaryPr == null) {
                     primaryPr = pr;
+                    primaryPrRepository = repository.alias();
                 }
             }
             PrResult groupPr = primaryPr;
-            execution.record(tx -> tx.markPublishPrSucceeded(runId, groupPr.url(), groupPr.number()));
+            String groupRepository = primaryPrRepository;
+            execution.record(tx -> tx.markPublishPrSucceeded(runId, groupRepository, groupPr.url(), groupPr.number()));
             // PR-группа (1 или N репозиториев) открыта: мёрдж выполняют люди в SCM-хосте —
             // ран ждёт в AWAITING_MERGE, RunPrStateService завершит его (COMPLETED),
             // когда все PR группы будут смёрджены
@@ -361,11 +374,22 @@ public class RunPublishService {
         }
     }
 
-    private Map<String, String> createFinalCommits(
+    /**
+     * @param committedRepository первый репозиторий, в котором создан коммит; null — этап не создал ни одного
+     *                            (в чистом дереве HEAD возвращается как publish SHA только для статусов)
+     */
+    private record FinalCommits(Map<String, String> shas, String committedRepository) {
+    }
+
+    private record CreatedCommit(String sha, boolean created) {
+    }
+
+    private FinalCommits createFinalCommits(
             PublishExecution execution, RunEntity run, List<RunRepositoryWorkspace> repositories, ProjectPublicationTemplatesResult templates,
             Map<String, PreviousPr> previousPrs
     ) {
         Map<String, String> commitShas = new LinkedHashMap<>();
+        String committedRepository = null;
         for (RunRepositoryWorkspace repository : repositories) {
             RunRepositoryEntity stored = runRepositoryRepository.findByRunIdAndAlias(run.getId(), repository.alias())
                     .orElse(null);
@@ -375,10 +399,18 @@ public class RunPublishService {
             boolean retry = intent.isPresent() || (storedSha != null && stored.getPublishStatus() == RunPublishStatus.SUCCEEDED);
             execution.requireCurrent();
             String sha;
-            if (intent.isPresent()) {
-                sha = intent.get().commitSha();
+            boolean committed;
+            if (intent.isPresent() || retry) {
+                // этап коммита не переигрывается: коммит есть, если ветка ушла от HEAD, с которого начинался запуск
+                sha = intent.map(PushIntent::commitSha).orElse(storedSha);
+                committed = !sha.equalsIgnoreCase(repository.baseHeadSha());
             } else {
-                sha = retry ? storedSha : createFinalCommit(run, repository, templates);
+                CreatedCommit created = createFinalCommit(run, repository, templates);
+                sha = created.sha();
+                committed = created.created();
+            }
+            if (committed && committedRepository == null) {
+                committedRepository = repository.alias();
             }
             commitShas.put(repository.alias(), sha);
             String url = stored == null ? null : TextUtil.trimToNull(stored.getPrUrl());
@@ -409,10 +441,10 @@ public class RunPublishService {
                         sha, prUrl, prNumber));
             }
         }
-        return commitShas;
+        return new FinalCommits(commitShas, committedRepository);
     }
 
-    private String createFinalCommit(
+    private CreatedCommit createFinalCommit(
             RunEntity run,
             RunRepositoryWorkspace repository,
             ProjectPublicationTemplatesResult templates
@@ -443,7 +475,7 @@ public class RunPublishService {
         if (commitSha == null) {
             throw new PublishException("commit", "FINAL_COMMIT_SHA_MISSING", "Failed to resolve final commit sha");
         }
-        return normalizeSha(commitSha);
+        return new CreatedCommit(normalizeSha(commitSha), hasChanges);
     }
 
     private boolean hasPublishChanges(RunEntity run, RunRepositoryWorkspace repository, String headSha) {
@@ -678,6 +710,7 @@ public class RunPublishService {
 
         try {
             return scmPrService.createOrFindPullRequest(
+                    new CallScope(run.getId(), run.getProjectId(), providerConfig.getName()),
                     repoUrl,
                     repository.targetBranch(),
                     provider,

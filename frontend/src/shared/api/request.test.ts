@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest, UNAUTHORIZED_EVENT } from './request';
+import { ApiRequestError, apiRequest, apiRequestBlob, UNAUTHORIZED_EVENT } from './request';
 
 /**
  * Контракт OIDC-refresh в transport-слое: 401 при живой OIDC-сессии →
@@ -150,5 +150,61 @@ describe('apiRequest OIDC refresh-retry', () => {
     expect(bearerOf(fetchMock.mock.calls[0]!)).toBe('Bearer caller-owned');
     // явный Authorization означает, что это не запрос сессии: refresh не запускался
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('apiRequestBlob', () => {
+  it('returns the body as a Blob with the Bearer of the session', async () => {
+    localStorage.setItem('authToken', 'tok');
+    fetchMock.mockResolvedValue(new Response('a;b\n1;2', { status: 200, headers: { 'Content-Type': 'text/csv' } }));
+
+    const blob = await apiRequestBlob('/user-activity/export');
+    // у Blob в jsdom нет text() — читается через FileReader
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(blob);
+    });
+
+    expect(text).toBe('a;b\n1;2');
+    expect(bearerOf(fetchMock.mock.calls[0] as unknown[])).toBe('Bearer tok');
+  });
+
+  it('throws the error envelope with its code and the HTTP status, not the raw JSON of the body', async () => {
+    // ответ 503 GlobalExceptionHandler.handleJournalUnavailable
+    fetchMock.mockResolvedValue(apiResponse(503, JSON.stringify({
+      status: 'error',
+      error: {
+        code: 'audit_journal_unavailable',
+        message: 'The operation is rejected: the activity journal is unavailable and cannot record it. Try again later.',
+      },
+    })));
+
+    const error = await apiRequestBlob('/user-activity/export').catch((err: unknown) => err);
+
+    expect(error).toBeInstanceOf(ApiRequestError);
+    expect((error as ApiRequestError).code).toBe('audit_journal_unavailable');
+    expect((error as ApiRequestError).status).toBe(503);
+    expect((error as ApiRequestError).message).toBe(
+      'audit_journal_unavailable: The operation is rejected: the activity journal is unavailable and cannot record it. Try again later.',
+    );
+  });
+
+  it('keeps the status on a failure without an envelope and signs a 401 out as before', async () => {
+    fetchMock.mockResolvedValue(new Response('Forbidden', { status: 403 }));
+    const forbidden = await apiRequestBlob('/runs/x/file/raw').catch((err: unknown) => err) as Error & { status: number };
+    expect(forbidden.message).toBe('Forbidden');
+    expect(forbidden.status).toBe(403);
+
+    const unauthorizedListener = vi.fn();
+    window.addEventListener(UNAUTHORIZED_EVENT, unauthorizedListener);
+    localStorage.setItem('authToken', 'tok');
+    fetchMock.mockResolvedValue(new Response('', { status: 401 }));
+    const unauthorized = await apiRequestBlob('/runs/x/file/raw').catch((err: unknown) => err) as Error;
+
+    expect(unauthorized.message.startsWith('401')).toBe(true);
+    expect(unauthorizedListener).toHaveBeenCalledTimes(1);
+    window.removeEventListener(UNAUTHORIZED_EVENT, unauthorizedListener);
   });
 });

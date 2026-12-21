@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":modules:user-activity-api"))
     api(project(":modules:orchestration-api"))
     api(project(":shared-kernel"))
     api(project(":modules:identity"))

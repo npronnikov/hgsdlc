@@ -2010,7 +2010,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Mockito.doReturn(new PrResult("https://github.com/example/repo/pull/1", 1))
                 .when(scmPrService)
                 .createOrFindPullRequest(
-                        Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                        Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                         Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
                 );
     }
@@ -2021,7 +2021,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Mockito.doThrow(new ValidationException("pull request rejected by scm"))
                 .when(scmPrService)
                 .createOrFindPullRequest(
-                        Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                        Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                         Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
                 );
     }

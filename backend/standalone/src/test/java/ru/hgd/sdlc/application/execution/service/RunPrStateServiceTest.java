@@ -6,6 +6,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunPrMergeTransitions;
@@ -19,6 +20,7 @@ import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
+import ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
@@ -32,6 +34,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -215,6 +218,87 @@ class RunPrStateServiceTest {
             Mockito.verifyNoInteractions(fx.scmPrService, fx.transitions);
         }
         Mockito.verifyNoMoreInteractions(fx.transitions);
+    }
+
+    @Test
+    void pollIsJournaledOnlyWhenTheObservedPullRequestStateChanges() throws Exception {
+        UUID runId = UUID.randomUUID();
+        var api = repository(runId, "api", 7);
+        var web = repository(runId, "web", 9);
+        Fixture fx = fixture(runId, List.of(api, web));
+        var integrationCalls = Mockito.mock(IntegrationCallRecorder.class);
+        ReflectionTestUtils.setField(fx.service, "integrationCalls", integrationCalls);
+        // четыре тика опроса: открыты → смёржен один → то же → смёржен второй
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "api", 7), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(false, false, null), new PrState(true, true, "sha"), new PrState(true, true, "sha"),
+                        new PrState(true, true, "sha"));
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "web", 9), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(false, false, null), new PrState(false, false, null), new PrState(false, false, null),
+                        new PrState(true, true, "sha-2"));
+
+        // группа открыта с момента создания PR: первое наблюдение ничего не меняет
+        fx.poll();
+        Mockito.verifyNoInteractions(integrationCalls);
+
+        // смёржен один PR группы
+        fx.poll();
+        Mockito.verify(integrationCalls).call(ArgumentMatchers.eq("scm"), ArgumentMatchers.eq("gitverse"),
+                ArgumentMatchers.eq(runId), ArgumentMatchers.any(), ArgumentMatchers.eq(true), ArgumentMatchers.eq("ok"),
+                ArgumentMatchers.isNull(),
+                ArgumentMatchers.eq(Map.of("changed", List.of("api"), "pr_states", Map.of("api", "merged", "web", "open"))));
+
+        // состояние то же — опрос не попадает в журнал
+        fx.poll();
+        Mockito.verify(integrationCalls, Mockito.times(1)).call(ArgumentMatchers.any(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.anyBoolean(), ArgumentMatchers.any(),
+                ArgumentMatchers.any(), ArgumentMatchers.any());
+
+        // смёржен второй PR — наблюдение передано переходу, который завершает запуск
+        fx.poll();
+        Mockito.verify(integrationCalls).call(ArgumentMatchers.eq("scm"), ArgumentMatchers.eq("gitverse"),
+                ArgumentMatchers.eq(runId), ArgumentMatchers.any(), ArgumentMatchers.eq(true), ArgumentMatchers.eq("ok"),
+                ArgumentMatchers.isNull(),
+                ArgumentMatchers.eq(Map.of("changed", List.of("web"), "pr_states", Map.of("api", "merged", "web", "merged"))));
+        Mockito.verify(fx.transitions).observeOwnedMerge(fx.work,
+                List.of(view(api, true, true, "sha"), view(web, true, true, "sha-2")));
+    }
+
+    @Test
+    void closedPullRequestIsJournaledOnceWithTheRejection() throws Exception {
+        UUID runId = UUID.randomUUID();
+        var api = repository(runId, "api", 7);
+        var web = repository(runId, "web", 9);
+        Fixture fx = fixture(runId, List.of(api, web));
+        var integrationCalls = Mockito.mock(IntegrationCallRecorder.class);
+        ReflectionTestUtils.setField(fx.service, "integrationCalls", integrationCalls);
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "api", 7), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(false, false, null));
+        Mockito.when(fx.scmPrService.fetchPrState(new PrCoordinates("owner", "web", 9), "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(false, true, null));
+
+        fx.poll();
+
+        Mockito.verify(integrationCalls).call(ArgumentMatchers.eq("scm"), ArgumentMatchers.eq("gitverse"),
+                ArgumentMatchers.eq(runId), ArgumentMatchers.any(), ArgumentMatchers.eq(true), ArgumentMatchers.eq("ok"),
+                ArgumentMatchers.isNull(),
+                ArgumentMatchers.eq(Map.of("changed", List.of("web"), "pr_states", Map.of("api", "open", "web", "closed"))));
+        Mockito.verify(fx.transitions).observeOwnedMerge(fx.work,
+                List.of(view(api, false, false, null), view(web, false, true, null)));
+    }
+
+    @Test
+    void pollThatCouldNotReadTheStateIsNotJournaled() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Fixture fx = fixture(runId, List.of(repository(runId, "api", 7)));
+        var integrationCalls = Mockito.mock(IntegrationCallRecorder.class);
+        ReflectionTestUtils.setField(fx.service, "integrationCalls", integrationCalls);
+        Mockito.when(fx.scmPrService.fetchPrState(ArgumentMatchers.any(), ArgumentMatchers.anyString(),
+                        ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
+                .thenThrow(new IOException("gitverse down"));
+
+        fx.poll();
+
+        Mockito.verifyNoInteractions(integrationCalls);
     }
 
     private record Fixture(

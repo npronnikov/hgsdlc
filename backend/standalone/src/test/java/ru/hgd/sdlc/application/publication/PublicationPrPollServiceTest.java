@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService.CallScope;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.CatalogPrSettingsAdapter;
 import ru.hgd.sdlc.application.settings.CatalogOperations;
@@ -82,7 +83,7 @@ class PublicationPrPollServiceTest {
         when(resolver.resolveRequired()).thenReturn(original, replacement);
         when(resolver.resolveRequired(original.getId())).thenReturn(original);
         String prUrl = "https://old-scm.example/team/catalog/-/merge_requests/42";
-        when(scm.createOrFindPullRequest(anyString(), eq("release"), eq("gitlab"), eq(original.getApiBaseUrl()),
+        when(scm.createOrFindPullRequest(eq(CallScope.UNSCOPED), anyString(), eq("release"), eq("gitlab"), eq(original.getApiBaseUrl()),
                 eq(original.getApiToken()), eq(original.getUsername()), anyString(), anyString(), anyString()))
                 .thenReturn(new PrResult(prUrl, 42));
         when(git.runGitWithOutput(anyList())).thenReturn("saved-sha");

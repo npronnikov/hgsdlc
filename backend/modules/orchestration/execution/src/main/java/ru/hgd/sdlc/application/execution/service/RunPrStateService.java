@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -26,10 +27,16 @@ import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import ru.hgd.sdlc.application.useractivity.service.IntegrationCallRecorder;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Живое состояние PR-группы рана: мёрдж выполняют люди в SCM-хосте (GitVerse), платформа
@@ -43,6 +50,9 @@ import java.util.UUID;
 public class RunPrStateService implements LocalRunPrStateReader {
     private static final Logger log = LoggerFactory.getLogger(RunPrStateService.class);
     private static final int MERGE_PAGE_SIZE = 50;
+    private static final String PR_OPEN = "open";
+    private static final String PR_MERGED = "merged";
+    private static final String PR_CLOSED = "closed";
 
     private final ExecutionRunRepository runRepository;
     private final RunRepositoryRepository runRepositoryRepository;
@@ -50,6 +60,13 @@ public class RunPrStateService implements LocalRunPrStateReader {
     private final ScmProviderConfigReader scmProviderConfigReader;
     private final ScmProviderRegistry scmProviderRegistry;
     private final ScmPrService scmPrService;
+
+    /** Журнал действий: необязательная зависимость — сервис собирается вручную в тестах. */
+    @Autowired(required = false)
+    private IntegrationCallRecorder integrationCalls;
+
+    /** Последнее наблюдённое состояние PR-группы запуска: событие журнала пишется только когда оно изменилось. */
+    private final Map<UUID, Map<String, String>> observedPrStates = new ConcurrentHashMap<>();
 
     public void pollAwaitingMergeRuns(WorkerRegistrationSession registration, RunWorkerQueueRepository workerQueue,
             RunPrMergeTransitions transitions) {
@@ -59,6 +76,7 @@ public class RunPrStateService implements LocalRunPrStateReader {
         var owner = registration.identity();
         UUID after = null;
         List<RunWork> page;
+        Set<UUID> polled = new HashSet<>();
         do {
             page = workerQueue.findOwnedAwaitingMerge(owner, after, MERGE_PAGE_SIZE);
             for (RunWork work : page) {
@@ -66,10 +84,17 @@ public class RunPrStateService implements LocalRunPrStateReader {
                 if (!registration.canAccessOwnedWorkspace() || Thread.currentThread().isInterrupted()) {
                     return;
                 }
+                polled.add(work.runId());
                 try {
                     var current = workerQueue.findOwnedRun(owner, work.runId()).orElse(null);
                     if (current != null && current.status() == RunStatus.AWAITING_MERGE && current.fence().equals(work)) {
-                        transitions.observeOwnedMerge(work, fetchPrStates(work.runId()));
+                        List<RunPrStateView> states = fetchPrStates(work.runId());
+                        // опрос хранилища исходников — исходящий вызов: событие журнала пишется, когда состояние изменилось
+                        RunEntity run = runRepository.findById(work.runId()).orElse(null);
+                        if (run != null) {
+                            journalObservedChange(run, states);
+                        }
+                        transitions.observeOwnedMerge(work, states);
                     }
                 } catch (SchedulerLeaseLostException stale) {
                     throw stale;
@@ -79,8 +104,39 @@ public class RunPrStateService implements LocalRunPrStateReader {
                 after = work.runId();
             }
         } while (page.size() == MERGE_PAGE_SIZE);
+        observedPrStates.keySet().retainAll(polled);
     }
 
+    /**
+     * Опрос состояния PR — исходящий вызов к хранилищу исходников. Событие журнала пишется только когда
+     * наблюдённое состояние изменилось: пока группа в прежнем состоянии (PR открыты с момента создания),
+     * каждый тик опроса оставался бы в журнале отдельной строкой.
+     */
+    private void journalObservedChange(RunEntity run, List<RunPrStateView> states) {
+        if (states.isEmpty() || states.stream().anyMatch(RunPrStateView::unavailable)) {
+            return;
+        }
+        Map<String, String> observed = new TreeMap<>();
+        for (RunPrStateView state : states) {
+            observed.put(state.alias(), Boolean.TRUE.equals(state.merged()) ? PR_MERGED
+                    : Boolean.TRUE.equals(state.closed()) ? PR_CLOSED : PR_OPEN);
+        }
+        Map<String, String> previous = observedPrStates.getOrDefault(run.getId(), Map.of());
+        observedPrStates.put(run.getId(), Map.copyOf(observed));
+        if (integrationCalls == null) {
+            return;
+        }
+        List<String> changed = observed.entrySet().stream()
+                .filter((state) -> !state.getValue().equals(previous.getOrDefault(state.getKey(), PR_OPEN)))
+                .map(Map.Entry::getKey)
+                .toList();
+        if (changed.isEmpty()) {
+            return;
+        }
+        ScmProviderConfig provider = resolveScmProvider(run);
+        integrationCalls.call("scm", provider == null ? null : provider.getName(), run.getId(), run.getProjectId(),
+                true, "ok", null, Map.of("changed", changed, "pr_states", observed));
+    }
     /** Живое состояние PR по репо-строкам рана; сбой fetch по репозиторию → unavailable=true. */
     @Override
     public List<RunPrStateView> fetchPrStates(UUID runId) {
@@ -88,6 +144,11 @@ public class RunPrStateService implements LocalRunPrStateReader {
         if (run == null) {
             return List.of();
         }
+        return fetchPrStates(run);
+    }
+
+    private List<RunPrStateView> fetchPrStates(RunEntity run) {
+        UUID runId = run.getId();
         List<RunRepositoryEntity> repositories = runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
         if (repositories.isEmpty()) {
             return List.of();

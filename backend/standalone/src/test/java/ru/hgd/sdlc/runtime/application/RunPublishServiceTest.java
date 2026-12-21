@@ -426,7 +426,7 @@ class RunPublishServiceTest {
 
         service.publishOwned(RunPublishOwnerFixture.work(run));
 
-        Mockito.verify(publishPipelineTxService).markPublishPushSucceeded(runId);
+        Mockito.verify(publishPipelineTxService).markPublishPushSucceeded(runId, List.of("main"));
         Mockito.verify(publishPipelineTxService).markPublishCompleted(runId);
     }
 
@@ -701,7 +701,7 @@ class RunPublishServiceTest {
                 templates(run.getProjectId(), "second commit", "second title", "second body"));
         Mockito.when(providers.normalizeScmProvider(Mockito.any())).thenReturn("GITHUB");
         Mockito.when(providers.normalizeScmApiBaseUrl(Mockito.any(), Mockito.any())).thenReturn("https://api.example.com");
-        Mockito.when(pullRequests.createOrFindPullRequest(Mockito.any(), Mockito.any(), Mockito.any(),
+        Mockito.when(pullRequests.createOrFindPullRequest(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
                 .thenReturn(new PrResult("https://example.com/pr/1", 1));
         Mockito.when(process.execute(Mockito.any())).thenAnswer(invocation -> {
@@ -734,7 +734,7 @@ class RunPublishServiceTest {
         Assertions.assertTrue(executed.stream().anyMatch(command -> command.contains("diff") && command.contains("--cached")));
         Assertions.assertTrue(executed.stream().anyMatch(command -> command.contains("commit") && command.contains("--file")));
         Assertions.assertTrue(executed.stream().anyMatch(command -> command.contains("rev-parse") && command.contains("HEAD")));
-        Mockito.verify(pullRequests, Mockito.times(2)).createOrFindPullRequest(Mockito.any(), Mockito.any(),
+        Mockito.verify(pullRequests, Mockito.times(2)).createOrFindPullRequest(Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.eq("first title"), Mockito.eq("first body"));
         Assertions.assertEquals("first commit", Files.readString(messagesRoot.resolve("final-commit-message-back.txt")));
@@ -754,12 +754,14 @@ class RunPublishServiceTest {
                 .thenReturn(new PrState(false, true, null));
         service.publishOwned(RunPublishOwnerFixture.work(run));
         Mockito.verify(templateService, Mockito.times(2)).resolveEffectiveTemplates(run.getProjectId());
-        Mockito.verify(pullRequests, Mockito.times(2)).createOrFindPullRequest(Mockito.any(), Mockito.any(),
+        Mockito.verify(pullRequests, Mockito.times(2)).createOrFindPullRequest(Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.eq("second title"), Mockito.eq("second body"));
         Assertions.assertEquals("first commit", Files.readString(messagesRoot.resolve("final-commit-message-back.txt")));
         Assertions.assertEquals("first commit", Files.readString(messagesRoot.resolve("final-commit-message-front.txt")));
-        Mockito.verify(pipeline, Mockito.times(2)).markPublishCommitSucceeded(runId, "abc123");
+        // журнал действий: одно событие об успехе этапа коммита на публикацию — для первого репозитория, где создан коммит
+        Mockito.verify(pipeline, Mockito.times(2)).markPublishCommitSucceeded(runId, "back", "abc123");
+        Mockito.verify(pipeline, Mockito.times(2)).markPublishCommitSucceeded(Mockito.any(), Mockito.anyString(), Mockito.anyString());
     }
 
     @Test
@@ -818,7 +820,7 @@ class RunPublishServiceTest {
                 Mockito.eq("WORKSPACE_REPOSITORY_MISSING"),
                 Mockito.contains("front")
         );
-        Mockito.verify(publishPipelineTxService, Mockito.never()).markPublishCommitSucceeded(Mockito.any(), Mockito.any());
+        Mockito.verify(publishPipelineTxService, Mockito.never()).markPublishCommitSucceeded(Mockito.any(), Mockito.any(), Mockito.any());
     }
 
     @Test
@@ -897,7 +899,7 @@ class RunPublishServiceTest {
         org.junit.jupiter.api.Assertions.assertTrue(fileOptionIndex > -1);
         String commitMessage = Files.readString(Path.of(commitCommand.get(fileOptionIndex + 1)));
         org.junit.jupiter.api.Assertions.assertTrue(commitMessage.contains("HG-42: flow@1.0"));
-        Mockito.verify(publishPipelineTxService).markPublishCommitSucceeded(runId, "abc123");
+        Mockito.verify(publishPipelineTxService).markPublishCommitSucceeded(runId, "main", "abc123");
         Mockito.verify(publishPipelineTxService).markPublishCompleted(runId);
         Assertions.assertTrue(captor.getAllValues().stream()
                 .noneMatch(request -> request.command().contains("push")));
@@ -1030,7 +1032,7 @@ class RunPublishServiceTest {
                 Mockito.eq("TEMPLATE_VAR_UNRESOLVED"),
                 Mockito.contains("unresolved")
         );
-        Mockito.verify(publishPipelineTxService, Mockito.never()).markPublishCommitSucceeded(Mockito.any(), Mockito.any());
+        Mockito.verify(publishPipelineTxService, Mockito.never()).markPublishCommitSucceeded(Mockito.any(), Mockito.any(), Mockito.any());
     }
 
     private RunPublishService newService(

@@ -144,7 +144,7 @@ public class NodeExecutionTxService {
                     ActorType.SYSTEM, "runtime", jsonPayloads.mapOf("repositories", checkpoint.repositories()));
         }
         if (session != null) {
-            auditSessionSelected(attempt, run.getAiSessionMode(), session.selectionReason());
+            auditSessionSelected(attempt, run.getAiSessionMode(), session.selectionReason(), session.codingAgent());
         }
         return true;
     }
@@ -214,7 +214,12 @@ public class NodeExecutionTxService {
         }
     }
 
-    public record SessionRef(String sessionId, String requestedModel, String effectiveModel, String selectionReason) {}
+    public record SessionRef(String sessionId, String requestedModel, String effectiveModel, String selectionReason,
+            String codingAgent) {
+        public SessionRef(String sessionId, String requestedModel, String effectiveModel, String selectionReason) {
+            this(sessionId, requestedModel, effectiveModel, selectionReason, null);
+        }
+    }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public NodeExecutionEntity createNodeExecution(UUID runId, String nodeId, String nodeKind, int attemptNo) {
@@ -286,12 +291,15 @@ public class NodeExecutionTxService {
                         "attempt_no", attempt.getAttemptNo()));
     }
 
-    private void auditSessionSelected(NodeExecutionEntity attempt, AiSessionMode sessionMode, String reason) {
+    private void auditSessionSelected(NodeExecutionEntity attempt, AiSessionMode sessionMode, String reason,
+            String codingAgent) {
         appendAuditInternal(attempt.getRunId(), attempt.getId(), null, "agent_session_selected", ActorType.SYSTEM,
-                "runtime", jsonPayloads.mapOf("node_execution_id", attempt.getId(),
+                "runtime", jsonPayloads.mapOf("node_id", attempt.getNodeId(),
+                        "node_execution_id", attempt.getId(),
                         "session_mode", sessionMode == null ? null : sessionMode.apiValue(),
                         "session_id", attempt.getAgentSessionId(), "requested_model", attempt.getRequestedModel(),
-                        "effective_model", attempt.getEffectiveModel(), "model_selection_reason", reason));
+                        "effective_model", attempt.getEffectiveModel(), "model_selection_reason", reason,
+                        "coding_agent", codingAgent));
     }
 
     private AuditEventEntity appendAuditInternal(

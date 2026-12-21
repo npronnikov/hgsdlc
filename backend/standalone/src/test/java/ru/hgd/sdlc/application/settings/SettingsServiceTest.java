@@ -17,6 +17,9 @@ import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 class SettingsServiceTest {
 
+    /** Секреты «зашифрованного хранилища»: ссылка → открытое значение. */
+    private final Map<String, byte[]> secrets = new HashMap<>();
+
     private SettingsService newService(SettingsRepository repository) {
         SettingsNormalizer normalizer = new SettingsNormalizer();
         AgentTemplateLoader agentTemplateLoader = new AgentTemplateLoader();
@@ -26,6 +29,25 @@ class SettingsServiceTest {
         RuntimeSettingsAssembler runtimeSettingsAssembler = new RuntimeSettingsAssembler(systemSettingStore, normalizer,
                 agentTemplateLoader, Mockito.mock(ScmProviderConfigService.class), event -> {}, catalogGuard,
                 Mockito.mock(CodingAgentModelCatalogCommands.class), "standalone");
+        org.springframework.test.util.ReflectionTestUtils.setField(runtimeSettingsAssembler, "secretStore",
+                new ru.hgd.sdlc.application.shared.secret.SecretStorePort() {
+                    @Override
+                    public String store(byte[] value) {
+                        String reference = "encdb://" + java.util.UUID.randomUUID();
+                        secrets.put(reference, value);
+                        return reference;
+                    }
+
+                    @Override
+                    public byte[] resolve(String reference) {
+                        return secrets.get(reference);
+                    }
+
+                    @Override
+                    public void delete(String reference) {
+                        secrets.remove(reference);
+                    }
+                });
         return new SettingsService(
                 systemSettingStore,
                 runtimeSettingsAssembler,
@@ -599,7 +621,15 @@ class SettingsServiceTest {
         Assertions.assertEquals("https://example.com/catalog.git", storage.get(SettingsService.CATALOG_REPO_URL_KEY).getSettingValue());
         Assertions.assertEquals("main", storage.get(SettingsService.CATALOG_DEFAULT_BRANCH_KEY).getSettingValue());
         Assertions.assertEquals("branch", storage.get(SettingsService.CATALOG_PUBLISH_MODE_KEY).getSettingValue());
-        Assertions.assertEquals("private-key", storage.get(SettingsService.CATALOG_GIT_SSH_PRIVATE_KEY).getSettingValue());
+        Assertions.assertEquals("public-key", storage.get(SettingsService.CATALOG_GIT_SSH_PUBLIC_KEY).getSettingValue());
+        // закрытые ключи каталога и парольная фраза — секреты: в настройках ссылки, открытые значения — в хранилище
+        String sshKeyReference = storage.get(SettingsService.CATALOG_GIT_SSH_PRIVATE_KEY).getSettingValue();
+        Assertions.assertTrue(sshKeyReference.startsWith("encdb://"));
+        Assertions.assertEquals("private-key", new String(secrets.get(sshKeyReference), java.nio.charset.StandardCharsets.UTF_8));
+        String certificateKeyReference = storage.get(SettingsService.CATALOG_GIT_CERTIFICATE_KEY).getSettingValue();
+        Assertions.assertTrue(certificateKeyReference.startsWith("encdb://"));
+        Assertions.assertEquals("certificate-key",
+                new String(secrets.get(certificateKeyReference), java.nio.charset.StandardCharsets.UTF_8));
         Assertions.assertFalse(storage.containsKey("catalog.scm.provider"));
         Assertions.assertFalse(storage.containsKey("catalog.scm.api_base_url"));
         Assertions.assertFalse(storage.containsKey("catalog.scm.api_token"));

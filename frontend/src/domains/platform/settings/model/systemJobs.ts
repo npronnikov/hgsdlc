@@ -190,6 +190,9 @@ export const systemJobCatalog: SystemJobDefinition[] = [
     deployment('hgsdlc.scheduler.worker-sync-interval', 'HGSDLC_SCHEDULER_WORKER_SYNC_INTERVAL', '30s', 'duration'), initial('0')),
   local('acp-deferred-cleanup', 'workers', fixed('period', '60', 'seconds'), initial('60')),
   local('workspace-cleanup-queue', 'data', fixed('period', '120', 'seconds'), initial('0')),
+  local('session-expiry-sweep', 'services',
+    deployment('audit.user-activity.session-expiry-sweep-interval-ms',
+      'AUDIT_USER_ACTIVITY_SESSION_EXPIRY_SWEEP_INTERVAL_MS', '60000', 'ms'), initial('60')),
   scheduled('run-retention-purge', 'data', 'control-plane',
     ui('period', 'workspace_cleanup_cron', '0 0 3 * * *', 'cron', 'workspace'),
     ui('terminalRetention', 'workspace_retention_days_terminal', '120', 'days', 'workspace')),
@@ -199,6 +202,11 @@ export const systemJobCatalog: SystemJobDefinition[] = [
     ui('metricRetention', 'server_metric_retention_days', '7', 'days', 'metrics'),
     fixed('receiptRetention', '24', 'hours'),
     ui('historyRetention', 'scheduler_history_retention_days', '7', 'days', 'history')),
+  // Журнал действий: задачи планировщика БД (глобальные) и локальный таймер записи истёкших сессий
+  scheduled('user-activity-cleanup', 'data', 'control-plane',
+    deployment('audit.user-activity.cleanup-cron', 'AUDIT_USER_ACTIVITY_CLEANUP_CRON', '0 17 3 * * *', 'cron')),
+  scheduled('user-activity-integrity-check', 'data', 'control-plane',
+    deployment('audit.user-activity.integrity-cron', 'AUDIT_USER_ACTIVITY_INTEGRITY_CRON', '0 47 3 * * *', 'cron')),
 ];
 
 export const retiredSchedulerJobs = ['worker-metric-prune', 'idempotency-prune', 'scheduler-history-prune'];

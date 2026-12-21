@@ -495,6 +495,7 @@ public class RunNodeTransitionTxService {
                 ActorType.SYSTEM, "runtime", jsonPayloads.mapOf(
                         "previous_run_status", RunStatus.WAITING_EXTERNAL_GATE.name().toLowerCase(Locale.ROOT),
                         "current_node_id", run.getCurrentNodeId(),
+                        "error_code", run.getErrorCode(),
                         "reason", reason));
         return run;
     }
@@ -582,6 +583,15 @@ public class RunNodeTransitionTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity completeRun(UUID runId, UUID executionId, String nodeId, RunStatus terminalStatus) {
+        return completeRun(runId, executionId, nodeId, terminalStatus, null, null);
+    }
+
+    /**
+     * @param failureCode    причина отказа, когда у запуска нет своего кода ошибки (маршрут on_timeout)
+     * @param failureMessage её текст
+     */
+    public RunEntity completeRun(UUID runId, UUID executionId, String nodeId, RunStatus terminalStatus,
+            String failureCode, String failureMessage) {
         RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
         if (run.getStatus().isStoppingOrCancelled()) {
             return run;
@@ -611,8 +621,17 @@ public class RunNodeTransitionTxService {
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
         String auditEventType = terminalStatus == RunStatus.FAILED ? AuditEvent.RUN_FAILED : AuditEvent.RUN_COMPLETED;
+        boolean failed = terminalStatus == RunStatus.FAILED;
+        String errorCode = failed ? run.getErrorCode() : null;
+        String errorMessage = failed ? run.getErrorMessage() : null;
+        if (errorCode == null) {
+            errorCode = failureCode;
+            errorMessage = failureMessage;
+        }
         appendAuditInternal(runId, executionId, null, auditEventType, ActorType.SYSTEM, "runtime",
-                Map.of("terminal_status", terminalStatus.name().toLowerCase()));
+                jsonPayloads.mapOf("terminal_status", terminalStatus.name().toLowerCase(),
+                        "error_code", errorCode,
+                        "error_message", errorMessage));
         return run;
     }
 
@@ -620,6 +639,13 @@ public class RunNodeTransitionTxService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void completeOwnedTerminalFailure(RunWork work, UUID executionId) {
         completeRun(work.runId(), executionId, work.nodeId(), RunStatus.FAILED);
+    }
+
+    /** То же с причиной отказа, взятой из события таймаута внешнего гейта (маршрут on_timeout). */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completeOwnedTerminalFailure(RunWork work, UUID executionId, String failureCode,
+            String failureMessage) {
+        completeRun(work.runId(), executionId, work.nodeId(), RunStatus.FAILED, failureCode, failureMessage);
     }
 
     private String asString(Object value) {
