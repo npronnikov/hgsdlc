@@ -72,11 +72,16 @@ COPY backend/modules/analytics-metrics/src ./modules/analytics-metrics/src
 
 ARG HGSDLC_BUILD_COMMIT
 
+# BuildKit keeps /root/.gradle and /root/.npm on the build host between builds: the wrapper,
+# dependencies and unchanged compile outputs are reused instead of being downloaded and rebuilt
+# in every image build. sharing=locked serializes the stages that share the Gradle home.
 FROM builder AS control-plane-builder
-RUN ./gradlew --no-daemon :control-plane:bootJar -PskipFrontend=true "-PbuildCommit=${HGSDLC_BUILD_COMMIT}"
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
+    ./gradlew --no-daemon --build-cache :control-plane:bootJar -PskipFrontend=true "-PbuildCommit=${HGSDLC_BUILD_COMMIT}"
 
 FROM builder AS worker-builder
-RUN ./gradlew --no-daemon :worker:bootJar -PskipFrontend=true "-PbuildCommit=${HGSDLC_BUILD_COMMIT}"
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
+    ./gradlew --no-daemon --build-cache :worker:bootJar -PskipFrontend=true "-PbuildCommit=${HGSDLC_BUILD_COMMIT}"
 
 FROM node:${NODE_VERSION}-bookworm-slim AS frontend-toolchain
 
@@ -87,8 +92,9 @@ COPY --from=frontend-toolchain /usr/local/lib/node_modules/npm /usr/local/lib/no
 COPY frontend/package.json frontend/package-lock.json frontend/index.html frontend/tsconfig*.json frontend/vite.config.ts /frontend/
 COPY frontend/public /frontend/public
 COPY frontend/src /frontend/src
-RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && ./gradlew --no-daemon :standalone:bootJar "-PbuildCommit=${HGSDLC_BUILD_COMMIT}" \
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked --mount=type=cache,target=/root/.npm \
+    ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ./gradlew --no-daemon --build-cache :standalone:bootJar "-PbuildCommit=${HGSDLC_BUILD_COMMIT}" \
     && set -- standalone/build/libs/human-guided-sdlc-*.jar \
     && test "$#" -eq 1 \
     && test -f "$1" \

@@ -1,10 +1,14 @@
 name: CI
 
-# Профильные раннеры (ветка ci/5min): java (4c/5G), ui (4c/3.5G), e2e (2c/4.5G),
-# все — в локальном образе hgsdlc-ci:jdk21-pw1.61 (OpenJDK 21 + Node 22 + git +
-# Playwright 1.61.1 headless-shell), сетап-шагов нет. Персистентные тома раннера:
-# /root/.gradle (мультибилд-кэш + wrapper) и /root/.npm.
-# Цель: юнит-гейты PR ≤ 5 минут; e2e — параллельный хвост (workers:1, см. playwright.config).
+# Профильные раннеры (ветка ci/5min): java (6c/9G и 4c/5G), ui (4c/3.5G), e2e (4c/5G),
+# docker (4c/6G), все — в локальном образе hgsdlc-ci:jdk21-pw1.61-full: OpenJDK 21, Node 22,
+# git, Playwright 1.61.1 headless-shell, docker CLI с buildx, Python 3, build-essential,
+# PostgreSQL и Rust-тулчейн из native/process-supervisor/rust-toolchain.toml. Сетап-шагов нет:
+# джобы ничего не ставят и не скачивают. Персистентные тома раннера: /root/.gradle
+# (мультибилд-кэш + wrapper + зависимости) и /root/.npm.
+# Профиль раннер задаёт сам, через runner.envs: java ставит HGSDLC_TEST_FORKS и HGSDLC_TEST_HEAP
+# (см. configureBackendTest), e2e — E2E_WORKERS=4.
+# Цель: юнит-гейты PR ≤ 5 минут; e2e — параллельный хвост (workers, см. playwright.config).
 on:
   push:
     branches: [master, develop, development, experimental, bank, ci/selfhosted-opt]
@@ -75,15 +79,19 @@ jobs:
 
       # Отчёт Gradle не заливаем артефактом: фейлы с трейсами и так печатаются
       # в лог джобы, а HTML-дубликаты исчерпали storage-квоту GitVerse (2026-10-24).
+      # Классы PostgreSQL gate идут отдельной джобой ниже; здесь они не повторяются
+      # (WorkerSplitOwnerHttpPostgresTest один ждёт 6 минут на реальных таймерах).
       - name: Test
         shell: bash
         run: |
           supervisor="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
           chmod +x "$supervisor"
-          ./gradlew test --no-daemon --stacktrace --build-cache -Dhgsdlc.process-supervisor.path="$supervisor"
+          ./gradlew test -PskipPostgresGateTests --no-daemon --stacktrace --build-cache -Dhgsdlc.process-supervisor.path="$supervisor"
 
-  # Метка docker предназначена для Linux self-hosted runner с Docker daemon,
-  # JDK 21 и Python 3. Облачный ubuntu-latest не предоставляет Docker daemon.
+  # Метка docker — Linux self-hosted runner с полным CI-образом (docker CLI с buildx уже
+  # внутри); демон хоста доступен через /var/run/docker.sock, который act_runner монтирует
+  # в каждую джобу. Облачный ubuntu-latest не предоставляет Docker daemon, а без раннера
+  # с этой меткой джобы вечно висят в waiting (так было с 2026-12-14 до 2026-12-20).
   backend-images:
     name: Backend (image verification)
     runs-on: docker
@@ -139,6 +147,8 @@ jobs:
           from xml.etree import ElementTree
 
           migrations = 'standalone/build/test-results/postgresMigrationTest'
+          # Two cases in WorkerModelCatalogPostgresTest are @EnabledOnOs(OS.MAC): on Linux they are skipped by design.
+          linux_skips = {'WorkerModelCatalogPostgresTest': 2}
           suites = (
               (migrations, 'ExternalAdapterProjectMigrationPostgresTest'),
               (migrations, 'AiClarificationMigrationPostgresTest'),
@@ -164,10 +174,10 @@ jobs:
               suite = ElementTree.parse(reports[0]).getroot()
               tests = int(suite.attrib['tests'])
               skipped = int(suite.attrib['skipped'])
-              if tests == 0 or skipped:
+              if tests == 0 or skipped > linux_skips.get(name, 0):
                   raise SystemExit(f'{reports[0].name}: {tests} tests, {skipped} skipped')
-              executed += tests
-          print(f'PostgreSQL gate: {executed} tests, 0 skipped')
+              executed += tests - skipped
+          print(f'PostgreSQL gate: {executed} tests executed on Linux, no unexpected skips')
           PY
 
   process-supervisor-linux:
@@ -180,19 +190,24 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # Полный CI-образ уже несёт эти пакеты, rustup и тулчейн из rust-toolchain.toml;
+      # apt и установщик нужны только образу без них.
       - name: Install Linux test dependencies
         run: |
           test "$(uname -s)" = Linux
-          apt-get update -q
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            build-essential ca-certificates curl postgresql python3 util-linux
-          if ! command -v rustup >/dev/null; then
+          if ! command -v cc >/dev/null || ! ls /usr/lib/postgresql/*/bin/pg_ctl >/dev/null 2>&1; then
+            apt-get update -q
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              build-essential ca-certificates curl postgresql python3 util-linux
+          fi
+          cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+          if [ ! -x "$cargo_bin/rustup" ]; then
             installer=$(mktemp)
             trap 'rm -f -- "$installer"' EXIT
             curl --fail --silent --show-error --location --retry 3 https://sh.rustup.rs -o "$installer"
             sh "$installer" -y --profile minimal --default-toolchain none --no-modify-path
-            printf '%s\n' "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
           fi
+          printf '%s\n' "$cargo_bin" >> "$GITHUB_PATH"
 
       - name: Check and build the native supervisor
         working-directory: native/process-supervisor
@@ -333,7 +348,7 @@ jobs:
 
       # node 22 и тёплый ~/.npm — в образе/томе раннера.
       - name: Install dependencies
-        run: npm ci --no-audit --no-fund
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Typecheck
         run: npm run typecheck
@@ -358,7 +373,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install dependencies
-        run: npm ci --no-audit --no-fund
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Test
         run: npx vitest run
@@ -375,7 +390,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install dependencies
-        run: npm ci --no-audit --no-fund
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       # NODE_OPTIONS зашит в сам script "build" (monaco/reactflow/antd не влезают в 2GB heap).
       - name: Build
@@ -416,14 +431,14 @@ jobs:
 
       - name: Install frontend deps for vite preview
         working-directory: frontend
-        run: npm ci --no-audit --no-fund
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       # Браузер и системные депы уже в образе hgsdlc-ci (jdk21-pw1.61); шаг —
       # верификация версии (no-op при совпадении, скачает shell при бампе playwright).
       - name: Install e2e deps + browser
         working-directory: testing/e2e
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --prefer-offline --no-audit --no-fund
           npx playwright install chromium --only-shell
 
       - name: Run Playwright on isolated standalone

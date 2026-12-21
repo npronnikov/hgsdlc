@@ -366,12 +366,34 @@ tasks.named("check") {
     dependsOn(verifyBackendModuleGraph)
 }
 
+// These run in the backend-postgres-migration CI job; the plain test task skips them on demand
+// (-PskipPostgresGateTests) so the suite is not paid for twice.
+val postgresGateTests = listOf(
+    "WorkerSplitOwnerHttpPostgresTest",
+    "OwnedExternalGateCallbackPostgresTest",
+    "RunScheduleSchedulerPostgresTest",
+    "WorkerModelCatalogPostgresTest",
+    "OwnedRunStopPostgresTest",
+    "ApiRolePostgresTest",
+    "WorkerRolePostgresTest",
+    "SchedulerJournalPostgresTest",
+    "SchedulerRecoveryPostgresTest",
+    "PostgresNotificationReceiverTest",
+)
+
 fun Test.configureBackendTest() {
     useJUnitPlatform()
     // Сьют плоский (2747 тестов, топ-12 занимают 11% времени), поэтому форки дают
-    // честное ~N× ускорение. 2 форка × 2g heap + Gradle-оверхед ≈ 5G — под лимит java-раннера.
-    maxParallelForks = 2
-    maxHeapSize = "2g"
+    // честное ~N× ускорение. Живых данных в форке 0.3-0.7G (замер после полной сборки мусора),
+    // а RSS равен выделенному heap: 2g → ~3.3G на форк, 1024m → ~1.7G при том же времени.
+    // Поэтому профиль раннера задаёт и то, и другое через runner.envs.
+    maxParallelForks = System.getenv("HGSDLC_TEST_FORKS")?.toIntOrNull()?.takeIf { it in 1..32 } ?: 2
+    maxHeapSize = System.getenv("HGSDLC_TEST_HEAP")?.takeIf { it.matches(Regex("\\d+[kmgKMG]?")) } ?: "2g"
+    // glibc заводит до 8 арен malloc на ядро; на 90 потоках форка это ~0.6G RSS вне учёта JVM.
+    environment("MALLOC_ARENA_MAX", "2")
+    if (project.hasProperty("skipPostgresGateTests")) {
+        postgresGateTests.forEach { exclude("**/$it.class") }
+    }
     // The full suite creates many distinct Spring contexts. The cache must hold
     // them all: with maxSize=8 LRU evicts live contexts and sibling suites reboot
     // Spring from scratch (Liquibase+H2 is ~5-7s per boot); 32 keeps every
