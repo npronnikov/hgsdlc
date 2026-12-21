@@ -308,7 +308,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @BeforeEach
     void configureLaunch() throws Exception {
         resetRuntimeData();
-        jdbcTemplate.update("DELETE FROM run_workers WHERE worker_id <> ?", "worker_solo");
+        jdbcTemplate.update("DELETE FROM run_workers WHERE worker_id <> ?", "@Solo");
         String repo = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(volume, repo);
         projectId = createProject(repo).getId();

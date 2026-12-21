@@ -248,9 +248,9 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         assertThat(context.getBeansOfType(WorkerWorkspaceCleanupJob.class))
                 .containsOnlyKeys("workerWorkspaceCleanupJob");
         var identity = resources.processes().identity();
-        assertThat(identity.workerId()).isEqualTo("worker_solo");
+        assertThat(identity.workerId()).isEqualTo("@Solo");
         assertThat(jdbcTemplate.queryForList("SELECT worker_id FROM run_workers", String.class))
-                .containsExactly("worker_solo");
+                .containsExactly("@Solo");
         assertThat(registry.findByWorkerId(identity.workerId()).orElseThrow().state()).isEqualTo(State.READY);
         var remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(volume, remote);

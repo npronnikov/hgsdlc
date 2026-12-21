@@ -4,11 +4,11 @@ server:
 hgsdlc:
   worker:
     id: ${HGSDLC_WORKER_ID:}
-    standalone-id: worker_solo
+    standalone-id: "@Solo"
     standalone-endpoint: http://127.0.0.1:${server.port}
     workspace-root: ${HGSDLC_WORKER_WORKSPACE_ROOT:}
     workspace-volume-id: ${HGSDLC_WORKER_WORKSPACE_VOLUME_ID:}
-    standalone-workspace-root: /tmp/workspace
+    standalone-workspace-root: ${user.home}/.hgsdlc/workspace
     execution-profile-key: ${HGSDLC_WORKER_EXECUTION_PROFILE_KEY:default}
 
 spring:

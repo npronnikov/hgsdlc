@@ -76,9 +76,9 @@ class WorkerRuntimeCompositionTest {
         new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())
                 .run(context -> {
                     assertThat(context.getEnvironment().getProperty("hgsdlc.worker.standalone-id"))
-                            .isEqualTo("worker_solo");
+                            .isEqualTo("@Solo");
                     assertThat(context.getEnvironment().getProperty("hgsdlc.worker.standalone-workspace-root"))
-                            .isEqualTo("/tmp/workspace");
+                            .isEqualTo(System.getProperty("user.home") + "/.hgsdlc/workspace");
                 });
     }
 
@@ -106,11 +106,11 @@ class WorkerRuntimeCompositionTest {
                 assertThat(resources.root()).isEqualTo(root.toRealPath());
                 UUID.fromString(Files.readString(marker).trim());
                 var identity = resources.processes().identity();
-                assertThat(identity.workerId()).isEqualTo("worker_solo");
+                assertThat(identity.workerId()).isEqualTo("@Solo");
                 var registration = new Registration(identity, ENDPOINT, resources.root().toString(), PROFILE,
                         0, lease.workspaceBindingId());
                 assertThat(registration.workspaceBindingId()).isNotNull();
-                when(registry.findByWorkerId("worker_solo")).thenReturn(Optional.of(
+                when(registry.findByWorkerId("@Solo")).thenReturn(Optional.of(
                         new Entry(registration, State.UNREACHABLE, Instant.now(), -1, false, null)));
             }
         });
@@ -121,14 +121,14 @@ class WorkerRuntimeCompositionTest {
             try (var lease = resources.lease()) {
                 assertThat(Files.readString(marker)).isEqualTo(persistedVolume);
                 assertThat(lease.workspaceBindingId()).isEqualTo(
-                        registry.findByWorkerId("worker_solo").orElseThrow().registration().workspaceBindingId());
+                        registry.findByWorkerId("@Solo").orElseThrow().registration().workspaceBindingId());
             }
         });
     }
 
     @Test
     void standaloneRegistersItsDefaultEndpointWhenTheOverrideIsBlank() {
-        var identity = new Identity("worker_solo", UUID.randomUUID());
+        var identity = new Identity("@Solo", UUID.randomUUID());
         var processes = mock(WorkerRunProcesses.class);
         var lease = mock(WorkerWorkspaceLease.class);
         var registry = mock(WorkerRegistryRepository.class);

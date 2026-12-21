@@ -150,11 +150,11 @@ class RunStartFailurePostgresTest extends RuntimeIntegrationTestBase {
     @BeforeEach
     void configureLaunch() throws Exception {
         resetRuntimeData();
-        jdbcTemplate.update("DELETE FROM run_workers WHERE worker_id <> 'worker_solo'");
+        jdbcTemplate.update("DELETE FROM run_workers WHERE worker_id <> '@Solo'");
         String remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(volume, remote);
         settingsService.updateAllowParallelRuns(true, "test");
-        awaitWorkerSettingsApplied("worker_solo");
+        awaitWorkerSettingsApplied("@Solo");
         projectId = createProject(remote).getId();
         flow = createPublishedFlow("current-start-failure", """
                 id: current-start-failure

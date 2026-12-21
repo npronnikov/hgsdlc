@@ -75,7 +75,7 @@ In a third terminal:
 curl -fsS http://localhost:8080/actuator/health/readiness
 ```
 
-Expect `status: UP` in the JSON response. Sign in to the UI as `admin` with the password `admin`. Under Settings → Workers, check that `Worker Solo` shows Ready. The seeded account is for local development only.
+Expect `status: UP` in the JSON response. Sign in to the UI as `admin` with the password `admin`. Under Settings → Workers, check that `@Solo` shows Ready. The seeded account is for local development only.
 
 Empty project and run lists are normal for a new installation. Next, [configure an agent, the catalog, and your first project](journeys/first-project.md).
 
