@@ -63,7 +63,14 @@ export function defaultAgentSettingsJsonTemplate(agent: string | null | undefine
   const n = String(agent || '').trim().toLowerCase();
   if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';
   if (n === 'gigacode') return '{\n  "agent": "gigacode",\n  "approval_mode": "auto-edit",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
-  if (n === 'codex') return '{\n  "env": {\n    "OPENAI_API_KEY": "${OPENAI_API_KEY}",\n    "CODEX_MODEL": "o4-mini"\n  }\n}\n';
+  if (n === 'codex') {
+    return JSON.stringify({
+      model: 'o4-mini',
+      approval_policy: 'never',
+      sandbox_mode: 'workspace-write',
+      project_doc_fallback_filenames: ['CODEX.md'],
+    }, null, 2);
+  }
   return '{\n  "agent": "qwen",\n  "approval_mode": "yolo",\n  "channel": "CI",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
 }
 

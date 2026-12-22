@@ -252,7 +252,38 @@ class GateAskServiceTest {
         Assertions.assertEquals("model", modelState.currentModelId());
         Assertions.assertEquals(List.of("session-1"),
                 modelState.availableSessions().stream().map(option -> option.sessionId()).toList());
-        Mockito.verifyNoInteractions(fixture.acpProcesses(), fixture.acpRuntimePort());
+
+        fixture.run().setClearedAt(Instant.now());
+        var cleared = fixture.service().getChatModelState(gateId, null);
+        Assertions.assertTrue(cleared.availableSessions().isEmpty());
+        Assertions.assertEquals("model", cleared.currentModelId());
+        Assertions.assertThrows(UnprocessableEntityException.class,
+                () -> fixture.service().getChatModelState(gateId, "session-1"));
+        Assertions.assertThrows(UnprocessableEntityException.class,
+                () -> fixture.ask("Question", null, null, "session-1"));
+        Mockito.verifyNoInteractions(fixture.acpProcesses(), fixture.acpRuntimePort(), fixture.workspacePort());
+    }
+
+    @Test
+    void gateAskAndCleanupExcludeEachOtherBeforePromptCreation() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        var fixture = fixture(gateId, runId, UUID.randomUUID());
+        try (var cleanup = fixture.activities().tryBeginCleanup(runId)) {
+            Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
+                    () -> fixture.ask("Question", null, null, "session-1"));
+            Mockito.verifyNoInteractions(fixture.workspacePort(), fixture.acpProcesses());
+        }
+        Mockito.doAnswer(call -> {
+            Assertions.assertNull(fixture.activities().tryBeginCleanupWithProcessRecovery(runId));
+            throw new java.io.IOException("write failed");
+        }).when(fixture.workspacePort()).createDirectories(Mockito.any());
+        Assertions.assertThrows(UnprocessableEntityException.class,
+                () -> fixture.ask("Question", null, null, "session-1"));
+        Mockito.verify(fixture.workspacePort()).createDirectories(Mockito.any());
+        try (var cleanup = fixture.activities().tryBeginCleanup(runId)) {
+            Assertions.assertNotNull(cleanup);
+        }
     }
 
     @Test
@@ -716,6 +747,7 @@ class GateAskServiceTest {
         Mockito.when(userRepository.findByUsername(owner.getUsername())).thenReturn(Optional.of(owner));
         Mockito.when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
         return new TestFixture(
+                activities.getBean(RunActivityRegistry.class),
                 service,
                 gate,
                 run,
@@ -732,6 +764,7 @@ class GateAskServiceTest {
     }
 
     private record TestFixture(
+            RunActivityRegistry activities,
             GateAskService service,
             GateInstanceEntity gate,
             RunEntity run,

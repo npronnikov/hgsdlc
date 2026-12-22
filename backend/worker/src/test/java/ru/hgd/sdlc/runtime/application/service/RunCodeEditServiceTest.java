@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.runtime.application.service;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
@@ -36,10 +38,13 @@ class RunCodeEditServiceTest {
             Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository.class), new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
             Mockito.mock(DebugContinuationGuard.class), Mockito.mock(ru.hgd.sdlc.application.execution.support.VisualGateProofInvalidation.class));
 
-    @Test
-    void saveFileRejectsHiddenRunScopePathsInTakeoverMode() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {".hgsdlc/context/prompt.md", ".claude-profile/projects/session.jsonl", "alias"})
+    void saveFileRejectsHiddenRunScopePathsInTakeoverMode(String hiddenPath) throws Exception {
         Path projectRoot = Path.of("/ws").toAbsolutePath();
-        String hiddenPath = ".hgsdlc/context/prompt.md";
+        when(workspacePort.realPathIfExists(projectRoot)).thenReturn(projectRoot);
+        when(workspacePort.realPathIfExists(projectRoot.resolve("alias")))
+                .thenReturn(projectRoot.resolve(".claude-profile/projects/session.jsonl"));
         Path resolved = projectRoot.resolve(hiddenPath);
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())

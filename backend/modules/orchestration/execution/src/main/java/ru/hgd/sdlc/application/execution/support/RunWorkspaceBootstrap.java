@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -17,6 +19,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -175,7 +178,7 @@ public class RunWorkspaceBootstrap {
         BiConsumer<Path, byte[]> write = workspaceFs::writeAtomicFile;
         String codingAgent = resolveRunCodingAgent(run);
         materializeWorkspaceSupport(run, project, root, scope, repositories, contextPaths, write);
-        Path settings = materializeAgentSettingsJson(codingAgent, root, write);
+        Path settings = writeAgentSettings(codingAgent, root, runtimeSettings(codingAgent));
 
         List<String> mandatoryPaths = new ArrayList<>(contextPaths);
         mandatoryPaths.add(CONTEXT_MANIFEST);
@@ -368,37 +371,64 @@ public class RunWorkspaceBootstrap {
         }
     }
 
-    public void materializeAgentSettingsJson(RunEntity run, Path projectRoot) {
-        String codingAgent = resolveRunCodingAgent(run);
-        Path settingsJsonPath = materializeAgentSettingsJson(codingAgent, projectRoot);
-        if (settingsJsonPath == null) {
-            return;
+    public void materializeAgentSettingsJson(RunEntity run, Path root) {
+        String agent = resolveRunCodingAgent(run);
+        String json = runtimeSettings(agent);
+        Path path = writeAgentSettings(agent, root, json);
+        if (path != null) {
+            auditTxService.appendAudit(
+                    run.getId(), null, null, "agent_settings_json_materialized", ActorType.SYSTEM, "runtime",
+                    jsonPayloads.mapOf("coding_agent", agent, "path", path.toString())
+            );
         }
-        auditTxService.appendAudit(
-                run.getId(), null, null, "agent_settings_json_materialized", ActorType.SYSTEM, "runtime",
-                jsonPayloads.mapOf("coding_agent", codingAgent, "path", settingsJsonPath.toString())
-        );
     }
 
-    public Path materializeAgentSettingsJson(String codingAgent, Path projectRoot) {
-        return materializeAgentSettingsJson(codingAgent, projectRoot, workspaceFs::writeFile);
+    public Path materializeAgentSettingsJson(String agent, Path root) {
+        return writeAgentSettings(agent, root, runtimeSettings(agent));
     }
 
-    private Path materializeAgentSettingsJson(String codingAgent, Path projectRoot, BiConsumer<Path, byte[]> write) {
-        if (!CodingAgents.isSupported(codingAgent)) {
+    private String runtimeSettings(String agent) {
+        if (!CodingAgents.isSupported(agent) || !agentSettings.isRuntimeAgentSettingsJsonEnabled(agent)) return null;
+        String json = agentSettings.getRuntimeAgentSettingsJson(agent);
+        if (json.isBlank()) return "{}";
+        if ("qwen".equals(agent) || "gigacode".equals(agent)) {
+            return McpWorkspaceMaterializer.withoutWorkspaceServers(objectMapper, json);
+        }
+        return "claude".equals(agent) && json.contains("ANTHROPIC_API_KEY") ? withoutBlankClaudeKey(json) : json;
+    }
+
+    private Path writeAgentSettings(String agent, Path root, String json) {
+        if (!CodingAgents.isSupported(agent)) return null;
+        Path path = root.resolve("." + agent).resolve("settings.json");
+        if (Files.isSymbolicLink(path.getParent()) || Files.isSymbolicLink(path)) {
+            throw new ValidationException("Agent settings path must not be a symlink");
+        }
+        if (json == null) {
+            try {
+                workspacePort.deleteIfExists(path);
+            } catch (IOException ex) {
+                throw new ValidationException("Failed to clear previous agent settings");
+            }
             return null;
         }
-        if (!agentSettings.isRuntimeAgentSettingsJsonEnabled(codingAgent)) {
-            return null;
+        workspaceFs.writeAtomicFile(path, json.getBytes(StandardCharsets.UTF_8));
+        return path;
+    }
+
+    // A blank project key would override the login inherited through the process environment.
+    private String withoutBlankClaudeKey(String json) {
+        try {
+            ObjectNode settings = objectMapper.readerFor(ObjectNode.class)
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(json);
+            if (settings == null || !(settings.get("env") instanceof ObjectNode env)) return json;
+            String key = env.path("ANTHROPIC_API_KEY").textValue();
+            if (key == null || !key.isBlank()) return json;
+            env.remove("ANTHROPIC_API_KEY");
+            return objectMapper.writeValueAsString(settings);
+        } catch (IOException ignored) {
+            // Preserve the original input for the existing settings validation.
+            return json;
         }
-        String settingsJson = agentSettings.getRuntimeAgentSettingsJson(codingAgent);
-        if ("qwen".equals(codingAgent) || "gigacode".equals(codingAgent)) {
-            settingsJson = McpWorkspaceMaterializer.withoutWorkspaceServers(objectMapper, settingsJson);
-        }
-        Path settingsJsonPath = projectRoot.resolve("." + codingAgent).resolve("settings.json");
-        workspaceFs.createDirectories(settingsJsonPath.getParent());
-        write.accept(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
-        return settingsJsonPath;
     }
 
     private void materializeWorkspaceSupport(RunEntity run, Project project, Path root, Path scope,

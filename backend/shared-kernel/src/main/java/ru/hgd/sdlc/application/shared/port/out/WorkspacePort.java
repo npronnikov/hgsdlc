@@ -10,6 +10,9 @@ import java.util.List;
 public interface WorkspacePort {
     boolean exists(Path path);
 
+    /** Resolves links, returning null when the path no longer exists. */
+    Path realPathIfExists(Path path) throws IOException;
+
     boolean isDirectory(Path path);
 
     void createDirectories(Path path) throws IOException;

@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Run-level, read-only code viewing: lazy workspace tree, changed-file list, per-file diff and
@@ -137,7 +138,7 @@ public class RunCodeViewService implements LocalRunCodeReader {
                 .toList();
         all = all.stream()
                 .filter((c) -> !RunCodePathVisibility.isHidden(c.path())
-                        && !RunCodePathVisibility.isHidden(c.workspacePath()))
+                        && !RunCodePathVisibility.isHiddenWorkspacePath(c.workspacePath()))
                 .toList();
         boolean truncated = all.size() > MAX_CHANGES;
         List<GitChangeEntry> changes = truncated ? all.subList(0, MAX_CHANGES) : all;
@@ -167,7 +168,8 @@ public class RunCodeViewService implements LocalRunCodeReader {
         if (!workspacePort.exists(targetDir) || !workspacePort.isDirectory(targetDir)) {
             throw new NotFoundException("Directory not found: " + relativeDir);
         }
-        if (RunCodePathVisibility.isHidden(relativeDir)) {
+        var hiddenTarget = RunCodePathVisibility.hiddenTargets(workspacePort, treeRoot);
+        if (RunCodePathVisibility.isHiddenWorkspacePath(relativeDir) || hiddenTarget.test(targetDir)) {
             throw new NotFoundException("Directory not found: " + relativeDir);
         }
 
@@ -194,36 +196,31 @@ public class RunCodeViewService implements LocalRunCodeReader {
             throw new ValidationException("Failed to list directory: " + relativeDir);
         }
 
+        Predicate<Path> visible = child -> {
+            String name = child.getFileName().toString();
+            if (ALWAYS_HIDDEN.contains(name) || (treeRoot.equals(child.getParent()) && name.equals(agentDir))) return false;
+            String projectRel = projectRelativePath(child, projectRoot);
+            if (RunCodePathVisibility.isHiddenWorkspacePath(treeRoot.relativize(child).toString())
+                    || RunCodePathVisibility.isHidden(projectRel) || hiddenTarget.test(child)) return false;
+            RepositoryWorkspacePath repository = repositoryWorkspacePath(child, repositories);
+            String relative = repository == null ? projectRel : repository.repositoryRelativePath();
+            return relative == null || !isGitIgnored(relative, workspacePort.isDirectory(child),
+                    gitIgnoredByAlias.get(repository == null ? null : repository.alias()));
+        };
         List<RunCodeTreeNode> nodes = new ArrayList<>();
         for (Path child : children) {
+            if (!visible.test(child)) continue;
             String name = child.getFileName().toString();
-            if (ALWAYS_HIDDEN.contains(name) || (agentDir != null && agentDir.equals(name))) {
-                continue;
-            }
-            String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
-            String projectRel = projectRelativePath(child, projectRoot);
-            RepositoryWorkspacePath repositoryPath = repositoryWorkspacePath(child, repositories);
-            if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
-                continue;
-            }
-            String visibilityRel = repositoryPath == null ? projectRel : repositoryPath.repositoryRelativePath();
-            boolean directory = workspacePort.isDirectory(child);
-            if (visibilityRel != null && isGitIgnored(
-                    visibilityRel,
-                    directory,
-                    repositoryPath == null ? gitIgnoredByAlias.get(null) : gitIgnoredByAlias.get(repositoryPath.alias())
-            )) {
-                continue;
-            }
-            String relPath = childRel;
-            if (directory) {
+            String relPath = treeRoot.relativize(child).toString().replace('\\', '/');
+            if (workspacePort.isDirectory(child)) {
                 if (".hgsdlc".equals(name) || (!treeRoot.equals(projectRoot) && targetDir.equals(treeRoot))) {
                     nodes.add(new RunCodeTreeNode(name, relPath, "dir", true, null, null, null, false));
                     continue;
                 }
-                nodes.add(collapseDirectory(child, treeRoot, projectRoot, repositories, agentDir, gitIgnoredByAlias));
+                nodes.add(collapseDirectory(child, treeRoot, visible));
                 continue;
             }
+            String projectRel = projectRelativePath(child, projectRoot);
             Long size = safeSize(child);
             Boolean binary = size == null ? null : isBinary(child, size);
             GitChangeEntry change = changeByPath.get(relPath);
@@ -262,7 +259,7 @@ public class RunCodeViewService implements LocalRunCodeReader {
     public RunFileDiffResult buildFileDiff(UUID runId, String path) {
         RunEntity run = getRun(runId);
         String sanitized = gitReviewCore.sanitizePath(path);
-        if (RunCodePathVisibility.isHidden(sanitized)) {
+        if (RunCodePathVisibility.isHiddenWorkspacePath(sanitized)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
         ResolvedWorkspacePath resolvedPath = resolveRunWorkspacePath(run, sanitized);
@@ -316,7 +313,7 @@ public class RunCodeViewService implements LocalRunCodeReader {
     public RunFileContentResult readFile(UUID runId, String path) {
         RunEntity run = getRun(runId);
         String sanitized = gitReviewCore.sanitizePath(path);
-        if (RunCodePathVisibility.isHidden(sanitized)) {
+        if (RunCodePathVisibility.isHiddenWorkspacePath(sanitized)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
         Path resolved = resolveRunWorkspacePath(run, sanitized).path();
@@ -393,7 +390,7 @@ public class RunCodeViewService implements LocalRunCodeReader {
     public RunRawFileResult readRawFile(UUID runId, String path) {
         RunEntity run = getRun(runId);
         String sanitized = gitReviewCore.sanitizePath(path);
-        if (RunCodePathVisibility.isHidden(sanitized)
+        if (RunCodePathVisibility.isHiddenWorkspacePath(sanitized)
                 || java.util.Arrays.stream(sanitized.split("/"))
                         .map(segment -> segment.toLowerCase(Locale.ROOT)).anyMatch(ALWAYS_HIDDEN::contains)) {
             throw new NotFoundException("File not found: " + sanitized);
@@ -422,70 +419,21 @@ public class RunCodeViewService implements LocalRunCodeReader {
      * stops as soon as a level has anything other than exactly one sub-directory. The node's path
      * points at the deepest directory, so expanding it lists that directory's children.
      */
-    private RunCodeTreeNode collapseDirectory(
-            Path startDir,
-            Path treeRoot,
-            Path projectRoot,
-            List<RunRepositoryWorkspace> repositories,
-            String agentDir,
-            Map<String, Set<String>> gitIgnoredByAlias
-    ) {
+    private RunCodeTreeNode collapseDirectory(Path startDir, Path treeRoot, Predicate<Path> visible) {
         Path current = startDir;
         StringBuilder name = new StringBuilder(current.getFileName().toString());
         for (int depth = 0; depth < 64; depth++) {
-            List<Path> visible = visibleChildren(
-                    current,
-                    treeRoot,
-                    projectRoot,
-                    repositories,
-                    agentDir,
-                    gitIgnoredByAlias
-            );
-            if (visible.size() != 1 || !workspacePort.isDirectory(visible.get(0))) {
+            try {
+                var children = workspacePort.listDirectChildren(current).stream().filter(visible).limit(2).toList();
+                if (children.size() != 1 || !workspacePort.isDirectory(children.getFirst())) break;
+                current = children.getFirst();
+            } catch (IOException ex) {
                 break;
             }
-            current = visible.get(0);
             name.append('/').append(current.getFileName().toString());
         }
         String relPath = treeRoot.relativize(current).toString().replace('\\', '/');
         return new RunCodeTreeNode(name.toString(), relPath, "dir", true, null, null, null, false);
-    }
-
-    private List<Path> visibleChildren(
-            Path dir,
-            Path treeRoot,
-            Path projectRoot,
-            List<RunRepositoryWorkspace> repositories,
-            String agentDir,
-            Map<String, Set<String>> gitIgnoredByAlias
-    ) {
-        try {
-            List<Path> result = new ArrayList<>();
-            for (Path child : workspacePort.listDirectChildren(dir)) {
-                String name = child.getFileName().toString();
-                if (ALWAYS_HIDDEN.contains(name) || (agentDir != null && agentDir.equals(name))) {
-                    continue;
-                }
-                String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
-                String projectRel = projectRelativePath(child, projectRoot);
-                RepositoryWorkspacePath repositoryPath = repositoryWorkspacePath(child, repositories);
-                if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
-                    continue;
-                }
-                String visibilityRel = repositoryPath == null ? projectRel : repositoryPath.repositoryRelativePath();
-                if (visibilityRel != null && isGitIgnored(
-                        visibilityRel,
-                        workspacePort.isDirectory(child),
-                        repositoryPath == null ? gitIgnoredByAlias.get(null) : gitIgnoredByAlias.get(repositoryPath.alias())
-                )) {
-                    continue;
-                }
-                result.add(child);
-            }
-            return result;
-        } catch (IOException ex) {
-            return List.of();
-        }
     }
 
     private DiffBaseSelection resolveDiffBase(RunRepositoryWorkspace repository) {
@@ -550,6 +498,9 @@ public class RunCodeViewService implements LocalRunCodeReader {
         if (!workspacePath.startsWith(treeRoot)) {
             throw new ValidationException("path escapes workspace root");
         }
+        if (RunCodePathVisibility.isHiddenTarget(workspacePort, treeRoot, workspacePath)) {
+            throw new NotFoundException("File not found: " + sanitized);
+        }
         if (workspacePort.exists(workspacePath)) {
             ProjectWorkspacePathResolution resolution = resolveProjectPathOrNull(run, sanitized, true);
             if (resolution != null && !resolution.absolutePath().toAbsolutePath().normalize()
@@ -559,6 +510,9 @@ public class RunCodeViewService implements LocalRunCodeReader {
             return new ResolvedWorkspacePath(workspacePath, resolution);
         }
         ProjectWorkspacePathResolution resolution = resolveProjectPathOrNull(run, sanitized, false);
+        if (RunCodePathVisibility.isHiddenTarget(workspacePort, treeRoot, resolution.absolutePath())) {
+            throw new NotFoundException("File not found: " + sanitized);
+        }
         return new ResolvedWorkspacePath(resolution.absolutePath(), resolution);
     }
 

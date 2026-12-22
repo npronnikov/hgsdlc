@@ -448,6 +448,9 @@ public class GateAskService {
     }
 
     private List<NodeExecutionEntity> findAvailableAiSessionExecutions(RunEntity run) {
+        if (run.getClearedAt() != null) {
+            return List.of();
+        }
         return nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId()).stream()
                 .filter(execution -> NodeExecutionStatus.SUCCEEDED == execution.getStatus())
                 .filter(execution -> NodeKind.AI.equals(execution.getNodeKind()))
@@ -511,6 +514,9 @@ public class GateAskService {
             throw new ConflictException("The run's workspace is busy");
         }
         try (writer) {
+            if (run.getClearedAt() != null) {
+                throw new UnprocessableEntityException("Gate ask session is unavailable because the Run workspace was cleared");
+            }
             if (!acpProcesses.tryAcquireGateAskProcess(run.getId())) {
                 throw new ConflictException("The run's ACP process is busy");
             }

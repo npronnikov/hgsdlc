@@ -181,13 +181,50 @@ class AcpProcessManagerTest {
                 Mockito.mock(ApplicationEventPublisher.class), new AcpProcessLauncher(settings, mapper),
                 java.time.Duration.ofMillis(300));
         try {
+            // Wall-clock adjustments can skew the OS birth time relative to Instant.now().
+            long beforeLaunch = System.nanoTime();
             var active = manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude");
+            Assertions.assertTrue(System.nanoTime() - beforeLaunch >= TimeUnit.SECONDS.toNanos(5));
             var actualBirth = active.process().info().startInstant().orElseThrow();
-            Assertions.assertTrue(java.time.Duration.between(actualBirth, active.lastSeenAt()).toSeconds() >= 5);
+            Assertions.assertNotEquals(actualBirth, active.lastSeenAt());
             Assertions.assertEquals(actualBirth, active.startedAt());
             Assertions.assertEquals(actualBirth, run.getAcpProcessStartedAt());
             var marker = mapper.readTree(tempDir.resolve(".hgsdlc/acp/process.json").toFile());
             Assertions.assertEquals(actualBirth, Instant.parse(marker.path("started_at").asText()));
+        } finally {
+            manager.stop(run.getId(), "test finished");
+            AcpShellFixture.cleanup(fixture);
+        }
+    }
+
+    @Test
+    void reusesUnchangedRuntimeSettingsAndRestartsBetweenTurnsOnChanges() throws Exception {
+        var settings = Mockito.mock(AcpProcessSettings.class);
+        var workspace = Mockito.mock(RunWorkspacePaths.class);
+        var runs = Mockito.mock(ExecutionRunRepository.class);
+        var mapper = new ObjectMapper();
+        var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
+        var fixture = tempDir.resolve("fixture-settings");
+        Mockito.when(settings.getAcpCapacityLimits())
+                .thenReturn(new ru.hgd.sdlc.application.settings.AcpCapacityLimits(5, 2, 1));
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("claude")).thenReturn(AcpShellFixture.command(fixture, "normal"));
+        Mockito.when(workspace.resolveRunRoot(run.getWorkspaceRoot(), run.getId())).thenReturn(tempDir);
+        Mockito.when(runs.findById(run.getId())).thenReturn(Optional.of(run));
+        var manager = new AcpProcessManager(settings, workspace, new WorkerRunProcessStateService(runs), mapper);
+        Path dir = Files.createDirectory(tempDir.resolve(".claude"));
+        Path file = Files.writeString(dir.resolve("settings.json"), "{\"language\":\"German\"}");
+        var request = AcpRuntimeSnapshots.run(run);
+        try {
+            var first = manager.ensureRunProcess(request, "claude");
+            Files.writeString(dir.resolve("settings.local.json"), "{\"language\":\"French\"}");
+            Files.writeString(file, Files.readString(file));
+            Assertions.assertSame(first, manager.ensureRunProcess(request, "claude"));
+            Files.writeString(file, "{\"language\":\"Dutch\"}");
+            var second = manager.ensureRunProcess(request, "claude");
+            Assertions.assertNotSame(first, second);
+            Assertions.assertFalse(first.process().isAlive());
+            Files.delete(file);
+            Assertions.assertNotSame(second, manager.ensureRunProcess(request, "claude"));
         } finally {
             manager.stop(run.getId(), "test finished");
             AcpShellFixture.cleanup(fixture);
@@ -366,66 +403,6 @@ class AcpProcessManagerTest {
     }
 
     @Test
-    void configureProcessEnvironmentUsesRunScopedCodexHomeForCodex() {
-        AcpProcessManager manager = new AcpProcessManager(
-                Mockito.mock(AcpProcessSettings.class),
-                Mockito.mock(RunWorkspacePaths.class),
-                new WorkerRunProcessStateService(Mockito.mock(ExecutionRunRepository.class)),
-                new ObjectMapper()
-        );
-        UUID runId = UUID.randomUUID();
-        RunEntity run = RunEntity.builder().id(runId).build();
-        ProcessBuilder builder = new ProcessBuilder("true");
-        Path workspaceRoot = tempDir.resolve("run-root").toAbsolutePath().normalize();
-
-        manager.configureProcessEnvironment(builder, run.getId(), "codex", workspaceRoot);
-
-        Assertions.assertEquals(runId.toString(), builder.environment().get("HGSDLC_ACP_RUN_ID"));
-        Assertions.assertEquals(workspaceRoot.toString(), builder.environment().get("HGSDLC_ACP_WORKSPACE_ROOT"));
-        Assertions.assertEquals(workspaceRoot.resolve(".codex-home").toString(), builder.environment().get("CODEX_HOME"));
-    }
-
-    @Test
-    void configureProcessEnvironmentCopiesCodexAuthIntoRunScopedCodexHome() throws Exception {
-        AcpProcessManager manager = new AcpProcessManager(
-                Mockito.mock(AcpProcessSettings.class),
-                Mockito.mock(RunWorkspacePaths.class),
-                new WorkerRunProcessStateService(Mockito.mock(ExecutionRunRepository.class)),
-                new ObjectMapper()
-        );
-        Path sourceHome = tempDir.resolve("source-codex-home");
-        Path workspaceRoot = tempDir.resolve("run-root");
-        Files.createDirectories(sourceHome);
-        Files.writeString(sourceHome.resolve("auth.json"), "{\"mode\":\"test\"}");
-        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
-        ProcessBuilder builder = new ProcessBuilder("true");
-        builder.environment().put("CODEX_HOME", sourceHome.toString());
-
-        manager.configureProcessEnvironment(builder, run.getId(), "codex", workspaceRoot);
-
-        Path targetAuth = workspaceRoot.resolve(".codex-home/auth.json");
-        Assertions.assertEquals("{\"mode\":\"test\"}", Files.readString(targetAuth));
-        Assertions.assertEquals(workspaceRoot.resolve(".codex-home").toString(), builder.environment().get("CODEX_HOME"));
-    }
-
-    @Test
-    void configureProcessEnvironmentLeavesCodexHomeUntouchedForOtherAgents() {
-        AcpProcessManager manager = new AcpProcessManager(
-                Mockito.mock(AcpProcessSettings.class),
-                Mockito.mock(RunWorkspacePaths.class),
-                new WorkerRunProcessStateService(Mockito.mock(ExecutionRunRepository.class)),
-                new ObjectMapper()
-        );
-        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
-        ProcessBuilder builder = new ProcessBuilder("true");
-        builder.environment().put("CODEX_HOME", "/Users/example/.codex");
-
-        manager.configureProcessEnvironment(builder, run.getId(), "qwen", Path.of("/tmp/run-root"));
-
-        Assertions.assertEquals("/Users/example/.codex", builder.environment().get("CODEX_HOME"));
-    }
-
-    @Test
     void confirmedStopReleasesSlotEvenWhenDiagnosticWriteFails() throws Exception {
         var settings = Mockito.mock(AcpProcessSettings.class);
         Mockito.when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(1, 0, 0));
@@ -530,7 +507,7 @@ class AcpProcessManagerTest {
         org.junit.jupiter.api.Assertions.assertSame(error,
                 org.junit.jupiter.api.Assertions.assertThrows(ru.hgd.sdlc.application.execution.exception.AcpRuntimeException.class,
                         () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen")));
-        Mockito.verify(launcher, Mockito.never()).start(Mockito.any(), Mockito.any(), Mockito.any(),
+        Mockito.verify(launcher, Mockito.never()).startRun(Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(Path.class));
     }
 
@@ -552,7 +529,7 @@ class AcpProcessManagerTest {
                 new ru.hgd.sdlc.application.execution.exception.AcpRuntimeException(
                         "ACP_COMPLETION_STOP_UNCONFIRMED", "missing exit proof"));
         Mockito.when(workspaces.resolveRunRoot(run.getWorkspaceRoot(), run.getId())).thenReturn(tempDir);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startRun(
                 Mockito.eq("qwen"), Mockito.eq(tempDir), Mockito.eq(run.getId()),
                 Mockito.nullable(Path.class))).thenThrow(unconfirmed);
         Mockito.when(launcher.hasManagedGroup(process)).thenReturn(true);

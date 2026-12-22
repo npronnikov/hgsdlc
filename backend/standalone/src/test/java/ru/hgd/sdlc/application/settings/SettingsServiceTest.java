@@ -34,6 +34,39 @@ class SettingsServiceTest {
     }
 
     @Test
+    void codexValidatesActiveSettingsBeforeSavingOrEnablingThem() {
+        var rows = new HashMap<String, SystemSetting>();
+        var repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString())).thenAnswer(call -> Optional.ofNullable(rows.get(call.getArgument(0))));
+        Mockito.when(repository.findAll()).thenAnswer(call -> new ArrayList<>(rows.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class))).thenAnswer(call -> {
+            SystemSetting row = call.getArgument(0);
+            rows.put(row.getSettingKey(), row);
+            return row;
+        });
+        var service = newService(repository);
+        var template = service.getRuntimeAgentSettingsJsonTemplate("codex");
+        service.updateRuntimeSettings(codexSettings(template, true));
+        for (String invalid : java.util.List.of("{\"env\":{\"OPENAI_API_KEY\":\"private-value\"}}",
+                "{\"approval\":{}}", "{\"context\":{}}", "{\"mcp_servers\":{}}", "{\"mcp_servers.test\":{}}",
+                "null", "[]", "{} {}", "{private-value")) {
+            var failure = Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
+                    () -> service.updateRuntimeSettings(codexSettings(invalid, null)));
+            Assertions.assertFalse(failure.getMessage().contains("private-value"));
+            Assertions.assertEquals(template, service.getRuntimeAgentSettingsJson("codex"));
+        }
+        service.updateRuntimeSettings(codexSettings("{\"env\":{}}", false));
+        Assertions.assertThrows(ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.updateRuntimeSettings(codexSettings(null, true)));
+        service.updateRuntimeSettings(codexSettings("", true));
+    }
+
+    private UpdateRuntimeSettingsCommand codexSettings(String json, Boolean enabled) {
+        return new UpdateRuntimeSettingsCommand(null, "codex", null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, json, enabled, null, null, null, "tester");
+    }
+
+    @Test
     void localGitIdentityUsesEffectiveDefaultsWithoutStoredRows() {
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());

@@ -171,7 +171,7 @@ class GateAskProcessOwnershipTest {
         var adapter = new AcpRuntimeAdapter(processes, settings, mapper);
         var continuationProcess = stubProcess(continuation, attempt.getAgentSessionId());
         var chatProcess = stubProcess(chat, OLD_SESSION);
-        doReturn(chatProcess, continuationProcess).when(launcher).start(eq("claude"), eq(workspace), eq(run.getId()),
+        doReturn(chatProcess, continuationProcess).when(launcher).startRun(eq("claude"), eq(workspace), eq(run.getId()),
                 nullable(Path.class));
         var users = mock(UserRepository.class);
         when(users.findByUsername(actor.getUsername())).thenReturn(Optional.of(actor));
@@ -228,7 +228,7 @@ class GateAskProcessOwnershipTest {
     void historicalGateEndpointsConflictWhileMcpContinuationOwnsProcess() throws Exception {
         setUp(true);
         doReturn(stubProcess(continuation, attempt.getAgentSessionId())).when(launcher)
-                .start(eq("claude"), eq(workspace), eq(run.getId()), nullable(Path.class));
+                .startRun(eq("claude"), eq(workspace), eq(run.getId()), nullable(Path.class));
         var authorization = mock(AuthorizationService.class);
         org.mockito.Mockito.doCallRealMethod().when(authorization).requireGateRespondSnapshot(eq(historicalGateId), nullable(User.class));
         when(authorization.requireGateRespond(eq(historicalGateId), nullable(User.class)))

@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -27,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 public class AcpClientSideConnection implements AutoCloseable {
@@ -42,6 +44,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     private final UUID runId;
     private final boolean diagnostic;
     private final Map<String, CompletableFuture<JsonNode>> commandLists;
+    private final Supplier<Map<String, Object>> sessionMeta;
     private volatile JsonNode agentInfo;
     private volatile JsonNode agentCapabilities;
     private final Object activityLock = new Object();
@@ -62,24 +65,27 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
             RunActivityRegistry activities, UUID runId) {
-        this(process, workspaceRoot, objectMapper, codingAgent, activities, runId, null);
+        this(process, workspaceRoot, objectMapper, codingAgent, activities, runId, null, null);
     }
 
     AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
-            RunActivityRegistry activities, UUID runId, Runnable confirmExitBeforeClose) {
-        this(process, workspaceRoot, objectMapper, codingAgent, activities, runId, confirmExitBeforeClose, false);
+            RunActivityRegistry activities, UUID runId, Runnable confirmExitBeforeClose,
+            Supplier<Map<String, Object>> sessionMeta) {
+        this(process, workspaceRoot, objectMapper, codingAgent, activities, runId, confirmExitBeforeClose, sessionMeta, false);
     }
 
     public static AcpClientSideConnection forDiagnostics(Process process, Path workspaceRoot, ObjectMapper mapper) {
-        return new AcpClientSideConnection(process, workspaceRoot, mapper, null, null, null, null, true);
+        return new AcpClientSideConnection(process, workspaceRoot, mapper, null, null, null, null, null, true);
     }
 
     private AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
-            RunActivityRegistry activities, UUID runId, Runnable confirmExitBeforeClose, boolean diagnostic) {
+            RunActivityRegistry activities, UUID runId, Runnable confirmExitBeforeClose,
+            Supplier<Map<String, Object>> sessionMeta, boolean diagnostic) {
         this.diagnostic = diagnostic;
         commandLists = diagnostic ? new ConcurrentHashMap<>() : Map.of();
         this.activities = activities;
         this.runId = runId;
+        this.sessionMeta = sessionMeta == null ? () -> null : sessionMeta;
         this.codingAgent = codingAgent;
         this.objectMapper = objectMapper;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
@@ -131,7 +137,7 @@ public class AcpClientSideConnection implements AutoCloseable {
         prepareMcp(mcpServers, false);
         NewSessionResult result = await(client.call(
                 "session/new",
-                new NewSessionParams(cwd.toAbsolutePath().normalize().toString(), mcpServers),
+                new NewSessionParams(cwd.toAbsolutePath().normalize().toString(), mcpServers, sessionMeta.get()),
                 NewSessionResult.class,
                 timeout
         ));
@@ -151,7 +157,7 @@ public class AcpClientSideConnection implements AutoCloseable {
         try {
             LoadSessionResult result = await(client.call(
                     "session/load",
-                    new LoadSessionParams(cwd.toAbsolutePath().normalize().toString(), mcpServers, sessionId),
+                    new LoadSessionParams(cwd.toAbsolutePath().normalize().toString(), mcpServers, sessionId, sessionMeta.get()),
                     LoadSessionResult.class,
                     timeout
             ));
@@ -468,22 +474,15 @@ public class AcpClientSideConnection implements AutoCloseable {
         Path path = Path.of(rawPath == null ? "" : rawPath).toAbsolutePath().normalize();
         TurnScope scope = activeTurn.get();
         List<Path> readOnlyRoots = scope == null ? List.of() : scope.readOnlyRoots();
-        if (!readOnlyRoots.isEmpty()) {
-            Path resolved = resolvedPath(path);
-            boolean inReadOnlyRoot = readOnlyRoots.stream().anyMatch(resolved::startsWith);
-            if (inReadOnlyRoot) {
-                if (write) throw new AcpRuntimeException("ACP_WRITE_DENIED", "Benchmark input workspaces are read-only");
-                return resolved;
-            }
-            // Do not let an input symlink grant access beyond the explicitly permitted roots.
-            if (!resolved.startsWith(resolvedPath(workspaceRoot))) {
-                throw new AcpRuntimeException("ACP_PATH_DENIED", "ACP file path escapes permitted workspaces");
-            }
+        Path resolved = resolvedPath(path);
+        if (readOnlyRoots.stream().anyMatch(resolved::startsWith)) {
+            if (write) throw new AcpRuntimeException("ACP_WRITE_DENIED", "Benchmark input workspaces are read-only");
+            return resolved;
         }
-        if (!path.startsWith(workspaceRoot)) {
+        if (!path.startsWith(workspaceRoot) || !resolved.startsWith(resolvedPath(workspaceRoot))) {
             throw new AcpRuntimeException("ACP_PATH_DENIED", "ACP file path escapes run workspace");
         }
-        return path;
+        return resolved;
     }
 
     private static Path resolvedPath(Path path) {
@@ -682,7 +681,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     record ClientInfo(String name, String version) {
     }
 
-    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     record ClientCapabilities(FsCapability fs, boolean terminal, Map<String, Object> subagents) {
     }
 
@@ -693,14 +692,18 @@ public class AcpClientSideConnection implements AutoCloseable {
     record InitializeResult(int protocolVersion, JsonNode agentInfo, JsonNode agentCapabilities) {
     }
 
-    record NewSessionParams(String cwd, List<AcpMcpServer> mcpServers) {
+    record NewSessionParams(String cwd, List<AcpMcpServer> mcpServers,
+                            @JsonInclude(JsonInclude.Include.NON_NULL)
+                            @JsonProperty("_meta") Map<String, Object> meta) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record NewSessionResult(String sessionId, SessionModelState models, List<ConfigOption> configOptions) {
     }
 
-    record LoadSessionParams(String cwd, List<AcpMcpServer> mcpServers, String sessionId) {
+    record LoadSessionParams(String cwd, List<AcpMcpServer> mcpServers, String sessionId,
+                             @JsonInclude(JsonInclude.Include.NON_NULL)
+                             @JsonProperty("_meta") Map<String, Object> meta) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
