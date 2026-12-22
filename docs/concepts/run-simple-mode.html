@@ -1,0 +1,1689 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Simple Mode · HG SDLC · Макет запуска</title>
+  <style>
+    body { margin: 0; background: light-dark(#fff, #202020); }
+    #rsm-demo { height: 100vh; height: 100dvh; display: flex; flex-direction: column }
+    #rsm-demo .app { flex: 1; min-height: 0 }
+    #rsm-demo .preview-controls { flex: none; max-height: 28dvh; overflow-y: auto }
+    #rsm-demo .log-body.expanded { max-height: min(440px, 42dvh) }
+    #rsm-demo .compose textarea { max-height: min(140px, 22dvh) }
+    @media (max-height: 500px) {
+      #rsm-demo .preview-controls { max-height: 15dvh }
+      #rsm-demo .top { max-height: 20dvh; overflow: auto }
+      #rsm-demo .dock { padding-block: 4px }
+    }
+  </style>
+</head>
+<body>
+<div id="rsm-demo" lang="ru">
+  <style>
+    #rsm-demo {
+      --bg: light-dark(#fff,#202020);
+      --paper: light-dark(#fff,#202020);
+      --ink: light-dark(#1d1d1e,#f1f1f1);
+      --muted: light-dark(#575759,#bbb);
+      --dim: light-dark(#6b6b6e,#acacae);
+      --line: light-dark(#e9e9ea,#383838);
+      --strong: light-dark(#dadadc,#464646);
+      --subtle: light-dark(#f8f8f8,#262626);
+      --soft: light-dark(#f1f1f1,#303030);
+      --primary-hg: var(--ink);
+      --inverse: var(--paper);
+      --brand: light-dark(#047857, #34d399);
+      --mint: light-dark(#eaf8f3, #10332a);
+      --blue: light-dark(#1d4ed8, #60a5fa);
+      --ice: light-dark(#edf2fc, #11203a);
+      --amber: light-dark(#b45309, #f59e0b);
+      --sand: light-dark(#fff7e7, #372910);
+      --red: light-dark(#b91c1c, #f87171);
+      --rose: light-dark(#fff3f2, #34191d);
+      --purple: light-dark(#7034b4, #c3a9ff);
+      --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+      --shadow: 0 1px 2px light-dark(#1018280e,#0002);
+      --column: 788px;
+      --space: 21px;
+      container: runmock / inline-size;
+      position: relative; background: var(--paper);
+      font: 13.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+      color: var(--ink);
+      overflow-wrap: anywhere;
+      -webkit-font-smoothing: antialiased;
+    }
+    #rsm-demo *, #rsm-demo *::before, #rsm-demo *::after { box-sizing: border-box }
+    #rsm-demo :is(h1,h2,p,pre,dl,dt,dd,form) { margin: 0; font: inherit; color: inherit }
+    #rsm-demo [hidden] { display: none !important }
+    #rsm-demo :is(button,input,textarea,select) { font: inherit; color: inherit; margin: 0; min-width: 0; max-width: 100% }
+    #rsm-demo :is(button,select,summary) { cursor: pointer }
+    #rsm-demo button {
+      display: inline-flex; gap: 7px; align-items: center; justify-content: center;
+      padding: 5px 10px; min-height: 32px; font-size: 12.5px; font-weight: 500; line-height: 1.4;
+      border-radius: 9px; border: 1px solid var(--line); background: var(--paper); text-align: center;
+    }
+    #rsm-demo button:enabled:hover { background: var(--subtle); border-color: var(--strong); color: var(--ink) }
+    #rsm-demo button:disabled { cursor: default; opacity: .55 }
+    #rsm-demo :focus-visible { outline: 2px solid var(--primary-hg); outline-offset: 1px }
+    #rsm-demo select { font-size: 12.5px; padding: 4px 8px; min-height: 28px; background: var(--paper); border: 1px solid var(--line); border-radius: 9px }
+    #rsm-demo .cta { background: var(--ink); border-color: var(--ink); color: var(--paper); box-shadow: none }
+    #rsm-demo .cta:enabled:hover { background: var(--muted); border-color: var(--muted); color: var(--paper) }
+    #rsm-demo .mode-row .cta { color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 18px }
+    #rsm-demo .mode-row .cta:enabled:hover { background: var(--subtle); border-color: var(--strong); color: var(--ink) }
+    #rsm-demo .mode-row .cta svg:first-child { display: none }
+    #rsm-demo .quiet { padding: 3px 6px; border-color: transparent; background: transparent; color: var(--muted); min-height: 24px; font-size: 11.5px }
+    #rsm-demo svg { width: 14px; height: 14px; flex: none; display: block }
+    #rsm-demo .flex { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+    #rsm-demo .flex > * { min-width: 0 }
+    #rsm-demo .between { justify-content: space-between }
+    #rsm-demo .small { font-size: 11.5px; color: var(--muted); font-weight: 450 }
+    #rsm-demo .good { color: var(--brand) }
+    #rsm-demo .bad { color: var(--red) }
+    #rsm-demo .demo-bar { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 10px; background: var(--subtle); color: var(--muted); font-size: 12px }
+    #rsm-demo .samples {
+      display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 6px;
+      padding: 0 max(10px, (100% - 940px) / 2) 12px; background: var(--subtle);
+    }
+    #rsm-demo .samples button {
+      display: grid; align-content: start; justify-content: stretch; gap: 3px; padding: 8px 10px;
+      text-align: left; font-size: 12px; line-height: 1.4; font-weight: 500;
+    }
+    #rsm-demo .samples button > span:first-child { font-size: 11px; color: var(--dim); display: flex; align-items: center; gap: 6px }
+    #rsm-demo .samples button[aria-pressed=true] { border-color: var(--brand); background: var(--mint); box-shadow: inset 0 0 0 .5px var(--brand) }
+    #rsm-demo .samples button[aria-pressed=true] > span:first-child { color: var(--brand); font-weight: 600 }
+    #rsm-demo .samples button svg { width: 13px; height: 13px; margin-left: auto }
+    #rsm-demo .samples button[aria-pressed=false] svg { visibility: hidden }
+    @container runmock (max-width: 760px) {
+      #rsm-demo .samples { grid-template-columns: repeat(2, minmax(0,1fr)); padding: 0 6px 8px }
+      #rsm-demo .samples button { padding: 6px 8px; gap: 2px }
+    }
+    #rsm-demo .scenarios, #rsm-demo .modes { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--soft) }
+    #rsm-demo :is(.scenarios,.modes) button { background: transparent; border: none; color: var(--muted); min-height: 28px; padding: 4px 10px; border-radius: 8px }
+    #rsm-demo :is(.scenarios,.modes) button[aria-pressed=true] {
+      color: var(--ink); background: var(--paper); box-shadow: 0 1px 3px #1018281a, 0 0 0 1px var(--line);
+    }
+    #rsm-demo .app { display: flex; background: var(--bg); border-top: 1px solid var(--line); }
+    #rsm-demo:fullscreen { display: flex; flex-direction: column; width: 100%; height: 100%; background: var(--paper); }
+    #rsm-demo:fullscreen .app { height: 100%; border: 0 }
+    #rsm-demo.focus-mode .preview-controls { display: none }
+    #rsm-demo .sider { flex: 0 0 59px; background: var(--subtle); border-right: 1px solid var(--line);
+      padding: 8px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; scrollbar-width: thin }
+    #rsm-demo .app.wide-nav .sider { flex-basis: 240px }
+    #rsm-demo .app:not(.wide-nav) .sider :is(span,.side-group) { display: none }
+    #rsm-demo .logo-row, #rsm-demo .side-item { display: flex; align-items: center; justify-content: center; gap: 12px; font-weight: 600 }
+    #rsm-demo .logo-row { margin: 6px 0 10px }
+    #rsm-demo .logo-row small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400 }
+    #rsm-demo .logo-row b { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; letter-spacing: -.3px; font-size: 12px;
+      color: var(--inverse); background: var(--ink) }
+    #rsm-demo .side-group { padding: 14px 12px 6px; color: var(--dim); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .12em }
+    #rsm-demo .side-item { margin: 3px; min-height: 36px; border-radius: 10px; color: var(--muted) }
+    #rsm-demo .side-item svg { width: 16px; height: 16px }
+    #rsm-demo .side-item.active { background: var(--line); color: var(--ink) }
+    #rsm-demo .wide-nav :is(.logo-row,.side-item) { justify-content: start; padding-inline: 12px }
+    #rsm-demo .side-end { margin-top: auto; border-top: 1px solid var(--line) }
+    #rsm-demo .side-end b { display: grid; place-items: center; border-radius: 50%; width: 24px; height: 24px; color: var(--ink); background: var(--strong); font-size: 11px }
+    #rsm-demo .top { flex: none; min-height: 56px; padding: 10px 18px; background: var(--paper); z-index: 8 }
+    #rsm-demo .trail { color: var(--dim) }
+    #rsm-demo .trail span:nth-child(3) { color: var(--ink); font-weight: 550 }
+    #rsm-demo .trail button { color: var(--ink) }
+    #rsm-demo .trail button svg { width: 17px; height: 17px }
+    #rsm-demo .popup { position: relative }
+    #rsm-demo .dropdown { position: absolute; z-index: 3; right: 0; top: calc(100% + 4px); background: var(--paper); border-radius: 13px; padding: 5px;
+      box-shadow: 0 8px 24px #10182824; border: 1px solid var(--line); width: max-content; max-width: min(250px, 82cqw) }
+    #rsm-demo .dropdown button { display: flex; width: 100%; justify-content: flex-start; border-color: transparent; text-align: left }
+    #rsm-demo #rsm-command { margin: 12px auto 0; max-width: min(var(--column),100% - 24px); background: var(--sand); padding: 11px 14px; border: 1px solid var(--line); border-radius: 6px }
+    #rsm-demo #rsm-command p { margin: 4px 0 10px }
+    #rsm-demo .tag, #rsm-demo .file {
+      display: inline-flex; align-items: center; gap: 5px; padding: 0 7px; min-height: 20px;
+      border: 1px solid var(--line); background: var(--subtle); border-radius: 7px;
+      font-size: 11.5px; font-weight: 500; color: var(--muted); letter-spacing: .02em;
+    }
+    #rsm-demo .tag:not(.neutral) { color: var(--tone); border-color: transparent; background: var(--tint) }
+    #rsm-demo .info { --tone: var(--blue); --tint: var(--ice) }
+    #rsm-demo .err { --tone: var(--red); --tint: var(--rose) }
+    #rsm-demo .warn { --tone: var(--amber); --tint: var(--sand) }
+    #rsm-demo .ok { --tone: var(--brand); --tint: var(--mint) }
+    #rsm-demo .workspace { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--paper) }
+    #rsm-demo .feed { min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; scroll-padding-block: 20px }
+    #rsm-demo .conversation {
+      width: min(var(--column),100% - 48px); margin: 20px auto 16px; display: flex;
+      flex-direction: column; gap: var(--space); font-size: 14px; line-height: 1.55;
+    }
+    #rsm-demo .intro { padding-bottom: 20px; border-bottom: 1px solid var(--line) }
+    #rsm-demo .label { font-size: 12.5px; font-weight: 500; color: var(--muted) }
+    #rsm-demo #rsm-task { font-size: 19px; line-height: 1.42; font-weight: 550; letter-spacing: -.025em; margin: 7px 0 12px }
+    #rsm-demo .flow-label { font-size: 12px; color: var(--dim) }
+    #rsm-demo .flow-label code { color: var(--muted); font-size: 11.5px; padding: 2px 6px; border-radius: 5px; background: var(--subtle) }
+    #rsm-demo .exec-head { margin: 0 0 7px; background: var(--paper) }
+    #rsm-demo .exec-head .label + span:before { content: "·"; color: var(--dim) }
+    #rsm-demo .exec-head .tag { min-height: 18px; font-size: 11px }
+    #rsm-demo .execution h1 { font-size: 17px; font-weight: 600; line-height: 1.45; letter-spacing: -.02em; margin-bottom: 9px }
+    #rsm-demo h2 { font-size: 14px; font-weight: 600; line-height: 1.45 }
+    #rsm-demo p { line-height: 1.55 }
+    #rsm-demo .facts { display: grid; grid-template-columns: minmax(150px, 30%) 1fr; gap: 8px 10px; border-radius: 12px; background: var(--subtle); margin-top: 16px; padding: 14px 16px; font-size: 13px }
+    #rsm-demo .facts dd { min-width: 0 }
+    #rsm-demo .facts dt { color: var(--muted) }
+    #rsm-demo .caption { color: var(--dim); font-size: 11px; font-weight: 550 }
+    #rsm-demo .checks { display: grid; gap: 5px; margin: 6px 0 8px }
+    #rsm-demo .checked { display: flex; gap: 9px; align-items: flex-start }
+    #rsm-demo .checked svg { color: var(--brand); margin-top: 4px }
+    #rsm-demo .notice { margin: 12px 0 0; color: var(--muted); display: flex; gap: 8px; align-items: flex-start }
+    #rsm-demo .notice svg { margin-top: 4px; color: var(--tone) }
+    #rsm-demo .notice.ok { color: var(--ink); margin-top: 10px }
+    #rsm-demo .notice.ok svg { display: none }
+    #rsm-demo .log { margin: 16px 0 0; border-radius: 14px; border: 1px solid var(--line); background: var(--subtle) }
+    #rsm-demo .box-top { padding: 8px 12px; gap: 6px; font-size: 12.5px }
+    #rsm-demo .log .box-top { padding: 8px 10px 8px 15px; color: var(--muted) }
+    #rsm-demo .log strong { font-weight: 550; color: var(--ink) }
+    #rsm-demo .log .quiet { font-size: 12px; padding: 4px 6px }
+    #rsm-demo .log-actions { gap: 3px }
+    #rsm-demo .log-body { border-top: 1px solid var(--line); padding: 10px 15px 11px; scrollbar-width: thin; scrollbar-color: var(--strong) transparent }
+    #rsm-demo .log-body.expanded { max-height: 385px; overflow: auto; overscroll-behavior: contain }
+    #rsm-demo .entry { display: grid; grid-template-columns: 3ch 8ch minmax(0,1fr); gap: 14px; font: 12px/1.76 var(--mono); white-space: pre-wrap }
+    #rsm-demo .entry time, #rsm-demo .line-number { color: var(--dim); font-variant-numeric: tabular-nums }
+    #rsm-demo .line-number { text-align: right; user-select: none }
+    #rsm-demo .entry .passed { color: var(--brand) }
+    #rsm-demo .log-nav { padding: 6px 12px; border-top: 1px solid var(--line) }
+    #rsm-demo .suggest { align-self: flex-start; font-size: 12.5px; min-height: 30px; padding: 5px 12px; border-radius: 20px; color: var(--muted); font-weight: 450 }
+    #rsm-demo .suggest::after { content: "↗"; font-size: 13px; line-height: 1 }
+    #rsm-demo #rsm-history:empty { display: none }
+    #rsm-demo .dialog-line { display: flex; margin: 16px 0; white-space: pre-wrap }
+    #rsm-demo .dialog-line.mine { justify-content: end }
+    #rsm-demo .dialog-line.mine span { max-width: 82%; padding: 9px 15px; background: var(--soft); border-radius: 18px }
+    #rsm-demo textarea { font: inherit; background: var(--paper); border: 1px solid var(--strong); border-radius: 10px; padding: 9px 12px; width: 100%; display: block; resize: vertical; min-height: 54px }
+    #rsm-demo textarea::placeholder { color: var(--dim); opacity: 1 }
+    #rsm-demo .dock { flex: none; width: min(var(--column),100% - 48px); margin: 0 auto; padding: 10px 0 max(18px, env(safe-area-inset-bottom)); background: var(--paper) }
+    #rsm-demo .compose { border-radius: 23px; border: 1px solid var(--strong); padding: 12px 12px 10px 16px; background: var(--paper);
+      box-shadow: 0 2px 5px light-dark(#00000008,#0002), 0 6px 24px light-dark(#00000008,#0002) }
+    #rsm-demo .compose:focus-within { border-color: color-mix(in srgb,var(--ink) 32%, var(--paper)) }
+    #rsm-demo .compose textarea { display: block; width: 100%; min-height: 32px; max-height: 140px; resize: none; padding: 2px 0; font-size: 15px; line-height: 1.45; border: 0; border-radius: 0 }
+    #rsm-demo .compose textarea:focus-visible { outline: none }
+    #rsm-demo .compose-tools { display: flex; align-items: center; gap: 12px; margin-top: 7px; color: var(--muted) }
+    #rsm-demo #rsm-channel { min-width: 0; flex: 1; flex-wrap: nowrap; gap: 7px }
+    #rsm-demo #rsm-channel select { min-width: 0; max-width: calc(100% - 22px); border: 0; background: var(--paper); font-size: 12px; padding-inline: 0; border-radius: 4px }
+    #rsm-demo .send { padding: 0; width: 34px; height: 34px; min-height: 34px; border-radius: 50%; flex: none }
+    #rsm-demo .send svg { width: 20px; height: 20px }
+    #rsm-demo .send:disabled { background: var(--strong); color: var(--paper); border-color: transparent; opacity: 1 }
+    #rsm-demo .feedback { position: absolute; bottom: 132px; left: 50%; transform: translateX(-50%); z-index: 20; background: var(--ink); color: var(--paper); box-shadow: var(--shadow); padding: 7px 14px; border-radius: 10px; font-size: 12px; pointer-events: none; width: max-content; max-width: 92% }
+    #rsm-demo .copy-dialog { width: min(440px,100% - 30px); background: var(--paper); color: var(--ink); border: 1px solid var(--line); padding: 18px; border-radius: 16px; font-size: 14px }
+    #rsm-demo .copy-dialog::backdrop { background: #0006 }
+    #rsm-demo .copy-dialog textarea { margin-block: 12px; font: 12px/1.5 var(--mono) }
+    #rsm-demo .copy-dialog p { margin-top: 6px }
+    #rsm-demo.focus-mode :is(.demo-bar,.samples,.sider,.top,.intro,#rsm-command) { display: none }
+    #rsm-demo.focus-mode .conversation { width: calc(100% - 48px); max-width: none; margin-top: 0 }
+    #rsm-demo.focus-mode .exec-head { position: sticky; top: 0; z-index: 5; border-bottom: 1px solid var(--line); padding-block: 12px; margin-bottom: 16px }
+    #rsm-demo.focus-mode .feed { scroll-padding-top: 74px }
+    #rsm-demo.focus-mode .workbench { grid-template-columns: minmax(220px,19%) minmax(0,1fr) }
+    #rsm-demo.focus-mode .diff { font-size: 13px }
+    #rsm-demo.focus-mode #rsm-history { width: min(var(--column),100%); margin: auto }
+    #rsm-demo.focus-mode .suggest { align-self: center }
+    #rsm-demo .workbench { display: grid; grid-template-columns: minmax(155px,26%) minmax(0,1fr); border: 1px solid var(--line); border-radius: 12px; margin-top: 12px }
+    #rsm-demo .files { border-right: 1px solid var(--line); padding: 7px }
+    #rsm-demo .files button { border: 0; font: 11px/1.45 var(--mono); padding: 6px; width: 100%; justify-content: start; text-align: left }
+    #rsm-demo .files button[aria-pressed=true] { background: var(--ice); color: var(--blue) }
+    #rsm-demo .files h2 { margin: 0 6px 6px }
+    #rsm-demo .code-area { min-width: 0; container: codepane / inline-size }
+    #rsm-demo .gate-bar { margin: 10px 0 0 }
+    #rsm-demo .review-buttons { justify-content: end }
+    #rsm-demo .gate-form { display: grid; gap: 10px; margin-top: 10px }
+    #rsm-demo .gate-form label { display: grid; gap: 6px; align-items: start; justify-items: start }
+    #rsm-demo .gate-form .cta { justify-self: start }
+    #rsm-demo .diff { border-top: 1px solid var(--line); padding: 9px 0; font: 12px/1.75 var(--mono) }
+    #rsm-demo .code-row { display: grid; grid-template-columns: 36px 22px 1fr 32px; width: 100%; align-items: start;
+      white-space: pre-wrap; font: inherit; border: 0; border-radius: 0; background: var(--subtle); padding: 2px 7px; text-align: left; min-height: 25px; gap: 0 }
+    #rsm-demo .code-row.add { background: var(--mint) }
+    #rsm-demo .code-row.del { background: var(--rose) }
+    #rsm-demo .code-row :is(.num,.op) { text-align: center; user-select: none }
+    #rsm-demo .num, #rsm-demo .code-row svg { color: var(--muted) }
+    #rsm-demo .code-row svg { margin: 3px auto }
+    #rsm-demo .code-row[aria-expanded=true], #rsm-demo .code-row:enabled:hover { background: var(--ice); box-shadow: inset 3px 0 var(--blue) }
+    #rsm-demo .code-row:is([aria-expanded=true],:enabled:hover) svg { color: var(--blue) }
+    #rsm-demo code { font: inherit; font-family: var(--mono); font-size: .96em; direction: ltr; background: none; color: inherit; padding: 0; white-space: pre-wrap }
+    #rsm-demo code b { color: var(--purple); font-weight: 550 }
+    #rsm-demo .thread { margin: 9px 15px; padding: 10px 13px; border: 1px solid var(--line);
+      border-radius: 8px; font: 13px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif }
+    #rsm-demo .thread p, #rsm-demo .pick { white-space: pre-wrap }
+    #rsm-demo .thread p { margin: 5px 0 }
+    #rsm-demo .archive { margin-top: 12px; font-size: 13px }
+    #rsm-demo .archive summary { color: var(--brand); cursor: pointer; font-weight: 550; padding: 6px 0 }
+    #rsm-demo .archive p { padding: 5px 10px; white-space: pre-wrap }
+    #rsm-demo .reply { padding: 8px 0 0 12px; border-top: 1px solid var(--line); margin-top: 7px }
+    #rsm-demo .editor textarea, #rsm-demo .decision textarea { margin: 9px 0 }
+    #rsm-demo .actions { justify-content: end }
+    #rsm-demo .decision { padding: 15px; border-radius: 10px; background: var(--subtle); margin-top: 12px }
+    #rsm-demo .decision p { margin: 5px 0 12px }
+    #rsm-demo .pick { display: flex; gap: 8px; margin: 8px 0; align-items: baseline; font-size: 13px }
+    #rsm-demo input[type=checkbox] { flex: 0 0 auto; accent-color: var(--brand) }
+    #rsm-demo .cause { border-radius: 9px; padding: 13px 15px; box-shadow: inset 3px 0 var(--red); background: var(--rose); margin: 15px 0 }
+    #rsm-demo .cause .flex { font-size: 13px; color: var(--red); font-weight: 600 }
+    #rsm-demo pre { font: 12px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 }
+    #rsm-demo .cause .quiet { color: var(--red); font-size: 12px; padding: 2px 4px }
+    #rsm-demo .classic {
+      display: grid;
+      gap: 6px;
+      grid-template-columns: minmax(194px, min(24%, 280px)) minmax(0, 1fr) minmax(215px, min(26%, 300px));
+      color: var(--ink);
+      font-size: 12.5px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+      align-items: stretch;
+      min-width: 0;
+    }
+    #rsm-demo .classic [data-tint="ok"] { --cl-tone: var(--brand) }
+    #rsm-demo .classic [data-tint="info"] { --cl-tone: var(--blue) }
+    #rsm-demo .classic [data-tint="warn"] { --cl-tone: var(--amber) }
+    #rsm-demo .classic [data-tint="err"] { --cl-tone: var(--red) }
+    #rsm-demo .classic .cl-box {
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: var(--paper);
+    }
+    #rsm-demo .classic .cl-head,
+    #rsm-demo .classic .cl-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--line);
+    }
+    #rsm-demo .classic .cl-head {
+      justify-content: space-between;
+      min-height: 37px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    #rsm-demo .classic .cl-tabs { padding: 0 4px; font-size: 12.5px; gap: 0 }
+    #rsm-demo .classic .cl-tabs > span { padding: 7px 10px; border-bottom: 2px solid transparent }
+    #rsm-demo .classic .cl-tabs > span.cl-chosen { border-color: currentColor; color: var(--blue) }
+    #rsm-demo .classic .cl-history,
+    #rsm-demo .classic .cl-facts { display: grid; padding: 12px; gap: 10px }
+    #rsm-demo .classic .cl-group,
+    #rsm-demo .classic .cl-label {
+      text-transform: uppercase;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: .06em;
+    }
+    #rsm-demo .classic .cl-group { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; letter-spacing: .08em; font-weight: 700 }
+    #rsm-demo .classic .cl-group::after { content: ""; height: 1px; flex: 1; background: var(--line) }
+    #rsm-demo .classic .cl-field {
+      display: grid;
+      align-content: start;
+      min-width: 0;
+      gap: 4px;
+      padding: 8px 9px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: linear-gradient(160deg, var(--paper), var(--soft));
+    }
+    #rsm-demo .classic .cl-field:first-of-type,
+    #rsm-demo .classic .cl-field[data-tint] { border-color: color-mix(in srgb, var(--cl-tone, var(--blue)) 30%, var(--line)) }
+    #rsm-demo .classic .cl-value { min-width: 0; font: 600 12px/1.35 var(--mono) }
+    #rsm-demo .classic .cl-middle { display: flex; flex-direction: column; min-width: 0; gap: 6px }
+    #rsm-demo .classic .cl-canvas { display: flex; flex-direction: column; flex: 1 }
+    #rsm-demo .classic .cl-graph {
+      background: radial-gradient(var(--line) 1px, transparent 1px) 0 0/14px 14px, var(--subtle);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      flex: 1;
+      gap: 1px;
+      padding: 16px;
+      color: var(--brand);
+    }
+    #rsm-demo .classic .cl-graph > svg { width: 16px; height: 16px; flex-shrink: 0 }
+    #rsm-demo .classic .cl-node {
+      width: min(250px, 100%);
+      font-size: 12px;
+      line-height: 1.35;
+      color: var(--ink);
+      border: 1px solid var(--cl-tone, var(--line));
+      border-left: 4px solid var(--cl-tone, var(--muted));
+      border-radius: 6px;
+      background: var(--paper);
+      padding: 7px 10px;
+    }
+    #rsm-demo .classic .cl-node-title { display: flex; align-items: start; gap: 4px; flex-wrap: wrap; justify-content: space-between; font-weight: 600 }
+    #rsm-demo .classic .cl-node-title > em { font: 600 10px/16px var(--mono); color: var(--paper); background: var(--cl-tone, var(--muted)); padding: 0 6px; border-radius: 8px }
+    #rsm-demo .classic .cl-type { color: var(--muted); font-size: 11px; margin-top: 2px }
+    #rsm-demo .classic .cl-id { color: var(--muted); font: 10.5px/1.4 var(--mono); margin-top: 4px }
+    #rsm-demo .classic .cl-details { display: grid; grid-template-columns: minmax(0, 35%) minmax(0, 1fr); gap: 1px; margin: 10px; background: var(--line); border: 1px solid var(--line); border-radius: 4px; font-size: 12px }
+    #rsm-demo .classic .cl-details > dt,
+    #rsm-demo .classic .cl-details > dd { padding: 6px 9px; margin: 0; font-size: inherit; background: var(--paper) }
+    #rsm-demo .classic .cl-details > dt { color: var(--muted); background: var(--subtle) }
+    #rsm-demo .classic .cl-history { padding: 10px; gap: 8px }
+    #rsm-demo .classic .cl-event {
+      display: grid;
+      grid-template-columns: 8px minmax(0, 1fr);
+      gap: 4px 8px;
+      border: 1px solid var(--line);
+      background: var(--subtle);
+      border-radius: 8px;
+      padding: 6px 8px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    #rsm-demo .classic .cl-event::before { content: ""; width: 8px; height: 8px; background: var(--cl-tone, var(--muted)); border-radius: 50%; margin-top: 4px }
+    #rsm-demo .classic .cl-meta { grid-column: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 11px; font-weight: 400; color: var(--muted) }
+    #rsm-demo .classic .cl-meta > span:last-child { margin-left: auto }
+    #rsm-demo .classic .cl-footer { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; padding-top: 6px }
+    @container runmock (max-width: 890px) {
+      #rsm-demo .classic { grid-template-columns: minmax(0, 1fr) }
+      #rsm-demo .classic .cl-facts { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 6px; padding: 8px }
+      #rsm-demo .classic .cl-history { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)) }
+    }
+    @container runmock (max-width: 490px) {
+      #rsm-demo .classic .cl-details { grid-template-columns: minmax(0, 1fr) }
+      #rsm-demo .classic .cl-field { padding: 6px }
+      #rsm-demo .classic .cl-facts { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+      #rsm-demo .classic .cl-value > span { white-space: normal; min-height: 20px; height: auto }
+    }
+    #rsm-demo .classic { padding: 18px; min-width: 0 }
+    #rsm-demo .publication { display: grid; grid-template-columns: minmax(150px, 26%) repeat(2, minmax(0,1fr)); gap: 8px; margin: 12px 0 }
+    #rsm-demo .publication > div { display: grid; align-content: center; gap: 5px; background: var(--paper); border: 1px solid var(--line); padding: 9px 12px; border-radius: 10px }
+    #rsm-demo .publication > .ok { background: var(--subtle) }
+    #rsm-demo .publication > .warn { background: var(--sand) }
+    #rsm-demo .publication > .err { background: var(--rose) }
+    #rsm-demo .publication svg { color: var(--tone) }
+    #rsm-demo .archive { border-top: 1px solid var(--line); padding-top: 4px }
+    #rsm-demo .archive summary { color: var(--muted); font-weight: 500 }
+    #rsm-demo .cause { box-shadow: none; border: 1px solid color-mix(in srgb, var(--red) 24%, transparent); border-radius: 6px; margin: 10px 0 }
+    #rsm-demo .cause .small { margin-block: 4px }
+    #rsm-demo .cause pre { font-size: 11.5px }
+    #rsm-demo .files .small { padding: 4px }
+    @container codepane (max-width: 480px) {
+      #rsm-demo .code-row { grid-template-columns: 24px 12px minmax(0,1fr) 22px; padding: 2px }
+      #rsm-demo .diff { font-size: 11px }
+    }
+    @container runmock (max-width: 1030px) {
+      #rsm-demo .home { display: none }
+      #rsm-demo .top { padding: 9px 14px }
+      #rsm-demo .classic { padding: 10px }
+    }
+    @container runmock (max-width: 890px) {
+      #rsm-demo .top { min-height: 0 }
+      #rsm-demo .trail { gap: 6px; font-size: 12px }
+      #rsm-demo .mode-row { gap: 6px }
+      #rsm-demo .modes button { font-size: 12px; padding: 4px 7px }
+      #rsm-demo .demo-bar > span { display: none }
+      #rsm-demo .workbench, #rsm-demo.focus-mode .workbench { grid-template-columns: minmax(0,1fr) }
+      #rsm-demo .files { border-right: 0; border-bottom: 1px solid var(--line); display:flex; flex-wrap:wrap; align-items:center }
+      #rsm-demo .files button { width: auto }
+      #rsm-demo .files h2 { margin: 4px }
+      #rsm-demo .app.wide-nav .sider { flex-basis: 182px }
+    }
+    @container runmock (max-width: 740px) {
+      #rsm-demo .sider, #rsm-demo .trail button { display: none }
+      #rsm-demo .mode-row { width: 100%; justify-content: space-between }
+      #rsm-demo .top { gap: 6px; padding: 8px 12px }
+      #rsm-demo .publication { grid-template-columns: repeat(2, minmax(0,1fr)) }
+      #rsm-demo .publication > div:first-child { grid-column: 1 / -1 }
+      #rsm-demo .demo-bar { gap: 6px }
+      #rsm-demo .scenarios button { padding: 4px 8px; font-size: 12px }
+      #rsm-demo .dock, #rsm-demo .conversation, #rsm-demo.focus-mode .conversation { width: calc(100% - 32px) }
+      #rsm-demo .entry { gap: 10px; font-size: 11.5px }
+      #rsm-demo .log-body { padding-inline: 10px }
+      #rsm-demo .compose { padding: 10px 10px 8px 14px; border-radius: 20px }
+    }
+    @container runmock (max-width: 520px) {
+      #rsm-demo .facts { grid-template-columns: 1fr; gap: 4px; padding: 12px }
+      #rsm-demo .facts dt { font-size: 11.5px; margin-top: 5px }
+      #rsm-demo .conversation { margin-block: 12px; gap: 16px }
+      #rsm-demo .dock { padding: 6px 0 max(10px,env(safe-area-inset-bottom)) }
+      #rsm-demo #rsm-task { font-size: 16px }
+      #rsm-demo .label { font-size: 12px; gap: 3px }
+      #rsm-demo .intro { padding-bottom: 14px }
+      #rsm-demo .intro .flex { gap: 4px }
+      #rsm-demo .intro .quiet { padding-inline: 2px }
+      #rsm-demo .modes button, #rsm-demo .mode-row .cta { padding: 4px 6px; font-size: 11.5px }
+      #rsm-demo .entry { gap: 7px; font-size: 11px; grid-template-columns: 3ch 8ch minmax(0,1fr) }
+      #rsm-demo .log .box-top { padding: 7px 10px; gap: 4px }
+      #rsm-demo .log-actions { justify-content: space-between; width: 100% }
+      #rsm-demo .log-nav { gap: 4px; padding-inline: 8px }
+      #rsm-demo .log-nav .flex { gap: 2px }
+      #rsm-demo .log-nav .quiet { padding-inline: 3px }
+      #rsm-demo .log-body.expanded { max-height: 300px }
+      #rsm-demo .thread { margin: 6px }
+      #rsm-demo #rsm-model { display: none }
+      #rsm-demo .code-row { min-height: 34px }
+      #rsm-demo .publication { grid-template-columns: 1fr }
+      #rsm-demo .popup .dropdown { max-width: 210px }
+      #rsm-demo .demo-bar { padding: 6px 3px }
+      #rsm-demo .suggest { max-width: 100% }
+      #rsm-demo.focus-mode .feed { scroll-padding-top: 105px }
+    }
+    @container runmock (max-width: 399px) {
+      #rsm-demo .scenarios { display: grid; grid-template-columns: 1fr 1fr; width: 100% }
+      #rsm-demo .mode-row { justify-content: end }
+      #rsm-demo .modes { flex: 1 }
+      #rsm-demo .modes button { flex: 1 }
+      #rsm-demo .mode-row .cta svg:first-child { display: none }
+      #rsm-demo .review-buttons { width: 100% }
+      #rsm-demo .dock, #rsm-demo .conversation, #rsm-demo.focus-mode .conversation { width: calc(100% - 22px) }
+      #rsm-demo .trail { gap: 4px }
+    }
+    @media (pointer:coarse) {
+      #rsm-demo button, #rsm-demo .scenarios button, #rsm-demo .modes button, #rsm-demo .code-row, #rsm-demo button.quiet, #rsm-demo button.suggest, #rsm-demo select { min-height: 44px }
+      #rsm-demo .code-row { align-items: center }
+      #rsm-demo .send { width: 44px; height: 44px }
+      #rsm-demo textarea, #rsm-demo .compose textarea { font-size: 16px }
+    }
+  </style>
+  <div class="preview-controls">
+    <div class="demo-bar">
+      <span>Макеты</span>
+      <div class="scenarios" role="group" aria-label="Сценарий макета">
+        <button data-screen="running">В работе</button>
+        <button data-screen="gate">Gate</button>
+        <button data-screen="completed">Результат</button>
+        <button data-screen="error">Ошибка</button>
+      </div>
+      <select aria-label="Вариант сценария" id="rsm-source"></select>
+    </div>
+    <div id="rsm-samples" class="samples" role="group" aria-label="Примеры ошибок" hidden></div>
+  </div>
+  <div class="app">
+    <aside class="sider" aria-label="Навигация SDLC">
+      <div class="logo-row"><b>HG</b><span>SDLC<small>Центр управления</small></span></div>
+      <div id="rsm-nav"></div>
+      <div class="side-end">
+        <div class="side-item" aria-label="Настройки"><i data-icon="settings"></i><span>Настройки</span></div>
+        <div class="side-item" aria-label="Профиль"><b>PE</b><span>petrova</span></div>
+      </div>
+    </aside>
+    <div class="workspace">
+      <div class="top flex between">
+        <div class="trail flex">
+          <button data-act="menu" class="quiet" aria-label="Развернуть меню" aria-expanded="false"><i data-icon="menu"></i></button>
+          <span class="home">SDLC　/</span><span>Консоль запусков</span> / <span>9a26e5c4...</span>
+          <span id="rsm-badge" aria-live="polite"></span>
+        </div>
+        <div class="flex mode-row">
+          <div class="modes" role="group" aria-label="Вид запуска">
+            <button data-view="simple">Simple Mode</button>
+            <button data-view="classic">Классический</button>
+          </div>
+          <div class="popup">
+            <button class="cta" data-act="actions" aria-expanded="false"><i data-icon="holder"></i>Действия<i data-icon="chevron"></i></button>
+            <div class="dropdown" id="rsm-actions" hidden></div>
+          </div>
+        </div>
+      </div>
+      <div class="feed">
+        <div id="rsm-command" hidden></div>
+        <div class="conversation" aria-label="Запуск и ход работы">
+          <section class="intro" aria-label="Запуск">
+            <div class="flex between">
+              <div class="label flex">Запрос пользователя
+                <button class="quiet" data-act="copy" aria-label="Скопировать полный запрос пользователя"><i data-icon="copy"></i></button>
+              </div>
+              <button class="quiet" data-act="params" aria-controls="rsm-more" aria-expanded="false">Параметры запуска<i data-icon="chevron"></i></button>
+            </div>
+            <p id="rsm-task">Добавь экспорт заказов в CSV с учётом выбранных фильтров. Кириллица должна корректно открываться в Excel.</p>
+            <div class="flow-label flex"><i data-icon="flows"></i>Сценарий <code>feature-delivery@1.4.0</code></div>
+            <div id="rsm-more" hidden></div>
+          </section>
+          <section class="execution" aria-label="Консоль исполнения">
+            <div class="exec-head flex between">
+              <div class="flex">
+                <span class="label" id="rsm-heading"></span>
+                <span class="small flex" id="rsm-node"></span>
+              </div>
+              <button class="quiet" data-act="fullscreen" aria-pressed="false" hidden><i data-icon="open"></i>На весь экран</button>
+            </div>
+            <div id="rsm-status"></div>
+          </section>
+          <div id="rsm-history" aria-live="polite"></div>
+          <button class="suggest" data-act="suggest"></button>
+        </div>
+        <div class="classic" hidden></div>
+      </div>
+      <section class="dock" aria-label="ИИ-ассистент">
+        <form class="compose" id="rsm-chat">
+          <textarea rows="1" maxlength="1600" aria-label="Сообщение ассистенту" placeholder="Спросите о запуске…"></textarea>
+          <div class="compose-tools">
+            <div class="flex" id="rsm-channel"></div>
+            <span class="small" id="rsm-model">Модель по умолчанию</span>
+            <button type="submit" class="send cta" aria-label="Отправить сообщение" disabled>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </div>
+  <div class="feedback" role="status" hidden></div>
+  <dialog class="copy-dialog" aria-label="Скопировать текст вручную">
+    <strong>Браузер ограничил доступ к буферу обмена</strong>
+    <p>Текст выделен. Скопируйте его с помощью ⌘C или Ctrl+C.</p>
+    <textarea readonly aria-label="Текст для копирования" rows="8"></textarea>
+    <button data-act="close-copy">Закрыть</button>
+  </dialog>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('rsm-demo');
+  const get = selector => root.querySelector(selector);
+  const all = selector => [...root.querySelectorAll(selector)];
+  const esc = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+  /* Ant Design icons from @ant-design/icons-svg
+MIT LICENSE
+
+Copyright (c) 2018-present Ant UED, https://xtech.antfin.com/
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+  */
+  const paths = {
+    menu: ["64 64 896 896","M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM142.4 642.1L298.7 519a8.84 8.84 0 000-13.9L142.4 381.9c-5.8-4.6-14.4-.5-14.4 6.9v246.3a8.9 8.9 0 0014.4 7z"],
+    fold: ["64 64 896 896","M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 000 13.8z"],
+    holder: ["64 64 896 896","M300 276.5a56 56 0 1056-97 56 56 0 00-56 97zm0 284a56 56 0 1056-97 56 56 0 00-56 97zM640 228a56 56 0 10112 0 56 56 0 00-112 0zm0 284a56 56 0 10112 0 56 56 0 00-112 0zM300 844.5a56 56 0 1056-97 56 56 0 00-56 97zM640 796a56 56 0 10112 0 56 56 0 00-112 0z"],
+    chevron: ["64 64 896 896","M884 256h-75c-5.1 0-9.9 2.5-12.9 6.6L512 654.2 227.9 262.6c-3-4.1-7.8-6.6-12.9-6.6h-75c-6.5 0-10.3 7.4-6.5 12.7l352.6 486.1c12.8 17.6 39 17.6 51.7 0l352.6-486.1c3.9-5.3.1-12.7-6.4-12.7z"],
+    right: ["64 64 896 896","M765.7 486.8L314.9 134.7A7.97 7.97 0 00302 141v77.3c0 4.9 2.3 9.6 6.1 12.6l360 281.1-360 281.1c-3.9 3-6.1 7.7-6.1 12.6V883c0 6.7 7.7 10.4 12.9 6.3l450.8-352.1a31.96 31.96 0 000-50.4z"],
+    down: ["64 64 896 896","M862 465.3h-81c-4.6 0-9 2-12.1 5.5L550 723.1V160c0-4.4-3.6-8-8-8h-60c-4.4 0-8 3.6-8 8v563.1L255.1 470.8c-3-3.5-7.4-5.5-12.1-5.5h-81c-6.8 0-10.5 8.1-6 13.2L487.9 861a31.96 31.96 0 0048.3 0L868 478.5c4.5-5.2.8-13.2-6-13.2z"],
+    arrow: ["64 64 896 896","M869 487.8L491.2 159.9c-2.9-2.5-6.6-3.9-10.5-3.9h-88.5c-7.4 0-10.8 9.2-5.2 14l350.2 304H152c-4.4 0-8 3.6-8 8v60c0 4.4 3.6 8 8 8h585.1L386.9 854c-5.6 4.9-2.2 14 5.2 14h91.5c1.9 0 3.8-.7 5.2-2L869 536.2a32.07 32.07 0 000-48.4z"],
+    back: ["64 64 896 896","M793 242H366v-74c0-6.7-7.7-10.4-12.9-6.3l-142 112a8 8 0 000 12.6l142 112c5.2 4.1 12.9.4 12.9-6.3v-74h415v470H175c-4.4 0-8 3.6-8 8v60c0 4.4 3.6 8 8 8h618c35.3 0 64-28.7 64-64V306c0-35.3-28.7-64-64-64z"],
+    tick: ["64 64 896 896","M912 190h-69.9c-9.8 0-19.1 4.5-25.1 12.2L404.7 724.5 207 474a32 32 0 00-25.1-12.2H112c-6.7 0-10.4 7.7-6.3 12.9l273.9 347c12.8 16.2 37.4 16.2 50.3 0l488.4-618.9c4.1-5.1.4-12.8-6.3-12.8z"],
+    completed: ["64 64 896 896","M699 353h-46.9c-10.2 0-19.9 4.9-25.9 13.3L469 584.3l-71.2-98.8c-6-8.3-15.6-13.3-25.9-13.3H325c-6.5 0-10.3 7.4-6.5 12.7l124.6 172.8a31.8 31.8 0 0051.7 0l210.6-292c3.9-5.3.1-12.7-6.4-12.7z M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z"],
+    error: ["64 64 896 896","M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z M464 688a48 48 0 1096 0 48 48 0 10-96 0zm24-112h48c4.4 0 8-3.6 8-8V296c0-4.4-3.6-8-8-8h-48c-4.4 0-8 3.6-8 8v272c0 4.4 3.6 8 8 8z"],
+    gate: ["0 0 1024 1024","M512 64L128 192v384c0 212.1 171.9 384 384 384s384-171.9 384-384V192L512 64zm312 512c0 172.3-139.7 312-312 312S200 748.3 200 576V246l312-110 312 110v330z M378.4 475.1a35.91 35.91 0 00-50.9 0 35.91 35.91 0 000 50.9l129.4 129.4 2.1 2.1a33.98 33.98 0 0048.1 0L730.6 434a33.98 33.98 0 000-48.1l-2.8-2.8a33.98 33.98 0 00-48.1 0L483 579.7 378.4 475.1z"],
+    running: ["64 64 896 896","M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z M719.4 499.1l-296.1-215A15.9 15.9 0 00398 297v430c0 13.1 14.8 20.5 25.3 12.9l296.1-215a15.9 15.9 0 000-25.8zm-257.6 134V390.9L628.5 512 461.8 633.1z"],
+    panels: ["64 64 896 896","M464 144H160c-8.8 0-16 7.2-16 16v304c0 8.8 7.2 16 16 16h304c8.8 0 16-7.2 16-16V160c0-8.8-7.2-16-16-16zm-52 268H212V212h200v200zm452-268H560c-8.8 0-16 7.2-16 16v304c0 8.8 7.2 16 16 16h304c8.8 0 16-7.2 16-16V160c0-8.8-7.2-16-16-16zm-52 268H612V212h200v200zM464 544H160c-8.8 0-16 7.2-16 16v304c0 8.8 7.2 16 16 16h304c8.8 0 16-7.2 16-16V560c0-8.8-7.2-16-16-16zm-52 268H212V612h200v200zm452-268H560c-8.8 0-16 7.2-16 16v304c0 8.8 7.2 16 16 16h304c8.8 0 16-7.2 16-16V560c0-8.8-7.2-16-16-16zm-52 268H612V612h200v200z"],
+    clock: ["64 64 896 896","M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z M686.7 638.6L544.1 535.5V288c0-4.4-3.6-8-8-8H488c-4.4 0-8 3.6-8 8v275.4c0 2.6 1.2 5 3.3 6.5l165.4 120.6c3.6 2.6 8.6 1.8 11.2-1.7l28.6-39c2.6-3.7 1.8-8.7-1.8-11.2z"],
+    launch: ["64 64 896 896","M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z M719.4 499.1l-296.1-215A15.9 15.9 0 00398 297v430c0 13.1 14.8 20.5 25.3 12.9l296.1-215a15.9 15.9 0 000-25.8zm-257.6 134V390.9L628.5 512 461.8 633.1z"],
+    runs: ["64 64 896 896","M888.3 693.2c-42.5-24.6-94.3-18-129.2 12.8l-53-30.7V523.6c0-15.7-8.4-30.3-22-38.1l-136-78.3v-67.1c44.2-15 76-56.8 76-106.1 0-61.9-50.1-112-112-112s-112 50.1-112 112c0 49.3 31.8 91.1 76 106.1v67.1l-136 78.3c-13.6 7.8-22 22.4-22 38.1v151.6l-53 30.7c-34.9-30.8-86.8-37.4-129.2-12.8-53.5 31-71.7 99.4-41 152.9 30.8 53.5 98.9 71.9 152.2 41 42.5-24.6 62.7-73 53.6-118.8l48.7-28.3 140.6 81c6.8 3.9 14.4 5.9 22 5.9s15.2-2 22-5.9L674.5 740l48.7 28.3c-9.1 45.7 11.2 94.2 53.6 118.8 53.3 30.9 121.5 12.6 152.2-41 30.8-53.6 12.6-122-40.7-152.9zm-673 138.4a47.6 47.6 0 01-65.2-17.6c-13.2-22.9-5.4-52.3 17.5-65.5a47.6 47.6 0 0165.2 17.6c13.2 22.9 5.4 52.3-17.5 65.5zM522 463.8zM464 234a48.01 48.01 0 0196 0 48.01 48.01 0 01-96 0zm170 446.2l-122 70.3-122-70.3V539.8l122-70.3 122 70.3v140.4zm239.9 133.9c-13.2 22.9-42.4 30.8-65.2 17.6-22.8-13.2-30.7-42.6-17.5-65.5s42.4-30.8 65.2-17.6c22.9 13.2 30.7 42.5 17.5 65.5z"],
+    idea: ["64 64 896 896","M632 888H392c-4.4 0-8 3.6-8 8v32c0 17.7 14.3 32 32 32h192c17.7 0 32-14.3 32-32v-32c0-4.4-3.6-8-8-8zM512 64c-181.1 0-328 146.9-328 328 0 121.4 66 227.4 164 284.1V792c0 17.7 14.3 32 32 32h264c17.7 0 32-14.3 32-32V676.1c98-56.7 164-162.7 164-284.1 0-181.1-146.9-328-328-328zm127.9 549.8L604 634.6V752H420V634.6l-35.9-20.8C305.4 568.3 256 484.5 256 392c0-141.4 114.6-256 256-256s256 114.6 256 256c0 92.5-49.4 176.3-128.1 221.8z"],
+    calendar: ["64 64 896 896","M880 184H712v-64c0-4.4-3.6-8-8-8h-56c-4.4 0-8 3.6-8 8v64H384v-64c0-4.4-3.6-8-8-8h-56c-4.4 0-8 3.6-8 8v64H144c-17.7 0-32 14.3-32 32v664c0 17.7 14.3 32 32 32h736c17.7 0 32-14.3 32-32V216c0-17.7-14.3-32-32-32zm-40 656H184V460h656v380zM184 392V256h128v48c0 4.4 3.6 8 8 8h56c4.4 0 8-3.6 8-8v-48h256v48c0 4.4 3.6 8 8 8h56c4.4 0 8-3.6 8-8v-48h128v136H184z"],
+    test: ["64 64 896 896","M512 472a40 40 0 1080 0 40 40 0 10-80 0zm367 352.9L696.3 352V178H768v-68H256v68h71.7v174L145 824.9c-2.8 7.4-4.3 15.2-4.3 23.1 0 35.3 28.7 64 64 64h614.6c7.9 0 15.7-1.5 23.1-4.3 33-12.7 49.4-49.8 36.6-82.8zM395.7 364.7V180h232.6v184.7L719.2 600c-20.7-5.3-42.1-8-63.9-8-61.2 0-119.2 21.5-165.3 60a188.78 188.78 0 01-121.3 43.9c-32.7 0-64.1-8.3-91.8-23.7l118.8-307.5zM210.5 844l41.7-107.8c35.7 18.1 75.4 27.8 116.6 27.8 61.2 0 119.2-21.5 165.3-60 33.9-28.2 76.3-43.9 121.3-43.9 35 0 68.4 9.5 97.6 27.1L813.5 844h-603z"],
+    analytics: ["64 64 896 896","M888 792H200V168c0-4.4-3.6-8-8-8h-56c-4.4 0-8 3.6-8 8v688c0 4.4 3.6 8 8 8h752c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm-600-80h56c4.4 0 8-3.6 8-8V560c0-4.4-3.6-8-8-8h-56c-4.4 0-8 3.6-8 8v144c0 4.4 3.6 8 8 8zm152 0h56c4.4 0 8-3.6 8-8V384c0-4.4-3.6-8-8-8h-56c-4.4 0-8 3.6-8 8v320c0 4.4 3.6 8 8 8zm152 0h56c4.4 0 8-3.6 8-8V462c0-4.4-3.6-8-8-8h-56c-4.4 0-8 3.6-8 8v242c0 4.4 3.6 8 8 8zm152 0h56c4.4 0 8-3.6 8-8V304c0-4.4-3.6-8-8-8h-56c-4.4 0-8 3.6-8 8v400c0 4.4 3.6 8 8 8z"],
+    flows: ["64 64 896 896","M908 640H804V488c0-4.4-3.6-8-8-8H548v-96h108c8.8 0 16-7.2 16-16V80c0-8.8-7.2-16-16-16H368c-8.8 0-16 7.2-16 16v288c0 8.8 7.2 16 16 16h108v96H228c-4.4 0-8 3.6-8 8v152H116c-8.8 0-16 7.2-16 16v288c0 8.8 7.2 16 16 16h288c8.8 0 16-7.2 16-16V656c0-8.8-7.2-16-16-16H292v-88h440v88H620c-8.8 0-16 7.2-16 16v288c0 8.8 7.2 16 16 16h288c8.8 0 16-7.2 16-16V656c0-8.8-7.2-16-16-16zm-564 76v168H176V716h168zm84-408V140h168v168H428zm420 576H680V716h168v168z"],
+    bot: ["64 64 896 896","M300 328a60 60 0 10120 0 60 60 0 10-120 0zM852 64H172c-17.7 0-32 14.3-32 32v660c0 17.7 14.3 32 32 32h680c17.7 0 32-14.3 32-32V96c0-17.7-14.3-32-32-32zm-32 660H204V128h616v596zM604 328a60 60 0 10120 0 60 60 0 10-120 0zm250.2 556H169.8c-16.5 0-29.8 14.3-29.8 32v36c0 4.4 3.3 8 7.4 8h729.1c4.1 0 7.4-3.6 7.4-8v-36c.1-17.7-13.2-32-29.7-32zM664 508H360c-4.4 0-8 3.6-8 8v60c0 4.4 3.6 8 8 8h304c4.4 0 8-3.6 8-8v-60c0-4.4-3.6-8-8-8z"],
+    subagents: ["64 64 896 896","M759 335c0-137-111-248-248-248S263 198 263 335c0 82.8 40.6 156.2 103 201.2-.4.2-.7.3-.9.4-44.7 18.9-84.8 46-119.3 80.6a373.42 373.42 0 00-80.4 119.5A373.6 373.6 0 00136 874.8a8 8 0 008 8.2h59.9c4.3 0 7.9-3.5 8-7.8 2-77.2 32.9-149.5 87.6-204.3C356 614.2 431 583 511 583c137 0 248-111 248-248zM511 507c-95 0-172-77-172-172s77-172 172-172 172 77 172 172-77 172-172 172zm105 221h264c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H703.5l47.2-60.1a8.1 8.1 0 001.7-4.9c0-4.4-3.6-8-8-8h-72.6c-4.9 0-9.5 2.3-12.6 6.1l-68.5 87.1c-4.4 5.6-6.8 12.6-6.8 19.8.1 17.7 14.4 32 32.1 32zm240 64H592c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h176.5l-47.2 60.1a8.1 8.1 0 00-1.7 4.9c0 4.4 3.6 8 8 8h72.6c4.9 0 9.5-2.3 12.6-6.1l68.5-87.1c4.4-5.6 6.8-12.6 6.8-19.8-.1-17.7-14.4-32-32.1-32z"],
+    settings: ["64 64 896 896","M924.8 625.7l-65.5-56c3.1-19 4.7-38.4 4.7-57.8s-1.6-38.8-4.7-57.8l65.5-56a32.03 32.03 0 009.3-35.2l-.9-2.6a443.74 443.74 0 00-79.7-137.9l-1.8-2.1a32.12 32.12 0 00-35.1-9.5l-81.3 28.9c-30-24.6-63.5-44-99.7-57.6l-15.7-85a32.05 32.05 0 00-25.8-25.7l-2.7-.5c-52.1-9.4-106.9-9.4-159 0l-2.7.5a32.05 32.05 0 00-25.8 25.7l-15.8 85.4a351.86 351.86 0 00-99 57.4l-81.9-29.1a32 32 0 00-35.1 9.5l-1.8 2.1a446.02 446.02 0 00-79.7 137.9l-.9 2.6c-4.5 12.5-.8 26.5 9.3 35.2l66.3 56.6c-3.1 18.8-4.6 38-4.6 57.1 0 19.2 1.5 38.4 4.6 57.1L99 625.5a32.03 32.03 0 00-9.3 35.2l.9 2.6c18.1 50.4 44.9 96.9 79.7 137.9l1.8 2.1a32.12 32.12 0 0035.1 9.5l81.9-29.1c29.8 24.5 63.1 43.9 99 57.4l15.8 85.4a32.05 32.05 0 0025.8 25.7l2.7.5a449.4 449.4 0 00159 0l2.7-.5a32.05 32.05 0 0025.8-25.7l15.7-85a350 350 0 0099.7-57.6l81.3 28.9a32 32 0 0035.1-9.5l1.8-2.1c34.8-41.1 61.6-87.5 79.7-137.9l.9-2.6c4.5-12.3.8-26.3-9.3-35zM788.3 465.9c2.5 15.1 3.8 30.6 3.8 46.1s-1.3 31-3.8 46.1l-6.6 40.1 74.7 63.9a370.03 370.03 0 01-42.6 73.6L721 702.8l-31.4 25.8c-23.9 19.6-50.5 35-79.3 45.8l-38.1 14.3-17.9 97a377.5 377.5 0 01-85 0l-17.9-97.2-37.8-14.5c-28.5-10.8-55-26.2-78.7-45.7l-31.4-25.9-93.4 33.2c-17-22.9-31.2-47.6-42.6-73.6l75.5-64.5-6.5-40c-2.4-14.9-3.7-30.3-3.7-45.5 0-15.3 1.2-30.6 3.7-45.5l6.5-40-75.5-64.5c11.3-26.1 25.6-50.7 42.6-73.6l93.4 33.2 31.4-25.9c23.7-19.5 50.2-34.9 78.7-45.7l37.9-14.3 17.9-97.2c28.1-3.2 56.8-3.2 85 0l17.9 97 38.1 14.3c28.7 10.8 55.4 26.2 79.3 45.8l31.4 25.8 92.8-32.9c17 22.9 31.2 47.6 42.6 73.6L781.8 426l6.5 39.9zM512 326c-97.2 0-176 78.8-176 176s78.8 176 176 176 176-78.8 176-176-78.8-176-176-176zm79.2 255.2A111.6 111.6 0 01512 614c-29.9 0-58-11.7-79.2-32.8A111.6 111.6 0 01400 502c0-29.9 11.7-58 32.8-79.2C454 401.6 482.1 390 512 390c29.9 0 58 11.6 79.2 32.8A111.6 111.6 0 01624 502c0 29.9-11.7 58-32.8 79.2z"],
+    chat: ["64 64 896 896","M464 512a48 48 0 1096 0 48 48 0 10-96 0zm200 0a48 48 0 1096 0 48 48 0 10-96 0zm-400 0a48 48 0 1096 0 48 48 0 10-96 0zm661.2-173.6c-22.6-53.7-55-101.9-96.3-143.3a444.35 444.35 0 00-143.3-96.3C630.6 75.7 572.2 64 512 64h-2c-60.6.3-119.3 12.3-174.5 35.9a445.35 445.35 0 00-142 96.5c-40.9 41.3-73 89.3-95.2 142.8-23 55.4-34.6 114.3-34.3 174.9A449.4 449.4 0 00112 714v152a46 46 0 0046 46h152.1A449.4 449.4 0 00510 960h2.1c59.9 0 118-11.6 172.7-34.3a444.48 444.48 0 00142.8-95.2c41.3-40.9 73.8-88.7 96.5-142 23.6-55.2 35.6-113.9 35.9-174.5.3-60.9-11.5-120-34.8-175.6zm-151.1 438C704 845.8 611 884 512 884h-1.7c-60.3-.3-120.2-15.3-173.1-43.5l-8.4-4.5H188V695.2l-4.5-8.4C155.3 633.9 140.3 574 140 513.7c-.4-99.7 37.7-193.3 107.6-263.8 69.8-70.5 163.1-109.5 262.8-109.9h1.7c50 0 98.5 9.7 144.2 28.9 44.6 18.7 84.6 45.6 119 80 34.3 34.3 61.3 74.4 80 119 19.4 46.2 29.1 95.2 28.9 145.8-.6 99.6-39.7 192.9-110.1 262.7z"],
+    note: ["64 64 896 896","M573 421c-23.1 0-41 17.9-41 40s17.9 40 41 40c21.1 0 39-17.9 39-40s-17.9-40-39-40zm-280 0c-23.1 0-41 17.9-41 40s17.9 40 41 40c21.1 0 39-17.9 39-40s-17.9-40-39-40z M894 345a343.92 343.92 0 00-189-130v.1c-17.1-19-36.4-36.5-58-52.1-163.7-119-393.5-82.7-513 81-96.3 133-92.2 311.9 6 439l.8 132.6c0 3.2.5 6.4 1.5 9.4a31.95 31.95 0 0040.1 20.9L309 806c33.5 11.9 68.1 18.7 102.5 20.6l-.5.4c89.1 64.9 205.9 84.4 313 49l127.1 41.4c3.2 1 6.5 1.6 9.9 1.6 17.7 0 32-14.3 32-32V753c88.1-119.6 90.4-284.9 1-408zM323 735l-12-5-99 31-1-104-8-9c-84.6-103.2-90.2-251.9-11-361 96.4-132.2 281.2-161.4 413-66 132.2 96.1 161.5 280.6 66 412-80.1 109.9-223.5 150.5-348 102zm505-17l-8 10 1 104-98-33-12 5c-56 20.8-115.7 22.5-171 7l-.2-.1A367.31 367.31 0 00729 676c76.4-105.3 88.8-237.6 44.4-350.4l.6.4c23 16.5 44.1 37.1 62 62 72.6 99.6 68.5 235.2-8 330z M433 421c-23.1 0-41 17.9-41 40s17.9 40 41 40c21.1 0 39-17.9 39-40s-17.9-40-39-40z"],
+    copy: ["64 64 896 896","M832 64H296c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h496v688c0 4.4 3.6 8 8 8h56c4.4 0 8-3.6 8-8V96c0-17.7-14.3-32-32-32zM704 192H192c-17.7 0-32 14.3-32 32v530.7c0 8.5 3.4 16.6 9.4 22.6l173.3 173.3c2.2 2.2 4.7 4 7.4 5.5v1.9h4.2c3.5 1.3 7.2 2 11 2H704c17.7 0 32-14.3 32-32V224c0-17.7-14.3-32-32-32zM350 856.2L263.9 770H350v86.2zM664 888H414V746c0-22.1-17.9-40-40-40H232V264h432v624z"],
+    file: ["64 64 896 896","M854.6 288.6L639.4 73.4c-6-6-14.1-9.4-22.6-9.4H192c-17.7 0-32 14.3-32 32v832c0 17.7 14.3 32 32 32h640c17.7 0 32-14.3 32-32V311.3c0-8.5-3.4-16.7-9.4-22.7zM790.2 326H602V137.8L790.2 326zm1.8 562H232V136h302v216a42 42 0 0042 42h216v494zM504 618H320c-4.4 0-8 3.6-8 8v48c0 4.4 3.6 8 8 8h184c4.4 0 8-3.6 8-8v-48c0-4.4-3.6-8-8-8zM312 490v48c0 4.4 3.6 8 8 8h384c4.4 0 8-3.6 8-8v-48c0-4.4-3.6-8-8-8H320c-4.4 0-8 3.6-8 8z"],
+    sheet: ["64 64 896 896","M854.6 288.6L639.4 73.4c-6-6-14.1-9.4-22.6-9.4H192c-17.7 0-32 14.3-32 32v832c0 17.7 14.3 32 32 32h640c17.7 0 32-14.3 32-32V311.3c0-8.5-3.4-16.7-9.4-22.7zM790.2 326H602V137.8L790.2 326zm1.8 562H232V136h302v216a42 42 0 0042 42h216v494zM514.1 580.1l-61.8-102.4c-2.2-3.6-6.1-5.8-10.3-5.8h-38.4c-2.3 0-4.5.6-6.4 1.9-5.6 3.5-7.3 10.9-3.7 16.6l82.3 130.4-83.4 132.8a12.04 12.04 0 0010.2 18.4h34.5c4.2 0 8-2.2 10.2-5.7L510 664.8l62.3 101.4c2.2 3.6 6.1 5.7 10.2 5.7H620c2.3 0 4.5-.7 6.5-1.9 5.6-3.6 7.2-11 3.6-16.6l-84-130.4 85.3-132.5a12.04 12.04 0 00-10.1-18.5h-35.7c-4.2 0-8.1 2.2-10.3 5.8l-61.2 102.3z"],
+    send: ["64 64 896 896","M931.4 498.9L94.9 79.5c-3.4-1.7-7.3-2.1-11-1.2a15.99 15.99 0 00-11.7 19.3l86.2 352.2c1.3 5.3 5.2 9.6 10.4 11.3l147.7 50.7-147.6 50.7c-5.2 1.8-9.1 6-10.3 11.3L72.2 926.5c-.9 3.7-.5 7.6 1.2 10.9 3.9 7.9 13.5 11.1 21.5 7.2l836.5-417c3.1-1.5 5.6-4.1 7.2-7.1 3.9-8 .7-17.6-7.2-21.6zM170.8 826.3l50.3-205.6 295.2-101.3c2.3-.8 4.2-2.6 5-5 1.4-4.2-.8-8.7-5-10.2L221.1 403 171 198.2l628 314.9-628.2 313.2z"],
+    close: ["64 64 896 896","M391 240.9c-.8-6.6-8.9-9.4-13.6-4.7l-43.7 43.7L200 146.3a8.03 8.03 0 00-11.3 0l-42.4 42.3a8.03 8.03 0 000 11.3L280 333.6l-43.9 43.9a8.01 8.01 0 004.7 13.6L401 410c5.1.6 9.5-3.7 8.9-8.9L391 240.9zm10.1 373.2L240.8 633c-6.6.8-9.4 8.9-4.7 13.6l43.9 43.9L146.3 824a8.03 8.03 0 000 11.3l42.4 42.3c3.1 3.1 8.2 3.1 11.3 0L333.7 744l43.7 43.7A8.01 8.01 0 00391 783l18.9-160.1c.6-5.1-3.7-9.4-8.8-8.8zm221.8-204.2L783.2 391c6.6-.8 9.4-8.9 4.7-13.6L744 333.6 877.7 200c3.1-3.1 3.1-8.2 0-11.3l-42.4-42.3a8.03 8.03 0 00-11.3 0L690.3 279.9l-43.7-43.7a8.01 8.01 0 00-13.6 4.7L614.1 401c-.6 5.2 3.7 9.5 8.8 8.9zM744 690.4l43.9-43.9a8.01 8.01 0 00-4.7-13.6L623 614c-5.1-.6-9.5 3.7-8.9 8.9L633 783.1c.8 6.6 8.9 9.4 13.6 4.7l43.7-43.7L824 877.7c3.1 3.1 8.2 3.1 11.3 0l42.4-42.3c3.1-3.1 3.1-8.2 0-11.3L744 690.4z"],
+    open: ["64 64 896 896","M290 236.4l43.9-43.9a8.01 8.01 0 00-4.7-13.6L169 160c-5.1-.6-9.5 3.7-8.9 8.9L179 329.1c.8 6.6 8.9 9.4 13.6 4.7l43.7-43.7L370 423.7c3.1 3.1 8.2 3.1 11.3 0l42.4-42.3c3.1-3.1 3.1-8.2 0-11.3L290 236.4zm352.7 187.3c3.1 3.1 8.2 3.1 11.3 0l133.7-133.6 43.7 43.7a8.01 8.01 0 0013.6-4.7L863.9 169c.6-5.1-3.7-9.5-8.9-8.9L694.8 179c-6.6.8-9.4 8.9-4.7 13.6l43.9 43.9L600.3 370a8.03 8.03 0 000 11.3l42.4 42.4zM845 694.9c-.8-6.6-8.9-9.4-13.6-4.7l-43.7 43.7L654 600.3a8.03 8.03 0 00-11.3 0l-42.4 42.3a8.03 8.03 0 000 11.3L734 787.6l-43.9 43.9a8.01 8.01 0 004.7 13.6L855 864c5.1.6 9.5-3.7 8.9-8.9L845 694.9zm-463.7-94.6a8.03 8.03 0 00-11.3 0L236.3 733.9l-43.7-43.7a8.01 8.01 0 00-13.6 4.7L160.1 855c-.6 5.1 3.7 9.5 8.9 8.9L329.2 845c6.6-.8 9.4-8.9 4.7-13.6L290 787.6 423.7 654c3.1-3.1 3.1-8.2 0-11.3l-42.4-42.4z"],
+    terminal: ["64 64 896 896","M516 673c0 4.4 3.4 8 7.5 8h185c4.1 0 7.5-3.6 7.5-8v-48c0-4.4-3.4-8-7.5-8h-185c-4.1 0-7.5 3.6-7.5 8v48zm-194.9 6.1l192-161c3.8-3.2 3.8-9.1 0-12.3l-192-160.9A7.95 7.95 0 00308 351v62.7c0 2.4 1 4.6 2.9 6.1L420.7 512l-109.8 92.2a8.1 8.1 0 00-2.9 6.1V673c0 6.8 7.9 10.5 13.1 6.1zM880 112H144c-17.7 0-32 14.3-32 32v736c0 17.7 14.3 32 32 32h736c17.7 0 32-14.3 32-32V144c0-17.7-14.3-32-32-32zm-40 728H184V184h656v656z"],
+    branch: ["64 64 896 896","M740 161c-61.8 0-112 50.2-112 112 0 50.1 33.1 92.6 78.5 106.9v95.9L320 602.4V318.1c44.2-15 76-56.9 76-106.1 0-61.8-50.2-112-112-112s-112 50.2-112 112c0 49.2 31.8 91 76 106.1V706c-44.2 15-76 56.9-76 106.1 0 61.8 50.2 112 112 112s112-50.2 112-112c0-49.2-31.8-91-76-106.1v-27.8l423.5-138.7a50.52 50.52 0 0034.9-48.2V378.2c42.9-15.8 73.6-57 73.6-105.2 0-61.8-50.2-112-112-112zm-504 51a48.01 48.01 0 0196 0 48.01 48.01 0 01-96 0zm96 600a48.01 48.01 0 01-96 0 48.01 48.01 0 0196 0zm408-491a48.01 48.01 0 010-96 48.01 48.01 0 010 96z"],
+    team: ["64 64 896 896","M824.2 699.9a301.55 301.55 0 00-86.4-60.4C783.1 602.8 812 546.8 812 484c0-110.8-92.4-201.7-203.2-200-109.1 1.7-197 90.6-197 200 0 62.8 29 118.8 74.2 155.5a300.95 300.95 0 00-86.4 60.4C345 754.6 314 826.8 312 903.8a8 8 0 008 8.2h56c4.3 0 7.9-3.4 8-7.7 1.9-58 25.4-112.3 66.7-153.5A226.62 226.62 0 01612 684c60.9 0 118.2 23.7 161.3 66.8C814.5 792 838 846.3 840 904.3c.1 4.3 3.7 7.7 8 7.7h56a8 8 0 008-8.2c-2-77-33-149.2-87.8-203.9zM612 612c-34.2 0-66.4-13.3-90.5-37.5a126.86 126.86 0 01-37.5-91.8c.3-32.8 13.4-64.5 36.3-88 24-24.6 56.1-38.3 90.4-38.7 33.9-.3 66.8 12.9 91 36.6 24.8 24.3 38.4 56.8 38.4 91.4 0 34.2-13.3 66.3-37.5 90.5A127.3 127.3 0 01612 612zM361.5 510.4c-.9-8.7-1.4-17.5-1.4-26.4 0-15.9 1.5-31.4 4.3-46.5.7-3.6-1.2-7.3-4.5-8.8-13.6-6.1-26.1-14.5-36.9-25.1a127.54 127.54 0 01-38.7-95.4c.9-32.1 13.8-62.6 36.3-85.6 24.7-25.3 57.9-39.1 93.2-38.7 31.9.3 62.7 12.6 86 34.4 7.9 7.4 14.7 15.6 20.4 24.4 2 3.1 5.9 4.4 9.3 3.2 17.6-6.1 36.2-10.4 55.3-12.4 5.6-.6 8.8-6.6 6.3-11.6-32.5-64.3-98.9-108.7-175.7-109.9-110.9-1.7-203.3 89.2-203.3 199.9 0 62.8 28.9 118.8 74.2 155.5-31.8 14.7-61.1 35-86.5 60.4-54.8 54.7-85.8 126.9-87.8 204a8 8 0 008 8.2h56.1c4.3 0 7.9-3.4 8-7.7 1.9-58 25.4-112.3 66.7-153.5 29.4-29.4 65.4-49.8 104.7-59.7 3.9-1 6.5-4.7 6-8.7z"],
+    merge: ["64 64 896 896","M788 705.9V192c0-8.8-7.2-16-16-16H602v-68.8c0-6-7-9.4-11.7-5.7L462.7 202.3a7.14 7.14 0 000 11.3l127.5 100.8c4.7 3.7 11.7.4 11.7-5.7V240h114v465.9c-44.2 15-76 56.9-76 106.1 0 61.8 50.2 112 112 112s112-50.2 112-112c.1-49.2-31.7-91-75.9-106.1zM752 860a48.01 48.01 0 010-96 48.01 48.01 0 010 96zM384 212c0-61.8-50.2-112-112-112s-112 50.2-112 112c0 49.2 31.8 91 76 106.1V706c-44.2 15-76 56.9-76 106.1 0 61.8 50.2 112 112 112s112-50.2 112-112c0-49.2-31.8-91-76-106.1V318.1c44.2-15.1 76-56.9 76-106.1zm-160 0a48.01 48.01 0 0196 0 48.01 48.01 0 01-96 0zm96 600a48.01 48.01 0 01-96 0 48.01 48.01 0 0196 0z"],
+    up: ["64 64 896 896","M890.5 755.3L537.9 269.2c-12.8-17.6-39-17.6-51.7 0L133.5 755.3A8 8 0 00140 768h75c5.1 0 9.9-2.5 12.9-6.6L512 369.8l284.1 391.6c3 4.1 7.8 6.6 12.9 6.6h75c6.5 0 10.3-7.4 6.5-12.7z"],
+    info: ["64 64 896 896","M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z M464 336a48 48 0 1096 0 48 48 0 10-96 0zm72 112h-48c-4.4 0-8 3.6-8 8v272c0 4.4 3.6 8 8 8h48c4.4 0 8-3.6 8-8V456c0-4.4-3.6-8-8-8z"],
+    stop: ["64 64 896 896","M696 480H328c-4.4 0-8 3.6-8 8v48c0 4.4 3.6 8 8 8h368c4.4 0 8-3.6 8-8v-48c0-4.4-3.6-8-8-8z M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z"],
+    repeat: ["64 64 896 896","M909.1 209.3l-56.4 44.1C775.8 155.1 656.2 92 521.9 92 290 92 102.3 279.5 102 511.5 101.7 743.7 289.8 932 521.9 932c181.3 0 335.8-115 394.6-276.1 1.5-4.2-.7-8.9-4.9-10.3l-56.7-19.5a8 8 0 00-10.1 4.8c-1.8 5-3.8 10-5.9 14.9-17.3 41-42.1 77.8-73.7 109.4A344.77 344.77 0 01655.9 829c-42.3 17.9-87.4 27-133.8 27-46.5 0-91.5-9.1-133.8-27A341.5 341.5 0 01279 755.2a342.16 342.16 0 01-73.7-109.4c-17.9-42.4-27-87.4-27-133.9s9.1-91.5 27-133.9c17.3-41 42.1-77.8 73.7-109.4 31.6-31.6 68.4-56.4 109.3-73.8 42.3-17.9 87.4-27 133.8-27 46.5 0 91.5 9.1 133.8 27a341.5 341.5 0 01109.3 73.8c9.9 9.9 19.2 20.4 27.8 31.4l-60.2 47a8 8 0 003 14.1l175.6 43c5 1.2 9.9-2.6 9.9-7.7l.8-180.9c-.1-6.6-7.8-10.3-13-6.2z"],
+    code: ["64 64 896 896","M854.6 288.6L639.4 73.4c-6-6-14.1-9.4-22.6-9.4H192c-17.7 0-32 14.3-32 32v832c0 17.7 14.3 32 32 32h640c17.7 0 32-14.3 32-32V311.3c0-8.5-3.4-16.7-9.4-22.7zM790.2 326H602V137.8L790.2 326zm1.8 562H232V136h302v216a42 42 0 0042 42h216v494z"],
+    check: ["64 64 896 896","M699 353h-46.9c-10.2 0-19.9 4.9-25.9 13.3L469 584.3l-71.2-98.8c-6-8.3-15.6-13.3-25.9-13.3H325c-6.5 0-10.3 7.4-6.5 12.7l124.6 172.8a31.8 31.8 0 0051.7 0l210.6-292c3.9-5.3.1-12.7-6.4-12.7z M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z"],
+    logs: ["64 64 896 896","M536.1 273H488c-4.4 0-8 3.6-8 8v275.3c0 2.6 1.2 5 3.3 6.5l165.3 120.7c3.6 2.6 8.6 1.9 11.2-1.7l28.6-39c2.7-3.7 1.9-8.7-1.7-11.2L544.1 528.5V281c0-4.4-3.6-8-8-8zm219.8 75.2l156.8 38.3c5 1.2 9.9-2.6 9.9-7.7l.8-161.5c0-6.7-7.7-10.5-12.9-6.3L752.9 334.1a8 8 0 003 14.1zm167.7 301.1l-56.7-19.5a8 8 0 00-10.1 4.8c-1.9 5.1-3.9 10.1-6 15.1-17.8 42.1-43.3 80-75.9 112.5a353 353 0 01-112.5 75.9 352.18 352.18 0 01-137.7 27.8c-47.8 0-94.1-9.3-137.7-27.8a353 353 0 01-112.5-75.9c-32.5-32.5-58-70.4-75.9-112.5A353.44 353.44 0 01171 512c0-47.8 9.3-94.2 27.8-137.8 17.8-42.1 43.3-80 75.9-112.5a353 353 0 01112.5-75.9C430.6 167.3 477 158 524.8 158s94.1 9.3 137.7 27.8A353 353 0 01775 261.7c10.2 10.3 19.8 21 28.6 32.3l59.8-46.8C784.7 146.6 662.2 81.9 524.6 82 285 82.1 92.6 276.7 95 516.4 97.4 751.9 288.9 942 524.8 942c185.5 0 343.5-117.6 403.7-282.3 1.5-4.2-.7-8.9-4.9-10.4z"],
+    folder: ["64 64 896 896","M928 444H820V330.4c0-17.7-14.3-32-32-32H473L355.7 186.2a8.15 8.15 0 00-5.5-2.2H96c-17.7 0-32 14.3-32 32v592c0 17.7 14.3 32 32 32h698c13 0 24.8-7.9 29.7-20l134-332c1.5-3.8 2.3-7.9 2.3-12 0-17.7-14.3-32-32-32zM136 256h188.5l119.6 114.4H748V444H238c-13 0-24.8 7.9-29.7 20L136 643.2V256zm635.3 512H159l103.3-256h612.4L771.3 768z"],
+  };
+  function icon(name) {
+    const [viewBox, path] = paths[name];
+    return `<svg aria-hidden="true" viewBox="${viewBox}" fill="currentColor"><path d="${path}"/></svg>`;
+  }
+  const tag = (text, tone='neutral') => `<span class="tag ${tone}">${esc(text)}</span>`;
+  const notice = (text, tone='ok') => `<div class="notice ${tone}">${icon(tone==='ok'?'completed':'info')}<span>${esc(text)}</span></div>`;
+  const groups = [
+    ['Исполнение', ['launch','Запуск'], ['runs','Консоль запусков'], ['idea','Идея → Разработка'], ['calendar','Запуск по расписанию'], ['test','Бенчмарки']],
+    ['Управление', ['panels','Проекты'], ['analytics','Аналитика']],
+    ['Каталог', ['flows','Сценарии'], ['bot','Навыки'], ['subagents','Субагенты']]
+  ];
+  get('#rsm-nav').innerHTML = groups.map(([title,...items]) => `<div class="side-group">${title}</div>`
+    + items.map(([name, label]) => `<div aria-label="${label}" class="side-item ${name === 'runs' ? 'active' : ''}">${icon(name)}<span>${label}</span></div>`).join('')).join('');
+  all('[data-icon]').forEach(node => { node.outerHTML = icon(node.dataset.icon); });
+
+
+  const output = [
+    ['14:34:08', 'Загружаю контекст проекта orders-web'],
+    ['14:34:11', 'Читаю src/orders/exportOrders.ts'],
+    ['14:34:16', 'Читаю src/orders/exportOrders.test.ts'],
+    ['14:34:20', 'Проверяю формат данных для фильтра по статусу'],
+    ['14:34:28', 'Найдены тестовые данные: 12 заказов, 2 оплачены'],
+    ['14:34:34', 'Проверяю схему CSV и кодировку'],
+    ['14:34:42', '$ npm test -- exportOrders.test.ts'],
+    ['14:34:43', 'RUN  src/orders/exportOrders.test.ts'],
+    ['14:34:45', '✓ Заголовки столбцов'],
+    ['14:34:46', '✓ Экранирование кавычек'],
+    ['14:34:48', '✓ Кириллица в UTF-8 с BOM'],
+    ['14:34:51', '✓ Фильтр по статусу заказа'],
+    ['14:34:53', '4 теста пройдено'],
+    ['14:35:02', 'Проверяю совместимость с Excel…']
+  ];
+  const files = [
+    { name: 'exportOrders.ts', added: 3, removed: 1, rows: [
+      [38, 'ctx', 'export function exportOrders(orders, filters) {'],
+      [39, 'del', '  return toCsv(orders);'],
+      [39, 'add', '  const visible = applyFilters(orders, filters);'],
+      [40, 'add', '  const bom = String.fromCharCode(0xFEFF);'],
+      [41, 'add', '  return bom + toCsv(visible);'],
+      [42, 'ctx', '}']
+    ] },
+    { name: 'exportOrders.test.ts', added: 5, removed: 0, rows: [
+      [15, 'add', 'it("экспортирует оплаченные заказы", () => {'],
+      [16, 'add', '  const csv = exportOrders(orders, paidFilter);'],
+      [17, 'add', '  expect(csv.charCodeAt(0)).toBe(0xFEFF);'],
+      [18, 'add', '  expect(parseCsv(csv)).toHaveLength(2);'],
+      [19, 'add', '});']
+    ] }
+  ];
+  const failures = {
+    test: {
+      category: 'Тесты', preview: 'В CSV 12 заказов вместо 2',
+      status: 'Failed', node: 'verify', kind: 'command', elapsed: '00:04:02',
+      title: 'В CSV попали 12 заказов вместо 2',
+      summary: 'Тест фильтра по статусу ожидал только оплаченные заказы. В выгрузку попал весь список. Публикация не началась.',
+      step: 'Проверка экспорта · попытка 1',
+      source: 'Лог теста · exportOrders.test.ts:18',
+      code: 'COMMAND_EXECUTION_FAILED',
+      proof: 'Expected length: 2  ·  Received length: 12',
+      before: 'FAIL  src/orders/exportOrders.test.ts  >  экспортирует оплаченные заказы',
+      after: '18 | expect(parseCsv(csv)).toHaveLength(2);',
+      next: 'Проверьте, какой список получает функция toCsv. Возможно, ей передаются все заказы до применения фильтра.',
+      answer: 'Сначала проверьте результат applyFilters(orders, paidFilter). Если там 2 заказа, передайте этот список в toCsv. Если 12, проверьте условие фильтра. Затем повторите тест экспорта.'
+    },
+    missing: {
+      category: 'Входные данные', preview: 'Нет файла схемы CSV',
+      status: 'Failed', node: 'verify', kind: 'command', elapsed: '00:02:18',
+      title: 'Не найден обязательный файл export-schema.json',
+      summary: 'Узел проверки не получил схему CSV от шага реализации. Тесты не запустились.',
+      step: 'Проверка экспорта · попытка 1',
+      source: 'Входные данные узла · verify',
+      code: 'MISSING_EXECUTION_CONTEXT',
+      proof: 'Missing required artifact_ref: node_id=implement, path=export-schema.json',
+      before: '14:34:17  implement  ·  succeeded',
+      after: '14:34:18  node_execution_failed  ·  verify',
+      next: 'Сверьте путь к файлу в выходных данных implement и во входных данных verify. После исправления сценария опубликуйте новую версию и выберите её при повторном запуске.',
+      answer: 'Проверка ожидает export-schema.json именно от implement. Посмотрите, создал ли этот шаг файл и совпадает ли его путь с настройкой verify. Повтор одного узла с прежними входными данными здесь недоступен.'
+    },
+    agent: {
+      category: 'Агент', preview: 'Прошлая сессия потеряна',
+      status: 'Failed', node: 'implement', kind: 'ai', elapsed: '00:05:28',
+      title: 'Агент не нашёл предыдущую сессию',
+      summary: 'Шаг доработки запросил прежнюю сессию агента. Агент ответил, что такой сессии больше нет. Публикация не началась.',
+      step: 'Доработка экспорта · попытка 2',
+      source: 'Ответ агента · stderr',
+      code: 'AGENT_SESSION_RESUME_FAILED',
+      proof: 'Session not found. Cannot resume previous session.',
+      before: 'agent session/load  ·  implement  ·  attempt 2',
+      after: 'node_failed  ·  implement',
+      next: 'При новом запуске выберите для доработки новую сессию. Перенесите в неё нужные замечания из ревью.',
+      answer: 'Сохраните текст замечаний. При возврате на доработку в новом запуске выберите новую сессию вместо продолжения предыдущей. Из лога неизвестно, почему старая сессия недоступна.'
+    },
+    platform: {
+      category: 'Платформа', preview: 'Воркер перезапустился',
+      status: 'Crashed', node: 'verify', kind: 'ai', elapsed: '00:04:11',
+      title: 'Воркер перезапустился во время проверки',
+      summary: 'Платформа зафиксировала прерывание работы на шаге проверки экспорта. Результат тестов неизвестен.',
+      step: 'Проверка экспорта · попытка 1',
+      source: 'Аудит платформы · run_crashed',
+      code: 'RUNTIME_CRASHED',
+      proof: 'reason = worker_restart_reconciliation',
+      before: '14:35:02  node_started  ·  verify',
+      after: '14:36:11  run_crashed  ·  verify',
+      next: 'Когда воркер снова будет доступен, восстановите запуск с контрольной точки. Платформа повторит прерванную проверку.',
+      answer: 'Для продолжения прерванной попытки нужна контрольная точка. Причину самого перезапуска аудит не сообщает.'
+    },
+    start: {
+      category: 'До первого шага', preview: 'На диске нет места',
+      status: 'Crashed', node: '—', kind: '', elapsed: '—',
+      title: 'Для рабочего пространства не хватило места на диске',
+      summary: 'Воркер не смог создать каталог orders-web. Первый узел не стартовал, поэтому лога агента ещё нет.',
+      step: 'Подготовка рабочего пространства',
+      source: 'Ошибка запуска · worker-02',
+      code: 'RUN_WORKSPACE_UNUSABLE',
+      proof: 'Failed to create workspace: No space left on device',
+      before: '14:32:00  run_created',
+      after: '14:32:02  run_crashed',
+      next: 'Попросите администратора проверить свободное место на worker-02. После освобождения места повторите запуск целиком.',
+      answer: 'На этапе создания каталога система сообщила о нехватке места. Повтор с отдельного узла недоступен, так как попыток ещё нет.'
+    },
+    publish: {
+      category: 'Отправка в Git', preview: 'История веток разошлась',
+      status: 'Publish Failed', node: 'publish', kind: '', elapsed: '00:07:08',
+      title: 'Git отклонил отправку из-за расхождения веток',
+      summary: 'Код готов, проверки прошли. История ветки feature/orders-csv в orders-web разошлась с удалённой. Запрос на слияние не создан.',
+      step: 'Публикация · отправка ветки',
+      source: 'Публикация · orders-web · push',
+      code: 'WORK_BRANCH_REJECTED',
+      proof: 'Push rejected: work branch diverged on remote',
+      before: 'commit  ·  c71fe82  ·  succeeded',
+      after: 'push  ·  failed   /   create_pr  ·  skipped',
+      next: 'Сравните изменения с удалённой веткой. После устранения расхождения повторите публикацию. Если ветка занята, начните новый запуск с другим именем ветки.',
+      answer: 'Локальный коммит c71fe82 создан. Сравните историю удалённой ветки с этим коммитом. Если ветку используют другие разработчики, запустите задачу с новым именем ветки, чтобы сохранить их изменения.'
+    },
+    closed: {
+      category: 'Слияние', preview: 'PR закрыт без слияния',
+      status: 'Publish Failed', node: 'publish', kind: '', elapsed: '00:13:52',
+      title: 'PR #218 закрыт без слияния в main',
+      summary: 'Тесты прошли. Коммит c71fe82 сохранён в рабочей ветке, но изменения не вошли в целевую ветку.',
+      step: 'Публикация · слияние',
+      source: 'Аудит публикации · orders-web · publish_pr_group_rejected',
+      code: 'PR_CLOSED_WITHOUT_MERGE',
+      proof: 'Pull request closed without merge: orders-web',
+      before: '14:39:18  PR #218  ·  opened',
+      after: '14:45:52  publish_pr_group_rejected  ·  merge',
+      next: 'Уточните причину закрытия PR. Если изменения всё ещё нужны, повторите публикацию из рабочей ветки. Выполненные шаги сценария повторять не придётся.',
+      answer: 'Платформа зафиксировала закрытие PR без слияния. Причина закрытия может быть в обсуждении PR #218. После согласования повторная публикация позволит создать новый PR из той же ветки.'
+    },
+    unknown: {
+      category: 'Недоступный лог', preview: 'Известен только код выхода',
+      status: 'Failed', node: 'verify', kind: 'command', elapsed: '00:04:04',
+      title: 'Проверка прервалась. Точная причина неизвестна',
+      summary: 'Платформа зафиксировала ошибку команды. В ответе нет подробностей, а лог этой попытки сейчас недоступен. Публикация не началась.',
+      step: 'Проверка экспорта · попытка 1',
+      source: 'Событие шага · node_failed',
+      code: 'COMMAND_EXECUTION_FAILED',
+      proof: 'Command exited with code 1',
+      before: '14:35:29  node_started  ·  verify',
+      after: '14:36:04  node_failed  ·  verify',
+      next: 'Когда воркер снова станет доступен, проверьте вывод попытки 1. По коду возврата нельзя определить, какой тест завершился ошибкой.',
+      answer: 'Пока известен только код выхода 1. Сначала восстановите доступ к логу попытки 1 шага проверки. Ошибка чтения лога сама по себе не объясняет сбой команды.'
+    }
+  };
+  const samples = get('#rsm-samples');
+  samples.innerHTML = Object.entries(failures).map(([id,f]) =>
+    `<button data-act="sample" data-key="${id}" aria-pressed="false" aria-controls="rsm-status">
+      <span>${f.category}${icon('tick')}</span><span>${f.preview}</span>
+    </button>`).join('');
+
+  const variants = {
+    running: {
+      ai: 'AI-узел', command: 'Команда', created: 'Подготовка', queue: 'Очередь',
+      external: 'Внешняя проверка', stopping: 'Остановка', cancelled: 'Отменён'
+    },
+    gate: {
+      review: 'Согласование кода', observer: 'Решение за другой ролью', input: 'Ввод данных',
+      clarify: 'Уточнение AI', manual: 'Ручное редактирование'
+    },
+    completed: {
+      merged: 'PR влит', waiting: 'Ожидание слияния', publishing: 'Публикация идёт',
+      branch: 'Ветка', direct: 'Прямая отправка', local: 'Без публикации'
+    },
+    error: Object.fromEntries(Object.entries(failures).map(([id,f]) => [id, f.category]))
+  };
+  const ui = { screen: 'running', view: 'simple', source: 'ai', expanded: false, proof: false,
+    showCode: false, params: false, stream: 'stdout', channel: '', selectedAction: '', sourceView: false };
+  const gate = { action: '', verdict: '', file: 0, editor: '', drafts: {}, history: [], selected: new Set(), instruction: '', inputs: {}, sent: {}, policy: 'new' };
+  const chat = { drafts: {}, turns: {} };
+  const box = get('#rsm-chat textarea');
+  const status = get('#rsm-status');
+  const classic = get('.classic');
+  const task = get('#rsm-task').textContent;
+  const uuid = '9a26e5c4-80e9-4ad9-b620-9f972dc59c01';
+  const lines = items => items.map(item => esc(item)).join(String.fromCharCode(10));
+  const options = (data, value) => Object.entries(data).map(([id,label]) =>
+    `<option value="${id}" ${value === id ? 'selected' : ''}>${esc(label)}</option>`).join('');
+  const gateChannel = () => ui.source === 'input' ? 'input' : 'gate';
+  const canChatGate = () => ui.screen === 'gate' && ['review','input','manual'].includes(ui.source)
+    && !(ui.source === 'review' && gate.verdict) && !gate.sent[ui.source];
+  const channel = () => canChatGate() && ui.channel !== 'run' ? gateChannel() : 'run';
+  const historyKey = () => channel() === 'run' && ui.screen === 'error' ? 'error-' + ui.source : channel();
+
+  function current() {
+    const s = ui.source;
+    const run = { node: 'verify', kind: 'ai', title: 'Проверка экспорта', elapsed: '00:03:02', mode: 'Pr', status: 'Running', tone: 'info',
+      description: 'Агент проверяет совместимость CSV с Excel. Дальше потребуется согласование кода.' };
+    function change(status, node, kind, title, description, elapsed) {
+      Object.assign(run, {status, node, kind, title, description, elapsed});
+    }
+    if (ui.screen === 'running') {
+      if (s === 'command') change('Running', 'verify', 'command', 'Тесты экспорта', 'Воркер выполняет npm test. После тестов начнётся согласование.', '00:03:05');
+      if (s === 'created') change('Created', '—', '', 'Подготовка рабочего пространства', 'Воркер готовит репозиторий orders-web. Выполненных узлов пока нет.', '00:00:02');
+      if (s === 'queue') change('Queued', 'implement', 'ai', 'Ожидание выполнения', 'Анализ завершён. Воркер поставил реализацию в очередь. Лог появится после старта узла.', '00:00:48');
+      if (s === 'external') change('Waiting External Gate', 'ci', 'external_gate', 'Ожидаем результат Jenkins', 'Проверка orders-web / build #842 выполняется. После ответа Jenkins сценарий продолжится автоматически.', '00:04:13');
+      if (s === 'stopping') change('Останавливается', 'verify', 'ai', 'Остановка запрошена', 'Воркер завершает процессы. После подтверждения остановки статус изменится на Cancelled.', '00:03:10');
+      if (s === 'cancelled') change('Cancelled', 'verify', 'ai', 'Запуск остановлен', 'Остановка по запросу petrova подтверждена воркером. Публикация не началась.', '00:03:18');
+    } else if (ui.screen === 'gate') {
+      change('Waiting Gate','review','human_approval','Согласование кода','Проверьте изменения и примите решение. Комментарии не закрывают гейт.','00:05:12');
+      if (s === 'observer') run.description = 'Ожидаем решения от роли DEV. Для вашей роли доступен просмотр.';
+      if (s === 'input') change('Waiting Gate','requirements','human_input','Данные для экспорта','Укажите состав выгрузки. Данные будут переданы следующему узлу.','00:01:14');
+      if (s === 'clarify') change('Waiting Gate','implement','ai','Уточнение AI','Агент приостановил реализацию и ждёт ответа. После ответа продолжится та же попытка.','00:02:21');
+      if (s === 'manual') change('Human Takeover','review','human_approval','Ручное редактирование','Отправьте коммиты в ветку ручного редактирования из своей IDE и вернитесь к проверке.','00:06:28');
+      if (s === 'review' && gate.verdict || gate.sent[s]) {
+        run.status = 'Queued';
+        run.description = s === 'clarify' ? 'Ответ сохранён. Ожидаем запуска агента.' : 'Решение принято. Следующий шаг поставлен в очередь.';
+      }
+    } else if (ui.screen === 'completed') {
+      change('Completed', 'publish', '', 'Публикация','Изменения вошли в main через PR #218.','00:14:00');
+      if (s === 'waiting') change('Awaiting Merge','publish','','Ожидание слияния','Запросы на слияние созданы. Запуск завершится после слияния всех PR в GitVerse.','00:09:24');
+      if (s === 'publishing') change('Waiting Publish','publish','','Идёт публикация','Коммит создан. Воркер отправляет рабочую ветку и создаст запрос на слияние.','00:07:18');
+      if (s === 'branch') Object.assign(run,{mode:'Branch',description:'Изменения отправлены в рабочую ветку. Запрос на слияние не создавался.'});
+      if (s === 'direct') Object.assign(run,{mode:'Direct Push',description:'Изменения отправлены напрямую в main без запроса на слияние.'});
+      if (s === 'local') Object.assign(run,{mode:'Без публикации',description:'Коммит остался в рабочем пространстве запуска. Ветка не отправлялась в Git, PR не создавался.'});
+    } else {
+      const f = failures[s];
+      change(f.status, f.node, f.kind, f.step.split(' · ')[0], f.summary, f.elapsed);
+    }
+    if (run.status.startsWith('Waiting ') && run.status !== 'Waiting Publish' || ['Awaiting Merge','Human Takeover','Останавливается'].includes(run.status)) run.tone = 'warn';
+    if (run.status === 'Completed') run.tone = 'ok';
+    if (run.status === 'Cancelled') run.tone = 'neutral';
+    if (ui.screen === 'error') run.tone = 'err';
+    return run;
+  }
+
+  const commandLabels = {
+    stop: ['Остановить','Команда остановит процессы на воркере. Отмена будет подтверждена после их завершения.'],
+    repeat: ['Повторить запуск','Откроется форма нового запуска с прежними параметрами. Приложите исходные файлы заново.'],
+    recover: ['Восстановить запуск','Воркер проверит контрольную точку и поставит прерванный запуск в очередь.'],
+    retry: ['Повторить с упавшей ноды','Воркер вернёт файлы к контрольной точке перед попыткой и повторит узел.'],
+    publish: ['Повторить публикацию','Повторится только публикация. Уже выполненные узлы сценария не запустятся заново.'],
+    snapshot: ['Отправить в Git','Файлы будут сохранены в ветке failure/' + uuid + '. Статус запуска останется прежним.']
+  };
+  function commands(run) {
+    switch (run.status) {
+      case 'Completed': case 'Cancelled': return ['repeat'];
+      case 'Останавливается': return [];
+      case 'Publish Failed': return ['publish','stop'];
+      case 'Crashed': return ui.source === 'start' ? ['repeat'] : ['recover','repeat'];
+      case 'Failed':
+        if (ui.source === 'missing') return ['repeat','snapshot'];
+        return ui.source === 'unknown' ? ['repeat'] : ['retry','snapshot','repeat'];
+      default: return ['stop'];
+    }
+  }
+
+  function runHeader(run) {
+    const actions = commands(run);
+    get('#rsm-actions').parentElement.hidden = !actions.length;
+    get('#rsm-actions').innerHTML = actions.map(key => `<button data-act="command" data-key="${key}" class="${key==='stop'?'bad':''}">${commandLabels[key][0]}</button>`).join('');
+    get('#rsm-badge').innerHTML = tag(run.status,run.tone);
+    const requested = commandLabels[ui.selectedAction];
+    get('#rsm-command').hidden = !requested;
+    get('#rsm-command').innerHTML = requested ? `<div class="flex between"><strong>${requested[0]}</strong><button class="quiet" data-act="dismiss">Закрыть</button></div>
+      <p>${requested[1]}</p><span class="small">В макете действие не выполняется.</span>` : '';
+    get('#rsm-more').hidden = !ui.params;
+    const branchLabel = run.mode === 'Pr' ? 'Рабочая → целевая ветка' : run.mode === 'Direct Push' ? 'Целевая ветка' : 'Рабочая ветка';
+    const branch = run.mode === 'Direct Push' ? 'main' : run.mode === 'Pr' ? 'feature/orders-csv → main' : 'feature/orders-csv';
+    get('#rsm-more').innerHTML = `<dl class="facts">
+      <dt>Приложенные файлы</dt><dd class="flex">
+        <span class="file">${icon('file')}требования.md</span><span class="file">${icon('sheet')}заказы.xlsx</span>
+      </dd>
+      <dt>Проект</dt><dd>orders-web</dd>
+      <dt>${branchLabel}</dt><dd><code>${branch}</code></dd>
+      <dt>Режим публикации</dt><dd>${tag(run.mode,'info')}</dd>
+      <dt>Тип запуска</dt><dd>production · Консоль запусков</dd>
+      <dt>Кем запущено</dt><dd>petrova · команда Commerce</dd>
+      <dt>Время начала</dt><dd>${ui.source === 'start' ? '—' : '18.12.2026 14:32:00'}</dd>
+      <dt>Длительность</dt><dd>${run.elapsed}</dd>
+    </dl>`;
+    get('[data-act="params"]').setAttribute('aria-expanded',ui.params);
+    get('[data-act="params"]').innerHTML = 'Параметры запуска ' + icon(ui.params?'up':'chevron');
+    get('#rsm-node').innerHTML = run.node === '—' ? 'До первого узла' : run.node === 'publish' ? 'Публикация' :
+      `<code>${run.node}</code> ${tag(run.kind)} ${ui.source === 'queue' ? '' : 'Попытка ' + (ui.source === 'agent'?2:1)}`;
+  }
+
+
+  // The fixture models the lines emitted by a parameterized CSV compatibility check.
+  function agentOutput() {
+    const rows = output.slice(0,6);
+    const encodings = ['UTF-8', 'UTF-8 BOM', 'UTF-16LE'];
+    const delimiters = ['comma','semicolon','tab'];
+    const filters = ['paid','pending','cancelled'];
+    const endings = ['LF','CRLF'];
+    const fixtures = ['empty','single','all','ru','quotes','multiline','dates','amounts','emoji'];
+    const start = 14 * 3600 + 34 * 60 + 35;
+    for (const encoding of encodings) for (const delimiter of delimiters) for (const filter of filters) {
+      for (const eol of endings) for (const fixture of fixtures) {
+        const second = start + Math.floor((rows.length - 6) / 70);
+        const stamp = new Date(second * 1000).toISOString().slice(11,19);
+        rows.push([stamp, `csv:check  ${encoding} · ${delimiter} · ${filter} · ${eol} · ${fixture}  OK`]);
+      }
+    }
+    return rows.concat(output.slice(-8));
+  }
+  const streams = {
+    ai: { stdout: agentOutput(), stderr: [] },
+    command: { stdout: output.slice(6,13), stderr: [] }
+  };
+  const jenkins = ['14:35:47 · Jenkins принял задание #842', '14:36:13 · Проверка ещё идёт'];
+  function logSource() {
+    return streams[ui.source][ui.expanded ? ui.stream : 'stdout'];
+  }
+  function evidence() {
+    const f = failures[ui.source];
+    return ui.proof ? [f.before, f.proof, f.after, f.code] : [f.proof];
+  }
+  function logText() {
+    const rows = ui.screen === 'error' ? evidence() : ui.source === 'external' ? jenkins :
+      logSource().map(([time,text]) => time + '  ' + text);
+    return rows.join(String.fromCharCode(10));
+  }
+  function copyButton(label, disabled=false) {
+    return `<button type="button" class="quiet" data-act="copy-log" aria-label="${esc(label)}" ${disabled?'disabled':''}>${icon('copy')} Копировать</button>`;
+  }
+  function logPanel() {
+    const source = logSource();
+    const rows = ui.expanded ? source : source.slice(-8);
+    const total = source.length;
+    const count = total === 0 ? 'Пусто' : (rows.length === total ? total : rows.length + ' из ' + total) + ' строк';
+    return `<div class="log">
+      <div class="box-top flex between">
+        <div class="flex">${icon('terminal')}<strong>Лог ${ui.source === 'command' ? 'команды' : 'агента'}</strong>
+          <span class="small">${count}</span>
+        </div>
+        <div class="flex log-actions">
+          ${copyButton('Копировать весь лог · ' + total + ' строк', !total)}
+          <button class="quiet" data-act="log" aria-controls="rsm-output" aria-expanded="${ui.expanded}">${ui.expanded ? 'Свернуть' : 'Развернуть'} ${icon(ui.expanded ? 'up' : 'chevron')}</button>
+        </div>
+      </div>
+      ${ui.expanded ? `<div class="log-nav flex between">
+        <select id="rsm-stream" aria-label="Поток лога">${options({stdout:'stdout',stderr:'stderr'},ui.stream)}</select>
+        <div class="flex">
+          <button class="quiet" data-act="first-line" ${total ? '' : 'disabled'}>${icon('up')} В начало</button>
+          <button class="quiet" data-act="last-line" ${total ? '' : 'disabled'}>${icon('down')} В конец</button>
+        </div>
+      </div>` : ''}
+      <div class="log-body ${ui.expanded ? 'expanded':''}" id="rsm-output" role="region" aria-label="Вывод лога">${rows.map(([time, text],index) =>
+        `<div class="entry"><span class="line-number" aria-hidden="true">${total - rows.length + index + 1}</span><time>${time}</time><span class="${text.startsWith('✓') ? 'passed':''}">${esc(text)}</span></div>`
+      ).join('') || '<span class="small">Нет вывода в stderr</span>'}</div>
+    </div>`;
+  }
+
+  function progress() {
+    const run = current();
+    if (run.status !== 'Running') {
+      return `<h1>${run.title}</h1><p>${run.description}</p>
+        ${ui.source === 'external' ? `<details class="archive"><summary>Журнал внешней проверки</summary>
+          <div class="box-top flex between"><span class="small">Jenkins · orders-web</span>${copyButton('Копировать журнал внешней проверки')}</div>
+          <pre>${lines(jenkins)}</pre></details>` : ''}
+        ${['created','queue','external'].includes(ui.source) ? notice('От вас ничего не требуется.','info'):''}`;
+    }
+    return `<h1>${run.title}</h1>
+      <div class="checks">
+        <div class="checked">${icon('completed')}<span>Выгрузка в CSV учитывает выбранные фильтры.</span></div>
+        <div class="checked">${icon('completed')}<span>Для Excel добавлена поддержка UTF-8 с BOM.</span></div>
+      </div>
+      ${notice('Всё идёт по плану. От вас ничего не требуется.') }${logPanel()}`;
+  }
+
+  function editor(key, label) {
+    return `<form class="editor thread" data-key="${key}">
+      <strong>${esc(label)}</strong>
+      <textarea rows="2" required maxlength="1200" aria-label="${esc(label)}" placeholder="Напишите замечание к коду…">${esc(gate.drafts[key] || '')}</textarea>
+      <div class="flex actions"><button type="button" class="quiet" data-act="cancel-note">Отмена</button>
+        <button class="cta" type="submit" ${gate.drafts[key]?.trim() ? '' : 'disabled'}>${key.startsWith('reply-') ? 'Ответить' : 'Сохранить комментарий'}</button>
+      </div>
+    </form>`;
+  }
+
+  function message(text) {
+    return `<div class="flex"><strong>Вы</strong><span class="small">DEV · 14:38</span></div><p>${esc(text)}</p>`;
+  }
+
+  function discussion(item) {
+    const key = 'reply-' + item.id;
+    return `<div class="thread">${message(item.text)}
+      ${item.replies.map(reply => `<div class="reply">${message(reply.text)}</div>`).join('')}
+      ${gate.verdict || ui.source==='observer' ? '' : `<button class="quiet" data-act="reply" data-key="${key}">${icon('back')} Ответить</button>`}
+    </div>${ui.source==='review' && gate.editor === key ? editor(key, 'Ответ на замечание') : ''}`;
+  }
+
+  function diff(review) {
+    const file = files[gate.file];
+    const canComment = review && !gate.verdict && ui.source === 'review';
+    const tag = canComment ? 'button' : 'div';
+    return `<div class="workbench">
+      <div class="files"><h2>Изменения</h2>${files.map((f,index) =>
+        `<button data-act="file" data-key="${index}" aria-pressed="${index === gate.file}">${icon('code')} ${f.name}</button>`).join('')}
+      </div>
+      <div class="code-area">
+        <div class="box-top flex between">
+          <span class="flex"><code>src/orders/${file.name}</code><b class="good">+${file.added}</b><b class="bad">−${file.removed}</b></span>
+          <select aria-label="Вид кода" id="rsm-file-view">${options({diff:'Дифф · Построчно',source:'Исходник'},ui.sourceView?'source':'diff')}</select>
+        </div>
+        <div class="diff">${file.rows.map(([num, type, text], idx) => {
+        if (ui.sourceView && type === 'del') return '';
+        if (ui.sourceView) type = 'ctx';
+        const key = gate.file + '-' + idx;
+        const prefix = type === 'del' ? '−' : type === 'add' ? '+' : '';
+        const label = `Комментарий к строке ${num}${type === 'del' ? ' до изменений' : ''}`;
+        const attrs = canComment ? `data-act="note" data-key="${key}" aria-label="${label} · ${esc(text)}" aria-expanded="${gate.editor === key}"` : '';
+        return `<${tag} class="code-row ${type}" ${attrs}><span class="num">${num}</span><span class="op ${type === 'del' ? 'bad' : 'good'}">${prefix}</span><code>${esc(text).replace(/\b(const|return|export|function|it|expect)\b/g, '<b>$1</b>')}</code>${canComment ? icon('note') : ''}</${tag}>
+          ${review ? gate.history.filter(item => item.key === key).map(discussion).join('') : ''}
+          ${canComment && gate.editor === key ? editor(key, label) : ''}`;
+      }).join('')}</div>
+      </div>
+    </div>`;
+  }
+
+  function decisions() {
+    if (gate.verdict) {
+      const approved = gate.verdict === 'approve';
+      return `<div class="decision" role="status"><h2>${approved ? 'Вы одобрили изменения' : 'Вы вернули задачу на доработку'}</h2>
+        <p>${approved ? 'Публикация поставлена в очередь.' : 'Доработка поставлена в очередь.'}</p>
+        ${approved ? '' : `<details class="archive"><summary>Задание для агента</summary>
+          <p>${gate.policy === 'new' ? 'Новая сессия' : 'Возобновить предыдущую сессию'}</p>
+          ${gate.instruction.trim() ? `<p>${esc(gate.instruction)}</p>` : ''}
+          ${gate.history.map(item => [item,...item.replies].filter(msg=>gate.selected.has(msg.id))
+            .map(msg=>`<p>${esc(item.location)} · DEV · ${esc(msg.text)}</p>`).join('')).join('')}</details>`}
+        <div class="flex between"><button data-act="replay">Повторить сценарий Gate</button>
+          ${approved ? '<button data-act="result" class="cta">Перейти к результату</button>' : ''}</div></div>`;
+    }
+    if (!gate.action) return '';
+    const approve = gate.action === 'approve';
+    const choices = gate.history.map(item => [item, ...item.replies].map((note, idx) =>
+      `<label class="pick"><input type="checkbox" data-choice="${note.id}" ${gate.selected.has(note.id) ? 'checked' : ''}><span><strong>${esc(item.location)}${idx ? ' · ответ' : ''}</strong> — ${esc(note.text)}</span></label>`).join('')).join('');
+    return `<form class="decision" id="rsm-confirm">
+      ${approve ? `<h2>Одобрить изменения в двух файлах?</h2>
+        <p>Проверка закроется, и запуск перейдёт к публикации. Комментарии останутся в истории.</p>` :
+        `<h2>Что передать агенту на доработку?</h2>
+        <p>Текущие изменения сохранятся. Выберите замечания или опишите задачу.</p>
+        <select id="rsm-policy" aria-label="Сессия доработки">${options({new:'Новая сессия',resume:'Возобновить предыдущую сессию'},gate.policy)}</select>${choices}
+        <textarea aria-label="Инструкция для доработки" rows="2" maxlength="1600" placeholder="Что нужно изменить…">${esc(gate.instruction)}</textarea>`}
+      <div class="flex actions"><button type="button" data-act="cancel-decision">Отмена</button>
+        <button class="cta" type="submit" ${approve || gate.selected.size || gate.instruction.trim() ? '' : 'disabled'}>${approve ? 'Подтвердить одобрение' : 'Отправить на доработку'}</button>
+      </div>
+    </form>`;
+  }
+
+  function gateArchive() {
+    if (!gate.verdict) return '';
+    const unsent = Object.entries(gate.drafts).filter(([, text]) => text.trim()).map(([key, text]) => {
+      if (key.startsWith('reply-')) {
+        const comment = gate.history.find(item => key === 'reply-' + item.id);
+        return ['Ответ · ' + comment.location, text];
+      }
+      const [file, row] = key.split('-').map(Number);
+      return [files[file].name + ':' + files[file].rows[row][0], text];
+    });
+    if (chat.drafts.gate?.trim()) unsent.push(['Чат Gate', chat.drafts.gate]);
+    const questions = (chat.turns.gate || []).map(([q, a]) =>
+      `<p><b>Вы</b> · ${esc(q)}</p><p><b>Агент ревью</b> · ${esc(a)}</p>`).join('');
+    return `${questions ? `<details class="archive"><summary>История чата Gate</summary>${questions}</details>` : ''}
+      ${unsent.length ? `<details class="archive"><summary>Неотправленные черновики · ${unsent.length}</summary>
+        ${unsent.map(([label, text]) => `<p><b>${esc(label)}</b> · ${esc(text)}</p>`).join('')}</details>` : ''}`;
+  }
+
+
+  function review() {
+    const run = current();
+    const s = ui.source;
+    if (gate.sent[s]) return `<h1>${run.title}</h1>${notice(run.description)}<button class="quiet" data-act="reset-form">Повторить сценарий</button>`;
+    if (s === 'input' || s === 'clarify') {
+      const ai = s === 'clarify';
+      const choices = {current:'Только текущая страница',all:'Все заказы по выбранным фильтрам'};
+      return `<h1 class="flex">${run.title} ${tag(ai?'Уточнение AI':'Human Input','warn')}</h1>
+        <p>${run.description}</p>
+        <form class="gate-form">
+          ${ai ? `<label>Выгружать все подходящие заказы или только текущую страницу?
+            <select id="rsm-input" required><option value="">Выберите ответ</option>${options(choices,gate.inputs[s])}</select></label>` :
+            `<label>Редактируемые артефакты · export-columns.md
+              <textarea rows="3" required id="rsm-input">${esc(gate.inputs[s] ?? 'Номер заказа, дата, сумма, статус, покупатель')}</textarea></label>`}
+          <button type="submit" class="cta">${ai?'Ответить и продолжить':'Отправить ввод'}</button>
+        </form>`;
+    }
+    if (s === 'manual') {
+      return `<h1>Ручное редактирование · IDE</h1><p>${run.description}</p>
+        ${notice('Ветка ручного редактирования · takeover/9a26e5c4','info')}
+        <div class="flex gate-bar"><button data-act="return-review">Завершить редактирование и вернуться к проверке</button>
+        <button data-act="manual-approve" class="cta">Завершить редактирование и одобрить</button></div>`;
+    }
+    const readonly = s === 'observer';
+    return `<h1 class="flex">${gate.verdict && !readonly ? 'Ревью завершено' : 'Согласование кода'} ${tag('Human Approval','info')}</h1>
+      ${readonly ? notice(run.description,'warn') : gate.verdict ? '' : '<p>Все 4 теста прошли. Выберите строку кода, чтобы добавить комментарий ревью.</p>'}
+      <div class="flex between gate-bar">
+        <div class="flex">2 файла изменено <b class="good">+8</b><b class="bad">−1</b>
+          ${tag(readonly ? 'Ожидание DEV' : gate.verdict ? 'Закрыт' : 'Готов к проверке',gate.verdict && !readonly ? 'neutral':'warn')}</div>
+        <div class="flex review-buttons"><span class="small flex">${icon('team')} DEV</span>
+        ${readonly || gate.verdict || gate.action ? '' : `<div class="popup">
+          <button data-act="gate-actions" aria-label="Действия гейта" class="cta" aria-expanded="false">${icon('holder')} Действия ${icon('chevron')}</button>
+          <div class="dropdown" id="rsm-gate-actions" hidden>
+            <button data-act="approve">Одобрить результат</button>
+            <button data-act="rework">Отправить на доработку</button>
+            <button data-act="manual">Редактировать самостоятельно</button>
+          </div></div>`}</div>
+      </div>
+      ${diff(true)}${readonly?'':decisions()+gateArchive()}`;
+  }
+
+
+  function delivery(alias, sha, stage, value, tone = 'ok') {
+    return `<div class="publication">
+      <div><strong class="flex">${icon('branch')}${alias}</strong><code>main</code></div>
+      <div class="ok"><span class="caption flex">${icon('completed')} Коммит</span><code>${sha}</code></div>
+      <div class="${tone}"><span class="caption flex">${icon(tone==='ok'?'completed':tone==='err'?'error':'clock')} ${stage}</span>
+        <strong>${value}</strong></div>
+    </div>`;
+  }
+
+  function completed() {
+    const run = current();
+    const s = ui.source;
+    const [title,stage,value,tone] = {
+      merged: ['Опубликовано через pull requests','Pull Request','#218 · влит в main','ok'],
+      waiting: ['Ожидание слияния','Pull Request','#218 · открыт','warn'],
+      publishing: ['Идёт публикация','Отправка ветки','Выполняется','warn'],
+      direct: ['Опубликовано напрямую в целевую ветку','Отправлено в','main','ok'],
+      branch: ['Опубликовано в ветку','Рабочая ветка','feature/orders-csv','ok'],
+      local: ['Завершено без публикации','Рабочее пространство','Локальный коммит','neutral']
+    }[s];
+    return `<h1>Экспорт заказов добавлен</h1>
+      <p>В CSV попадают заказы по выбранным фильтрам. Кодировка UTF-8 с BOM сохраняет кириллицу в Excel. Все 4 теста прошли.</p>
+      <div class="flex between gate-bar"><span class="caption">Доставка</span>
+        <div class="flex">${tag(run.mode,'info')} ${tag(s === 'publishing'?'Running':'Succeeded',s==='publishing'?'info':'ok')}</div></div>
+      <h2>${title}</h2><p>${run.description}</p>
+      ${delivery('orders-web','c71fe82',stage,value,tone)}
+      ${s==='waiting' ? delivery('orders-api','d347a6d','Pull Request','#87 · смёрджен'):''}
+      ${s==='merged'||s==='waiting'?`<button data-act="changes" aria-expanded="${ui.showCode}">${icon('merge')} ${ui.showCode?'Скрыть изменения':'Изменения в PR #218'}</button>${ui.showCode?diff(false):''}`:''}
+      `;
+  }
+
+  function failure() {
+    const f = failures[ui.source];
+    const action = ui.source === 'agent' ? 'repeat' : commands(current())[0];
+    return `<h1>${f.title}</h1><p>${f.summary}</p>
+      <div class="cause">
+        <div class="flex">${icon('error')} ${f.step}</div>
+        <div class="small">${f.source}</div>
+        <pre>${lines(evidence())}</pre>
+        <div class="flex between">
+          <button class="quiet" data-act="proof" aria-expanded="${ui.proof}">${ui.proof ? 'Свернуть' : 'Показать контекст'} ${icon(ui.proof ? 'close' : 'open')}</button>
+          ${copyButton('Копировать фрагмент лога')}
+        </div>
+      </div>
+      ${ui.source==='publish' ? delivery('orders-web','c71fe82','Отправка ветки','Отклонено','err'):''}
+      ${ui.source==='closed' ? delivery('orders-web','c71fe82','Pull Request','#218 · закрыт','err'):''}
+      <h2>Что делать дальше</h2><p>${f.next}</p>
+      <div class="flex gate-bar"><button data-act="command" data-key="${action}">${icon('repeat')}${commandLabels[action][0]}</button></div>`;
+  }
+
+
+  function consolePreview() {
+    const run = current();
+    const beforeStart = !run.node || run.node === '—';
+    const publishing = ['Awaiting Merge', 'Publish Failed', 'Waiting Publish', 'Completed'].includes(run.status) || run.node === 'publish';
+    const atGate = /Waiting Gate|Human Takeover/.test(run.status);
+    const labels = {
+      ai: 'AI Executor', command: 'Shell Command', human_approval: 'Human Approval Gate',
+      human_input: 'Human Input Gate', external_gate: 'External Gate', terminal: 'Stop Flow'
+    };
+    const plan = [
+      ['analyze', 'Анализ задачи', 'ai'],
+      ['implement', 'Реализация', 'ai'],
+      ['verify', 'Проверка экспорта', 'command'],
+      ['review', 'Согласование', 'human_approval'],
+      ['done', 'Завершение', 'terminal']
+    ];
+    if (!beforeStart && !publishing) {
+      let index = plan.findIndex(([id]) => id === run.node);
+      if (index < 0) {
+        index = run.node === 'requirements' ? 1 : run.node === 'ci' ? 3 : plan.length - 1;
+        plan.splice(index, 0, []);
+      }
+      plan[index] = [run.node, run.title, run.kind];
+    }
+    const active = beforeStart ? -1 : publishing ? plan.length - 1 : plan.findIndex(([id]) => id === run.node);
+    const rows = plan.map(([id, title, kind], index) => {
+      const now = index === active && !publishing;
+      const tone = index > active ? 'neutral' : now ? run.tone : 'ok';
+      const status = now ? run.status : 'Succeeded';
+      const badge = now && ['info', 'warn', 'err'].includes(tone)
+        ? `<em>${tone === 'warn' ? 'waiting' : tone === 'err' ? 'failed' : esc(status.toLowerCase())}</em>` : '';
+      return {
+        node: `<div class="cl-node" data-tint="${tone}">
+          <div class="cl-node-title">${esc(title)}${badge}</div>
+          <div class="cl-type">${esc(labels[kind] || kind)}</div>
+          <div class="cl-id">${esc(id)}</div>
+        </div>`,
+        entry: `<div class="cl-event" data-tint="${tone}">${esc(id)}
+          <div class="cl-meta">${tag(kind)} #1 <span>${esc(status)}</span></div>
+        </div>`
+      };
+    });
+    const field = (label, value, tone = '') => `<div class="cl-field"${tone ? ` data-tint="${tone}"` : ''}>
+      <div class="cl-label">${label}</div><div class="cl-value">${value}</div></div>`;
+    const trace = rows.slice(0, active + 1).reverse().map(row => row.entry).join('');
+    return `<section class="cl-box">
+      <div class="cl-head">Запуск</div>
+      <div class="cl-facts">
+        <div class="cl-group">Состояние</div>
+        ${field('Статус запуска', tag(run.status, run.tone), run.tone)}
+        ${field('Выбранная модель', 'gpt-5')}
+        ${field('Тип запуска', 'production')}
+        ${field('Текущий узел', esc(run.node || '—'))}
+        ${field('Команда', 'Commerce')}
+        <div class="cl-group">Контекст</div>
+        ${field('Рабочий процесс', 'feature-delivery@1.4.0')}
+        ${field('Проект', 'orders-web')}
+      </div>
+    </section>
+    <div class="cl-middle">
+      <section class="cl-box cl-canvas">
+        <div class="cl-head">Консоль исполнения</div>
+        <div class="cl-tabs"><span class="cl-chosen">Граф</span><span>Код</span>${atGate ? '<span>Gate</span>' : ''}</div>
+        <div class="cl-graph">${rows.map(row => row.node).join(icon('down'))}</div>
+      </section>
+      <section class="cl-box">
+        <div class="cl-head">Информация (сценарий)${tag('Сценарий')}</div>
+        <div class="cl-tabs"><span class="cl-chosen">Инфо о запуске</span><span>Публикация</span><span>Аудит</span><span>Вебхуки</span></div>
+        <dl class="cl-details">
+          <dt>Запрос пользователя</dt><dd>${esc(task)}</dd>
+          <dt>Целевая ветка</dt><dd>main</dd>
+          <dt>Время начала</dt><dd>14:32 · petrova</dd>
+          <dt>Длительность</dt><dd>${esc(run.elapsed)}</dd>
+          <dt>Режим публикации</dt><dd>${tag(run.mode, 'info')}</dd>
+          ${ui.screen === 'error' ? `<dt>Сообщение об ошибке</dt><dd>${esc(run.description)}</dd>` : ''}
+        </dl>
+      </section>
+    </div>
+    <section class="cl-box">
+      <div class="cl-head">Хронология выполнения</div>
+      <div class="cl-history">${trace || 'Пока нет выполнений'}</div>
+    </section>
+    <div class="cl-footer"><button data-view="simple">${icon('chat')} Вернуться в Simple Mode</button></div>`;
+  }
+
+
+  function fitText() {
+    box.style.height = 'auto';
+    box.style.height = Math.min(140, box.scrollHeight + 2) + 'px';
+    get('.send').disabled = !box.value.trim();
+    get('.suggest').hidden = !!chat.turns[historyKey()]?.some(([question]) => question === get('.suggest').textContent);
+  }
+
+  function renderChat() {
+    const inGate = channel() !== 'run';
+    const run = current();
+    box.placeholder = inGate ? 'Задайте вопрос агенту гейта…' : 'Спросите о запуске…';
+    box.value = chat.drafts[channel()] || '';
+    get('#rsm-channel').innerHTML = canChatGate() ?
+      `${icon(inGate?'gate':'chat')}<select id="rsm-chat-mode" aria-label="Выберите чат">${options({run:'Чат запуска',[gateChannel()]:'Гейты запуска · ' + run.node},channel())}</select>`
+      : `${icon('chat')}<span class="small">Чат запуска</span>`;
+    get('#rsm-model').textContent = (inGate ? 'Сессия ' + run.node + ' · ' : '') + 'Модель по умолчанию';
+    get('#rsm-history').innerHTML = (chat.turns[historyKey()] || []).map(([q,a]) =>
+      `<div class="dialog-line mine"><span>${esc(q)}</span></div><div class="dialog-line"><span>${esc(a)}</span></div>`).join('');
+    get('.suggest').textContent = ui.screen === 'error' ? 'Что делать с ошибкой?' : ui.source==='review' && !gate.verdict ?
+      'Зачем нужен BOM?' : run.status === 'Completed' ? 'Как проверить экспорт?' : 'Что происходит сейчас?';
+    fitText();
+  }
+
+  function answer(question) {
+    if (ui.screen === 'error') return failures[ui.source].answer;
+    if (/bom|кирил|кодиров|utf|excel/i.test(question)) {
+      return 'BOM — метка в начале файла. По ней Excel распознаёт UTF-8 и правильно показывает русские буквы. Метка добавляется один раз перед заголовками CSV.';
+    }
+    if (current().status === 'Completed') return 'Выберите статус «Оплачен», выгрузите CSV и откройте его в Excel. Сравните число строк с числом заказов на экране и проверьте кириллицу в заголовках.';
+    if (ui.source === 'review' && !gate.verdict) return 'В exportOrders.ts функция applyFilters отбирает заказы до формирования CSV. Тест в exportOrders.test.ts проверяет число заказов и наличие метки UTF-8. Чтобы попросить изменение, оставьте комментарий у строки и выберите доработку в меню гейта.';
+    return current().description;
+  }
+
+  function ask(text, keepDraft = false) {
+    const question = text.trim();
+    if (!question) return;
+    (chat.turns[historyKey()] ||= []).push([question, answer(question)]);
+    if (!keepDraft) chat.drafts[channel()] = '';
+    renderChat();
+    box.focus({preventScroll:true});
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  function render() {
+    if (!Object.hasOwn(variants[ui.screen],ui.source)) ui.source = Object.keys(variants[ui.screen])[0];
+    const isSimple = ui.view === 'simple';
+    const isGate = isSimple && ui.screen === 'gate';
+    if (!isGate && root.classList.contains('focus-mode')) leaveGateMode();
+    fullscreenButton.hidden = !isGate;
+    get('.dock').hidden = !isSimple;
+    get('#rsm-heading').textContent = {running:'Исполнение', gate:'Gate', completed:'Результат', error:'Ошибка'}[ui.screen];
+    const locationKey = [ui.view,ui.screen,ui.source].join('/');
+    const switched = feed.dataset.location !== locationKey;
+    if (switched) {
+      feed.dataset.location = locationKey;
+      feed.scrollTop = 0;
+      get('.feedback').hidden = true;
+    }
+    const previousLog = get('.log-body.expanded');
+    const keepLog = previousLog && !switched && previousLog.dataset.stream === ui.stream;
+    const logTop = keepLog ? previousLog.scrollTop : null;
+    all('[data-screen]').forEach(btn => btn.setAttribute('aria-pressed', btn.dataset.screen === ui.screen));
+    all('.modes button').forEach(btn => btn.setAttribute('aria-pressed', btn.dataset.view === ui.view));
+    get('.app').dataset.kind = ui.screen;
+    get('#rsm-source').hidden = ui.screen === 'error';
+    get('#rsm-source').innerHTML = options(variants[ui.screen],ui.source);
+    samples.hidden = ui.screen !== 'error';
+    for (const btn of samples.children) btn.setAttribute('aria-pressed', btn.dataset.key === ui.source);
+    get('.conversation').hidden = !isSimple;
+    classic.hidden = isSimple;
+    runHeader(current());
+    if (isSimple) {
+      status.innerHTML = ({running: progress, gate: review, completed, error: failure})[ui.screen]();
+      renderChat();
+      const log = get('.log-body.expanded');
+      if (log) {
+        log.dataset.stream = ui.stream;
+        log.scrollTop = logTop ?? log.scrollHeight;
+      }
+    } else {
+      classic.innerHTML = consolePreview();
+    }
+  }
+
+  function changeVariant(screen, source) {
+    Object.assign(ui,{screen,source,channel:'',selectedAction:'',proof:false,expanded:false,showCode:false,sourceView:false,stream:'stdout'});
+    update();
+  }
+
+  function closeMenus() {
+    all('.dropdown').forEach(menu => {
+      menu.hidden = true;
+      menu.previousElementSibling.setAttribute('aria-expanded',false);
+    });
+  }
+  root.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenus(); });
+  root.addEventListener('click', event => {
+    if (!event.target.closest('.popup')) closeMenus();
+  });
+
+  const feed = get('.feed');
+  const fullscreenButton = get('[data-act="fullscreen"]');
+  let savedPosition = 0;
+  let feedbackTimer;
+  function setGateMode(active) {
+    const wasActive = root.classList.contains('focus-mode');
+    if (active === wasActive) return;
+    if (active) savedPosition = feed.scrollTop;
+    root.classList.toggle('focus-mode',active);
+    fullscreenButton.setAttribute('aria-pressed',active);
+    fullscreenButton.innerHTML = active ? icon('close') + ' Выйти из полноэкранного режима' : icon('open') + ' На весь экран';
+    feed.scrollTop = active ? 0 : savedPosition;
+    fitText();
+  }
+  function leaveGateMode() {
+    setGateMode(false);
+    if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {});
+  }
+  function toggleGateMode() {
+    if (root.classList.contains('focus-mode')) {
+      leaveGateMode();
+      return;
+    }
+    // Embedded previews can disallow native fullscreen. In that case the gate fills the preview.
+    setGateMode(true);
+    if (document.fullscreenEnabled && root.requestFullscreen) {
+      root.requestFullscreen().catch(() => {});
+    }
+  }
+  document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement !== root) setGateMode(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && root.classList.contains('focus-mode') && !get('.copy-dialog').open) {
+      leaveGateMode();
+      fullscreenButton.focus({preventScroll:true});
+    }
+  });
+
+  function feedback(message) {
+    const bar = get('.feedback');
+    bar.textContent = message;
+    bar.hidden = false;
+    clearTimeout(feedbackTimer);
+    feedbackTimer = setTimeout(() => { bar.hidden = true; }, 2100);
+  }
+  async function copyText(value, label) {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      const dialog = get('.copy-dialog');
+      const field = dialog.querySelector('textarea');
+      field.value = value;
+      if (dialog.showModal) dialog.showModal();
+      else dialog.setAttribute('open','');
+      field.focus();
+      field.select();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch { /* Leave the selection ready for manual copy. */ }
+      if (!copied) return;
+      closeCopy();
+    }
+    feedback(label);
+  }
+  function closeCopy() {
+    const dialog = get('.copy-dialog');
+    if (dialog.close) dialog.close();
+    else dialog.removeAttribute('open');
+  }
+
+  function update(focus) {
+    render();
+    const route = ui.screen === 'error' ? 'error/' + ui.source : ui.screen;
+    if (location.hash !== '#' + route) location.hash = route;
+    if (focus) {
+      const field = get(focus);
+      field?.focus({ preventScroll: true });
+      if (field && field.closest('.editor, .decision')) field.scrollIntoView?.({block:'nearest'});
+    }
+  }
+
+  root.addEventListener('click', event => {
+    const btn = event.target.closest('button');
+    if (!btn || btn.disabled) return;
+    const { screen, view, act, key } = btn.dataset;
+    if (screen) {
+      changeVariant(screen, screen === ui.screen ? ui.source : '');
+      return;
+    }
+    if (view) {
+      ui.view = view;
+      update(`.modes [data-view="${view}"]`);
+      return;
+    }
+    if (act === 'actions' || act === 'gate-actions') {
+      const dropdown = btn.nextElementSibling;
+      const show = dropdown.hidden;
+      closeMenus();
+      dropdown.hidden = !show;
+      btn.setAttribute('aria-expanded',show);
+      return;
+    }
+    closeMenus();
+    switch (act) {
+      case 'menu': {
+        const open = get('.app').classList.toggle('wide-nav');
+        btn.setAttribute('aria-label',open?'Свернуть меню':'Развернуть меню');
+        btn.setAttribute('aria-expanded',open);
+        btn.innerHTML = icon(open?'fold':'menu');
+        return;
+      }
+      case 'sample': changeVariant('error',key); return;
+      case 'params': ui.params = !ui.params; break;
+      case 'copy': copyText(task, 'Запрос скопирован'); return;
+      case 'copy-log': {
+        const text = logText();
+        const label = ui.screen === 'error' ? 'Фрагмент скопирован' : ui.source === 'external' ?
+          'Журнал внешней проверки скопирован' : 'Лог скопирован · ' + logSource().length + ' строк';
+        copyText(text, label);
+        return;
+      }
+      case 'close-copy': closeCopy(); return;
+      case 'fullscreen': toggleGateMode(); return;
+      case 'first-line': get('.log-body').scrollTop = 0; return;
+      case 'last-line': get('.log-body').scrollTop = get('.log-body').scrollHeight; return;
+      case 'command':
+        ui.selectedAction = key;
+        runHeader(current());
+        get('#rsm-command').scrollIntoView?.({block:'nearest'});
+        return;
+      case 'dismiss': ui.selectedAction = ''; break;
+      case 'file':
+        gate.file = Number(key);
+        gate.editor = '';
+        update(`[data-act="file"][data-key="${key}"]`);
+        return;
+      case 'manual': changeVariant('gate','manual'); return;
+      case 'manual-approve':
+      case 'return-review':
+        gate.action = act === 'manual-approve' ? 'approve' : '';
+        gate.verdict = '';
+        changeVariant('gate','review');
+        return;
+      case 'reset-form': gate.sent[ui.source] = false; break;
+      case 'log':
+        ui.expanded = !ui.expanded;
+        ui.stream = 'stdout';
+        update('[data-act="log"]');
+        if (ui.expanded) get('.log').scrollIntoView?.({block:'nearest'});
+        return;
+      case 'proof': ui.proof = !ui.proof; break;
+      case 'changes': ui.showCode = !ui.showCode; break;
+      case 'suggest':
+        ask(btn.textContent, true);
+        return;
+      case 'note':
+      case 'reply':
+        gate.editor = gate.editor === key ? '' : key;
+        update(gate.editor ? '.editor textarea' : `button[data-key="${key}"]`);
+        return;
+      case 'cancel-note': {
+        const previous = gate.editor;
+        gate.editor = '';
+        update(`button[data-key="${previous}"]`);
+        return;
+      }
+      case 'approve':
+      case 'rework':
+        gate.action = act;
+        update(act === 'rework' ? '#rsm-confirm textarea' : '#rsm-confirm [data-act="cancel-decision"]');
+        return;
+      case 'cancel-decision':
+        gate.action = '';
+        update('[data-act="rework"]');
+        return;
+      case 'replay':
+        gate.verdict = '';
+        gate.instruction = '';
+        gate.selected.clear();
+        break;
+      case 'result': changeVariant('completed','merged'); return;
+      default: return;
+    }
+    update(`[data-act="${act}"]`);
+  });
+
+  root.addEventListener('input', event => {
+    const el = event.target;
+    if (el.id === 'rsm-input') gate.inputs[ui.source] = el.value;
+    if (el === box) {
+      chat.drafts[channel()] = box.value;
+      fitText();
+    } else if (el.matches('.editor textarea')) {
+      gate.drafts[gate.editor] = el.value;
+      get('.editor .cta').disabled = !el.value.trim();
+    } else if (el.matches('#rsm-confirm textarea')) {
+      gate.instruction = el.value;
+      get('#rsm-confirm .cta').disabled = !gate.instruction.trim() && !gate.selected.size;
+    }
+  });
+
+  root.addEventListener('change', event => {
+    const el = event.target;
+    if (el.id === 'rsm-source') {
+      changeVariant(ui.screen,el.value);
+    } else if (el.id === 'rsm-stream') {
+      ui.stream = el.value;
+      update('#rsm-stream');
+    } else if (el.id === 'rsm-file-view') {
+      ui.sourceView = el.value === 'source';
+      gate.editor = '';
+      update('#rsm-file-view');
+    } else if (el.id === 'rsm-chat-mode') {
+      ui.channel = el.value;
+      renderChat();
+      get('#rsm-chat-mode').focus();
+    } else if (el.id === 'rsm-policy') {
+      gate.policy = el.value;
+    } else if (el.dataset.choice) {
+      if (el.checked) gate.selected.add(el.dataset.choice);
+      else gate.selected.delete(el.dataset.choice);
+      get('#rsm-confirm .cta').disabled = !gate.instruction.trim() && !gate.selected.size;
+    }
+  });
+
+  box.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      ask(box.value);
+    }
+  });
+
+  root.addEventListener('submit', event => {
+    event.preventDefault();
+    const form = event.target;
+    if (form.id === 'rsm-chat') { ask(box.value); return; }
+    if (form.matches('.gate-form')) {
+      const field = get('#rsm-input');
+      if (!field.value.trim()) { field.focus(); return; }
+      gate.sent[ui.source] = true;
+      ui.channel = 'run';
+      update();
+      return;
+    }
+    if (gate.verdict || ui.screen !== 'gate' || ui.source !== 'review') return;
+    if (form.id === 'rsm-confirm') {
+      if (!gate.action || gate.action === 'rework' && !gate.selected.size && !gate.instruction.trim()) return;
+      gate.verdict = gate.action;
+      gate.editor = gate.action = '';
+      update('[data-act="replay"]');
+    } else if (form.matches('.editor')) {
+      const key = form.dataset.key;
+      const text = gate.drafts[key]?.trim();
+      if (!text) return;
+      if (key.startsWith('reply-')) {
+        const item = gate.history.find(item => key === 'reply-' + item.id);
+        item.replies.push({ id: key + '-' + item.replies.length, text });
+      } else {
+        const [file, row] = key.split('-').map(Number);
+        const [number, side] = files[file].rows[row];
+        const location = files[file].name + ':' + number + (side === 'del' ? ' (до изменений)' : '');
+        gate.history.push({ key, id: 'm' + gate.history.length, text, location, replies: [] });
+      }
+      gate.drafts[key] = gate.editor = '';
+      update(`button[data-key="${key}"]`);
+    }
+  });
+
+  function fromHash() {
+    const [page, sample] = location.hash.slice(1).split('/');
+    const screen = Object.hasOwn(variants,page) ? page : 'running';
+    const source = screen === 'error' && Object.hasOwn(failures,sample) ? sample : Object.keys(variants[screen])[0];
+    if (ui.screen !== screen || ui.source !== source) {
+      Object.assign(ui,{screen,source,channel:'',selectedAction:'',proof:false,expanded:false,showCode:false,sourceView:false,stream:'stdout'});
+    }
+    render();
+  }
+  window.addEventListener('hashchange', () => {
+    const route = ui.screen === 'error' ? 'error/' + ui.source : ui.screen;
+    if (location.hash !== '#' + route) fromHash();
+  });
+  fromHash();
+})();
+</script>
+</body>
+</html>
