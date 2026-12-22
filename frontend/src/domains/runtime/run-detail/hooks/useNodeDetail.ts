@@ -9,7 +9,8 @@
  * Машиная граница: хук ВЫЗЫВАЕТ только api/runDetailApi, НЕ делает apiRequest напрямую.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRunSectionRefresh } from '@shared/lib/useRunSectionRefresh';
 import {
@@ -36,6 +37,7 @@ export interface UseNodeDetailArgs {
   runId: string | null | undefined;
   isAiNode: boolean;
   isArtifactsTabEligibleNode: boolean;
+  panelVisible?: boolean;
   promptVisible?: boolean;
 }
 
@@ -79,6 +81,7 @@ export function useNodeDetail({
   runId,
   isAiNode,
   isArtifactsTabEligibleNode,
+  panelVisible = true,
   promptVisible = true,
 }: UseNodeDetailArgs): UseNodeDetailResult {
   const { t } = useTranslation();
@@ -110,8 +113,9 @@ export function useNodeDetail({
     [nodeModel?.data?.producedArtifacts, nodeModel?.producedArtifacts],
   );
   const selectedNodeId = String(nodeModel?.id || '').trim();
+  const session = useContext(RunEventSessionContext);
   const artifactContext = isArtifactsTabEligibleNode && runId && selectedNodeId && producedArtifacts.length > 0
-    ? JSON.stringify([runId, selectedNodeId])
+    ? JSON.stringify([session, runId, selectedNodeId])
     : null;
   // Hide the previous context immediately, before effects start its replacement request.
   const nodeArtifacts = artifactList.key === artifactContext ? artifactList.value : EMPTY_ARTIFACTS;
@@ -213,7 +217,8 @@ export function useNodeDetail({
 
   // Load node artifacts (only for artifacts-eligible nodes with producedArtifacts).
   useEffect(() => {
-    let cancelled = false;
+    if (!panelVisible) return;
+    const controller = new AbortController();
     const loadNodeArtifacts = async (): Promise<void> => {
       if (!artifactContext || !runId) {
         setArtifactList({ key: null, value: EMPTY_ARTIFACTS, loading: false, error: '' });
@@ -223,12 +228,12 @@ export function useNodeDetail({
       setArtifactList((previous) => ({
         key: artifactContext,
         value: previous.key === artifactContext ? previous.value : EMPTY_ARTIFACTS,
-        loading: true,
+        loading: previous.key !== artifactContext || previous.value.length === 0,
         error: '',
       }));
       try {
-        const list = await fetchNodeArtifacts(runId);
-        if (cancelled) {
+        const list = await fetchNodeArtifacts(runId, controller.signal);
+        if (controller.signal.aborted) {
           return;
         }
         const filtered = (Array.isArray(list) ? list : []).filter(
@@ -236,7 +241,7 @@ export function useNodeDetail({
         );
         setArtifactList({ key: artifactContext, value: filtered, loading: false, error: '' });
       } catch (err) {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setArtifactList((previous) => ({
             ...previous,
             loading: false,
@@ -247,9 +252,9 @@ export function useNodeDetail({
     };
     loadNodeArtifacts();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [artifactContext, producedArtifacts.length, runId, selectedNodeId, nodeExecution?.node_execution_id, nodeExecution?.status, t]);
+  }, [panelVisible, artifactContext, producedArtifacts.length, runId, selectedNodeId, nodeExecution?.node_execution_id, nodeExecution?.status, t]);
 
   const producedArtifactRows = useMemo(
     () => buildProducedArtifactRows(producedArtifacts, nodeArtifacts),
@@ -290,21 +295,23 @@ export function useNodeDetail({
 
   // Load content for the selected produced artifact.
   useEffect(() => {
-    let cancelled = false;
+    if (!panelVisible) return;
+    const controller = new AbortController();
     const loadArtifactContent = async (): Promise<void> => {
       if (!runId || !contentKey || !artifactVersionId) {
         setArtifactContent({ key: null, value: '', loading: false, error: '' });
         return;
       }
-      setArtifactContent({ key: contentKey, value: '', loading: true, error: '' });
+      setArtifactContent(previous => previous.key === contentKey && !previous.error ? previous :
+        { key: contentKey, value: '', loading: true, error: '' });
       try {
-        const content = await fetchArtifactContent(runId, String(artifactVersionId));
-        if (cancelled) {
+        const content = await fetchArtifactContent(runId, String(artifactVersionId), controller.signal);
+        if (controller.signal.aborted) {
           return;
         }
         setArtifactContent({ key: contentKey, value: content, loading: false, error: '' });
       } catch (err) {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setArtifactContent({
             key: contentKey, value: '', loading: false,
             error: (err as Error)?.message || t('runInfo.failedToLoadArtifactContent'),
@@ -314,9 +321,9 @@ export function useNodeDetail({
     };
     loadArtifactContent();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [runId, contentKey, artifactVersionId, t]);
+  }, [panelVisible, runId, contentKey, artifactVersionId, t]);
 
   return {
     renderedPrompt,

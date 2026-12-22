@@ -217,6 +217,119 @@ describe('useRunDetail.polling.test', () => {
     vi.useRealTimers();
   });
 
+  it.each(['run', 'nodes', 'audit'] as const)('aborts the subscription and rejects late SSE after a 403 from %s', async endpoint => {
+    let feed!: Parameters<typeof streamSseEvents>[0];
+    vi.mocked(streamSseEvents).mockImplementationOnce(options => {
+      feed = options;
+      return new Promise(resolve => options.signal.addEventListener('abort', () => resolve('closed')));
+    });
+    const wrapper = ({ children }: PropsWithChildren) =>
+      <RunEventSessionContext.Provider value="detail-session">{children}</RunEventSessionContext.Provider>;
+    fetchRunMock.mockResolvedValue({ run_id: 'private' });
+    fetchRunNodesMock.mockResolvedValue([]);
+    fetchRunAuditCountMock.mockResolvedValue({ count: 1 });
+    const endpoints = { run: fetchRunMock, nodes: fetchRunNodesMock, audit: fetchRunAuditCountMock };
+    endpoints[endpoint].mockRejectedValueOnce({ status: 403 });
+    const { result } = renderHook(() => useRunDetail({ runId: 'private' }), { wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(feed.signal.aborted).toBe(true);
+    act(() => feed.onEvent({ event: 'run.snapshot', data: JSON.stringify({ schemaVersion: 1,
+      snapshotId: 'snapshot', complete: true, part: 0, runs: [{ runId: 'private', revision: 1, resourceVersion: 1,
+        status: 'RUNNING', featureRequestPreview: 'hidden', repositories: [] }] }) }));
+    expect(result.current.run).toBeNull();
+    expect(result.current.denied).toBe(true);
+  });
+
+  it.each([404, 410])('rechecks Run access on a child %i while retaining older-server compatibility', async status => {
+    fetchRunMock.mockResolvedValue({ run_id: 'r', status: 'failed' });
+    fetchRunNodesMock.mockResolvedValue([]);
+    fetchRunAuditCountMock.mockResolvedValue({ count: 1 });
+    const { result } = renderHook(() => useRunDetail({ runId: 'r' }));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    await act(async () => result.current.onReadError({ status }));
+    expect(result.current.run.status).toBe('failed');
+    fetchRunMock.mockRejectedValue({ status });
+    await act(async () => result.current.onReadError({ status }));
+    expect(result.current.denied).toBe(true);
+    expect(result.current.run).toBeNull();
+  });
+
+  it('does not attach a stale attempt to a newer Run and keeps retrying after termination', async () => {
+    fetchRunMock.mockResolvedValue({ run_id: 'r', status: 'running' });
+    fetchRunNodesMock.mockResolvedValue([{ node_execution_id: 'old' }]);
+    fetchRunAuditCountMock.mockResolvedValue({ count: 1 });
+    const { result } = renderHook(() => useRunDetail({ runId: 'r' }));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(result.current.nodes).toEqual([{ node_execution_id: 'old' }]);
+    fetchRunMock.mockResolvedValue({ run_id: 'r', status: 'failed' });
+    fetchRunNodesMock.mockRejectedValue({ status: 503 });
+    await act(async () => result.current.reload());
+    expect(result.current.staleSince).toBeDefined();
+    expect(result.current.nodesStale).toBe(true);
+    fetchRunNodesMock.mockResolvedValue([{ node_execution_id: 'new' }]);
+    await act(() => vi.advanceTimersByTimeAsync(5100));
+    expect(result.current.nodes).toEqual([{ node_execution_id: 'new' }]);
+    expect(result.current.staleSince).toBeUndefined();
+  });
+
+  it('stops polling and ignores late data when access is revoked', async () => {
+    const initial = deferred<Record<string, unknown>>();
+    fetchRunMock.mockReturnValueOnce(initial.promise).mockRejectedValueOnce({ status: 403 });
+    fetchRunNodesMock.mockResolvedValue([]);
+    fetchRunAuditCountMock.mockResolvedValue({ count: 1 });
+    const { result } = renderHook(() => useRunDetail({ runId: 'denied-run' }));
+    await act(() => vi.advanceTimersByTimeAsync(10_500));
+    await act(async () => { initial.resolve({ run_id: 'denied-run', feature_request: 'private' }); });
+    expect(result.current.denied).toBe(true);
+    expect(result.current.run).toBeNull();
+    expect(result.current.nodes).toEqual([]);
+    expect(fetchRunMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the timestamp of the last successful read through a transient failure', async () => {
+    fetchRunMock.mockResolvedValue({ run_id: 'r', status: 'running', feature_request: 'original' });
+    fetchRunNodesMock.mockResolvedValue([]);
+    fetchRunAuditCountMock.mockResolvedValue({ count: 1 });
+    const { result } = renderHook(() => useRunDetail({ runId: 'r' }));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    const beforeFailure = Date.now();
+    fetchRunMock.mockRejectedValue({ status: 503 });
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(result.current.run.feature_request).toBe('original');
+    expect(result.current.denied).toBe(false);
+    expect(result.current.staleSince).toBeLessThanOrEqual(beforeFailure);
+    fetchRunMock.mockResolvedValue({ run_id: 'r', status: 'completed', feature_request: 'complete' });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(result.current.staleSince).toBeUndefined();
+    expect(result.current.run.feature_request).toBe('complete');
+  });
+
+  it('only resumes after a new session and ignores old denial and reload callbacks', async () => {
+    let session = 'expired';
+    const wrapper = ({ children }: PropsWithChildren) =>
+      <RunEventSessionContext.Provider value={session}>{children}</RunEventSessionContext.Provider>;
+    vi.mocked(streamSseEvents).mockImplementation(options =>
+      new Promise(resolve => options.signal.addEventListener('abort', () => resolve('closed'))));
+    fetchRunMock.mockRejectedValue({ status: 403 });
+    fetchRunNodesMock.mockResolvedValue([]);
+    fetchRunAuditCountMock.mockResolvedValue({ count: 1 });
+    const { result, rerender } = renderHook(() => useRunDetail({ runId: 'private' }), { wrapper });
+    const first = result.current;
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(result.current.denied).toBe(true);
+    fetchRunMock.mockResolvedValue({ run_id: 'private', status: 'completed', feature_request: 'authorized' });
+    await act(async () => first.reload());
+    expect(result.current.run).toBeNull();
+    session = 'reauthorized';
+    rerender();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    const reads = fetchRunMock.mock.calls.length;
+    await act(async () => { first.revoke(); await first.reload(); });
+    expect(fetchRunMock).toHaveBeenCalledTimes(reads);
+    expect(result.current.denied).toBe(false);
+    expect(result.current.run.feature_request).toBe('authorized');
+  });
+
   it('does not let a failed immediate poll invalidate the pending successful initial load', async () => {
     const initialRun = deferred<Record<string, unknown>>();
     const initialNodes = deferred<Array<Record<string, unknown>>>();
@@ -710,7 +823,7 @@ describe('useRunDetailActions.test', () => {
     expect(onAfterMutation).not.toHaveBeenCalled();
   });
 
-  it('destroys a retry confirmation on route change and makes its stale onOk inert', async () => {
+  it.each(['route change', 'access loss'])('destroys a retry confirmation on %s and makes its stale onOk inert', async change => {
     const destroy = vi.fn();
     let options: { onOk?: () => Promise<void> } | undefined;
     modalConfirmMock.mockImplementation((next: { onOk?: () => Promise<void> }) => {
@@ -719,12 +832,12 @@ describe('useRunDetailActions.test', () => {
     });
     const onAfterMutation = vi.fn();
     const { result, rerender } = renderHook(
-      ({ runId }) => useRunDetailActions({ runId, onAfterMutation }),
-      { initialProps: { runId: 'run-a' } },
+      ({ runId, enabled }) => useRunDetailActions({ runId, enabled, onAfterMutation }),
+      { initialProps: { runId: 'run-a', enabled: true } },
     );
     act(() => result.current.retryNodeAction());
 
-    rerender({ runId: 'run-b' });
+    rerender(change === 'route change' ? { runId: 'run-b', enabled: true } : { runId: 'run-a', enabled: false });
     expect(destroy).toHaveBeenCalledTimes(1);
     await act(async () => {
       await options?.onOk?.();
@@ -733,6 +846,74 @@ describe('useRunDetailActions.test', () => {
     expect(retryRunMock).not.toHaveBeenCalled();
     expect(onAfterMutation).not.toHaveBeenCalled();
     expect(messageSuccessMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['snapshot', 'retry'])('ignores a stale %s confirmation after an SSE transition', async kind => {
+    const { result, rerender } = renderHook((confirmationScope: string) =>
+      useRunDetailActions({ runId: 'r', confirmationScope, onAfterMutation: vi.fn() }), { initialProps: 'failed' });
+    act(() => kind === 'snapshot' ? result.current.saveFailureSnapshotAction([]) : result.current.retryNodeAction());
+    const modal = modalConfirmMock.mock.calls.at(-1)?.[0] as { onOk: () => Promise<void> };
+    rerender('queued');
+    await act(async () => modal.onOk());
+    expect(createFailureSnapshotMock).not.toHaveBeenCalled();
+    expect(retryRunMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves a snapshot across diagnosis updates but resets its key for another failure', async () => {
+    const destroy = vi.fn();
+    modalConfirmMock.mockImplementation(() => ({ destroy, update: vi.fn() }));
+    createFailureSnapshotMock.mockRejectedValue(new Error('connection lost'));
+    const { result, rerender } = renderHook(({ confirmationScope, retryScope }) => useRunDetailActions({
+      runId: 'r', confirmationScope, retryScope, onAfterMutation: vi.fn(),
+    }), { initialProps: { confirmationScope: 'failed:1', retryScope: '' } });
+    const confirm = async () => {
+      const dialog = modalConfirmMock.mock.calls.at(-1)?.[0] as { onOk: () => Promise<void> };
+      await act(async () => dialog.onOk());
+    };
+    act(() => result.current.saveFailureSnapshotAction([]));
+    rerender({ confirmationScope: 'failed:1', retryScope: 'attempt1' });
+    expect(destroy).not.toHaveBeenCalled();
+    await confirm();
+    rerender({ confirmationScope: 'failed:1', retryScope: '' });
+    act(() => result.current.saveFailureSnapshotAction([]));
+    await confirm();
+    expect(createFailureSnapshotMock.mock.calls[1]).toEqual(createFailureSnapshotMock.mock.calls[0]);
+    rerender({ confirmationScope: 'running', retryScope: '' });
+    rerender({ confirmationScope: 'failed:2', retryScope: 'attempt2' });
+    act(() => result.current.saveFailureSnapshotAction([]));
+    await confirm();
+    expect(createFailureSnapshotMock).toHaveBeenCalledTimes(3);
+    expect(createFailureSnapshotMock.mock.calls[2]?.[1]).not.toBe(createFailureSnapshotMock.mock.calls[0]?.[1]);
+    act(() => result.current.retryNodeAction());
+    rerender({ confirmationScope: 'failed:2', retryScope: 'attempt3' });
+    await confirm();
+    expect(retryRunMock).not.toHaveBeenCalled();
+  });
+
+  it('closes the confirmation but retains the original snapshot key while its worker is offline', async () => {
+    const destroy = vi.fn();
+    modalConfirmMock.mockImplementation(() => ({ destroy, update: vi.fn() }));
+    createFailureSnapshotMock.mockRejectedValue(new Error('connection lost'));
+    const { result, rerender } = renderHook((available: boolean | null) => useRunDetailActions({
+      runId: 'r', confirmationScope: 'failed:1', snapshotAvailable: available === true, onAfterMutation: vi.fn(),
+    }), { initialProps: true as boolean | null });
+    const confirm = async () => {
+      const dialog = modalConfirmMock.mock.calls.at(-1)?.[0] as { onOk: () => Promise<void> };
+      await act(async () => dialog.onOk());
+    };
+    act(() => result.current.saveFailureSnapshotAction([]));
+    await confirm();
+    act(() => result.current.saveFailureSnapshotAction([]));
+    destroy.mockClear();
+    rerender(null);
+    expect(destroy).toHaveBeenCalledOnce();
+    rerender(true);
+    await confirm();
+    expect(createFailureSnapshotMock).toHaveBeenCalledTimes(1);
+    act(() => result.current.saveFailureSnapshotAction([]));
+    await confirm();
+    expect(createFailureSnapshotMock).toHaveBeenCalledTimes(2);
+    expect(createFailureSnapshotMock.mock.calls[1]).toEqual(createFailureSnapshotMock.mock.calls[0]);
   });
 
   it('lets only the latest same-run publish retry own success and reload', async () => {
@@ -880,6 +1061,9 @@ describe('useRunDetailActions.test', () => {
       expect(createFailureSnapshotMock).toHaveBeenCalledTimes(1);
       expect(messageWarningMock).toHaveBeenCalledWith(i18n.t('runConsole.failureSnapshotUnverified'));
       expect(messageErrorFromMock).not.toHaveBeenCalled();
+      act(() => result.current.saveFailureSnapshotAction([{ alias: 'main' }]));
+      await act(async () => { await options?.onOk?.(); });
+      expect(createFailureSnapshotMock.mock.calls[1]).toEqual(createFailureSnapshotMock.mock.calls[0]);
     },
   );
 

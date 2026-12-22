@@ -383,6 +383,12 @@ export function useGateRun({ runId, gateId, active = true, onResolved }: UseGate
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [context]);
 
+  // The workspace can change in the editor without changing Gate metadata.
+  // The next visible section read must refresh the diff once in that case.
+  useEffect(() => {
+    if (!active) changesIdentity.current = null;
+  }, [active]);
+
   const resolvedGate = gate ? gate.closed_at != null || ['approved', 'rework_requested', 'cancelled', 'completed', 'submitted'].includes(gate.status || '')
     : !!run && run.current_gate?.gate_id !== gateId;
   useRunSectionRefresh(async (signal, reason) => {

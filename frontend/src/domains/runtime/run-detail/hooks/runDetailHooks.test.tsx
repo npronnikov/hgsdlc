@@ -129,6 +129,19 @@ describe('useNodeDetail artifacts', () => {
 
   afterEach(cleanup);
 
+  it('only reads artifacts in the visible panel and aborts when hidden', async () => {
+    vi.mocked(fetchNodeArtifacts).mockResolvedValue([artifact()]);
+    const { rerender } = renderHook(({ visible }) => useNodeDetail({ ...props('command'), panelVisible: visible }),
+      { initialProps: { visible: false } });
+    expect(fetchNodeArtifacts).not.toHaveBeenCalled();
+    rerender({ visible: true });
+    await waitFor(() => expect(fetchArtifactContent).toHaveBeenCalledTimes(1));
+    const signal = vi.mocked(fetchArtifactContent).mock.calls[0]?.[2];
+    rerender({ visible: false });
+    expect(signal?.aborted).toBe(true);
+    expect(fetchNodeArtifacts).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['ai', 'command', 'human_input'])('loads artifacts when the selected %s node completes', async (kind) => {
     const args = props(kind);
     const { result, rerender } = renderHook(useNodeDetail, { initialProps: args });
@@ -181,7 +194,7 @@ describe('useNodeDetail artifacts', () => {
     rerender(execution(args, 'succeeded'));
     await flush();
     expect(result.current.selectedProducedArtifactKey).toBe(secondKey);
-    expect(fetchArtifactContent).toHaveBeenCalledWith('run-1', 'artifact-2');
+    expect(fetchArtifactContent).toHaveBeenCalledWith('run-1', 'artifact-2', expect.any(AbortSignal));
     expect(result.current.selectedArtifactContent).toBe('generated result');
   });
 
@@ -249,7 +262,7 @@ describe('useNodeDetail artifacts', () => {
     const nextArtifact = artifact({ node_id: context === 'node' ? 'node-2' : 'node-1', artifact_version_id: 'artifact-2' });
     await act(async () => next.resolve(context === 'node' ? [artifact(), nextArtifact] : [nextArtifact]));
     expect(result.current.nodeArtifacts).toEqual([nextArtifact]);
-    expect(fetchArtifactContent).toHaveBeenLastCalledWith(context === 'run' ? 'run-2' : 'run-1', 'artifact-2');
+    expect(fetchArtifactContent).toHaveBeenLastCalledWith(context === 'run' ? 'run-2' : 'run-1', 'artifact-2', expect.any(AbortSignal));
   });
 
   it.each(['run', 'node'])('ignores an old pending list after a %s change', async (context) => {

@@ -18,6 +18,7 @@ export interface UseGateReviewCommentsArgs {
   input?: { gate_id: string; phase: string; permissions: { can_comment?: boolean } } | null;
   canSend: boolean;
   onSaved?: () => Promise<unknown>;
+  onCommentSubmitted?: (gateId: string, fields: Record<string, string>) => void;
   onRefresh?: () => Promise<boolean>;
   onSourceRefresh?: () => Promise<unknown>;
   onConflict?: (error: Error) => Promise<unknown>;
@@ -62,7 +63,7 @@ function orderedUnique(comments: GateReviewComment[]): GateReviewComment[] {
   return [...merged.values()]
     .sort(chronological);
 }
-export function useGateReviewComments({ gateId, runId, active = true, actorId, enabled, review, input, canSend, onSaved, onRefresh, onSourceRefresh, onConflict }: UseGateReviewCommentsArgs) {
+export function useGateReviewComments({ gateId, runId, active = true, actorId, enabled, review, input, canSend, onSaved, onCommentSubmitted, onRefresh, onSourceRefresh, onConflict }: UseGateReviewCommentsArgs) {
   const [discussion, setDiscussion] = useState<{ comments: GateReviewComment[]; version?: string; confirmedContextRequired: boolean }>(
     { comments: [], confirmedContextRequired: false });
   const comments = discussion.comments;
@@ -349,6 +350,9 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
         }
         return false;
       }
+      // SSE may already have closed this panel. Acknowledge only the saved body in its owning Run.
+      const key = command.origin === 'reply' ? 'reply:' + command.rootId : command.origin === 'general' ? 'generalBody' : 'draft';
+      if (actorContextRef.current === actorContext) onCommentSubmitted?.(command.gateId, { [key]: command.body.body });
       if (!valid(command.epoch, command.gateId)) return false;
       retainPending(false);
       let rootId: string;

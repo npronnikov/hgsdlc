@@ -112,6 +112,7 @@ export const TESTIDS = {
     newChat: 'assistant-new-chat', // "New chat" Button in AssistantConversationBar
     convoSelect: 'assistant-conversation-select', // conversation Select in AssistantConversationBar
     scopeToggle: 'assistant-scope-toggle', // "all chats / this screen" toggle in the selector footer
+    messages: 'assistant-messages',
     bubble: (role: 'user' | 'assistant') => `assistant-bubble-${role}`, // message bubble by role
     typing: 'assistant-typing', // the typing-indicator bubble (Spin)
     modelSelect: 'assistant-model-select', // model Select (AssistantToolbar)

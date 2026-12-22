@@ -1,0 +1,37 @@
+id: orders-count
+version: "0.1"
+canonical_name: orders-count@0.1
+title: Проверить количество заказов в выгрузке
+start_node_id: prepare
+failure_node_id: fail
+nodes:
+  - id: prepare
+    title: Проверить количество заказов в выгрузке
+    type: command
+    execution_context: []
+    instruction: |
+      set -eu
+      printf 'Проверка экспорта оплаченных заказов\n' >&2
+      awk 'BEGIN { for (i=1; i<=12; i++) print i ";" (i<=2 ? "paid" : "new") }' > orders.csv
+      expected=$(awk -F';' '$2=="paid" { count++ } END { print count }' orders.csv)
+      cut -d';' -f1 orders.csv > export.csv
+      actual=$(awk 'END { print NR }' export.csv)
+      if [ "$actual" -ne "$expected" ]; then
+        printf 'В CSV попали %s заказов вместо %s\n' "$actual" "$expected" >&2
+        printf 'Expected length: %s  ·  Received length: %s\n' "$expected" "$actual" >&2
+        exit 1
+      fi
+    on_success:
+      transition: done
+  - id: done
+    title: Готово
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+  - id: fail
+    title: Ошибка
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

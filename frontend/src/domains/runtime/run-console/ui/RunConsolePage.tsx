@@ -13,7 +13,7 @@ import { RunDetailView } from './RunDetailView';
 export function RunConsolePage(): JSX.Element {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const runId = searchParams.get('runId');
   const statusFilter = searchParams.get('status');
   const projectFilter = searchParams.get('projectId');
@@ -35,7 +35,13 @@ export function RunConsolePage(): JSX.Element {
     );
   }
 
-  return <RunDetailView runId={runId} />;
+  return <RunDetailView key={runId} runId={runId} canOperate={canUseRunConsole(user)} simple={searchParams.get('view') === 'simple'}
+    onViewChange={simple => {
+      const next = new URLSearchParams(searchParams);
+      if (simple) next.set('view', 'simple');
+      else next.delete('view');
+      setSearchParams(next);
+    }} />;
 }
 
 export default RunConsolePage;

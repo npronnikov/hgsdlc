@@ -37,7 +37,7 @@ export function notifyUnauthorized(path: string): void {
 // гарантируем сами, а не полагаемся на пустое тело.
 export function unauthorizedError(text: string): Error {
   const body = (text ?? '').trim();
-  return new Error(body.startsWith('401') ? body : '401-Unauthorized: user is not authorized');
+  return new ApiRequestError(body.startsWith('401') ? body : '401-Unauthorized: user is not authorized', undefined, [], 401);
 }
 
 export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
@@ -111,6 +111,18 @@ function envelopeError(payload: ApiErrorEnvelope, statusText: string, status: nu
   return new ApiRequestError(code ? `${code}: ${message}` : message, code, errors, status);
 }
 
+async function responseError(response: Response, path: string): Promise<Error> {
+  if (response.status === 401) notifyUnauthorized(path);
+  const text = await response.text();
+  if (response.headers.get('content-type')?.includes('application/json')) {
+    let payload: ApiErrorEnvelope | undefined;
+    try { payload = JSON.parse(text); } catch { /* A proxy can return an empty or malformed error body. */ }
+    if (payload?.status === 'error') return envelopeError(payload, response.statusText, response.status);
+  }
+  if (response.status === 401) return unauthorizedError(text);
+  return new ApiRequestError(text || response.statusText, undefined, [], response.status);
+}
+
 function toBody(body: ApiRequestOptions['body']): BodyInit | null {
   if (body == null) return null;
   if (typeof body === 'string') return body;
@@ -146,21 +158,7 @@ export async function apiRequest<T = unknown>(
   response = await withOidcTokenRefresh(response, headers, explicitAuthorization, send);
   options.signal?.throwIfAborted();
 
-  if (!response.ok) {
-    if (response.status === 401) notifyUnauthorized(path);
-
-    const contentType = response.headers.get('content-type') ?? '';
-    if (contentType.includes('application/json')) {
-      const payload = (await response.json()) as ApiErrorEnvelope;
-      if (payload?.status === 'error') {
-        throw envelopeError(payload, response.statusText, response.status);
-      }
-    }
-
-    const text = await response.text();
-    if (response.status === 401) throw unauthorizedError(text);
-    throw new Error(text || response.statusText);
-  }
+  if (!response.ok) throw await responseError(response, path);
 
   if (response.status === 204) return null as T;
 
@@ -268,21 +266,13 @@ export async function streamAssistantChat({
   });
 
   let response = await send(headers);
+  signal.throwIfAborted();
   response = await withOidcTokenRefresh(response, headers, explicitAuthorization, send);
+  signal.throwIfAborted();
 
   if (!response.ok) {
     const path = url.startsWith(API_PREFIX) ? url.slice(API_PREFIX.length) : url;
-    if (response.status === 401) notifyUnauthorized(path);
-    const contentType = response.headers.get('content-type') ?? '';
-    if (contentType.includes('application/json')) {
-      const payload = (await response.json()) as ApiErrorEnvelope;
-      if (payload?.status === 'error') {
-        throw envelopeError(payload, response.statusText, response.status);
-      }
-    }
-    const text = await response.text();
-    if (response.status === 401) throw unauthorizedError(text);
-    throw new Error(text || response.statusText);
+    throw await responseError(response, path);
   }
 
   const contentType = response.headers.get('content-type') ?? '';

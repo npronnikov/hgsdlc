@@ -1548,10 +1548,11 @@ beforeEach(() => {
 async function setup() {
   const onSaved = vi.fn().mockResolvedValue(undefined);
   const onConflict = vi.fn().mockResolvedValue(undefined);
-  const hook = renderHook(() => useGateReviewComments({ gateId: 'gate-1', enabled: true, review, canSend: true, onSaved, onConflict }));
+  const onCommentSubmitted = vi.fn();
+  const hook = renderHook(() => useGateReviewComments({ gateId: 'gate-1', enabled: true, review, canSend: true, onSaved, onConflict, onCommentSubmitted }));
   await waitFor(() => expect(hook.result.current.loading).toBe(false));
   act(() => { hook.result.current.open(selectionContext); hook.result.current.setBody('draft body'); });
-  return { ...hook, onSaved, onConflict };
+  return { ...hook, onSaved, onConflict, onCommentSubmitted };
 }
 describe('immediate persisted review comments', () => {
   it('loads closed selected history without workspace or resolving callbacks', async () => {
@@ -1612,7 +1613,7 @@ describe('immediate persisted review comments', () => {
     await act(async () => { await result.current.refresh(); }); expect(result.current.conflict).toBe(false);
   });
   it('retries identical original UUID/body after lost response, final slot and gate closure without duplicates', async () => {
-    const { result, rerender } = await setup(); let fail = true;
+    const { result, rerender, onCommentSubmitted } = await setup(); let fail = true;
     vi.mocked(apiRequest).mockImplementation(async (_path, opts) => {
       if (opts?.method === 'POST') { if (fail) throw new TypeError('network'); return commentFixture(); }
       return saved;
@@ -1626,6 +1627,8 @@ describe('immediate persisted review comments', () => {
     fail = false; await act(async () => { await result.current.retry(); });
     const posts = vi.mocked(apiRequest).mock.calls.filter(([,o]) => o?.method === 'POST');
     expect(posts).toHaveLength(2); expect(posts[0]?.[1]).toEqual(posts[1]?.[1]);
+    expect(onCommentSubmitted).toHaveBeenCalledTimes(1);
+    expect(onCommentSubmitted).toHaveBeenCalledWith('gate-1', { draft: 'draft body' });
     expect(result.current.comments).toHaveLength(1); expect(result.current.draft?.body).toBe('edited after failure');
     expect(result.current.canCreate).toBe(false);
   });

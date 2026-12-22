@@ -12,6 +12,7 @@ export interface UsePrStatesArgs {
   runId?: string | null;
   enabled: boolean;
   repeat?: boolean;
+  onReadError?: (error: unknown) => void;
   intervalMs?: number;
 }
 
@@ -20,7 +21,7 @@ export interface UsePrStatesResult {
   refresh: () => Promise<void>;
 }
 
-export function usePrStates({ runId, enabled, repeat = true, intervalMs = 30000 }: UsePrStatesArgs): UsePrStatesResult {
+export function usePrStates({ runId, enabled, onReadError, repeat = true, intervalMs = 30000 }: UsePrStatesArgs): UsePrStatesResult {
   const [prStates, setPrStates] = useState<RunPrStateLike[]>([]);
   const clearRead = useCallback(() => setPrStates([]), []);
   useLayoutEffect(clearRead, [runId, enabled, clearRead]);
@@ -40,6 +41,7 @@ export function usePrStates({ runId, enabled, repeat = true, intervalMs = 30000 
       if (signal.aborted || (err as Error)?.name === 'AbortError') {
         return;
       }
+      onReadError?.(err);
       // недоступность состояния — не ошибка приложения: строки покажут unavailable
       if ([401, 403].includes((err as { status?: number }).status ?? 0)) clearRead();
       else setPrStates((previous) => previous.map((state) => ({ ...state, unavailable: true })));

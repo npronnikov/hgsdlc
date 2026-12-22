@@ -19,20 +19,28 @@ export function mergeRunProjection<T extends object>(previous: T | null | undefi
   const oldGate = fields(old.current_gate);
   const repositories = Array.isArray(old.repositories) ? old.repositories.map(fields) : [];
   const byAlias = new Map(repositories.map((repo) => [repo.alias, repo]));
-  const nextRepositories = projection.repositories.map((repo) => ({
-    ...byAlias.get(repo.alias),
-    alias: repo.alias,
-    publish_status: lower(repo.publishStatus),
-    push_status: lower(repo.pushStatus),
-    pr_status: lower(repo.prStatus),
-    publish_commit_sha: repo.publishCommitSha,
-    pr_number: repo.prNumber,
-    resource_version: repo.resourceVersion,
-  }));
+  const nextRepositories = projection.repositories.map((repo) => {
+    const previousRepo = byAlias.get(repo.alias);
+    if (typeof previousRepo?.resource_version === 'number' && previousRepo.resource_version > repo.resourceVersion) {
+      return previousRepo;
+    }
+    return {
+      ...previousRepo,
+      alias: repo.alias,
+      publish_status: lower(repo.publishStatus),
+      push_status: lower(repo.pushStatus),
+      pr_status: lower(repo.prStatus),
+      publish_commit_sha: repo.publishCommitSha,
+      pr_number: repo.prNumber,
+      pr_url: previousRepo?.pr_number === repo.prNumber ? previousRepo?.pr_url : undefined,
+      resource_version: repo.resourceVersion,
+    };
+  });
   if (!projection.repositoriesComplete) {
     const present = new Set(projection.repositories.map((repo) => repo.alias));
-    nextRepositories.push(...repositories.filter((repo) => !present.has(String(repo.alias))) as typeof nextRepositories);
+    nextRepositories.push(...repositories.filter((repo) => !present.has(String(repo.alias))));
   }
+  const previewOnly = old.feature_request_preview === true || old.feature_request == null;
   return {
     ...old,
     run_id: projection.runId,
@@ -46,6 +54,8 @@ export function mergeRunProjection<T extends object>(previous: T | null | undefi
     started_at: projection.startedAt,
     finished_at: projection.finishedAt,
     cleared_at: projection.clearedAt,
+    failure_snapshot_available: !projection.clearedAt && lower(projection.status) === 'failed'
+      && old.status === 'failed' ? old.failure_snapshot_available : undefined,
     created_by: projection.createdBy,
     flow_canonical_name: projection.flowCanonicalName,
     launch_source: lower(projection.launchSource),
@@ -57,7 +67,8 @@ export function mergeRunProjection<T extends object>(previous: T | null | undefi
     publish_error_step: projection.publishErrorStep,
     error_code: projection.errorCode,
     worker_id: projection.workerId,
-    feature_request: old.feature_request ?? projection.featureRequestPreview,
+    feature_request: previewOnly ? projection.featureRequestPreview : old.feature_request,
+    feature_request_preview: previewOnly,
     resource_version: projection.resourceVersion,
     current_gate: gate ? (oldGate.gate_id === gate.gateId && typeof oldGate.resource_version === 'number'
       && oldGate.resource_version > gate.resourceVersion ? oldGate : {

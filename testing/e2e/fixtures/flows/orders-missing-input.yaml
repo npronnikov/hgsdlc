@@ -1,0 +1,46 @@
+id: orders-missing-input
+version: "0.1"
+canonical_name: orders-missing-input@0.1
+title: Проверить экспорт с обязательной схемой
+start_node_id: implement
+failure_node_id: fail
+fail_on_missing_declared_output: false
+nodes:
+  - id: implement
+    title: Подготовить данные для выгрузки
+    type: command
+    execution_context: []
+    instruction: |
+      printf 'Готовим набор заказов\n'
+      sleep 7
+    # Do not declare export-schema.json here. The runtime synthesizes explicit outputs from stdout.
+    produced_artifacts: []
+    on_success:
+      transition: verify
+  - id: verify
+    title: Сверить выгрузку со схемой
+    type: command
+    execution_context:
+      - type: artifact_ref
+        required: true
+        scope: run
+        transfer_mode: by_ref
+        node_id: implement
+        path: export-schema.json
+    instruction: |
+      echo 'Unexpected command execution' >&2
+      exit 42
+    on_success:
+      transition: done
+  - id: done
+    title: Готово
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+  - id: fail
+    title: Ошибка
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

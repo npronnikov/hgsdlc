@@ -12,6 +12,8 @@
  * `CodeChangesWorkbench` оттуда же.
  */
 
+import { isRunTerminal } from '@shared/lib/ACTIVE_RUN_STATUSES';
+import { useRunEditAccess } from '../hooks/useRunEditAccess';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CodeChangesWorkbench, createRunCodeDataSource } from '@domains/runtime/code';
 import { TESTIDS } from '@shared/index';
@@ -23,6 +25,8 @@ export function RunCodeEditor({
   runId,
   runStatus,
   takeoverMode = null,
+  gateId,
+  active = true,
 }: RunCodeEditorProps): JSX.Element {
   const dataSource = useMemo(
     () => createRunCodeDataSource(String(runId ?? '')),
@@ -52,17 +56,15 @@ export function RunCodeEditor({
     update();
     return () => document.removeEventListener('visibilitychange', update);
   }, []);
-  const pollingEnabled = runStatus === 'running' && visible && paneVisible;
-
-  // Возврат к панели после паузы поллинга (ран продолжал работать): догоняем
-  // пропущенные изменения сразу, не дожидаясь первого тика интервала.
-  const wasPollingRef = useRef(pollingEnabled);
-  useEffect(() => {
-    if (pollingEnabled && !wasPollingRef.current) {
-      setRefreshKey((key) => key + 1);
-    }
-    wasPollingRef.current = pollingEnabled;
-  }, [pollingEnabled]);
+  const shown = active && visible && paneVisible;
+  const pollingEnabled = shown && runStatus === 'running';
+  const finished = isRunTerminal(runStatus) || runStatus === 'publish_failed';
+  // Reconcile once after a hidden interval, including a Run that has already stopped.
+  const [last, setLast] = useState({ shown, runStatus, version: 0 });
+  if (last.shown !== shown || last.runStatus !== runStatus) {
+    const refresh = shown && (!last.shown || finished || pollingEnabled);
+    setLast({ shown, runStatus, version: last.version + Number(refresh) });
+  }
 
   useEffect(() => {
     if (!pollingEnabled) {
@@ -72,7 +74,8 @@ export function RunCodeEditor({
     return () => clearInterval(timer);
   }, [pollingEnabled]);
 
-  const editMode = runStatus === 'human_takeover' && takeoverMode === 'local'
+  const canEdit = useRunEditAccess(runId, gateId, active && runStatus === 'human_takeover' && takeoverMode === 'local');
+  const editMode = canEdit
     ? 'direct-save'
     : 'readonly';
 
@@ -80,10 +83,12 @@ export function RunCodeEditor({
     <div ref={rootRef} style={{ height: '100%', minHeight: 0 }} data-testid={TESTIDS.run.codeEditor}>
       <CodeChangesWorkbench
         dataSource={dataSource}
-        refreshKey={refreshKey}
-        backgroundRefreshEnabled={pollingEnabled}
+        refreshKey={refreshKey + last.version}
+        reconcileKey={last.version}
+        backgroundRefreshEnabled={shown && (pollingEnabled || finished || runStatus === 'human_takeover')}
         showFullTree
         editMode={editMode}
+        showReadOnlyDraft
         defaultPanel="tree"
       />
     </div>

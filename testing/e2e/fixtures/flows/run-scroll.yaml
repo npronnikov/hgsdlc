@@ -1,0 +1,50 @@
+id: run-scroll
+version: "0.1"
+canonical_name: run-scroll@0.1
+title: Проверка прокрутки
+start_node_id: first
+failure_node_id: fail
+nodes:
+  - id: first
+    title: Первый шаг
+    type: command
+    execution_context: []
+    instruction: |
+      printf 'first-%s\n' 1 2 3 4 5 6 7 8
+      sleep 9
+    on_success:
+      transition: second
+  - id: second
+    title: Второй шаг
+    type: command
+    execution_context: []
+    instruction: |
+      echo 'Result' > result.txt
+      printf 'second-%s\n' 1 2 3 4 5 6 7 8
+      sleep 8
+    on_success:
+      transition: review
+  - id: review
+    title: Проверить результат
+    type: human_approval
+    execution_context: []
+    instruction: Проверьте результат.
+    produced_artifacts: []
+    expected_mutations: []
+    assignee: TEAM_MEMBER
+    on_approve:
+      transition: done
+    on_rework:
+      transition: first
+  - id: done
+    title: Готово
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+  - id: fail
+    title: Ошибка
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

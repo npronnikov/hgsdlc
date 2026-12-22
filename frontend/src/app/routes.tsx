@@ -70,8 +70,9 @@ export function AppRoutes(): JSX.Element {
         path="/"
         element={
           <RequireAuth>
-            <AppShell />
-            <AssistantOverlay hidden={Boolean(clarificationRoute)} />
+            <AssistantOverlay hidden={Boolean(clarificationRoute)}>
+              <AppShell />
+            </AssistantOverlay>
           </RequireAuth>
         }
       >

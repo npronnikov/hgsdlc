@@ -1,0 +1,70 @@
+id: orders-csv
+version: "0.1"
+canonical_name: orders-csv@0.1
+title: Добавить экспорт заказов в CSV
+start_node_id: prepare
+failure_node_id: fail
+nodes:
+  - id: prepare
+    title: Добавить экспорт заказов в CSV
+    type: command
+    execution_context: []
+    instruction: |
+      set -eu
+      mkdir -p src
+      cat > src/exportOrders.js <<'JS'
+      export function exportOrders(orders, status) {
+        const rows = orders
+          .filter(order => order.status === status)
+          .map(order => [order.id, order.amount].join(';'));
+        return '\uFEFF' + ['id;amount', ...rows].join('\r\n');
+      }
+      JS
+    on_success:
+      transition: verify
+  - id: verify
+    title: Проверить экспорт заказов с фильтром по статусу
+    type: command
+    execution_context: []
+    instruction: |
+      set -eu
+      node --input-type=module <<'JS'
+      import { readFileSync } from 'node:fs';
+      import assert from 'node:assert/strict';
+      const source = readFileSync('src/exportOrders.js', 'utf8');
+      const { exportOrders } = await import('data:text/javascript,' + encodeURIComponent(source));
+      for (let i = 1; i <= 500; i++) {
+        const orders = Array.from({ length: i }, (_, j) => ({ id: j, amount: 120, status: j % 2 ? 'paid' : 'new' }));
+        const csv = exportOrders(orders, 'paid');
+        assert.equal(csv.charCodeAt(0), 0xFEFF);
+        assert.equal(csv.split('\r\n').length - 1, Math.floor(i / 2));
+        console.log('✓  CSV   orders=' + i + '   status=paid   exported=' + Math.floor(i / 2) + '   UTF-8 BOM');
+      }
+      JS
+      sleep 16
+    on_success:
+      transition: review
+  - id: review
+    title: Согласовать изменения экспорта
+    type: human_approval
+    execution_context: []
+    instruction: Проверьте фильтр и формат CSV перед завершением задачи.
+    produced_artifacts: []
+    expected_mutations: []
+    assignee: TEAM_MEMBER
+    on_approve:
+      transition: done
+    on_rework:
+      transition: prepare
+  - id: done
+    title: Готово
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+  - id: fail
+    title: Ошибка
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

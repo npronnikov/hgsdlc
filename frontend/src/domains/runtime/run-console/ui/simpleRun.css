@@ -1,0 +1,269 @@
+.simple-run {
+  --form-width: 1024px;
+  --chat-width: 788px;
+  --simple-code-bg: var(--code-bg);
+  --gutter: 14px;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.48;
+}
+:root[data-theme="dark"] .simple-run { --simple-code-bg: #202735; }
+.simple-run [hidden], .simple-run[hidden] { display: none !important; }
+.simple-run.is-wide { --form-width: 1443px; }
+.simple-pin, .simple-column { width: min(var(--form-width), 100% - 2 * var(--gutter)); margin-inline: auto; }
+.simple-pin { flex: none; max-height: 44%; overflow: auto; margin-block: 12px 10px; }
+.simple-feed { position: relative; flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; scrollbar-width: thin; scrollbar-gutter: stable both-edges; }
+/* Keep the current scroll range while one attempt's log replaces another. */
+.simple-run:not(.is-large) .simple-feed::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 1px;
+  height: var(--reading-offset, 0px);
+  pointer-events: none;
+}
+.simple-column { padding-bottom: 8px; }
+.simple-column > button { align-self: flex-start; }
+.simple-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.simple-row > * { min-width: 0; }
+.simple-spacer { flex: 1; }
+.simple-muted, .simple-task dt { color: var(--dim); font-size: 13px; }
+.simple-task { border: 1px solid var(--edge); border-radius: 12px; padding: 8px 14px 10px; background: var(--soft); }
+.simple-task h1 {
+  font-size: 18px;
+  line-height: 1.36;
+  font-weight: 580;
+  letter-spacing: -.02em;
+  margin: 3px 0 7px;
+  white-space: pre-wrap;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.simple-task h1.is-expanded { display: block; max-height: 20dvh; overflow-y: auto; }
+.simple-facts {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--edge);
+  display: grid;
+  grid-template-columns: minmax(100px, 26%) 1fr;
+  gap: 4px 10px;
+  max-height: 23dvh;
+  overflow: auto;
+  font-size: 13px;
+}
+.simple-facts dd { margin: 0; }
+.simple-task code, .simple-publish code { padding: 1px 5px; background: var(--soft); border-radius: 5px; font-size: 12px; }
+.simple-card {
+  --tone: var(--info);
+  border: 1px solid color-mix(in srgb, var(--tone) 23%, var(--edge));
+  background: linear-gradient(110deg, color-mix(in srgb, var(--tone) 5%, var(--paper)), var(--paper) 80%);
+  padding: 11px 14px;
+  border-radius: 12px;
+  margin-bottom: 10px;
+}
+.simple-card.simple-gate { --tone: var(--warn); }
+.simple-card.simple-success { --tone: var(--good); }
+.simple-card.simple-error { --tone: var(--bad); }
+.simple-card.simple-neutral { --tone: var(--dim); }
+.simple-summary-title { flex: 1 1 280px; }
+.simple-kicker { color: color-mix(in srgb, var(--tone) 62%, var(--ink)); font-size: 13px; font-weight: 600; }
+.simple-kicker .anticon { font-size: 15px; }
+.simple-card h2 { font-size: 17px; font-weight: 600; letter-spacing: -.015em; margin: 3px 0 0; }
+.simple-card h3 { font-size: 14px; margin: 10px 0 0; }
+.simple-card p { margin: 5px 0 0; }
+.simple-card .simple-steps-toggle { align-self: flex-start; margin: 0 0 3px -6px; color: var(--text-secondary); font-size: 13px; }
+.simple-done { list-style: none; padding: 0; margin: 0; }
+.simple-done + .simple-row { padding-top: 7px; border-top: 1px solid var(--edge); margin-top: 8px; }
+.simple-done li { display: flex; align-items: baseline; gap: 8px; margin-block: 2px; }
+.simple-good { color: var(--good); font-size: 13px; }
+.simple-bad { color: var(--bad); }
+.simple-log { font-size: 13px; }
+.simple-error .simple-log { border: 1px solid var(--edge); border-radius: 12px; margin: 10px 0; background: var(--soft); }
+.simple-error .simple-log > .simple-row { padding: 6px 11px; }
+.simple-log .ant-btn, .simple-task .ant-btn { font-size: 12px; color: var(--dim); }
+.simple-output { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--edge); }
+.simple-output > .simple-row { gap: 8px; }
+.simple-output > .simple-row + .simple-row { margin-top: 6px; }
+.simple-output .ant-segmented { font-size: 12px; }
+.simple-output .simple-muted { font-variant-numeric: tabular-nums; }
+/* Fill the available height below the status without pushing the tail under the chat. */
+.simple-column:has(.simple-log-editor, .assistant-messages) { display: flex; flex-direction: column; min-height: 100%; }
+.simple-card:has(.simple-log-editor), .simple-output:has(.simple-log-editor) {
+  display: flex;
+  flex-direction: column;
+  flex: auto;
+}
+.simple-log-editor {
+  position: relative;
+  flex: 1 0 220px;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  contain: size;
+}
+/* The editor is shared with Classic. Scope its canvas and gutter to Simple Mode. */
+.simple-run :is(.monaco-editor, .monaco-diff-editor) {
+  --vscode-editor-background: var(--simple-code-bg);
+  --vscode-editorGutter-background: var(--simple-code-bg);
+}
+/* Repository headers use --surface. Keep the same background below the last file. */
+.simple-run .code-files-content {
+  --surface: var(--simple-code-bg);
+  background: var(--surface);
+}
+.simple-run .code-files-content .ant-tree { background: transparent; }
+.simple-run .human-gate-markdown-code,
+.simple-run .markdown-preview .human-gate-markdown-inline-code,
+.simple-run .code-inline-original-context pre,
+.simple-log pre, .simple-lines, .simple-log-editor {
+  background: var(--simple-code-bg);
+  color: var(--code-text);
+}
+.simple-lines, .simple-log pre { padding: 8px 12px; font: 12px/1.65 ui-monospace, Menlo, monospace; white-space: pre-wrap; margin: 0; }
+.simple-lines, .simple-log-editor {
+  margin-top: 8px;
+  border: 1px solid var(--code-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.simple-log pre { border-top: 1px solid var(--code-border); border-radius: 0 0 11px 11px; max-height: min(420px, 44dvh); overflow: auto; overscroll-behavior: contain; }
+.simple-lines > div { display: flex; gap: 12px; }
+.simple-lines span { color: var(--text-secondary); user-select: none; text-align: right; min-width: 3ch; }
+.simple-lines code { font: inherit; }
+.simple-publish { border: 1px solid var(--edge); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; }
+.simple-publish > div + div { margin-top: 6px; font-size: 13px; color: var(--dim); }
+.simple-publish .simple-row:empty { display: none; }
+.simple-run .simple-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 14px;
+  background: var(--ink);
+  color: var(--paper);
+  border: 0;
+  border-radius: 9px;
+}
+.simple-error .simple-action { margin-top: 10px; }
+.simple-run .simple-action:not(:disabled):hover { background: var(--dim); color: var(--paper); }
+.simple-workbench { height: max(440px, 58dvh); overflow: auto; margin-top: 8px; }
+.simple-workbench .human-approval-gate-compact { padding: 0; gap: 8px; }
+.simple-gate-head { padding-block: 3px; }
+.simple-gate-head > .anticon { color: var(--warn); }
+.simple-run.is-large { position: fixed; inset: 0; z-index: 990; border-radius: 0; }
+.simple-run.is-large .simple-column { display: flex; flex-direction: column; width: calc(100% - 24px); height: 100%; padding: 6px 0; }
+.simple-run.is-large .simple-gate-head { position: sticky; top: 0; z-index: 6; background: var(--paper); }
+.simple-run.is-large .simple-workbench { flex: 1 0 auto; height: auto; min-height: 380px; }
+/* The dock stays in the layout as it grows. Only the top edge overlaps the conversation. */
+.simple-run:has(.assistant-messages) { --assistant-input-overlap: 40px; }
+.simple-run:not(.is-large) .simple-feed:has(.assistant-messages) {
+  margin-bottom: calc(-1 * var(--assistant-input-overlap));
+  scroll-padding-bottom: var(--assistant-input-overlap);
+}
+.simple-history, .simple-dock { width: min(var(--chat-width), 100%); margin-inline: auto; }
+.simple-history .assistant-empty { display: none !important; }
+.simple-history:has(.assistant-messages) {
+  display: flex;
+  flex: none;
+  margin-top: auto;
+  max-height: calc(42dvh + var(--assistant-input-overlap));
+}
+.simple-history .assistant-messages { scroll-padding-bottom: var(--assistant-input-overlap); }
+.simple-history > div { min-width: 0; }
+.simple-history .assistant-user-message { background: var(--soft) !important; border: 0 !important; border-radius: 18px !important; }
+.simple-history .assistant-reply { max-width: 100% !important; border: 0 !important; padding-inline: 0 !important; }
+.simple-dock {
+  position: relative;
+  z-index: 7;
+  flex: none;
+  padding: 6px 0 max(12px, env(safe-area-inset-bottom));
+  width: min(var(--chat-width), 100% - 2 * var(--gutter));
+}
+.simple-dock:empty { display: none; }
+.simple-feed:has(.assistant-messages) + .simple-dock::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: -14px 0 0;
+  background: linear-gradient(transparent, var(--paper) var(--assistant-input-overlap));
+}
+.simple-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px 10px;
+  padding: 9px 10px 8px;
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, var(--paper));
+  border-radius: 22px;
+  box-shadow: 0 2px 6px #0000000a, 0 6px 24px #00000008;
+  background: var(--paper);
+}
+.simple-composer:focus-within { border-color: color-mix(in srgb, var(--ink) 35%, var(--paper)); }
+.simple-composer textarea.ant-input { grid-column: 1 / -1; padding: 3px 6px; font-size: 15px; max-height: 20dvh; }
+.simple-composer .ant-btn-circle { border-radius: 50% !important; }
+.simple-composer .simple-send.ant-btn {
+  background: var(--ink);
+  color: var(--paper);
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: 17px;
+}
+.simple-composer .simple-send.ant-btn:not(:disabled):hover { color: var(--paper); background: var(--dim); }
+.simple-composer .simple-send.ant-btn:disabled { opacity: .3; }
+.simple-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.simple-chats { min-width: 0; flex: 1; max-width: 238px; }
+.simple-chats .ant-btn-circle { order: -1; }
+.simple-chats .ant-btn { color: var(--dim); }
+.simple-chats > div, .simple-models > div { gap: 2px !important; }
+.simple-models { margin-left: auto; min-width: 0; flex: 1; max-width: 190px; }
+.simple-models:has(.ant-select + .ant-select) { max-width: 410px; flex-grow: 1.6; }
+.simple-tools .ant-select .ant-select-selector { border-radius: 9px; font-size: 13px; color: var(--dim); padding-inline: 7px; }
+.simple-tools .ant-select:not(.ant-select-disabled):hover .ant-select-selector,
+.simple-tools .ant-select-focused .ant-select-selector { background: var(--soft); }
+.simple-composer .ant-input::placeholder, .simple-tools .ant-select-selection-placeholder { color: var(--dim); }
+.simple-tools .ant-select-arrow { color: var(--dim); }
+@media (max-width: 760px) {
+  .simple-run { --gutter: 8px; }
+  .simple-pin { margin-block: 7px; }
+  .simple-task, .simple-card, .simple-publish { padding: 7px 9px; }
+  .simple-task h1, .simple-card h2 { font-size: 16px; }
+  .simple-error .simple-log > .simple-row, .simple-lines { padding: 6px; }
+  .simple-output > .simple-row { gap: 5px; }
+  .simple-output .ant-segmented-item-label { padding-inline: 5px; }
+  .simple-lines > div { gap: 6px; }
+  .simple-dock { padding: 4px 0 max(8px, env(safe-area-inset-bottom)); }
+  .simple-composer { padding: 6px; gap: 4px; }
+  .simple-tools { flex-wrap: wrap; gap: 0; }
+  .simple-chats, .simple-models { flex-basis: 145px; }
+  .simple-tools:has(.simple-models .ant-select + .ant-select) > div { flex-basis: 100%; max-width: 100%; }
+}
+
+/* The header lives in a portal outside the Run page. Keep both modes reachable. */
+.run-mode-controls .ant-segmented-item-label .anticon { display: none; }
+.hg-header-right:has(.run-mode-controls) { flex-shrink: 0; }
+@media (max-width: 860px) {
+  .run-mode-action-label { display: none; }
+  .hg-header:has(.run-mode-controls) .hg-breadcrumbs > :not(.hg-breadcrumb-chips, a:nth-of-type(2)) { display: none; }
+  .hg-header:has(.run-mode-controls) .hg-breadcrumb-chips { flex-shrink: 0; max-width: 100%; }
+}
+@media (max-width: 580px) {
+  .run-mode-controls .ant-segmented-item-label .anticon { display: inline-flex; }
+  .run-mode-controls .ant-segmented-item-label .anticon + span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

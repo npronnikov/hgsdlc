@@ -1,3 +1,8 @@
+import { createPortal } from 'react-dom';
+import { useEmbeddedChat } from '@domains/assistant';
+import { availableRunActions } from '../model/simpleRun';
+import { SimpleRun } from './SimpleRun';
+import { useDiagnosis } from '../hooks/useSimpleRun';
 import { followMenuLinkOnEnter } from '@shared/lib/pageNavigation';
 import React, {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
@@ -5,12 +10,12 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { Link, NavigateFunction } from 'react-router-dom';
 import {
-  Alert, Badge, Button, Card, Dropdown, Space, Switch, Tag, Tooltip, Typography,
+  Alert, Segmented, Badge, Button, Card, Dropdown, Space, Switch, Tag, Tooltip, Typography,
 } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   ArrowUpOutlined, CompressOutlined, DownOutlined, ExpandOutlined, LeftOutlined, RightOutlined, MinusCircleOutlined,
-  HolderOutlined, ReloadOutlined,
+  HolderOutlined, ReloadOutlined, ApartmentOutlined, AlignLeftOutlined,
 } from '@ant-design/icons';
 import { HeaderActionsPortal, HeaderBreadcrumbChipsPortal } from '@app/shell';
 import {
@@ -23,11 +28,7 @@ import {
   storeVisiblePanels,
 } from '@shared/index';
 import type { TFunction } from 'i18next';
-import { isRunActive, isRunTerminal } from '@shared/lib/ACTIVE_RUN_STATUSES';
-import {
-  buildRetryableErrorCodeSet,
-  normalizeRetryableErrorCode,
-} from '@shared/lib/retryableNodeErrorCodes';
+import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
   RunCodeEditor,
   HumanGatePanel,
@@ -35,7 +36,7 @@ import {
   NodeExecDuration,
 } from '@domains/runtime/run-detail';
 import { LiveGraph } from '@domains/runtime/flow-graph';
-import { GateClarificationPanel } from '@domains/runtime/gate';
+import { GateClarificationPanel, useGateCommandStatus, type GateDraftFields } from '@domains/runtime/gate';
 import {
   formatDate,
   formatTokenCount,
@@ -45,7 +46,6 @@ import {
   nodeTimelineColor,
   hasGateBeenNotified,
   markGateNotified,
-  hasRunStartFailure,
 } from '@domains/runtime/lib';
 import {
   CenterCardShell,
@@ -98,11 +98,71 @@ function renderTokenUsageSummary(tokenUsage: any, t: TFunction): ReactNode {
 export interface RunDetailViewProps {
   runId: string;
   navigate?: NavigateFunction;
+  simple?: boolean;
+  canOperate?: boolean;
+  onViewChange?: (simple: boolean) => void;
 }
 
-export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
+interface GateDraft {
+  fields: GateDraftFields;
+  pending?: { sent: GateDraftFields; commandId: string };
+}
+
+function withoutSent(fields: GateDraftFields, sent: GateDraftFields) {
+  return Object.fromEntries(Object.entries(fields).filter(([key, value]) => sent[key] !== value));
+}
+
+function updateDraft(drafts: Record<string, GateDraft>, id: string, fields: GateDraftFields, pending = drafts[id]?.pending) {
+  if (!Object.keys(fields).length) {
+    if (!drafts[id]) return drafts;
+    const next = { ...drafts };
+    delete next[id];
+    return next;
+  }
+  // An edit supersedes only the matching field, not the rest of the pending submission.
+  const sent = pending && Object.entries(pending.sent).filter(([key, value]) => fields[key] === value);
+  return { ...drafts, [id]: { fields, pending: pending && sent?.length
+    ? { commandId: pending.commandId, sent: Object.fromEntries(sent) } : undefined } };
+}
+
+function ClosedGateDraft({ gateId, runId, draft, save }: {
+  gateId: string; runId: string; draft: GateDraft; save: (id: string, fields: GateDraftFields) => void;
+}) {
   const { t } = useTranslation();
-  const { run, nodes, auditEventsCount, loading, reload } = useRunDetail({ runId });
+  const { fields, pending } = draft;
+  const status = useGateCommandStatus(runId, gateId, pending?.commandId, false, !!pending, runId);
+  useLayoutEffect(() => {
+    if (pending && status === 'applied') save(gateId, withoutSent(fields, pending.sent));
+  }, [fields, gateId, pending, save, status]);
+
+  const hidden = pending && (status === 'accepted' || status === 'applied') ? pending.sent : {};
+  const text = Object.values(withoutSent(fields, hidden)).join('\n\n');
+  if (!text) return null;
+  return <Alert type="info" closable onClose={() => save(gateId, hidden)}
+    message={t('simpleRun.closedDraft')} description={<textarea readOnly value={text} rows={3}
+      aria-label={t('simpleRun.closedDraft')} style={{ width: '100%' }} />} />;
+}
+
+export function RunDetailView({ runId, simple = false, canOperate = true, onViewChange }: RunDetailViewProps): JSX.Element {
+  const { t } = useTranslation();
+  const { run, nodes, nodesStale, auditEventsCount, loading, reload, staleSince, denied, revoke, onReadError } = useRunDetail({ runId });
+  const diagnosis = useDiagnosis(runId, ['failed', 'crashed', 'publish_failed'].includes(run?.status)
+    ? [run.status, run.error_code, run.current_node_id, run.resource_version].join('/') : '', simple, onReadError);
+  // Reparent the existing workbench without remounting editors, gate forms or discussions.
+  const [workbench] = useState(() => {
+    const element = document.createElement('div');
+    element.style.height = '100%';
+    return element;
+  });
+  const attach = useCallback((element: HTMLDivElement | null) => {
+    if (element) element.appendChild(workbench);
+  }, [workbench]);
+  const [selection, setSelection] = useState<{ gateId: string | null; panel: 'code' | 'gate' } | null>(null);
+  const [mountedGateId, setMountedGateId] = useState<string | null>(null);
+  const [classicVisited, setClassicVisited] = useState(!simple);
+  useEffect(() => { if (!simple) setClassicVisited(true); }, [simple]);
+  const [visited, setVisited] = useState(simple);
+  useEffect(() => { if (simple) setVisited(true); }, [simple]);
   const { projects } = useRunProjects();
   const {
     recovering,
@@ -114,6 +174,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     retryNodeAction,
   } = useRunDetailActions({
     runId,
+    enabled: !!run && canOperate,
+    confirmationScope: JSON.stringify([run?.status, run?.cleared_at, run?.current_node_id, run?.finished_at]),
+    snapshotAvailable: run?.failure_snapshot_available === true,
+    retryScope: JSON.stringify([diagnosis?.retryable, diagnosis?.execution]),
     onAfterMutation: () => reload(),
   });
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -127,14 +191,6 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const [infoScope, setInfoScope] = useState<'flow' | 'node'>('flow');
   const [detailTabKey, setDetailTabKey] = useState('run-info');
   const [centerTab, setCenterTab] = useState('graph');
-  // Keep-alive для табов code/gate: после первого открытия панель остаётся смонтированной
-  // и скрывается CSS — иначе смена таба размонтирует HumanGatePanel/RunCodeEditor и теряет
-  // созданные rework-запросы, комментарии и буфер правок (тот же приём, что у DraftsTab
-  // во flow-debug). Тяжёлый graph остаётся условным — пользовательского стейта он не держит.
-  const [openedCenterTabs, setOpenedCenterTabs] = useState<string[]>(['graph']);
-  useLayoutEffect(() => {
-    setOpenedCenterTabs((prev) => (prev.includes(centerTab) ? prev : [...prev, centerTab]));
-  }, [centerTab]);
   const [visiblePanels, setVisiblePanels] = useState<string[]>(() =>
     readStoredVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, RUN_CONSOLE_PANEL_KEYS));
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState<number | null>(() =>
@@ -168,8 +224,24 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
 
   const notificationGateId = run?.current_gate?.gate_id;
   const clarificationGateId = run?.current_gate?.gate_kind === 'ai_clarification'
-    ? run.current_gate.gate_id : run?.queued_gate_id;
+    ? run.current_gate.gate_id : run?.queued_reason === 'ai_clarification' ? run.queued_gate_id : null;
   const displayedGateId = run?.current_gate?.gate_id ?? clarificationGateId ?? null;
+  const gateOpen = !!displayedGateId && ['waiting_gate', 'human_takeover', 'queued'].includes(run?.status);
+  const simplePanel = selection?.gateId === displayedGateId ? selection?.panel : null;
+  // Keep editors alive after first use so switching views preserves local drafts.
+  const [editorVisited, setEditorVisited] = useState(false);
+  useLayoutEffect(() => {
+    if ((simple ? simplePanel : centerTab) === 'code') setEditorVisited(true);
+  }, [centerTab, simple, simplePanel]);
+  const setSimplePanel = (panel: 'code' | 'gate' | null) => setSelection(panel && { gateId: displayedGateId, panel });
+  const showGate = simple ? gateOpen && simplePanel === 'gate' : centerTab === 'gate';
+  useLayoutEffect(() => {
+    setSelection(null);
+    setMountedGateId(null);
+  }, [displayedGateId, runId]);
+  useLayoutEffect(() => {
+    if (showGate && displayedGateId) setMountedGateId(displayedGateId);
+  }, [showGate, displayedGateId]);
   useEffect(() => {
     setGraphFocusRequest(null);
     setSelectedNodeId(null);
@@ -177,7 +249,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     setInfoScope('flow');
     setDetailTabKey('run-info');
     setCenterTab('graph');
-    setOpenedCenterTabs(['graph']);
+    setEditorVisited(false);
   }, [runId]);
 
   useEffect(() => {
@@ -215,7 +287,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     const body = gate.payload?.user_instructions
       ? String(gate.payload.user_instructions).slice(0, 160)
       : t('runConsole.gateNode', { node: gate.node_id || t('common.unknown') });
-    message.info({
+    if (!simple) message.info({
       key: `run-${runId}-gate-${gateId}`,
       content: `${title}. ${body}`,
       duration: 6,
@@ -314,11 +386,11 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     if (byExecutionId) {
       return byExecutionId;
     }
-    if (!selectedNodeId) {
+    if (!selectedNodeId || (nodesStale && selectedNodeId === run?.current_node_id)) {
       return null;
     }
     return latestNodeExecByNodeId[selectedNodeId] || null;
-  }, [latestNodeExecByNodeId, nodes, selectedNodeExecutionId, selectedNodeId]);
+  }, [latestNodeExecByNodeId, nodes, selectedNodeExecutionId, selectedNodeId, nodesStale, run?.current_node_id]);
 
   const selectedNodeModel = useMemo<any>(() => {
     if (!selectedNodeId) {
@@ -350,23 +422,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     }
   }, [infoScope, selectedNodeModel]);
 
-  const retryableNodeErrorCodes = useMemo(
-    () => buildRetryableErrorCodeSet(run?.retryable_node_error_codes),
-    [run?.retryable_node_error_codes],
-  );
-
-  const latestRetryableFailedNode = nodes
-    .filter((n) => n.status === 'failed'
-      && retryableNodeErrorCodes.has(normalizeRetryableErrorCode(n.error_code)))
-    .sort((a, b) => b.attempt_no - a.attempt_no)[0] || null;
-
-  const canRetryFailedNode = run != null
-    && run.status === 'failed'
-    && retryableNodeErrorCodes.has(normalizeRetryableErrorCode(run.error_code))
-    && latestRetryableFailedNode !== null;
-  // у очищенного рана воркспейса нет — ретрай узла невозможен, только перезапуск Flow целиком
   const isRunCleared = Boolean(run?.cleared_at);
-  const canRetryNode = canRetryFailedNode && !isRunCleared && !hasRunStartFailure(run);
 
   const hidePanel = useCallback((panelKey: string) => {
     setVisiblePanels((prev) => prev.filter((key) => key !== panelKey));
@@ -398,8 +454,25 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     ? { '--run-console-info-panel-height': `${infoPanelHeightPx}px` }
     : undefined;
 
+  const [gateDrafts, setGateDrafts] = useState<Record<string, GateDraft>>({});
+  const saveDraft = useCallback((id: string, fields: GateDraftFields) => {
+    setGateDrafts(old => updateDraft(old, id, fields));
+  }, []);
+  const submittedDraft = useCallback((id: string, sent: GateDraftFields, commandId?: string) => {
+    setGateDrafts(old => {
+      const current = old[id];
+      if (!current || !Object.keys(sent).some(key => current.fields[key] === sent[key])) return old;
+      return commandId ? updateDraft(old, id, current.fields, { sent, commandId })
+        : updateDraft(old, id, withoutSent(current.fields, sent));
+    });
+  }, []);
+  useLayoutEffect(() => { if (!run) setGateDrafts({}); }, [run]);
+  const chat = useEmbeddedChat(runId, !!run, simple,
+    run?.current_gate?.gate_kind === 'ai_clarification' ? null : run?.current_gate?.gate_id ?? null, revoke);
   if (!run) {
-    return <Card loading={loading} />;
+    return <Card loading={loading}>{!loading && <Alert showIcon type="error"
+      message={t(denied ? 'simpleRun.denied' : 'runConsole.loadRunFailed')}
+      action={!denied && <Button onClick={() => void reload()}>{t('simpleRun.refresh')}</Button>} />}</Card>;
   }
 
   const runType = resolveRunType(run);
@@ -468,7 +541,6 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     ),
   } : null;
   const runIsActive = isRunActive(run.status);
-  const canStopRun = runIsActive && run.status !== 'stopping';
 
   const centerTabs = [
     { key: 'graph', label: t('runConsole.panelGraph') },
@@ -476,47 +548,24 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     ...(gateTab ? [gateTab] : []),
   ];
 
-  // Действия над раном — только доступные: недоступные (в т.ч. из-за очищенного
-  // воркспейса) не показываем вовсе, меню всегда отражает реальный набор операций.
-  const runActions: MenuProps['items'] = [
-    ...(run.status === 'publish_failed' && !isRunCleared ? [{
-      key: 'retry-publish',
-      icon: <ArrowUpOutlined />,
-      label: t('runConsole.retryPublish'),
-    }] : []),
-    ...(run.failure_snapshot_available === true || run.failure_snapshot_available === null ? [{
-      key: 'failure-snapshot',
-      icon: <ArrowUpOutlined />,
-      label: run.failure_snapshot_available === null
+  const { actions, primary } = availableRunActions(run, diagnosis, {
+    recovering, snapshotBusy: failureSnapshotBusy, canOperate,
+  });
+  const runActions: MenuProps['items'] = actions.map(action => {
+    switch (action.key) {
+      case 'retry-publish': return { ...action, icon: <ArrowUpOutlined />, label: t('runConsole.retryPublish') };
+      case 'failure-snapshot': return { ...action, icon: <ArrowUpOutlined />, label: run.failure_snapshot_available === null
         ? t('runConsole.failureSnapshotWorkerUnavailable')
-        : t('runConsole.failureSnapshotAction', { branch: `failure/${runId}` }),
-      disabled: failureSnapshotBusy || run.failure_snapshot_available === null,
-    }] : []),
-    ...(run.status === 'crashed' && !isRunCleared && !hasRunStartFailure(run) ? [{
-      key: 'recover-run',
-      label: t('runConsole.recoverRun'),
-      disabled: recovering,
-    }] : []),
-    ...(canRetryNode ? [{
-      key: 'retry-node',
-      icon: <ReloadOutlined />,
-      label: t('runConsole.retryNode'),
-    }] : []),
-    // У debug-прогонов свой повтор во flow-debug; repeat-run не переносит debug_mode.
-    ...(isRunTerminal(run.status) && !run.debug_mode ? [{
-      key: 'repeat-run',
-      onClick: followMenuLinkOnEnter,
-      icon: <ReloadOutlined />,
-      label: <Link className="hg-menu-link" to={`/run-launch?retryRunId=${runId}`} data-testid="repeat-run">{t('runConsole.repeatRun')}</Link>,
-    }] : []),
-    ...(canStopRun ? [{
-      key: 'stop',
-      danger: true,
-      icon: <MinusCircleOutlined />,
-      label: t('runConsole.stop'),
-    }] : []),
-  ];
-  const onRunAction: MenuProps['onClick'] = ({ key }) => {
+        : t('runConsole.failureSnapshotAction', { branch: `failure/${runId}` }) };
+      case 'recover-run': return { ...action, label: t('runConsole.recoverRun') };
+      case 'retry-node': return { ...action, icon: <ReloadOutlined />, label: t('runConsole.retryNode') };
+      case 'repeat-run': return { ...action, onClick: followMenuLinkOnEnter, icon: <ReloadOutlined />,
+        label: <Link className="hg-menu-link" to={`/run-launch?retryRunId=${runId}`} data-testid="repeat-run">{t('runConsole.repeatRun')}</Link> };
+      case 'stop': return { ...action, danger: true, icon: <MinusCircleOutlined />, label: t('runConsole.stop') };
+    }
+  });
+  const performAction = (key: string) => {
+    if (!actions.some(action => action.key === key && !action.disabled)) return;
     if (key === 'retry-publish') {
       void retryPublishAction();
     } else if (key === 'failure-snapshot') {
@@ -530,6 +579,11 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     }
   };
 
+  const onRunAction: MenuProps['onClick'] = ({ key }) => performAction(key);
+  const showCode = simple ? simplePanel === 'code' && !isRunCleared : centerTab === 'code';
+  const mountGate = showGate || (mountedGateId && mountedGateId === displayedGateId);
+  const openCode = () => simple ? setSimplePanel('code') : setCenterTab('code');
+
   return (
     <div className="flow-debugger-page run-console-debug-page">
       <HeaderBreadcrumbChipsPortal>
@@ -541,12 +595,18 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
         )}
       </HeaderBreadcrumbChipsPortal>
       <HeaderActionsPortal>
-        <div className="page-header page-header-controls">
+        <div className="page-header page-header-controls run-mode-controls">
           <Space wrap>
+            {onViewChange && <Segmented data-testid="run-mode" value={simple ? 'simple' : 'classic'}
+              options={[
+                { value: 'simple', label: <span title="Simple Mode"><AlignLeftOutlined aria-hidden /><span>Simple Mode</span></span> },
+                { value: 'classic', label: <span title={t('simpleRun.classic')}><ApartmentOutlined aria-hidden /><span>{t('simpleRun.classic')}</span></span> },
+              ]}
+              onChange={value => onViewChange(value === 'simple')} />}
             {runActions != null && runActions.length > 0 && (
               <Dropdown trigger={['click']} menu={{ items: runActions, onClick: onRunAction }}>
-                <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>
-                  {t('runConsole.actions')} <DownOutlined />
+                <Button type="primary" aria-label={t('runConsole.actionsForRun')} title={t('runConsole.actionsForRun')} icon={<HolderOutlined aria-hidden="true" />}>
+                  <span className="run-mode-action-label">{t('runConsole.actions')} <DownOutlined /></span>
                 </Button>
               </Dropdown>
             )}
@@ -554,7 +614,82 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
         </div>
       </HeaderActionsPortal>
 
-      <div className="flow-debugger-body run-console-debug-body">
+      {Object.entries(gateDrafts).map(([id, draft]) => id !== displayedGateId && (
+        <ClosedGateDraft key={id} runId={runId} gateId={id} draft={draft} save={saveDraft} />
+      ))}
+      {(simple || visited) && <SimpleRun chat={chat} active={simple} run={run} nodes={nodes} project={projectName} onDenied={onReadError}
+        diagnosis={diagnosis} nodesStale={nodesStale} staleSince={staleSince} gate={gateOpen} attach={attach} code={simplePanel === 'code' && !isRunCleared}
+        gateVisible={gateOpen && simplePanel === 'gate'} toggleGate={() => setSimplePanel(showGate ? null : 'gate')}
+        toggleCode={() => setSimplePanel(showCode ? null : 'code')} primary={primary} editorAvailable={editorVisited && !isRunCleared} onAction={performAction} />}
+      {createPortal(<>
+      {(editorVisited || showCode) && (
+        <div
+          style={{
+            height: '100%',
+            display: showCode ? 'flex' : 'none',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}
+        >
+          <RunCodeEditor
+            runId={runId}
+            runStatus={run.status}
+            active={showCode}
+            gateId={run.current_gate?.gate_id}
+            takeoverMode={canOperate && !isRunCleared && !run.current_gate?.event_payload_pending
+              ? run.current_gate?.payload?.takeover_mode : null}
+          />
+        </div>
+      )}
+      {showGate && run.current_gate && isRunCleared && !clarificationGateId && (
+        <Alert type="warning" showIcon message={t('runConsole.clearedRunHint')} />
+      )}
+      {mountGate && clarificationGateId && (
+        <div className="run-console-clarification" hidden={!showGate}>
+          <GateClarificationPanel
+            runId={runId}
+            gateId={clarificationGateId}
+            active={showGate}
+            onDraftChange={(id, text) => saveDraft(id, text ? { clarification: text } : {})}
+            onAnswered={() => { void reload({ silent: true }); }}
+          />
+        </div>
+      )}
+      {mountGate && run.current_gate && !isRunCleared && !clarificationGateId && (
+        <div
+          key={run.current_gate.gate_id}
+          style={{
+            height: '100%',
+            display: showGate ? 'flex' : 'none',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}
+        >
+          <HumanGatePanel
+            runId={runId}
+            gateId={run.current_gate.gate_id}
+            active={showGate}
+            onResolved={() => {
+              void reload({ silent: true });
+              setCenterTab('graph');
+            }}
+            onDraftChange={saveDraft}
+            onDraftSubmitted={submittedDraft}
+            onOpenCodeTab={openCode}
+            onTakeoverStarted={({ mode }) => {
+              if (mode === 'local') {
+                openCode();
+              }
+            }}
+            compact
+          />
+        </div>
+      )}
+      </>, workbench, runId)}
+      {!simple && staleSince != null && <Alert type="warning" message={t('simpleRun.stale', { time: new Date(staleSince).toLocaleTimeString() })} />}
+      {!simple && diagnosis?.unavailable && <Alert type="warning" message={t('simpleRun.unavailable')}
+        action={<Button onClick={diagnosis.refresh}>{t('simpleRun.refresh')}</Button>} />}
+      {(!simple || classicVisited) && <div className="flow-debugger-body run-console-debug-body" style={simple ? { display: 'none' } : undefined}>
         <CollapsiblePanel
           testId={TESTIDS.run.panel('left')} side="left" label={t('runConsole.panelRun')} collapsed={!isRunPanelVisible}
           onExpand={() => showPanel('run')}
@@ -618,7 +753,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
             tabTestId={(key) => TESTIDS.run.centerTab(key)}
           >
             <div style={{ flex: 1, minHeight: 0 }}>
-                {centerTab === 'graph' && (
+                {!simple && centerTab === 'graph' && (
                   run.flow_snapshot ? (
                     <LiveGraph
                       key={runId}
@@ -639,63 +774,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                     </div>
                   )
                 )}
-                {openedCenterTabs.includes('code') && (
-                  <div
-                    style={{
-                      height: '100%',
-                      display: centerTab === 'code' ? 'flex' : 'none',
-                      flexDirection: 'column',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    <RunCodeEditor
-                      runId={runId}
-                      runStatus={run.status}
-                      takeoverMode={run.current_gate?.payload?.takeover_mode || null}
-                    />
-                  </div>
-                )}
-                {centerTab === 'gate' && run.current_gate && isRunCleared && !clarificationGateId && (
-                  <Alert type="warning" showIcon message={t('runConsole.clearedRunHint')} />
-                )}
-                {openedCenterTabs.includes('gate') && clarificationGateId && (
-                  <div className="run-console-clarification" hidden={centerTab !== 'gate'}>
-                    <GateClarificationPanel
-                      runId={runId}
-                      gateId={clarificationGateId}
-                      active={centerTab === 'gate'}
-                      onAnswered={() => { void reload({ silent: true }); }}
-                    />
-                  </div>
-                )}
-                {openedCenterTabs.includes('gate') && run.current_gate && !isRunCleared && !clarificationGateId && (
-                  <div
-                    key={run.current_gate.gate_id}
-                    style={{
-                      height: '100%',
-                      display: centerTab === 'gate' ? 'flex' : 'none',
-                      flexDirection: 'column',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    <HumanGatePanel
-                      runId={runId}
-                      gateId={run.current_gate.gate_id}
-                      active={centerTab === 'gate'}
-                      onResolved={() => {
-                        void reload({ silent: true });
-                        setCenterTab('graph');
-                      }}
-                      onOpenCodeTab={() => setCenterTab('code')}
-                      onTakeoverStarted={({ mode }) => {
-                        if (mode === 'local') {
-                          setCenterTab('code');
-                        }
-                      }}
-                      compact
-                    />
-                  </div>
-                )}
+                {!simple && <div ref={attach} style={{ height: centerTab === 'graph' ? 0 : '100%' }} />}
               </div>
           </CenterCardShell>
 
@@ -758,13 +837,16 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
               )}
             >
               <NodeDetailPanel
+                onReadError={onReadError}
                 nodeModel={infoScope === 'node' ? selectedNodeModel : null}
                 nodeExecution={infoScope === 'node' ? selectedNodeExecution : null}
                 runId={runId}
                 run={run}
                 nodeExecutions={nodes}
                 activeTabKey={detailTabKey}
-                panelVisible={isInfoPanelVisible}
+                panelVisible={!simple && isInfoPanelVisible}
+                canRecover={actions.some(action => action.key === 'recover-run' && !action.disabled)}
+                canRetryPublish={actions.some(action => action.key === 'retry-publish')}
                 onTabChange={setDetailTabKey}
                 onRunUpdated={handleRunUpdated}
               />
@@ -843,7 +925,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
             </div>
           </Card>
         </CollapsiblePanel>
-      </div>
+      </div>}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { fetchCurrentGateId } from '../api';
+import type { Targets } from './embeddedChat';
 import { useRunPolling } from '@shared/lib/useRunPolling';
 import { derivePageContext, type DerivedPageContext } from '../model';
 
@@ -52,9 +53,11 @@ export function detectGateContext(pathname: string, search: string): Detected {
 }
 
 // Run-страницы: поллим текущий гейт (появление/закрытие переключает авто-выбор строки).
-export function useAssistantMode(): AssistantContext {
+export function useAssistantMode(targets?: Targets | null): AssistantContext {
   const location = useLocation();
-  const { kind, gateId, runId } = detectGateContext(location.pathname, location.search);
+  const { kind, gateId, runId } = targets
+    ? { kind: 'gate-tab', gateId: null, runId: targets.runId }
+    : detectGateContext(location.pathname, location.search);
 
   const [currentGateId, setCurrentGateId] = useState<string | null>(null);
   const [resolved, setResolved] = useState(false);
@@ -66,14 +69,15 @@ export function useAssistantMode(): AssistantContext {
     async (signal) => {
       if (!runId) return;
       try {
-        setCurrentGateId(await fetchCurrentGateId(runId, signal));
+        const current = await fetchCurrentGateId(runId, signal);
+        if (!signal.aborted) setCurrentGateId(current);
       } catch {
         // сбойный тик: currentGateId не трогаем
       }
-      setResolved(true);
+      if (!signal.aborted) setResolved(true);
     },
     [runId],
-    { enabled: gateTab, intervalMs: CURRENT_GATE_POLL_MS },
+    { enabled: gateTab && !targets, intervalMs: CURRENT_GATE_POLL_MS },
   );
 
   // Смена рана не должна светить его прежний гейт до первого тика поллинга.
@@ -97,9 +101,9 @@ export function useAssistantMode(): AssistantContext {
       mode: 'chat',
       gateId: null,
       runId,
-      resolving: !resolved,
+      resolving: !targets && !resolved,
       gateTab: true,
-      currentGateId,
+      currentGateId: targets ? targets.gateId : currentGateId,
     };
   }
   return { mode: 'chat', gateId: null, runId: null, resolving: false, gateTab: false, currentGateId: null };

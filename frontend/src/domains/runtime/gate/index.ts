@@ -12,7 +12,7 @@
  * api/gateApi.ts с idempotencyHeader(). В UI/hooks НИКАКИХ apiRequest напрямую.
  */
 
-export { GatePanel, type GatePanelProps } from './ui/GatePanel';
+export { GatePanel, type GatePanelProps, type GateDraftFields } from './ui/GatePanel';
 export { GateClarificationPanel } from './ui/GateClarificationPanel';
 export { GateClarificationHistory } from './ui/GateClarificationHistory';
 export { default as GatePanelDefault } from './ui/GatePanel';
@@ -33,6 +33,7 @@ export {
   type GateTakeoverEmptyDiffProps,
 } from './ui/GateTakeoverPanel';
 
+export { useGateCommandStatus } from './hooks/useGateCommandStatus';
 export { useGate, type UseGateArgs, type UseGateResult } from './hooks/useGate';
 
 export {

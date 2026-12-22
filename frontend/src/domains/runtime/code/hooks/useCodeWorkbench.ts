@@ -43,6 +43,7 @@ export interface WorkbenchSummary {
 export interface UseCodeWorkbenchArgs {
   dataSource: DataSourceAdapter;
   refreshKey?: number;
+  reconcileKey?: number;
   backgroundRefreshEnabled?: boolean;
   editMode?: EditMode;
   /** Restore buffered drafts when their gate remounts the workbench. */
@@ -70,6 +71,7 @@ export interface UseCodeWorkbenchResult {
   openFile: (path: string) => Promise<void>;
   reloadSource: () => Promise<void>;
   isDirty: boolean;
+  draftOutdated: boolean;
   editedContent: string;
   editedByPath: Record<string, string>;
   onEdit: (value: string | undefined) => void;
@@ -82,6 +84,7 @@ export interface UseCodeWorkbenchResult {
 export function useCodeWorkbench({
   dataSource,
   refreshKey = 0,
+  reconcileKey,
   backgroundRefreshEnabled = true,
   editMode = 'readonly',
   initialBuffer,
@@ -340,7 +343,8 @@ export function useCodeWorkbench({
   // На refreshKey переоткрываем активный файл/дифф, но НЕ трогаем файл с
   // несохранённой правкой.
   useEffect(() => {
-    if (!backgroundRefreshEnabled || !selectedPath || isDirty || viewLoading) return;
+    if (!backgroundRefreshEnabled || !selectedPath || viewLoading) return;
+    if (isDirty && reconcileKey === undefined) return;
     if (backgroundRequestRef.current !== null) {
       pendingViewRefreshRef.current = true;
       return;
@@ -477,6 +481,10 @@ export function useCodeWorkbench({
     }
   }, [editable, isDirty, dataSource, selectedPath, editedByPath, viewData, openDiff, sourceIdentity]);
 
+  const draft = selectedPath ? draftBasesRef.current[selectedPath] : undefined;
+  const draftOutdated = !!draft && !!viewData && (draft.hash && viewData.hash
+    ? draft.hash !== viewData.hash : draft.content !== (viewData.content ?? viewData.modified_content));
+
   return {
     changes,
     repositoryGroups,
@@ -492,6 +500,7 @@ export function useCodeWorkbench({
     openFile,
     reloadSource,
     isDirty,
+    draftOutdated,
     editedContent,
     editedByPath,
     onEdit,

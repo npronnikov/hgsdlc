@@ -193,6 +193,9 @@ export interface FileEditorPaneProps {
   diffMode: DiffMode;
   onDiffModeChange: (mode: DiffMode) => void;
   editMode?: EditMode;
+  /** Only the Run editor may keep showing a local draft after takeover ends. */
+  showReadOnlyDraft?: boolean;
+  draftOutdated?: boolean;
   editedContent?: string;
   isDirty?: boolean;
   onEdit?: (value: string | undefined) => void;
@@ -230,6 +233,8 @@ export default function FileEditorPane({
   diffMode,
   onDiffModeChange,
   editMode = 'readonly',
+  showReadOnlyDraft = false,
+  draftOutdated = false,
   editedContent,
   isDirty = false,
   onEdit,
@@ -252,7 +257,7 @@ export default function FileEditorPane({
 }: FileEditorPaneProps): JSX.Element {
   const { t } = useTranslation();
   const editable = editMode !== 'readonly' && fileEditable;
-  const visibleDirty = editable && isDirty;
+  const visibleDirty = isDirty && (editable || showReadOnlyDraft);
   const isFormRecord = forms && !!viewData?.isForm;
   const previewKind = previewKindForPath(selectedPath);
   const canPreview = !isFormRecord && !!previewKind;
@@ -458,6 +463,8 @@ export default function FileEditorPane({
 
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+      {visibleDirty && draftOutdated && <div role="alert" style={{ padding: 8 }}>{t('simpleRun.draftOutdated')}</div>}
+      {visibleDirty && !editable && <div role="note" style={{ padding: 8 }}>{t('simpleRun.readOnlyDraft')}</div>}
       {visibleDirty && contextMenuLabel && <div role="note" style={{ padding: 8 }}>{t('code.commentUnsavedSource')}</div>}
       <div
         style={{

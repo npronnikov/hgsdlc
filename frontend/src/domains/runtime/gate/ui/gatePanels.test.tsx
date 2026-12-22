@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { ComponentType } from 'react';
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { apiRequest } from '@shared/api/request';
 import { i18n } from '@shared/index';
 import { GatePanel } from './GatePanel';
@@ -182,12 +182,16 @@ describe('selected gate persisted comments and10.3 integration', () => {
     await screen.findByText('1 file changed');
     const workbench = await screen.findByTestId('workbench');
     const refreshBefore = Number(workbench.getAttribute('data-refresh-key'));
+    const changeReads = () => vi.mocked(apiRequest).mock.calls.filter(([url]) => url === '/gates/gate-1/changes').length;
+    const readsBefore = changeReads();
 
     rerender(<GatePanel runId="run-1" gateId="gate-1" active={false} />);
+    expect(changeReads()).toBe(readsBefore);
     changedFiles = 2;
     rerender(<GatePanel runId="run-1" gateId="gate-1" active />);
 
     await screen.findByText('2 files changed');
+    expect(changeReads()).toBe(readsBefore + 1);
     await waitFor(() => {
       expect(Number(screen.getByTestId('workbench').getAttribute('data-refresh-key'))).toBeGreaterThan(refreshBefore);
     });
@@ -531,7 +535,8 @@ describe('GatePanel actor and phase permissions', () => {
       if (options?.method === 'POST') return { status: panel === 'approve' ? 'approved' : 'rework_requested' };
       return reads(path, options);
     });
-    render(<GatePanel runId="run-1" gateId="gate-1" />);
+    const onDraftSubmitted = vi.fn();
+    render(<GatePanel runId="run-1" gateId="gate-1" onDraftSubmitted={onDraftSubmitted} />);
     await openActions();
     if (panel === 'approve') {
       await userEvent.hover(await screen.findByText(i18n.t('gate.review.actionApprove')));
@@ -547,6 +552,8 @@ describe('GatePanel actor and phase permissions', () => {
     await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1));
     const [path, options] = vi.mocked(apiRequest).mock.calls.find(([, options]) => options?.method === 'POST')!;
     expect(path).toBe(endpoint);
+    expect(onDraftSubmitted).toHaveBeenCalledWith('gate-1', panel === 'approve'
+      ? { 'approve:comment': 'decision note' } : { 'rework:instruction': 'fix validation' }, undefined);
     const body = JSON.parse(String(options?.body));
     expect(body.expected_gate_version).toBe(3);
     if (kind === 'review') expect(body.initial_verdict).toBe(panel === 'approve' ? 'APPROVE' : 'REWORK');
@@ -586,6 +593,38 @@ describe('GatePanel actor and phase permissions', () => {
     expect(screen.queryByRole('button', { name: 'Human Takeover' })).toBeNull();
     expect(screen.getByTestId('workbench')).toBeInTheDocument();
   });
+  it.each(['decision', 'takeover'])('acknowledges the exact %s comment after SSE closes the Gate', async kind => {
+    review = kind === 'decision' ? activeReviewFixture() : reviewFixture({ phase: 'TAKEOVER_IN_PROGRESS' });
+    const reads = vi.mocked(apiRequest).getMockImplementation()!;
+    let finish!: (value: unknown) => void;
+    const pending = new Promise(resolve => { finish = resolve; });
+    vi.mocked(apiRequest).mockImplementation(async (path, options) => {
+      if (kind === 'takeover' && path === '/runs/run-1') return { run_id: 'run-1', status: 'human_takeover',
+        current_gate: { ...gate, status: 'takeover_in_progress', payload: { takeover_mode: 'local' } } };
+      return options?.method === 'POST' ? pending : reads(path, options);
+    });
+    const onDraftChange = vi.fn();
+    const onDraftSubmitted = vi.fn();
+    const { unmount } = render(<GatePanel runId="run-1" gateId="gate-1"
+      onDraftChange={onDraftChange} onDraftSubmitted={onDraftSubmitted} />);
+    await openActions();
+    if (kind === 'decision') {
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Approve' }));
+    } else {
+      await userEvent.hover(await screen.findByText('End Takeover'));
+      fireEvent.click(await screen.findByText('End and approve'));
+    }
+    fireEvent.change(await screen.findByRole('textbox', { name: /comment/i }), { target: { value: 'my note' } });
+    fireEvent.click(kind === 'decision' ? screen.getByRole('button', { name: 'Confirm decision' })
+      : screen.getByTestId('gate-takeover-confirm'));
+    expect(vi.mocked(apiRequest).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+    expect(onDraftChange).toHaveBeenLastCalledWith('gate-1', { [kind + ':comment']: 'my note' });
+    unmount();
+    await act(async () => finish(kind === 'takeover' ? { status: 'approved' }
+      : { ...review, phase: 'APPROVED', cycle: { ...review.cycle, status: 'COMPLETED_UNANIMOUS' } }));
+    expect(onDraftSubmitted).toHaveBeenCalledWith('gate-1', { [kind + ':comment']: 'my note' }, undefined);
+  });
+
   it('operator observation does not grant reviewer actions', async () => {
     review = activeReviewFixture();
     review.permissions.can_review_decide = false;
@@ -632,19 +671,22 @@ describe('GatePanel actor and phase permissions', () => {
       throw new Error(path);
     });
     const onResolved = vi.fn();
-    render(<GatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
+    const onDraftChange = vi.fn();
+    render(<GatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} onDraftChange={onDraftChange} />);
     await openActions();
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Approve' }));
     fireEvent.change(screen.getByTestId('gate-approve-comment'), { target: { value: 'keep this draft' } });
     fireEvent.click(screen.getByTestId('gate-approve-confirm'));
     await screen.findByText(/Review changed/);
     expect(screen.getByTestId('gate-approve-comment')).toHaveValue('keep this draft');
+    expect(onDraftChange).toHaveBeenLastCalledWith('gate-1', { 'approve:comment': 'keep this draft' });
     expect(screen.getByTestId('gate-approve-confirm')).toBeDisabled();
     expect(onResolved).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Reload current state' }));
     await waitFor(() => expect(screen.getByTestId('gate-approve-confirm')).toBeEnabled());
     fireEvent.click(screen.getByTestId('gate-approve-confirm'));
     await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onDraftChange).toHaveBeenLastCalledWith('gate-1', {}));
     const posts = vi.mocked(apiRequest).mock.calls.filter(([,o]) => o?.method === 'POST');
     expect(posts).toHaveLength(2);
     expect(posts[0]?.[1]?.headers).not.toEqual(posts[1]?.[1]?.headers);

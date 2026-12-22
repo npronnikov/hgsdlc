@@ -1,0 +1,30 @@
+id: orders-access
+version: "0.1"
+canonical_name: orders-access@0.1
+title: Запустить сборку отчёта
+start_node_id: prepare
+failure_node_id: fail
+nodes:
+  - id: prepare
+    title: Запустить сборку отчёта
+    type: command
+    execution_context: []
+    instruction: |
+      set -eu
+      printf '#!/bin/sh\necho report\n' > generate-report.sh
+      chmod 644 generate-report.sh
+      ./generate-report.sh
+    on_success:
+      transition: done
+  - id: done
+    title: Готово
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+  - id: fail
+    title: Ошибка
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

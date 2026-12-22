@@ -1307,6 +1307,30 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     expect(body.comment).toBe('submitted from unified human gate');
   });
 
+  it('acknowledges the submitted input without losing a later edit if the gate closes first', async () => {
+    mockInputGate({}, lastSubmit);
+    const mock = vi.mocked(apiRequest);
+    const original = mock.getMockImplementation()!;
+    let finish!: (value: unknown) => void;
+    const pending = new Promise(resolve => { finish = resolve; });
+    mock.mockImplementation((path, options) => path.endsWith('/submit-input') ? pending : original(path, options));
+    const onDraftChange = vi.fn();
+    const onDraftSubmitted = vi.fn();
+    const { unmount } = render(<HumanGatePanel runId="run-1" gateId="gate-1"
+      onDraftChange={onDraftChange} onDraftSubmitted={onDraftSubmitted} />);
+    await waitFor(() => expect(document.querySelector('.code-changed-files')).toBeTruthy());
+    fireEvent.click(getChangedFileButton('docs/spec.md'));
+    fireEvent.click(await screen.findByText('Source'));
+    const editor = await screen.findByTestId('monaco-editor');
+    fireEvent.change(editor, { target: { value: 'submitted' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit input/i }));
+    fireEvent.change(editor, { target: { value: 'changed' } });
+    expect(onDraftChange).toHaveBeenLastCalledWith('gate-1', { 'input:docs/spec.md': 'docs/spec.md\nchanged' });
+    unmount();
+    await act(async () => finish({ command_id: 'accepted-1' }));
+    expect(onDraftSubmitted).toHaveBeenCalledWith('gate-1', { 'input:docs/spec.md': 'docs/spec.md\nsubmitted' }, 'accepted-1');
+  });
+
   it('human_input: submit без изменений не шлёт запрос (предупреждение)', async () => {
     mockInputGate({}, lastSubmit);
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
@@ -1883,6 +1907,39 @@ describe('NodeDetailPanel external gate summary', () => {
 });
 
 describe('ExternalGatePanel exchange responses', () => {
+  it('reports inaccessible PR states from the Classic panel', async () => {
+    const onReadError = vi.fn();
+    vi.mocked(apiRequest).mockImplementation(async path => {
+      if (path.endsWith('/pr-states')) throw { status: 404 };
+      return [];
+    });
+    render(<NodeDetailPanel runId="run-1" run={{ run_id: 'run-1', publish_mode: 'pr', status: 'completed' }}
+      activeTabKey="publish" onReadError={onReadError} />);
+    await waitFor(() => expect(onReadError).toHaveBeenCalledWith({ status: 404 }));
+  });
+
+  it('closes the old exchange body and reports a denied refresh', async () => {
+    let denied = false;
+    const onReadError = vi.fn();
+    vi.mocked(apiRequest).mockImplementation(async path => {
+      if (path.endsWith('/exchanges')) {
+        if (denied) throw { status: 410 };
+        return [{ id: 'exchange-1', response_body: 'old data', sequence_no: 1, exchange_type: 'CALLBACK' }];
+      }
+      return [{ id: 'gate-1', provider_type: 'jenkins', status: 'polling' }];
+    });
+    const panel = (active: boolean) => <App><ExternalGatePanel runId="run-1" nodeExecutionId="attempt-2"
+      active={active} onReadError={onReadError} /></App>;
+    const { rerender } = render(panel(true));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show response' }));
+    expect(screen.getByText('old data')).toBeInTheDocument();
+    denied = true;
+    rerender(panel(false));
+    await waitFor(() => expect(onReadError).toHaveBeenCalledWith({ status: 410 }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByText('old data')).toBeNull();
+  });
+
   it('reads the final gate status and exchanges after the run becomes inactive', async () => {
     let status = 'polling';
     vi.mocked(apiRequest).mockImplementation(async (path) => {
@@ -2602,6 +2659,18 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     expect(screen.getByTestId('workbench-mock')).toHaveTextContent('0');
   });
 
+  it('reconciles once when a hidden Run finishes without enabling periodic reads', () => {
+    const { rerender } = render(<RunCodeEditor runId="r1" runStatus="human_takeover" />);
+    rerender(<RunCodeEditor runId="r1" runStatus="running" active={false} />);
+    rerender(<RunCodeEditor runId="r1" runStatus="completed" active={false} />);
+    expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(false);
+    expect(lastWorkbenchProps?.refreshKey).toBe(0);
+    rerender(<RunCodeEditor runId="r1" runStatus="completed" />);
+    expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(true);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(lastWorkbenchProps?.refreshKey).toBe(1);
+  });
+
   it('останавливает polling при выходе из running', () => {
     const { rerender } = render(<RunCodeEditor runId="r1" runStatus="running" />);
     expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(true);
@@ -2619,15 +2688,26 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     expect(lastWorkbenchProps?.refreshKey).toBe(refreshKeyBeforePause);
   });
 
-  it('Code редактируем только в human_takeover, иначе read-only', () => {
+  it('Code редактируем только для ответственного в local takeover', async () => {
     const { rerender } = render(<RunCodeEditor runId="r1" runStatus="running" />);
     expect(lastWorkbenchProps?.editMode).toBe('readonly');
 
     rerender(<RunCodeEditor runId="r1" runStatus="human_takeover" takeoverMode="ide" />);
     expect(lastWorkbenchProps?.editMode).toBe('readonly');
 
-    rerender(<RunCodeEditor runId="r1" runStatus="human_takeover" takeoverMode="local" />);
+    const review = reviewFixture({ run_id: 'r1', phase: 'TAKEOVER_IN_PROGRESS' });
+    vi.mocked(apiRequest).mockResolvedValueOnce(review);
+    rerender(<RunCodeEditor runId="r1" gateId="gate-1" runStatus="human_takeover" takeoverMode="local" />);
+    expect(lastWorkbenchProps?.editMode).toBe('readonly');
+    await act(() => vi.advanceTimersByTimeAsync(1));
     expect(lastWorkbenchProps?.editMode).toBe('direct-save');
+    vi.mocked(apiRequest).mockResolvedValueOnce({ ...review, permissions: { can_takeover: false } });
+    await act(() => vi.advanceTimersByTimeAsync(5001));
+    expect(lastWorkbenchProps?.editMode).toBe('readonly');
+    vi.mocked(apiRequest).mockResolvedValueOnce(review);
+    rerender(<RunCodeEditor runId="r1" gateId="gate-2" runStatus="human_takeover" takeoverMode="local" />);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(lastWorkbenchProps?.editMode).toBe('readonly');
   });
 
   it('read-only также для терминальных и прочих нетейковеровских статусов', () => {

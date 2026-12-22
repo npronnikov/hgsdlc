@@ -106,14 +106,15 @@ export function useAuditEvents({
     setExpandedEventKeys([]);
   }, []);
 
+  useLayoutEffect(clearRead, [context, clearRead]);
   useLayoutEffect(() => {
-    clearRead();
+    if (!enabled) setLoading(false);
     return () => {
       sequence.current += 1;
       pagination.current?.abort();
       activeRead.current = false;
     };
-  }, [context, enabled, clearRead]);
+  }, [enabled]);
 
   const readPage = useCallback((cursor: string | null, signal: AbortSignal) =>
     fetchAuditEvents(runId!, {

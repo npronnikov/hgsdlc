@@ -7,13 +7,9 @@ export const nowIso = (): string => new Date().toISOString();
 
 export const isAbort = (e: unknown): boolean => (e as Error)?.name === 'AbortError';
 
-// The empty panel's key is namespaced by the window's page context, so a draft
-// typed on one screen never leaks into the "new chat" of another.
-let chatNoneContext: string | null = null;
-
-/** Refreshes the empty-panel namespace; AssistantWindow calls it on page change. */
-export function setChatNoneContext(contextKey: string | null): void {
-  chatNoneContext = contextKey;
+export function accessDenied(error: unknown): boolean {
+  const status = (error as { status?: number } | null)?.status;
+  return status === 401 || status === 403 || status === 404 || status === 410;
 }
 
 // Shared key (gate:<gateId> | conversationId) for the message cache, draft store, and closure-race guard.
@@ -21,9 +17,10 @@ export function threadKey(
   mode: AssistantMode,
   gateId: string | null,
   conversationId: string | null,
+  context: string | null = null,
 ): string {
   if (mode === 'gate') return gateId ? `gate:${gateId}` : 'gate:__none__';
-  return conversationId ?? `chat:none@${chatNoneContext ?? 'global'}`;
+  return conversationId ?? `chat:none@${context ?? 'global'}`;
 }
 
 export function readDraft(key: string): string | null {

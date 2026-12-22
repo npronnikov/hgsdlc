@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { fetchRunGates, type RunGateSummary } from '../api';
+import { accessDenied } from './assistantThreadStore';
 import { subscribeGateAskSettled } from './useGateChat';
 
 /** Строка группы «Гейты рана» в селекторе чатов. */
@@ -55,6 +56,8 @@ export function buildGateRows(gates: RunGateSummary[], currentGateId: string | n
 interface Args {
   /** Run-страница (/run-console, /flow-debug с ?runId=). */
   enabled: boolean;
+  visible?: boolean;
+  onAccessDenied?: () => void;
   runId: string | null;
   currentGateId: string | null;
 }
@@ -68,14 +71,17 @@ export interface UseRunGateRows {
 
 // Гейт-строки селектора на run-странице: список из /runs/{runId}/gates + авто-выбор
 // живого гейта; закрытие гейта возвращает к чату контекста.
-export function useRunGateRows({ enabled, runId, currentGateId }: Args): UseRunGateRows {
+export function useRunGateRows({
+  enabled, visible = true, runId, currentGateId, onAccessDenied,
+}: Args): UseRunGateRows {
   const [gates, setGates] = useState<RunGateSummary[]>([]);
-  const [selectedGateId, setSelectedGateId] = useState<string | null>(null);
+  const [selectedGateId, setSelectedGateId] = useState<string | null>(enabled ? currentGateId : null);
   const [reloadToken, setReloadToken] = useState(0);
 
   // Список строк: на ран + рефетч при смене живого гейта и после gate-ask
   // (ход создаёт GATE-разговор: label/conversationId строк меняются).
   useEffect(() => {
+    if (!visible) return;
     if (!enabled || !runId) {
       setGates([]);
       return;
@@ -86,43 +92,40 @@ export function useRunGateRows({ enabled, runId, currentGateId }: Args): UseRunG
       .then((list) => {
         if (active) setGates(list);
       })
-      .catch(() => {
-        // Сбойный рефетч не гасит прежний список.
+      .catch(error => {
+        // The Run gate list checks the same permission as GET /runs/{id}.
+        // A rejection from a single Gate's own chat is handled separately.
+        if (active && accessDenied(error)) onAccessDenied?.();
       });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [enabled, runId, currentGateId, reloadToken]);
+  }, [enabled, visible, runId, currentGateId, reloadToken, onAccessDenied]);
 
   useEffect(() => {
-    if (!enabled) return;
-    return subscribeGateAskSettled(() => setReloadToken((v) => v + 1));
-  }, [enabled]);
+    if (!enabled || !visible) return;
+    return subscribeGateAskSettled(owner => {
+      if (!owner || owner === runId) setReloadToken(v => v + 1);
+    });
+  }, [enabled, visible, runId]);
 
   // Авто-выбор следует только за сменой живого гейта: ручной выбор строки между
   // сменами не перетирается (не боремся с пользователем).
   // Смена рана сбрасывает выбор (строка чужого рана недействительна).
-  useEffect(() => {
-    setSelectedGateId(null);
-  }, [runId]);
-
-  const prevCurrentRef = useRef<string | null>(null);
-  useEffect(() => {
-    const prev = prevCurrentRef.current;
-    prevCurrentRef.current = currentGateId;
-    if (!enabled) {
-      setSelectedGateId(null);
-      return;
+  const previous = useRef({ runId, currentGateId });
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const prev = previous.current;
+    const current = enabled ? currentGateId : null;
+    previous.current = { runId, currentGateId: current };
+    if (!enabled || prev.runId !== runId || (current && current !== prev.currentGateId)) {
+      setSelectedGateId(current);
+    } else if (!current && prev.currentGateId) {
+      // A closed Gate falls back to Run unless the user picked another thread.
+      setSelectedGateId(id => id === prev.currentGateId ? null : id);
     }
-    if (currentGateId) {
-      setSelectedGateId(currentGateId);
-      return;
-    }
-    // Гейт закрылся/исчез — авто-возврат к чату контекста run:{runId}; вручную
-    // выбранная другая строка остаётся с пользователем.
-    if (!currentGateId && prev) setSelectedGateId((cur) => (cur === prev ? null : cur));
-  }, [enabled, currentGateId]);
+  }, [enabled, visible, runId, currentGateId]);
 
   const rows = useMemo(() => buildGateRows(gates, currentGateId), [gates, currentGateId]);
   const selectGate = useCallback((gateId: string | null) => setSelectedGateId(gateId), []);

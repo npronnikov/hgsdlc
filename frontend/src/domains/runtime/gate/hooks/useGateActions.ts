@@ -28,7 +28,7 @@ import type {
 import type { ReworkRequest as GateReworkRequest, SubmitInputRequest } from '../api/gateApi';
 import type { ReworkDiscussionSelection } from '../model/reworkComments';
 import { isGateCommandReceipt } from '../model/reviewTypes';
-import type { GateCommandReceipt } from '../model/reviewTypes';
+import type { GateCommandReceipt, GateSubmission } from '../model/reviewTypes';
 import type { UseGateReviewResult } from './useGateReview';
 
 interface FrozenGateSubmission<P> {
@@ -147,6 +147,7 @@ export interface UseGateActionsArgs {
   // refresh + onResolved
   refresh: () => Promise<void>;
   onResolved?: () => void | Promise<void>;
+  onSubmitted?: GateSubmission;
   onAcceptedCommand?: (receipt: GateCommandReceipt) => void;
   onInputReworkConflict?: () => void;
 }
@@ -188,6 +189,7 @@ export function useGateActions({
   refresh,
   onResolved,
   onAcceptedCommand,
+  onSubmitted,
   onInputReworkConflict,
 }: UseGateActionsArgs): UseGateActionsResult {
   const { t } = useTranslation();
@@ -325,6 +327,9 @@ export function useGateActions({
     }
 
     clearPendingRework(submission);
+    if (submission.params.instruction === reworkInstruction && submission.params.comment === reworkComment) {
+      onSubmitted?.('rework', isGateCommandReceipt(receipt) ? receipt.command_id : undefined);
+    }
     if (!isCurrent()) return false;
     message.success(t('gate.reworkRequested'));
     if (isGateCommandReceipt(receipt)) {
@@ -345,6 +350,7 @@ export function useGateActions({
     gateId,
     inputContext,
     onAcceptedCommand,
+    onSubmitted,
     onInputReworkConflict,
     onResolved,
     refresh,
@@ -370,6 +376,7 @@ export function useGateActions({
           comment: takeoverComment || null,
           takeoverMode: mode,
         });
+        onSubmitted?.('takeover');
         if (!isCurrent()) return { status: 'failed' };
         message.success(t('gate.takeoverStarted'));
         setTakeoverPanelMode(null);
@@ -385,7 +392,7 @@ export function useGateActions({
         if (isCurrent()) setSubmitting(null);
       }
     },
-    [beginTakeover, gateExpectedVersion, gateId, refresh, setTakeoverPanelMode, t, takeoverComment, takeoverStartMode],
+    [beginTakeover, gateExpectedVersion, gateId, onSubmitted, refresh, setTakeoverPanelMode, t, takeoverComment, takeoverStartMode],
   );
 
   const continueTakeover = useCallback(
@@ -402,6 +409,7 @@ export function useGateActions({
           allowUnchangedTakeover,
           completionMode,
         });
+        onSubmitted?.('takeover');
         if (!isCurrent()) return false;
         message.success(
           completionMode === 'return_to_gate'
@@ -455,6 +463,7 @@ export function useGateActions({
       gateId,
       modal,
       onResolved,
+      onSubmitted,
       refresh,
       setTakeoverPanelMode,
       t,
@@ -547,6 +556,8 @@ export function useGateActions({
     }
 
     updateSubmission(inputStorageKey, submission, false);
+    // A replay may have submitted an older saved buffer. Acknowledge only its actual contents.
+    onSubmitted?.('input', isGateCommandReceipt(receipt) ? receipt.command_id : undefined, submission.params.edits);
     if (!isCurrent()) return;
     setPendingInput(null);
     message.success(t('gate.inputSubmitted'));
@@ -565,6 +576,7 @@ export function useGateActions({
     inputStorageKey,
     isArtifactChanged,
     onAcceptedCommand,
+    onSubmitted,
     onResolved,
     refresh,
     retryInput,

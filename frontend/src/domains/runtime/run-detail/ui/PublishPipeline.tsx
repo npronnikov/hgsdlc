@@ -24,7 +24,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { StatusTag } from '@shared/index';
-import { DIRECT_PUSH_ERROR_HINTS, PUBLISH_ERROR_HINTS, shortSha, type RunLike, type RunPrStateLike, type RunRepositoryLike } from '../model';
+import { publication, DIRECT_PUSH_ERROR_HINTS, PUBLISH_ERROR_HINTS, shortSha, type RunLike, type RunPrStateLike, type RunRepositoryLike } from '../model';
 import { useAuditEvents } from '../hooks/useAuditEvents';
 import { usePrStates } from '../hooks/usePrStates';
 
@@ -50,10 +50,12 @@ interface RepoCube {
 }
 
 export interface PublishPipelineProps {
+  onReadError?: (error: unknown) => void;
   run: RunLike | null;
   repositories: RunRepositoryLike[];
   publishPhaseVisible: boolean;
   visible?: boolean;
+  canRetryPublish?: boolean;
   retryPublishLoading: boolean;
   onRetryPublish: () => void;
 }
@@ -66,18 +68,6 @@ function stageTone(status: string | null | undefined): CubeTone {
   // для is-active) — нейтральный muted со статичной иконкой, как у неприменимой стадии.
   if (status === 'pending' || status === 'skipped') return 'is-muted';
   return 'is-default';
-}
-
-/**
- * Шаг сбоя публикации конкретного репозитория: стадии идут commit → push → create_pr,
- * упавшая — первая со статусом failed (у репо мультирепо-рана точки сбоя различаются
- * по попыткам, run-level publish_error_step — только последняя из них).
- */
-function repoPublishErrorStep(repository: RunRepositoryLike): string | null {
-  if (repository.publish_status === 'failed') return 'commit';
-  if (repository.push_status === 'failed') return 'push';
-  if (repository.pr_status === 'failed') return 'create_pr';
-  return null;
 }
 
 function toneIcon(tone: CubeTone, stageKey: string): ReactNode {
@@ -167,7 +157,7 @@ function publishSubtitle(run: RunLike | null, t: TFunction): string {
     return t('runInfo.subtitleDirectPush');
   }
   if (run.publish_mode === 'local') {
-    return t('runInfo.subtitleLocal');
+    return t(run.cleared_at ? 'runConsole.clearedRunHint' : 'runInfo.subtitleLocal');
   }
   if (run.publish_mode === 'pr') {
     return t('runInfo.subtitlePr');
@@ -180,17 +170,19 @@ export function PublishPipeline({
   repositories,
   publishPhaseVisible,
   visible = true,
+  canRetryPublish = true,
   retryPublishLoading,
   onRetryPublish,
+  onReadError,
 }: PublishPipelineProps): JSX.Element {
   const { t } = useTranslation();
   const isPrMode = run?.publish_mode === 'pr';
   const { prStates } = usePrStates({
+    onReadError,
     runId: run?.run_id,
     enabled: visible && isPrMode && (publishPhaseVisible || repositories.some((repo) => Boolean(repo.pr_url))),
     repeat: run?.status === 'awaiting_merge',
   });
-  const prStateByAlias = new Map(prStates.map((state) => [String(state.alias || ''), state]));
   const publishAudit = useAuditEvents({
     runId: run?.run_id,
     autoRefresh: run?.status === 'waiting_publish' || run?.status === 'awaiting_merge',
@@ -219,18 +211,15 @@ export function PublishPipeline({
       ? stageTone(phaseStatus(repository.pr_status))
       : 'is-muted';
     // Наблюдение PR остаётся доступным в итоговой стадии публикации.
-    const observed = prStateByAlias.get(String(repository.alias || ''));
-    const prBadge = prStateBadge(observed
-      && (observed.pr_url ?? null) === (repository.pr_url ?? null)
-      && (observed.pr_number ?? null) === (repository.pr_number ?? null)
-      ? observed : undefined, t);
+    const { pr, empty } = publication(run, repository, prStates);
+    const prBadge = prStateBadge(pr, t);
     return [
       {
         key: 'commit',
         label: t('runInfo.stageCommit'),
         tone: commitTone,
         icon: toneIcon(commitTone, 'commit'),
-        value: shortSha(repository.publish_commit_sha) || '—',
+        value: empty ? t('simpleRun.empty') : shortSha(repository.publish_commit_sha) || '—',
       },
       {
         key: 'pr',
@@ -257,7 +246,7 @@ export function PublishPipeline({
           <Space wrap size={[8, 8]} className="publish-hero-tags">
             <StatusTag value={run?.publish_mode} />
             {publishPhaseVisible && <StatusTag value={run?.publish_status} />}
-            {run?.status === 'publish_failed' && (
+            {canRetryPublish && run?.status === 'publish_failed' && !run.cleared_at && (
               <Button type="primary" onClick={onRetryPublish} loading={retryPublishLoading}>
                 {t('runInfo.retryPublish')}
               </Button>
@@ -393,9 +382,9 @@ export function PublishPipeline({
                       ) : '—'}
                     </Descriptions.Item>
                     <Descriptions.Item label={t('runInfo.prNumber')}>{repository.pr_number ?? '—'}</Descriptions.Item>
-                    {repoPublishErrorStep(repository) && (
+                    {publication(run, repository, prStates).errorStep && (
                       <Descriptions.Item label={t('runInfo.publishErrorStep')}>
-                        {repoPublishErrorStep(repository)}
+                        {publication(run, repository, prStates).errorStep}
                       </Descriptions.Item>
                     )}
                   </Descriptions>

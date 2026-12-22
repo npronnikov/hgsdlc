@@ -12,7 +12,11 @@ export { NodeExecDuration, default as NodeExecDurationDefault } from './NodeExec
 export { RunCodeEditor, default as RunCodeEditorDefault } from './RunCodeEditor';
 export { HumanGatePanel, default as HumanGatePanelDefault } from './HumanGatePanel';
 export { PublishPipeline } from './PublishPipeline';
+export { CopyOutput } from './CopyOutput';
+export { ExternalGatePanel } from './ExternalGatePanel';
+export { RunElapsed } from './RunInfoTab';
 export { NodeLogViewer } from './NodeLogViewer';
+export { NodeLogJumpControl } from './NodeLogJumpControl';
 export { NodeSkillsList } from './NodeSkillsList';
 export { NodeExecutionContextView } from './NodeExecutionContextView';
 export { RunInfoTab, RunTakeoverTab } from './RunInfoTab';

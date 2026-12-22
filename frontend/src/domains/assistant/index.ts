@@ -1,3 +1,4 @@
+export { useEmbeddedChat } from './hooks/embeddedChat';
 export { AssistantOverlay } from './ui';
 // Live Flow-Editor snapshot store: the editor domain publishes its unsaved
 // state here so the assistant can inline it (P1-4). Re-exported from the barrel

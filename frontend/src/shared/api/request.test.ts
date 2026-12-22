@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest, UNAUTHORIZED_EVENT } from './request';
+import { apiRequest, streamAssistantChat, UNAUTHORIZED_EVENT } from './request';
 
 /**
  * Контракт OIDC-refresh в transport-слое: 401 при живой OIDC-сессии →
@@ -55,6 +55,16 @@ afterEach(() => {
 });
 
 describe('apiRequest OIDC refresh-retry', () => {
+  it.each([401, 403, 404, 410])('retains status %i even without a standard error envelope', async status => {
+    for (const body of [undefined, '{}', '']) {
+      fetchMock.mockResolvedValueOnce(apiResponse(status, body));
+      await expect(apiRequest('/runs/r')).rejects.toMatchObject({ status });
+      fetchMock.mockResolvedValueOnce(apiResponse(status, body));
+      await expect(streamAssistantChat({ url: './api/assistant/stream', body: {}, signal: new AbortController().signal,
+        onEvent: vi.fn() })).rejects.toMatchObject({ status });
+    }
+  });
+
   it('ignores a 401 from a cancelled request without signing the user out', async () => {
     localStorage.setItem('authToken', 'local-session-token');
     const controller = new AbortController();

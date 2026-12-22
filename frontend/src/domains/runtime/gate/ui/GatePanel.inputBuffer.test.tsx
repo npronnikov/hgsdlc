@@ -200,6 +200,35 @@ it('replays the original input rework after reopening the gate and shows the acc
   expect(onResolved).not.toHaveBeenCalled();
 });
 
+it('blocks repeat input and rework while the command is accepted even after reopening', async () => {
+  const request = vi.mocked(apiRequest).getMockImplementation()!;
+  let latest = '';
+  vi.mocked(apiRequest).mockImplementation(async (path, options) => {
+    if (path.endsWith('/request-rework')) return { command_id: 'accepted-rework', resource_version: 4, next_run_status: 'queued' };
+    if (path.endsWith('/commands/accepted-rework')) return { gate_id: 'gate-1', command_id: 'accepted-rework', status: 'accepted' };
+    if (path.endsWith('/review-comments')) return [];
+    const result = await request(path, options);
+    if (latest && path === '/runs/run-1') {
+      const run = result as { current_gate: object };
+      return { ...run, current_gate: { ...run.current_gate, latest_command_id: latest } };
+    }
+    return result;
+  });
+  const first = render(<GatePanel runId="run-1" gateId="gate-1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Rework' }));
+  fireEvent.change(await screen.findByTestId('gate-rework-instruction'), { target: { value: 'Revise the original report' } });
+  fireEvent.click(screen.getByTestId('gate-rework-confirm'));
+  await screen.findByText('Decision accepted. Waiting to apply.');
+  expect(screen.queryByRole('button', { name: 'Rework' })).toBeNull();
+  first.unmount();
+  latest = 'accepted-rework';
+  render(<GatePanel runId="run-1" gateId="gate-1" compact />);
+  await screen.findByText('Decision accepted. Waiting to apply.');
+  expect(screen.queryByRole('button', { name: 'Rework' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Submit input' })).toBeNull();
+  expect(vi.mocked(apiRequest).mock.calls.filter(([p]) => p.endsWith('/request-rework'))).toHaveLength(1);
+});
+
 it('shows saved Source after input closure without losing the recoverable draft', async () => {
   const { rerender } = render(<GatePanel runId="run-1" gateId="gate-1" />);
   await editReport();

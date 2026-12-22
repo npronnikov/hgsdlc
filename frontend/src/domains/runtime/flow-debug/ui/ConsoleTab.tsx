@@ -28,6 +28,7 @@ export function ConsoleTab({ selectedRunId, run }: ConsoleTabProps): JSX.Element
       <RunCodeEditor
         runId={selectedRunId}
         runStatus={run?.status ?? null}
+        gateId={run?.current_gate?.gate_id}
         takeoverMode={
           (run?.current_gate?.payload?.takeover_mode as string | undefined) ?? null
         }

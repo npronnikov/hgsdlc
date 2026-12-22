@@ -1,5 +1,5 @@
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
-import { createElement, useEffect, useRef, useState } from 'react';
+import { createElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiRequestError, idempotencyHeader, message } from '@shared/index';
 import type { CaptureFailureSnapshotResponse } from '@domains/runtime/lib';
@@ -17,6 +17,10 @@ import {
 
 export interface UseRunDetailActionsArgs {
   runId: string;
+  enabled?: boolean;
+  confirmationScope?: string;
+  snapshotAvailable?: boolean;
+  retryScope?: string;
   onAfterMutation: () => Promise<void> | void;
 }
 
@@ -32,27 +36,32 @@ export interface UseRunDetailActionsResult {
 
 export function useRunDetailActions({
   runId,
+  enabled = true,
+  confirmationScope,
+  snapshotAvailable = true,
+  retryScope,
   onAfterMutation,
 }: UseRunDetailActionsArgs): UseRunDetailActionsResult {
   const modal = usePermissionModal();
   const { t } = useTranslation();
   const [recoveringOwner, setRecoveringOwner] = useState<string | null>(null);
   const [snapshotBusyOwner, setSnapshotBusyOwner] = useState<string | null>(null);
+  const snapshotKey = useRef<string>();
   const snapshotBusyRef = useRef<string | null>(null);
   const snapshotConfirmationOpenRef = useRef(false);
-  const actionOwnerRef = useRef(runId);
+  const actionOwnerRef = useRef<string | null>(null);
   const actionRequestRef = useRef(0);
   const mountedRef = useRef(true);
-  const retryConfirmationRef = useRef<{ destroy?: () => void } | null>(null);
-  actionOwnerRef.current = runId;
+  const confirmationRef = useRef<{ destroy?: () => void } | null>(null);
+  actionOwnerRef.current = enabled ? runId : null;
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       actionRequestRef.current += 1;
-      retryConfirmationRef.current?.destroy?.();
-      retryConfirmationRef.current = null;
+      confirmationRef.current?.destroy?.();
+      confirmationRef.current = null;
       snapshotConfirmationOpenRef.current = false;
       snapshotBusyRef.current = null;
     };
@@ -61,15 +70,29 @@ export function useRunDetailActions({
   useEffect(() => {
     actionRequestRef.current += 1;
     setRecoveringOwner(null);
-    retryConfirmationRef.current?.destroy?.();
-    retryConfirmationRef.current = null;
-    snapshotConfirmationOpenRef.current = false;
     snapshotBusyRef.current = null;
     setSnapshotBusyOwner(null);
-  }, [runId]);
+  }, [runId, enabled]);
+
+  useLayoutEffect(() => {
+    snapshotKey.current = undefined;
+  }, [confirmationScope, runId, enabled]);
+
+  // A transient worker outage invalidates the dialog, not the unresolved snapshot request.
+  useLayoutEffect(() => {
+    confirmationRef.current?.destroy?.();
+    confirmationRef.current = null;
+    snapshotConfirmationOpenRef.current = false;
+  }, [confirmationScope, runId, enabled, snapshotAvailable]);
+
+  useLayoutEffect(() => {
+    if (snapshotConfirmationOpenRef.current) return;
+    confirmationRef.current?.destroy?.();
+    confirmationRef.current = null;
+  }, [retryScope]);
 
   const startAction = (): { owns: () => boolean; owner: string } | null => {
-    if (!mountedRef.current || actionOwnerRef.current !== runId) {
+    if (!enabled || !mountedRef.current || actionOwnerRef.current !== runId) {
       return null;
     }
     const requestId = ++actionRequestRef.current;
@@ -140,13 +163,16 @@ export function useRunDetailActions({
     snapshotBusyRef.current = action.owner;
     setSnapshotBusyOwner(action.owner);
     try {
-      const result = await createFailureSnapshot(action.owner, idempotencyHeader());
+      snapshotKey.current ??= idempotencyHeader();
+      const result = await createFailureSnapshot(action.owner, snapshotKey.current);
       if (!action.owns()) return;
+      snapshotKey.current = undefined;
       showSnapshotResult(result);
       try { await onAfterMutation(); } catch { /* The command result is already shown. */ }
     } catch (err) {
       if (!action.owns()) return;
-      if (err instanceof ApiRequestError && err.status >= 400 && err.status < 500) {
+      if (err instanceof ApiRequestError && err.status >= 400 && err.status < 500 && err.status !== 408) {
+        snapshotKey.current = undefined;
         message.errorFrom(err, t('runConsole.failureSnapshotFailed'));
       } else {
         message.warning(t('runConsole.failureSnapshotUnverified'));
@@ -159,7 +185,7 @@ export function useRunDetailActions({
   };
 
   const saveFailureSnapshotAction = (repositories: Array<{ alias?: string }>): void => {
-    if (snapshotConfirmationOpenRef.current || snapshotBusyRef.current === runId) return;
+    if (!snapshotAvailable || snapshotConfirmationOpenRef.current || snapshotBusyRef.current === runId) return;
     const action = startAction();
     if (!action) return;
     const branch = `failure/${action.owner}`;
@@ -167,8 +193,8 @@ export function useRunDetailActions({
       { key: repository.alias ?? '' }, `${repository.alias ?? '?'} → ${branch}`));
     let submitted = false;
     snapshotConfirmationOpenRef.current = true;
-    retryConfirmationRef.current?.destroy?.();
-    retryConfirmationRef.current = modal.confirm({
+    confirmationRef.current?.destroy?.();
+    const dialog = modal.confirm({
       title: t('runConsole.failureSnapshotTitle'),
       content: createElement('div', null,
         createElement('p', null, t('runConsole.failureSnapshotContent')),
@@ -177,13 +203,14 @@ export function useRunDetailActions({
       cancelText: t('common.cancel'),
       onCancel: () => { snapshotConfirmationOpenRef.current = false; },
       onOk: async (): Promise<void> => {
-        if (submitted) return;
+        if (submitted || confirmationRef.current !== dialog) return;
         submitted = true;
         snapshotConfirmationOpenRef.current = false;
         if (!action.owns()) return;
         await sendSnapshot(action);
       },
     });
+    confirmationRef.current = dialog;
   };
 
   const recoverRunAction = async (): Promise<void> => {
@@ -212,14 +239,14 @@ export function useRunDetailActions({
   const retryNodeAction = (): void => {
     const action = startAction();
     if (!action) return;
-    retryConfirmationRef.current?.destroy?.();
-    retryConfirmationRef.current = modal.confirm({
+    confirmationRef.current?.destroy?.();
+    const dialog = modal.confirm({
       title: t('runConsole.retryNodeTitle'),
       content: t('runConsole.retryNodeContent'),
       okText: t('common.retry'),
       cancelText: t('common.cancel'),
       onOk: async (): Promise<void> => {
-        if (!action.owns()) return;
+        if (!action.owns() || confirmationRef.current !== dialog) return;
         try {
           await retryRun(action.owner);
           if (!action.owns()) return;
@@ -235,6 +262,7 @@ export function useRunDetailActions({
         }
       },
     });
+    confirmationRef.current = dialog;
   };
 
   return {

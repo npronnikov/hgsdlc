@@ -94,6 +94,9 @@ export interface GateReviewDecisionRequest {
 }
 export type GateCommandStatus = 'accepted' | 'applied' | 'conflict' | 'invalid' | 'cancelled';
 
+export type GateSubmission = (kind: 'approve' | 'rework' | 'input' | 'decision' | 'takeover', commandId?: string,
+  edits?: readonly { path: string; content: string }[]) => void;
+
 export interface GateCommandReceipt {
   command_id: string;
   resource_version?: ReviewVersion;

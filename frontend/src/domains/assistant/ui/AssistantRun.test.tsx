@@ -1,0 +1,269 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, useSearchParams } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
+import { TESTIDS } from '@shared/index';
+import {
+  askGate, createConversation, fetchAssistantCapabilities, fetchAssistantChatModelCatalog,
+  fetchAssistantChatModels, fetchConversationMessages, fetchCurrentGateId, fetchGateChat, fetchGateChatModels, fetchProposals,
+  fetchRunGates, listConversations, streamAssistantMessage,
+} from '../api';
+import { useEmbeddedChat } from '../hooks/embeddedChat';
+import { AssistantOverlay } from './AssistantOverlay';
+
+vi.mock('../api', async importOriginal => ({
+  ...await importOriginal<typeof import('../api')>(),
+  askGate: vi.fn(),
+  createConversation: vi.fn(),
+  fetchAssistantCapabilities: vi.fn(),
+  fetchAssistantChatModelCatalog: vi.fn(),
+  fetchAssistantChatModels: vi.fn(),
+  fetchCurrentGateId: vi.fn(),
+  fetchConversationMessages: vi.fn(),
+  fetchGateChat: vi.fn(),
+  fetchGateChatModels: vi.fn(),
+  fetchProposals: vi.fn(),
+  fetchRunGates: vi.fn(),
+  listConversations: vi.fn(),
+  streamAssistantMessage: vi.fn(),
+}));
+
+interface State {
+  simple?: boolean;
+  gateId?: string;
+  allowed?: boolean;
+  mounted?: boolean;
+  session?: string;
+  onAccessDenied?: () => void;
+}
+
+function Run({ simple = false, gateId, allowed = true, onAccessDenied }: State) {
+  const [params, navigate] = useSearchParams();
+  const runId = params.get('runId')!;
+  const chat = useEmbeddedChat(runId, allowed, simple, gateId ?? null, onAccessDenied);
+  return (
+    <>
+      <button onClick={() => navigate({ runId: runId === 'A' ? 'B' : 'A' })}>switch</button>
+      {allowed && simple && <><div ref={chat.history} /><div ref={chat.dock} /></>}
+    </>
+  );
+}
+
+// Exercise the real lazy window, launcher, portal and hooks together. The
+// surrounding route stays mounted during a view change or a failed Run read.
+function Page({ mounted = true, session = 'alice', ...state }: State) {
+  return (
+    <MemoryRouter initialEntries={['/run-console?runId=A']}>
+      <RunEventSessionContext.Provider value={session}>
+        <AssistantOverlay>{mounted && <Run {...state} />}</AssistantOverlay>
+      </RunEventSessionContext.Provider>
+    </MemoryRouter>
+  );
+}
+
+const ids = TESTIDS.assistant;
+const input = () => screen.getByTestId(ids.input);
+const ready = () => waitFor(() => expect(input()).toBeEnabled());
+const write = (value: string) => fireEvent.change(input(), { target: { value } });
+const send = () => fireEvent.click(screen.getByTestId(ids.send));
+
+describe('Run assistant lifecycle', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+    vi.resetAllMocks();
+    vi.mocked(fetchAssistantCapabilities).mockResolvedValue({ proposals_enabled: false });
+    vi.mocked(fetchAssistantChatModelCatalog).mockResolvedValue({ available_models: [] });
+    vi.mocked(fetchAssistantChatModels).mockResolvedValue({ available_models: [] });
+    vi.mocked(fetchGateChatModels).mockResolvedValue({ available_models: [], available_sessions: [] });
+    vi.mocked(fetchProposals).mockResolvedValue([]);
+    vi.mocked(fetchRunGates).mockResolvedValue([]);
+    vi.mocked(fetchGateChat).mockResolvedValue([]);
+    vi.mocked(listConversations).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(createConversation).mockResolvedValue({
+      id: 'c', title: null, kind: 'ASSISTANT', context_key: 'run:A', created_at: '', updated_at: '',
+    });
+  });
+
+  it('isolates pre-conversation drafts by Run and user, including a previously open floating window', async () => {
+    const page = render(<Page />);
+    fireEvent.click(screen.getByTestId(ids.launcher));
+    await ready();
+    write('A only');
+    page.rerender(<Page simple />);
+    expect(input()).toHaveValue('A only');
+    fireEvent.click(screen.getByText('switch'));
+    await ready();
+    expect(input()).toHaveValue('');
+    write('B only');
+    page.rerender(<Page simple session="bob" />);
+    await ready();
+    expect(input()).toHaveValue('');
+    page.rerender(<Page session="alice" simple />);
+    await ready();
+    expect(input()).toHaveValue('B only');
+    fireEvent.click(screen.getByText('switch'));
+    await ready();
+    expect(input()).toHaveValue('A only');
+    expect(fetchCurrentGateId).not.toHaveBeenCalled();
+  });
+
+  it('keeps an in-flight reply and a manual Run selection across Simple and Classic', async () => {
+    let finish!: (value: string) => void;
+    vi.mocked(askGate).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const page = render(<Page simple gateId="g" />);
+    await ready();
+    write('question');
+    send();
+    expect(askGate).toHaveBeenCalledTimes(1);
+    const signal = vi.mocked(askGate).mock.calls[0]![2]!;
+    page.rerender(<Page gateId="g" />);
+    expect(screen.queryByTestId(ids.input)).toBeNull();
+    expect(signal.aborted).toBe(false);
+    await act(async () => finish('reply'));
+    page.rerender(<Page simple gateId="g" />);
+    await ready();
+    expect(screen.getByText('reply')).toBeVisible();
+    fireEvent.click(screen.getByTestId(ids.newChat));
+    await ready();
+    write('Run draft');
+    page.rerender(<Page gateId="g" />);
+    page.rerender(<Page simple gateId="g" />);
+    expect(input()).toHaveValue('Run draft');
+    expect(screen.queryByTestId(ids.sessionSelect)).toBeNull();
+    expect(listConversations).toHaveBeenCalledTimes(1);
+    expect(fetchCurrentGateId).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Run stream when Classic hides the controller, then aborts it on denial', async () => {
+    let finish!: () => void;
+    vi.mocked(streamAssistantMessage).mockImplementationOnce((_id, _ctx, _signal, onEvent) =>
+      new Promise(resolve => {
+        finish = () => { onEvent({ type: 'message', text: 'private' }); resolve(true); };
+      }));
+    const page = render(<Page simple />);
+    await ready();
+    write('Run question');
+    send();
+    await waitFor(() => expect(streamAssistantMessage).toHaveBeenCalledTimes(1));
+    const signal = vi.mocked(streamAssistantMessage).mock.calls[0]![2];
+    page.rerender(<Page />);
+    expect(signal.aborted).toBe(false);
+    fireEvent.click(screen.getByTestId(ids.launcher));
+    expect(screen.getByText('Run question')).toBeVisible();
+    page.rerender(<Page simple allowed={false} />);
+    expect(signal.aborted).toBe(true);
+    await act(async () => finish());
+    page.rerender(<Page mounted={false} />);
+    expect(screen.queryByText('Run question')).toBeNull();
+    expect(screen.queryByText('private')).toBeNull();
+    expect(screen.queryByTestId(ids.launcher)).toBeNull();
+    expect(screen.queryByTestId(ids.input)).toBeNull();
+    expect(listConversations).toHaveBeenCalledTimes(1);
+    expect(fetchCurrentGateId).not.toHaveBeenCalled();
+  });
+
+  it('resumes Run history interrupted by Gate and drops responses to the cancelled read', async () => {
+    vi.mocked(listConversations).mockResolvedValueOnce({
+      items: [{ id: 'c', title: 'Run', kind: 'ASSISTANT', context_key: 'run:A', updated_at: '' }],
+      nextCursor: null,
+    });
+    let finish!: () => void;
+    vi.mocked(fetchConversationMessages)
+      .mockImplementationOnce(() => new Promise(resolve => {
+        finish = () => resolve({ items: [{ id: 'old', text: 'stale', role: 'user' }], nextCursor: null });
+      }))
+      .mockResolvedValueOnce({ items: [{ id: 'new', text: 'fresh', role: 'user' }], nextCursor: null });
+    const page = render(<Page simple />);
+    await waitFor(() => expect(fetchConversationMessages).toHaveBeenCalledTimes(1));
+    page.rerender(<Page simple gateId="new" />);
+    await ready();
+    expect(vi.mocked(fetchConversationMessages).mock.calls[0]![1]?.signal?.aborted).toBe(true);
+    page.rerender(<Page simple />);
+    await ready();
+    await act(async () => finish());
+    expect(screen.getByText('fresh')).toBeVisible();
+    expect(screen.queryByText('stale')).toBeNull();
+    expect(input()).toBeEnabled();
+  });
+
+  it('does not fetch another Gate while hidden and reports denial of the Run-level list', async () => {
+    const onAccessDenied = vi.fn();
+    const page = render(<Page simple gateId="first" onAccessDenied={onAccessDenied} />);
+    await ready();
+    page.rerender(<Page gateId="second" onAccessDenied={onAccessDenied} />);
+    await act(async () => {});
+    expect(fetchRunGates).toHaveBeenCalledTimes(1);
+    expect(fetchGateChat).toHaveBeenCalledTimes(1);
+    expect(fetchGateChatModels).toHaveBeenCalledTimes(1);
+    vi.mocked(fetchRunGates).mockRejectedValueOnce({ status: 403 });
+    page.rerender(<Page simple gateId="second" onAccessDenied={onAccessDenied} />);
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalledTimes(1));
+    expect(fetchGateChat).toHaveBeenLastCalledWith('second', expect.any(AbortSignal));
+  });
+
+  it('keeps a rejected late question in its own Gate while a different Gate is answering', async () => {
+    let rejectFirst!: () => void;
+    let finishSecond!: () => void;
+    vi.mocked(askGate)
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        rejectFirst = () => reject(new Error('offline'));
+      }))
+      .mockImplementationOnce(() => new Promise(resolve => {
+        finishSecond = () => resolve('second reply');
+      }));
+    const page = render(<Page simple gateId="first" />);
+    await ready();
+    write('first question');
+    send();
+    page.rerender(<Page simple gateId="second" />);
+    await ready();
+    write('second question');
+    send();
+    await act(async () => rejectFirst());
+    expect(input()).toHaveValue('');
+    expect(input()).toBeDisabled();
+    expect(screen.queryByText('first question')).toBeNull();
+    await act(async () => finishSecond());
+    expect(screen.getByText('second reply')).toBeVisible();
+    expect(input()).toBeEnabled();
+    page.rerender(<Page simple gateId="first" />);
+    await ready();
+    expect(input()).toHaveValue('first question');
+    expect(screen.queryByText('second reply')).toBeNull();
+  });
+
+  it('restores a denied Run question to the newly created thread without presenting it as sent', async () => {
+    vi.mocked(streamAssistantMessage).mockRejectedValueOnce({ status: 403, message: 'forbidden' });
+    render(<Page simple />);
+    await ready();
+    write('Run draft');
+    send();
+    await waitFor(() => expect(screen.getByText('forbidden')).toBeVisible());
+    expect(input()).toHaveValue('Run draft');
+    expect(input()).toBeDisabled();
+    expect(screen.queryByTestId(ids.bubble('user'))).toBeNull();
+  });
+
+  it('keeps rejected questions verbatim and cannot post to a denied Gate', async () => {
+    vi.mocked(askGate).mockRejectedValueOnce({ status: 403, message: 'forbidden' });
+    const onAccessDenied = vi.fn();
+    const page = render(<Page simple gateId="first" onAccessDenied={onAccessDenied} />);
+    await ready();
+    write('  keep\nthis  ');
+    send();
+    await waitFor(() => expect(input()).toHaveValue('  keep\nthis  '));
+    expect(input()).toBeDisabled();
+    expect(screen.getByTestId(ids.send)).toBeDisabled();
+    vi.mocked(fetchGateChatModels).mockRejectedValueOnce({ status: 403 });
+    vi.mocked(fetchGateChat).mockResolvedValueOnce([{ id: 'private', role: 'user', text: 'private' }]);
+    page.rerender(<Page simple gateId="second" onAccessDenied={onAccessDenied} />);
+    await act(async () => {});
+    expect(onAccessDenied).not.toHaveBeenCalled();
+    expect(screen.queryByText('private')).toBeNull();
+    expect(input()).toHaveValue('');
+    expect(input()).toBeDisabled();
+    send();
+    expect(askGate).toHaveBeenCalledTimes(1);
+  });
+});

@@ -91,7 +91,13 @@ export function GateReviewPanel({ display = 'full', activeVerdict, onVerdictChan
       </Space>}
       {display !== 'participants' && <Modal getContainer={getContainer} open={visible && !!verdict} styles={{ wrapper: { display: visible ? undefined : 'none' }, mask: { display: visible ? undefined : 'none' } }} title={verdict ? t(`gate.review.verdict.${verdict}`) : ''} okText={t('gate.review.confirmDecision')}
         okButtonProps={{ disabled: !review.canSend || !canDecide }} confirmLoading={submitting === 'review-decision'}
-        onCancel={() => setVerdict(null)} onOk={() => { if (visible && verdict) void review.decide(verdict, decisionComment); setVerdict(null); }}>
+        onCancel={() => setVerdict(null)} onOk={async () => {
+          setVerdict(null);
+          if (visible && verdict) {
+            const saved = await review.decide(verdict, decisionComment);
+            if (saved && display === 'full') onDecisionCommentChange('');
+          }
+        }}>
         <Paragraph>{t('gate.review.immutableDecision')}</Paragraph>
         <Input.TextArea aria-label={t('gate.review.decisionComment')} placeholder={t('gate.review.decisionComment')} value={decisionComment}
           onChange={(event) => onDecisionCommentChange(event.target.value)} rows={3} disabled={!!submitting} />

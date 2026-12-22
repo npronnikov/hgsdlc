@@ -1,4 +1,6 @@
-import { Suspense, useEffect, useState } from 'react';
+import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
+import { Suspense, useContext, useEffect, useLayoutEffect, useState, type PropsWithChildren } from 'react';
+import { useLocation, useMatch } from 'react-router-dom';
 import { FloatButton, theme } from 'antd';
 import { CommentOutlined, LoadingOutlined, RobotOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -7,13 +9,37 @@ import { lazyWithRetry } from '@shared/lib/lazyWithRetry';
 import { useAssistantProposalCapability } from '../hooks/useAssistantProposalEvents';
 import { prefetchChatModels, useAssistantProposalEvents } from '../hooks';
 import './assistantOverlay.css';
+import { ChatMountContext, type Targets } from '../hooks/embeddedChat';
 
 const AssistantWindow = lazyWithRetry(() => import('./AssistantWindow').then((module) => ({ default: module.AssistantWindow })));
 
-// Global launcher → resizable window; mounted once as a sibling of <AppShell/> inside <RequireAuth/>.
-export function AssistantOverlay({ hidden = false }: { hidden?: boolean }): JSX.Element | null {
+// Keep the shell mounted even when the assistant is hidden or access is revoked.
+export function AssistantOverlay({ hidden = false, children }: PropsWithChildren<{ hidden?: boolean }>): JSX.Element {
+  const [targets, register] = useState<Targets | null>(null);
+  const { search } = useLocation();
+  const runId = useMatch('/run-console') ? new URLSearchParams(search).get('runId') : null;
+  const session = useContext(RunEventSessionContext);
+  // A lazy route may not have mounted yet. Never fall back to a floating Run
+  // chat (or its independent polling) without a matching, authorised Run.
+  const current = runId && targets?.runId === runId && targets.session === session ? targets : null;
+  return (
+    <>
+      <ChatMountContext.Provider value={register}>{children}</ChatMountContext.Provider>
+      <Launcher key={session} hidden={hidden || (!!runId && !current?.allowed)}
+        targets={current} owner={JSON.stringify([session, runId])} />
+    </>
+  );
+}
+
+function Launcher({ hidden, targets, owner }: { hidden: boolean; targets: Targets | null; owner: string }) {
   const { t } = useTranslation();
   const { token } = theme.useToken();
+  const embedded = targets?.embedded;
+  const [retained, setRetained] = useState('');
+  useLayoutEffect(() => {
+    if (hidden) setRetained('');
+    else if (embedded) setRetained(owner);
+  }, [hidden, embedded, owner]);
   const [open, setOpen] = useState(false);
   const proposalsEnabled = useAssistantProposalCapability();
   useAssistantProposalEvents(proposalsEnabled);
@@ -27,7 +53,7 @@ export function AssistantOverlay({ hidden = false }: { hidden?: boolean }): JSX.
 
   return (
     <>
-      {!open && (
+      {!open && !embedded && (
         <FloatButton
           // Крупный робот + маленький «диалог»-бейдж правее-ниже; закрытая
           // кнопка периодически легко трясётся (композит и анимация — в CSS).
@@ -53,9 +79,9 @@ export function AssistantOverlay({ hidden = false }: { hidden?: boolean }): JSX.
           style={{ border: `1.5px solid ${token.colorPrimary}` }}
         />
       )}
-      {open && (
+      {(open || embedded || retained === owner) && (
         <Suspense fallback={<FloatButton icon={<LoadingOutlined />} tooltip={t('common.loading')} />}>
-          <AssistantWindow onClose={() => setOpen(false)} />
+          <AssistantWindow key={owner} targets={targets} hidden={!open && !embedded} onClose={() => setOpen(false)} />
         </Suspense>
       )}
     </>

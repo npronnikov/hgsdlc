@@ -7,7 +7,7 @@ import { AssistantConversationBar } from './AssistantConversationBar';
 import { derivePageContext } from '../model';
 import type { ChatMessage, ConversationSummary } from '../model';
 import { AssistantMessageList } from './AssistantMessageList';
-import { setChatNoneContext, threadKey } from '../hooks/assistantThreadStore';
+import { MemoryRouter } from 'react-router-dom';
 import { useAssistantChat, useAssistantMode, useAssistantPageContext, useConversationProposals, useRunGateRows } from '../hooks';
 import type { AssistantContext, GateRow, UseAssistantChat } from '../hooks';
 import { AssistantWindow } from './AssistantWindow';
@@ -288,7 +288,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   sessionStorage.clear();
-  setChatNoneContext(null);
 });
 
 describe('AssistantWindow composition', () => {
@@ -335,18 +334,18 @@ describe('AssistantWindow composition', () => {
 
   it('namespaces the empty-panel draft key by the page context', () => {
     const { view } = setup();
-    expect(threadKey('chat', null, null)).toBe('chat:none@run:r1');
+    expect(vi.mocked(useAssistantChat).mock.calls.at(-1)?.[0].contextKey).toBe('run:r1');
 
     vi.mocked(useAssistantPageContext).mockReturnValue(derivePageContext('/flows/f-1', ''));
     view.rerender(<AssistantWindow onClose={vi.fn()} />);
-    expect(threadKey('chat', null, null)).toBe('chat:none@flow-editor:f-1');
+    expect(vi.mocked(useAssistantChat).mock.calls.at(-1)?.[0].contextKey).toBe('flow-editor:f-1');
   });
 });
 });
 
 describe('AssistantOverlay launcher', () => {
   it('composes a big robot with a smaller chat bubble badge and the periodic shake', () => {
-    render(<AssistantOverlay />);
+    render(<MemoryRouter><AssistantOverlay /></MemoryRouter>);
     const launcher = screen.getByTestId(TESTIDS.assistant.launcher);
     // Диалоговая иконка — «облачко»-комментарий меньше робота; тряска описана в
     // CSS (зацикленные keyframes с паузой), класс — контракт, что она включена.

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Empty, Tag, Tooltip, Tree } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import { FileOutlined, FolderOpenOutlined, FolderOutlined } from '@ant-design/icons';
@@ -34,6 +34,7 @@ interface TreeSelectFile {
 }
 
 interface CodeFileTreeProps {
+  reconcileKey?: number;
   dataSource: DataSourceAdapter;
   onSelectFile: (selection: TreeSelectFile) => void;
 }
@@ -105,33 +106,47 @@ function attachChildren(
   });
 }
 
-// Lazy, single-level workspace tree backed by dataSource.loadTree(path).
-//
-// The tree is loaded once per run (and on remount when the Files panel is reopened). It is
-// intentionally NOT re-fetched on the live-poll tick: replacing the whole node array would wipe
-// lazily-loaded children of expanded folders and desync from antd's internal loaded/expanded
-// state, which made nested folders break on expand. Live file changes are reflected by the
-// Changes list; the structural tree refreshes when reopened.
+function loadedDirectories(nodes: CodeTreeDataNode[]): React.Key[] {
+  return nodes.flatMap(node => node.children ? [node.key, ...loadedDirectories(node.children)] : []);
+}
+
+// A new workspace snapshot refreshes expanded folders. Collapsed folders load on demand,
+// so rc-tree must forget their previous loaded state when the children are discarded.
 export default function CodeFileTree({
   dataSource,
   onSelectFile,
+  reconcileKey,
 }: CodeFileTreeProps): JSX.Element {
   const { t } = useTranslation();
   const [rootNodes, setRootNodes] = useState<CodeTreeDataNode[]>([]);
   const [ready, setReady] = useState(true);
+  const expanded = useRef<React.Key[]>([]);
+  const generation = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
+    generation.current++;
     const loadTree = dataSource.loadTree;
     if (!loadTree) {
       setRootNodes([]);
       return;
     }
     loadTree('')
-      .then((data: CodeTreeData) => {
+      .then(async (data: CodeTreeData) => {
+        if (cancelled) return;
+        const build = async (rows: CodeTreeNode[]): Promise<CodeTreeDataNode[]> =>
+          Promise.all(sortTreeNodes(rows).map(async row => {
+            const node = toTreeNode(row, t);
+            if (!cancelled && row.kind === 'dir' && expanded.current.includes(row.path)) {
+              const children = await loadTree(row.path).catch(() => null);
+              node.children = await build(children?.nodes ?? []);
+            }
+            return node;
+          }));
+        const roots = await build(data.nodes ?? []);
         if (cancelled) return;
         setReady(data.workspace_ready !== false);
-        setRootNodes(sortTreeNodes(data.nodes || []).map((node) => toTreeNode(node, t)));
+        setRootNodes(roots);
       })
       .catch(() => {
         if (!cancelled) setRootNodes([]);
@@ -139,19 +154,22 @@ export default function CodeFileTree({
     return () => {
       cancelled = true;
     };
-  }, [dataSource, t]);
+  }, [dataSource, reconcileKey, t]);
 
   const loadChildren = (treeNode: LoadNodeLike | null): Promise<void> => {
     if (!treeNode || treeNode.rawKind !== 'dir') return Promise.resolve();
     const loadTree = dataSource.loadTree;
     if (!loadTree) return Promise.resolve();
+    const request = generation.current;
     return loadTree(treeNode.rawPath || '')
       .then((data: CodeTreeData) => {
         const children = sortTreeNodes(data.nodes || []).map((node) => toTreeNode(node, t));
+        if (generation.current !== request) return;
         setRootNodes((prev) => attachChildren(prev, treeNode.key as React.Key, children));
       })
       .catch(() => {
         // Mark the node as an empty (loaded) leaf-ish dir so antd doesn't retry endlessly.
+        if (generation.current !== request) return;
         setRootNodes((prev) => attachChildren(prev, treeNode.key as React.Key, []));
       });
   };
@@ -173,6 +191,8 @@ export default function CodeFileTree({
         expandAction="click"
         icon={renderIcon as (props: unknown) => React.ReactNode}
         treeData={rootNodes as DataNode[]}
+        loadedKeys={loadedDirectories(rootNodes)}
+        onExpand={keys => { expanded.current = keys; }}
         loadData={loadChildren as (node: unknown) => Promise<void>}
         onSelect={(_keys, info) => {
           const node = (info as unknown as SelectInfoLike)?.node;

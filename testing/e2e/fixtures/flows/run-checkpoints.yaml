@@ -1,0 +1,73 @@
+id: run-checkpoints
+version: "0.1"
+canonical_name: run-checkpoints@0.1
+title: История выполнения
+start_node_id: step-1
+failure_node_id: fail
+nodes:
+  - id: step-1
+    title: Шаг 1
+    type: command
+    execution_context: []
+    instruction: echo 1 >> steps.txt
+    on_success:
+      transition: step-2
+  - id: step-2
+    title: Шаг 2
+    type: command
+    execution_context: []
+    instruction: echo 2 >> steps.txt
+    on_success:
+      transition: step-3
+  - id: step-3
+    title: Шаг 3
+    type: command
+    execution_context: []
+    instruction: echo 3 >> steps.txt
+    on_success:
+      transition: step-4
+  - id: step-4
+    title: Шаг 4
+    type: command
+    execution_context: []
+    instruction: echo 4 >> steps.txt
+    on_success:
+      transition: step-5
+  - id: step-5
+    title: Шаг 5
+    type: command
+    execution_context: []
+    instruction: echo 5 >> steps.txt
+    on_success:
+      transition: step-6
+  - id: step-6
+    title: Шаг 6
+    type: command
+    execution_context: []
+    instruction: echo 6 >> steps.txt
+    on_success:
+      transition: review
+  - id: review
+    title: Проверить результат
+    type: human_approval
+    execution_context: []
+    instruction: Проверьте порядок шагов.
+    produced_artifacts: []
+    expected_mutations: []
+    assignee: TEAM_MEMBER
+    on_approve:
+      transition: done
+    on_rework:
+      transition: step-1
+  - id: done
+    title: Готово
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+  - id: fail
+    title: Ошибка
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

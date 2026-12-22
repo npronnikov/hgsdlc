@@ -1,9 +1,12 @@
 import { Button, Input, theme } from 'antd';
-import { SendOutlined } from '@ant-design/icons';
+import { ArrowUpOutlined, SendOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 
 interface Props {
+  embedded?: boolean;
+  tools?: React.ReactNode;
+  placeholder?: string;
   onSend: (text: string) => void;
   disabled: boolean;
   /** Per-thread draft, owned by the hook so it survives thread switches and
@@ -13,20 +16,21 @@ interface Props {
 }
 
 /** Messenger-style input: textarea on the left, Send button to its right. */
-export function AssistantInput({ onSend, disabled, draft, onDraftChange }: Props): JSX.Element {
+export function AssistantInput({ embedded, tools, placeholder, onSend, disabled, draft, onDraftChange }: Props): JSX.Element {
   const { t } = useTranslation();
   const { token } = theme.useToken();
 
   const submit = () => {
     const trimmed = draft.trim();
     if (!trimmed || disabled) return;
+    // Only the engine that accepts this turn can clear its draft.
     onSend(draft);
-    onDraftChange('');
   };
 
   return (
     <div
-      style={{
+      className={embedded ? 'simple-composer' : undefined}
+      style={embedded ? undefined : {
         display: 'flex',
         gap: 8,
         alignItems: 'flex-end',
@@ -38,27 +42,33 @@ export function AssistantInput({ onSend, disabled, draft, onDraftChange }: Props
         data-testid={TESTIDS.assistant.input}
         value={draft}
         onChange={(e) => onDraftChange(e.target.value)}
-        placeholder={t('assistant.placeholder')}
+        aria-label={placeholder || t('assistant.placeholder')}
+        placeholder={placeholder || t('assistant.placeholder')}
+        variant={embedded ? 'borderless' : undefined}
         autoSize={{ minRows: 1, maxRows: 6 }}
         // Focus the input when the window opens so the user can type at once (#23).
-        autoFocus
+        autoFocus={!embedded}
         disabled={disabled}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             submit();
           }
         }}
         style={{ flex: 1, resize: 'none' }}
       />
+      {tools}
       <Button
-        type="primary"
+        className={embedded ? 'simple-send' : undefined}
+        shape={embedded ? 'circle' : 'default'}
+        type={embedded ? 'text' : 'primary'}
         data-testid={TESTIDS.assistant.send}
-        icon={<SendOutlined />}
+        aria-label={t('assistant.send')}
+        icon={embedded ? <ArrowUpOutlined /> : <SendOutlined />}
         onClick={submit}
         disabled={disabled || !draft.trim()}
       >
-        {t('assistant.send')}
+        {!embedded && t('assistant.send')}
       </Button>
     </div>
   );

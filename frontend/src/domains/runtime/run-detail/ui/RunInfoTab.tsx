@@ -22,7 +22,7 @@ import { formatDateTime, formatRunElapsed, type RunLike } from '../model';
 
 // Изолированный тикер длительности run: ре-рендерится раз в секунду только сам,
 // чтобы не дёргать тяжёлые Monaco-Editor-ы в sibling-табах.
-function RunElapsed({
+export function RunElapsed({
   startedAt,
   finishedAt,
   active,
@@ -49,6 +49,7 @@ export interface RunInfoTabProps {
   hasUserRequest: boolean;
   copyFullUserRequest: () => void | Promise<void>;
   recoverRunLoading: boolean;
+  canRecover?: boolean;
   onRecoverRun: () => void;
 }
 
@@ -58,6 +59,7 @@ export function RunInfoTab({
   hasUserRequest,
   copyFullUserRequest,
   recoverRunLoading,
+  canRecover = true,
   onRecoverRun,
 }: RunInfoTabProps): ReactNode {
   const { t } = useTranslation();
@@ -68,10 +70,11 @@ export function RunInfoTab({
       <Descriptions.Item label={t('runInfo.userRequest')}>
         <span className="node-detail-user-request">
           <span>{formatRunConsoleUserRequest(run?.feature_request)}</span>
+          {run?.feature_request_preview && <Tag>{t('simpleRun.preview')}</Tag>}
           <Button
             aria-label={t('runInfo.copyFullUserRequest')}
             className="node-detail-user-request-copy"
-            disabled={!hasUserRequest}
+            disabled={!hasUserRequest || run?.feature_request_preview}
             icon={<CopyOutlined />}
             onClick={copyFullUserRequest}
             size="small"
@@ -124,7 +127,7 @@ export function RunInfoTab({
       <Descriptions.Item label={t('runInfo.acpPid')}>
         <span className="mono">{run?.acp_process_pid || '—'}</span>
       </Descriptions.Item>
-      {run?.status === 'crashed' && !hasRunStartFailure(run) && !run?.cleared_at && (
+      {canRecover && run?.status === 'crashed' && !hasRunStartFailure(run) && !run?.cleared_at && (
         <Descriptions.Item label={t('runInfo.recovery')}>
           <Button type="primary" onClick={onRecoverRun} loading={recoverRunLoading}>
             {t('runInfo.recoverRun')}

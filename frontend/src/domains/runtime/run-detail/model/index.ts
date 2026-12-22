@@ -42,3 +42,4 @@ export {
   buildProducedArtifactRows,
   makeErroredSkill,
 } from './runDetailUtils';
+export { publication } from './publication';

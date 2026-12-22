@@ -1,6 +1,6 @@
 import { Alert, Button, Card, Space, Spin, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { HumanFormViewer, useAuth } from '@shared/index';
+import { HumanFormViewer, isHumanForm, useAuth } from '@shared/index';
 import { useGateClarification } from '../hooks/useGateClarification';
 
 interface GateClarificationPanelProps {
@@ -8,6 +8,7 @@ interface GateClarificationPanelProps {
   runId?: string | null;
   active?: boolean;
   onAnswered?: () => void;
+  onDraftChange?: (id: string, text: string) => void;
 }
 
 export function GateClarificationPanel(props: GateClarificationPanelProps): JSX.Element {
@@ -16,11 +17,21 @@ export function GateClarificationPanel(props: GateClarificationPanelProps): JSX.
   return <ClarificationForm key={identity} {...props} />;
 }
 
-function ClarificationForm({ gateId, runId, active = true, onAnswered }: GateClarificationPanelProps): JSX.Element {
+function ClarificationForm({ gateId, runId, active = true, onAnswered, onDraftChange }: GateClarificationPanelProps): JSX.Element {
   const { t } = useTranslation();
   const { roleCatalog } = useAuth();
   const { gate, form, canAnswer, readError, submitError, submitting, updateDraft, submit } =
-    useGateClarification(gateId, runId, active, onAnswered);
+    useGateClarification(gateId, runId, active, onAnswered, () => onDraftChange?.(gateId, ''));
+
+  function edit(next: string) {
+    updateDraft(next);
+    if (!onDraftChange) return;
+    const values = isHumanForm(next)?.fields?.flatMap(field => {
+      const value = Array.isArray(field.value) ? field.value.join(', ') : String(field.value ?? '');
+      return value ? [`${field.label || field.id} — ${value}`] : [];
+    });
+    onDraftChange(gateId, values?.join('\n') ?? '');
+  }
 
   if (readError) {
     return <Alert type="error" showIcon message={t('clarification.loadFailed')} description={readError.message} />;
@@ -57,7 +68,7 @@ function ClarificationForm({ gateId, runId, active = true, onAnswered }: GateCla
         {gate.workspace_cleared && <Alert type="warning" showIcon message={t('clarification.workspaceCleared')} />}
         {gate.continuation_queued && <Alert type="info" showIcon message={t('clarification.queued')} />}
         {form
-          ? <HumanFormViewer formJson={form} onChange={canAnswer && !submitting ? updateDraft : undefined} readOnly={!canAnswer} />
+          ? <HumanFormViewer formJson={form} onChange={canAnswer && !submitting ? edit : undefined} readOnly={!canAnswer} />
           : <Alert type="error" showIcon message={t('clarification.formUnavailable')} />}
         {gate.answered_by && (
           <Typography.Text type="secondary">

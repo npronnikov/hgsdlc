@@ -31,6 +31,7 @@ export interface NodeModelLike {
 }
 
 export interface NodeExecutionLike {
+  current_line?: boolean;
   node_execution_id?: string;
   node_id?: string;
   started_at?: string;
@@ -76,6 +77,7 @@ export interface RunLike {
   workspace_root?: string | null;
   status?: string;
   feature_request?: string;
+  feature_request_preview?: boolean;
   project_id?: string;
   started_at?: string;
   finished_at?: string;
@@ -97,7 +99,7 @@ export interface RunLike {
   acp_process_pid?: string | number;
   repositories?: RunRepositoryLike[];
   flow_snapshot?: { nodes?: Array<Record<string, unknown>>; start_node_id?: string } | null;
-  current_gate?: { gate_id?: string; payload?: AnyRecord } | null;
+  current_gate?: { gate_id?: string; gate_kind?: string; node_id?: string; payload?: AnyRecord } | null;
   retryable_node_error_codes?: unknown[];
   [key: string]: unknown;
 }
@@ -191,6 +193,7 @@ export interface NormalizedStepSummary {
 
 /** Props NodeDetailPanel. */
 export interface NodeDetailPanelProps {
+  onReadError?: (error: unknown) => void;
   nodeModel?: NodeModelLike | null;
   nodeExecution?: NodeExecutionLike | null;
   runId?: string | null;
@@ -198,6 +201,8 @@ export interface NodeDetailPanelProps {
   nodeExecutions?: NodeExecutionLike[];
   activeTabKey?: string | null;
   panelVisible?: boolean;
+  canRecover?: boolean;
+  canRetryPublish?: boolean;
   onTabChange?: ((key: string) => void) | null;
   /** Debug не показывает публикацию в виджете информации о run. */
   showPublicationTab?: boolean;
@@ -225,6 +230,8 @@ export interface RunCodeEditorProps {
   runId?: string | null;
   runStatus?: string | null;
   takeoverMode?: string | null;
+  gateId?: string | null;
+  active?: boolean;
 }
 
 /** Props HumanGatePanel (1:1 переэкспорт gate/GatePanel). */

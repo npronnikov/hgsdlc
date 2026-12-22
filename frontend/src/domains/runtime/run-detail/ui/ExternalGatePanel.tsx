@@ -3,6 +3,7 @@
  * deadline, ссылка на внешнюю систему и журнал HTTP-обменов.
  */
 
+import { CopyOutput } from './CopyOutput';
 import { useCallback, useLayoutEffect, useState } from 'react';
 import { CopyOutlined } from '@ant-design/icons';
 import { App, Button, Descriptions, Modal, Space, Table, Tag, Typography } from 'antd';
@@ -86,6 +87,8 @@ interface ExternalGatePanelProps {
   nodeExecutionId: string;
   active: boolean;
   visible?: boolean;
+  copyLog?: boolean;
+  onReadError?: (error: unknown) => void;
 }
 
 function formatExchangeBody(body: string): string {
@@ -96,7 +99,7 @@ function formatExchangeBody(body: string): string {
   }
 }
 
-export function ExternalGatePanel({ runId, nodeExecutionId, active, visible = true }: ExternalGatePanelProps): JSX.Element | null {
+export function ExternalGatePanel({ runId, nodeExecutionId, active, visible = true, copyLog = false, onReadError }: ExternalGatePanelProps): JSX.Element | null {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [execution, setExecution] = useState<ExternalGateExecutionView | null>(null);
@@ -124,6 +127,7 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active, visible = tr
     } catch (error) {
       if (!signal.aborted) {
         clearRead();
+        onReadError?.(error);
         throw error;
       }
       return;
@@ -142,6 +146,8 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active, visible = tr
     } catch (error) {
       if (!signal.aborted) {
         setExchanges([]);
+        setSelectedBody(null);
+        onReadError?.(error);
         if ([401, 403].includes((error as { status?: number }).status ?? 0)) clearRead();
         throw error;
       }
@@ -239,6 +245,7 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active, visible = tr
             : []),
         ]}
       />
+      {copyLog && <CopyOutput disabled={!exchanges.length} text={async () => JSON.stringify(exchanges, null, 2)} label={t('simpleRun.copyExternal')} />}
       <Table
         size="small"
         style={{ marginTop: 12 }}
@@ -301,6 +308,7 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active, visible = tr
         ]}
       />
       <Modal
+        destroyOnHidden
         open={selectedBody !== null}
         style={{ top: 24 }}
         title={t(selectedBody?.kind === 'request' ? 'runDetail.externalGateRequestBody' : 'runDetail.externalGateResponseBody')}

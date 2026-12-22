@@ -1,0 +1,394 @@
+import { expect, test, type Page } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { World } from '../fixtures/api-world';
+import { RunConsolePage } from '../pages/RunConsolePage';
+import { TESTIDS } from '../../../frontend/src/shared/testids/testids';
+
+const lightCodeBackground = 'rgb(242, 244, 248)';
+
+test.use({ viewport: { width: 1536, height: 1050 } });
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('hg-i18n-lang', 'ru');
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (value: string) => { sessionStorage.setItem('test-log', value); } },
+    });
+  });
+});
+
+async function failureEvents(world: World, request: Page['request'], nodeId: string, code: string) {
+  const headers = world.authHeaders();
+  const base = '/api/runs/' + world.runId;
+  const attempts = await request.get(base + '/nodes', { headers });
+  expect(attempts.ok()).toBe(true);
+  const rows: { node_id: string; node_execution_id: string; status: string; error_code: string }[] =
+    (await attempts.json()).data;
+  const failed = rows.find(row => row.node_id === nodeId && row.status === 'failed');
+  expect(failed?.error_code).toBe(code);
+  const diagnosis = await request.get(base + '/diagnosis', { headers });
+  expect(diagnosis.ok()).toBe(true);
+  expect((await diagnosis.json()).data).toMatchObject({ execution: failed!.node_execution_id, code });
+  const events = (await world.listAudit()).filter(event =>
+    'node_execution_id' in event && event.node_execution_id === failed!.node_execution_id);
+  expect(events.map(event => event.event_type)).toContain('node_execution_failed');
+  return events;
+}
+
+async function capture(page: Page, name: string) {
+  const output = process.env.SIMPLE_RUN_SCREENSHOTS;
+  if (!output) return;
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: join(output, name + '.png'), animations: 'disabled' });
+}
+
+test('Simple Mode — выполнение, лог, согласование, возврат к графу и результат', async ({ request, page }) => {
+  test.setTimeout(90_000);
+  const world = new World(request);
+  await world.withProject({ name: 'Orders Web', alias: 'orders-web' });
+  await world.publishFlow('orders-csv');
+  await world.launchRun({ debugMode: false, featureRequest: 'Добавить экспорт заказов в CSV с фильтром по статусу. Кириллица должна корректно открываться в Excel.' });
+  await page.goto('/#/run-console?runId=' + world.runId + '&view=simple');
+  const input = page.getByTestId(TESTIDS.assistant.input);
+  const mode = page.getByTestId('run-mode');
+  const simple = page.getByTestId('simple-run');
+  const lines = page.getByTestId('simple-line');
+  await expect(simple).toBeVisible();
+  await expect(lines).toHaveCount(8, { timeout: 14_000 });
+  await expect(lines.first()).toContainText('orders=493');
+  const summary = simple.getByTestId('simple-summary');
+  const log = summary.getByTestId('simple-log');
+  const status = summary.getByText('Всё идёт по плану. От вас ничего не требуется.');
+  await expect(log).toContainText('8 из 500 строк');
+  await expect(log.locator('.simple-lines')).toHaveCSS('background-color', lightCodeBackground);
+  const statusBox = (await status.boundingBox())!;
+  expect((await log.boundingBox())!.y).toBeGreaterThanOrEqual(statusBox.y + statusBox.height);
+  await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
+  expect(await page.getByTestId('simple-task').evaluate(el => el.getBoundingClientRect().width)).toBe(1024);
+  expect(await input.locator('..').evaluate(el => el.getBoundingClientRect().width)).toBe(788);
+  await expect(page.getByTestId('simple-expand-request')).toHaveCount(0);
+  await capture(page, '01-running');
+  await page.getByTestId('simple-params').click();
+  await expect(page.getByTestId('simple-task')).toContainText('Orders Web');
+  await page.getByTestId('simple-params').click();
+  await log.getByTestId('simple-collapse').click();
+  await expect(lines).toHaveCount(0);
+  await expect(log).toContainText('Строк в логе · 500');
+  await expect(log).not.toContainText('orders=');
+  await expect(status).toBeVisible();
+  await log.getByTestId('simple-expand').click();
+  const rendered = log.locator('.view-lines');
+  await expect(log).toContainText('500');
+  await expect(rendered).toContainText('orders=500');
+  const lastLine = rendered.locator('.view-line > span').filter({ hasText: 'orders=500' });
+  await expect(lastLine).toBeInViewport({ ratio: 0.95 });
+  await expect(log.locator('.monaco-editor .lines-content')).toHaveCSS('background-color', lightCodeBackground);
+  await expect(log.locator('.monaco-editor .margin:not(.textAreaCover)')).toHaveCSS('background-color', lightCodeBackground);
+  await expect(input).toBeInViewport();
+  await expect(status).toBeInViewport();
+  expect((await log.locator('.monaco-editor').boundingBox())!.height).toBeGreaterThan(420);
+  expect(await rendered.locator('.view-line').count()).toBeLessThan(500);
+  await capture(page, '01-running-expanded');
+  await simple.getByText('В начало').click();
+  await expect(rendered).toContainText(/orders=1\s/);
+  const jump = log.getByRole('button', { name: 'В конец лога' });
+  await jump.click();
+  await expect(lastLine).toBeInViewport({ ratio: 0.95 });
+  await expect(jump).toBeHidden();
+  await log.getByText('stderr', { exact: true }).click();
+  await expect(log).toContainText('Ждём первые строки');
+  await expect(log.getByRole('button', { name: 'Копировать весь поток stderr' })).toBeDisabled();
+  await log.getByText('stdout', { exact: true }).click();
+  await expect(lastLine).toBeInViewport({ ratio: 0.95 });
+  await log.getByTestId('simple-collapse').click();
+  await expect(rendered).toHaveCount(0);
+  await expect(lines).toHaveCount(0);
+  await expect(log).toContainText('Строк в логе · 500');
+  await simple.getByRole('button', { name: 'Копировать весь поток stdout' }).click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('test-log')?.trim().split('\n').length)).toBe(500);
+  await log.getByTestId('simple-tail').click();
+  await expect(lines).toHaveCount(8);
+  await expect(lines.first()).toContainText('orders=493');
+  await expect(lines.last()).toContainText('orders=500');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(log.getByTestId('simple-expand')).toBeInViewport();
+  expect(await log.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1536, height: 1050 });
+  await input.fill('Черновик запуска');
+  await world.waitForGate('human_approval', 45_000);
+  const openGate = page.getByTestId('simple-toggle-gate');
+  await expect(openGate).toHaveText('Открыть Gate');
+  await expect(simple.getByTestId('simple-summary')).toContainText('Проверить экспорт заказов с фильтром по статусу');
+  await expect(page.getByTestId(TESTIDS.gate.summaryCard)).toHaveCount(0);
+  await capture(page, '02-gate-summary');
+  await openGate.click();
+  await new RunConsolePage(page).waitForGate();
+  await expect(simple.getByText('exportOrders.js', { exact: false }).first()).toBeVisible();
+  await expect(simple.locator('.monaco-editor .view-line').filter({ hasText: 'exportOrders' }).first()).toBeVisible();
+  const gateCode = simple.locator('.monaco-editor .lines-content:visible').filter({ hasText: 'exportOrders' }).first();
+  await expect(gateCode).toHaveCSS('background-color', lightCodeBackground);
+  const files = simple.getByRole('region', { name: 'Файлы', exact: true });
+  const filePane = files.locator('.code-files-content');
+  await expect(filePane).toHaveCSS('background-color', lightCodeBackground);
+  await files.getByTestId('changed-files-view-toggle').getByText('Дерево').click();
+  const tree = filePane.locator('.ant-tree').first();
+  await expect(tree).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const selectedFile = tree.locator('.ant-tree-node-selected').filter({ hasText: 'exportOrders.js' });
+  await expect(selectedFile).toBeVisible();
+  await expect(selectedFile).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(selectedFile).not.toHaveCSS('background-color', lightCodeBackground);
+  await expect(simple.getByText('Лог команды')).toHaveCount(0);
+  await expect(simple.getByTestId(TESTIDS.assistant.input)).toBeVisible();
+  await expect(input).toHaveValue('');
+  await capture(page, '02-gate');
+  await openGate.click();
+  await expect(page.getByTestId(TESTIDS.gate.summaryCard)).toBeHidden();
+  await expect(simple.getByTestId('simple-summary')).toBeVisible();
+  await openGate.click();
+  await new RunConsolePage(page).waitForGate();
+  await input.fill('Черновик согласования');
+  await page.getByTestId('simple-fullscreen').click();
+  await expect(simple).toHaveClass(/is-large/);
+  await expect(gateCode).toHaveCSS('background-color', lightCodeBackground);
+  await expect(filePane).toHaveCSS('background-color', lightCodeBackground);
+  await expect(selectedFile).toBeVisible();
+  await expect(page.getByTestId('simple-task')).toBeHidden();
+  await expect(input).toBeHidden();
+  await expect(page.getByTestId(TESTIDS.assistant.send)).toBeHidden();
+  await capture(page, '03-gate-full');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('simple-task')).toBeVisible();
+  await expect(input).toBeInViewport();
+  await expect(input).toHaveValue('Черновик согласования');
+  await mode.getByText('Классический').click();
+  await expect(simple).toBeHidden();
+  await mode.getByText('Simple Mode').click();
+  await expect(simple).toBeVisible();
+  await expect(input).toHaveValue('Черновик согласования');
+  await world.approve('Фильтр и кодировка проверены');
+  await world.waitForStatus('completed', 30000);
+  await expect(simple.getByText('Завершено без публикации')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('simple-publication')).toContainText('orders-web');
+  await expect(simple).not.toContainText('Журнал публикации');
+  await expect(simple).not.toContainText('Технические подробности');
+  await expect(simple.getByText('user_approved')).toHaveCount(0);
+  await expect(input).toHaveValue('Черновик запуска');
+  await input.clear();
+  await capture(page, '04-completed');
+  await simple.getByRole('button', { name: 'Показать изменения' }).click();
+  const projectFiles = simple.getByTestId(TESTIDS.run.codeEditor).locator('.code-files-content');
+  await expect(projectFiles).toHaveCSS('background-color', lightCodeBackground);
+  await expect(projectFiles.getByRole('tree')).toBeVisible();
+  await expect(projectFiles.locator('.ant-tree')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+});
+
+for (const [flow, requestText, reason, image] of [
+  ['orders-count', 'Проверить выгрузку оплаченных заказов в CSV.', 'Ожидалось 2, получено 12', '05-test'],
+  ['orders-tool', 'Сверить структуру выгрузки заказов со схемой CSV.', 'Не найдена команда или файл', '06-tool'],
+  ['orders-access', 'Собрать отчёт по выполненным заказам за неделю.', 'Недостаточно прав', '07-access'],
+]) {
+  test('Simple Mode — диагностика ' + flow, async ({ request, page }) => {
+    test.setTimeout(60000);
+    const world = new World(request);
+    await world.withProject({ alias: 'orders-web' });
+    await world.publishFlow(flow);
+    await world.launchRun({ debugMode: false, featureRequest: requestText });
+    await world.waitForStatus('failed', 30000);
+    await page.goto('/#/run-console?runId=' + world.runId + '&view=simple');
+    const cause = page.getByTestId('simple-error');
+    await expect(cause).toContainText(reason, { timeout: 10000 });
+    await expect(cause.locator('pre')).toHaveCSS('background-color', lightCodeBackground);
+    await expect(cause.getByText('stderr', { exact: true })).toBeVisible();
+    await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
+    if (flow !== 'orders-count') await capture(page, image);
+    if (flow === 'orders-access') {
+      await page.setViewportSize({ width: 540, height: 800 });
+      await expect(page.getByTestId(TESTIDS.assistant.input)).toBeInViewport();
+      await expect(cause).toBeInViewport();
+      await expect(page.getByTestId('simple-request')).toBeInViewport();
+      await expect(page.getByTestId(TESTIDS.assistant.send)).toBeInViewport();
+      expect(await page.getByTestId('simple-run').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const modes = page.getByTestId('run-mode');
+      await expect(modes).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('button', { name: 'Действия с запуском' })).toBeInViewport({ ratio: 1 });
+      await expect(new RunConsolePage(page).statusBadge()).toBeInViewport({ ratio: 1 });
+      await capture(page, '07-access-narrow');
+      await modes.locator('label').nth(1).click();
+      await expect(page.getByTestId('simple-run')).toBeHidden();
+      await modes.locator('label').first().click();
+      await expect(cause).toBeVisible();
+    }
+    if (flow === 'orders-count') {
+      const events = await failureEvents(world, request, 'prepare', 'COMMAND_EXECUTION_FAILED');
+      expect(events.map(event => event.event_type)).toContain('command_invocation_started');
+      expect(events.find(event => event.event_type === 'node_execution_failed')?.payload)
+        .toMatchObject({ exit_code: 1, stderr: expect.stringContaining('В CSV попали 12 заказов вместо 2') });
+      await expect(cause).toContainText('Проверить количество заказов в выгрузке');
+      await expect(cause).toContainText('Попытка 1');
+      await expect(cause).toContainText('COMMAND_EXECUTION_FAILED');
+      await expect(cause.locator('pre')).toContainText('Expected length: 2');
+      await expect(cause.getByRole('heading', { name: /Ожидалось 2, получено 12/ })).toBeInViewport();
+      await cause.getByText('Показать контекст').click();
+      await expect(cause).toContainText('В CSV попали 12 заказов вместо 2');
+      await capture(page, image);
+      await cause.getByRole('button', { name: 'Копировать фрагмент' }).click();
+      await expect.poll(() => page.evaluate(() => sessionStorage.getItem('test-log'))).toContain('Проверка экспорта');
+    }
+  });
+}
+
+test('Simple Mode — ошибка подготовки до первой попытки, тёмная тема', async ({ request, page }) => {
+  test.setTimeout(60_000);
+  await page.addInitScript(() => localStorage.setItem('hg-theme-mode', 'dark'));
+  const world = new World(request);
+  await world.withProject({ alias: 'orders-web', branch: 'missing-release' });
+  await world.publishFlow('orders-csv');
+  await world.launchRun({ debugMode: false, featureRequest: 'Добавить экспорт заказов в ветку релиза.' });
+  await world.waitForStatus('failed', 30_000);
+  await page.goto('/#/run-console?runId=' + world.runId + '&view=simple');
+  const attempts = await request.get('/api/runs/' + world.runId + '/nodes', { headers: world.authHeaders() });
+  expect(attempts.ok()).toBe(true);
+  expect((await attempts.json()).data).toEqual([]);
+  const error = page.getByTestId('simple-error');
+  await expect(error).toContainText('CHECKOUT_FAILED');
+  await expect(error).toContainText('До первого шага');
+  await expect(error).toContainText('Не удалось подготовить рабочую ветку');
+  await expect(error).toContainText('missing-release');
+  await expect(error).not.toContainText('Попытка');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(error.locator('pre')).toHaveCSS('background-color', 'rgb(32, 39, 53)');
+  await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
+  await capture(page, '08-checkout');
+});
+
+test('Simple Mode — обязательный вход отсутствует до старта команды', async ({ request, page }) => {
+  test.setTimeout(60_000);
+  const world = new World(request);
+  await world.withProject({ alias: 'orders-web' });
+  await world.publishFlow('orders-missing-input');
+  await world.launchRun({ debugMode: false, featureRequest: 'Проверить выгрузку заказов по обязательной схеме.' });
+  await page.goto('/#/run-console?runId=' + world.runId + '&view=simple');
+  await expect(page.getByTestId('simple-log')).toContainText('Готовим набор заказов', { timeout: 15_000 });
+  await world.waitForStatus('failed', 30_000);
+  const events = await failureEvents(world, request, 'verify', 'MISSING_EXECUTION_CONTEXT');
+  expect(events.map(event => event.event_type)).toContain('node_execution_started');
+  expect(events.map(event => event.event_type)).not.toContain('command_invocation_started');
+  const cause = page.getByTestId('simple-error');
+  await expect(cause).toContainText('Узлу не хватает входных данных', { timeout: 10_000 });
+  await expect(cause).toContainText('Сверить выгрузку со схемой');
+  await expect(cause).toContainText('Попытка 1');
+  await expect(cause).toContainText('MISSING_EXECUTION_CONTEXT');
+  await expect(cause).toContainText('implement');
+  await expect(cause).toContainText('export-schema.json');
+  await expect(cause.getByRole('heading', { name: 'Узлу не хватает входных данных' })).toBeInViewport();
+  await expect(cause.locator('pre')).toBeInViewport();
+  await expect(cause).not.toContainText('Unexpected command execution');
+  await expect(page.getByTestId('simple-log')).toHaveCount(0);
+  await capture(page, '09-missing-input');
+});
+
+test('Simple Mode — последние пять чекпоинтов и раскрытие истории', async ({ request, page }) => {
+  const world = new World(request);
+  await world.withProject();
+  await world.publishFlow('run-checkpoints');
+  await world.launchRun({ debugMode: false });
+  await world.waitForGate('human_approval');
+  await page.goto('/#/run-console?runId=' + world.runId + '&view=simple');
+  const summary = page.getByTestId('simple-summary');
+  const steps = summary.getByTestId('simple-done').getByRole('listitem');
+  const toggle = summary.getByTestId('simple-toggle-steps');
+  const labels = ['Шаг 1', 'Шаг 2', 'Шаг 3', 'Шаг 4', 'Шаг 5', 'Шаг 6'];
+  await expect(steps).toHaveText(labels.slice(-5));
+  await expect(toggle).toHaveAccessibleName('Показать предыдущие шаги (1)');
+  await toggle.click();
+  await expect(steps).toHaveText(labels);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(summary.getByTestId('simple-toggle-gate')).toBeInViewport();
+  await world.approve('Порядок проверен');
+  await world.waitForStatus('completed');
+  await expect(steps).toHaveText([...labels, 'Проверить результат']);
+  await toggle.click();
+  await expect(steps).toHaveText([...labels.slice(-4), 'Проверить результат']);
+  await expect(toggle).toHaveAccessibleName('Показать предыдущие шаги (2)');
+  await expect(summary.getByRole('heading', { name: 'Завершено без публикации' })).toBeVisible();
+});
+
+test('Simple Mode — сохраняет позицию ленты при смене ноды, загрузке лога и публикации', async ({ request, page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1100, height: 500 });
+  const world = new World(request);
+  // Hold the push in this test's local bare repository until the UI has rendered waiting_publish.
+  const repo = world.makeRepo();
+  const hooks = join(fileURLToPath(repo), 'hooks');
+  writeFileSync(join(hooks, 'pre-receive'), `#!/bin/sh
+cat >/dev/null
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+  test -f hooks/allow-push && exit 0
+  sleep 1
+done
+exit 1
+`, { mode: 0o755 });
+  await world.withProject({ repo });
+  await world.publishFlow('run-scroll');
+  await world.launchRun({ debugMode: false, publishMode: 'branch' });
+  await page.goto('/#/run-console?runId=' + world.runId + '&view=simple');
+  const feed = page.getByTestId('simple-feed');
+  const log = page.getByTestId('simple-log');
+  const offset = () => feed.evaluate(el => el.scrollTop);
+  await expect(log).toContainText('first-8', { timeout: 12_000 });
+  const positions = await feed.evaluateHandle(el => {
+    const seen: number[] = [];
+    el.addEventListener('scroll', () => seen.push(el.scrollTop));
+    el.scrollTop = 42;
+    return seen;
+  });
+  await expect.poll(offset).toBe(42);
+
+  // Delay only the new attempt's real response to expose the intermediate layout.
+  const first = await request.get('/api/runs/' + world.runId + '/nodes', { headers: world.authHeaders() });
+  expect(first.ok()).toBe(true);
+  const firstId = (await first.json()).data.find((row: { node_id: string }) => row.node_id === 'first').node_execution_id;
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/nodes/*/log-snapshot?*', async route => {
+    if (!route.request().url().includes(firstId)) await ready;
+    await route.continue();
+  });
+  try {
+    await expect(feed.getByRole('heading', { name: 'Второй шаг' })).toBeVisible({ timeout: 18_000 });
+    await expect(log).toContainText('Загрузка');
+    await expect(log).not.toContainText('first-8');
+    expect(await offset()).toBe(42);
+  } finally {
+    release();
+  }
+  await expect(log).toContainText('second-8');
+  expect(await offset()).toBe(42);
+  await feed.evaluate(el => { el.scrollTop = 24; });
+  await expect.poll(offset).toBe(24);
+  await expect(page.getByTestId('simple-toggle-gate')).toBeVisible({ timeout: 17_000 });
+  expect(await offset()).toBe(24);
+  expect(await positions.jsonValue()).toEqual([42, 24]);
+  await world.approve('Проверено');
+  const summary = page.getByTestId('simple-summary');
+  const checkStage = async (name: string) => {
+    const heading = summary.getByRole('heading', { name });
+    await expect(heading).toBeVisible({ timeout: 12_000 });
+    const lastStep = summary.getByRole('listitem').filter({ hasText: 'Проверить результат' });
+    await expect(lastStep).toBeVisible();
+    expect((await lastStep.boundingBox())!.y).toBeLessThan((await heading.boundingBox())!.y);
+    expect(await offset()).toBe(24);
+  };
+  try {
+    await checkStage('Публикация изменений');
+    expect((await world.getRun()).status).toBe('waiting_publish');
+  } finally {
+    writeFileSync(join(hooks, 'allow-push'), '');
+  }
+  await world.waitForStatus('completed');
+  await checkStage('Задача выполнена');
+  await expect(page.getByTestId('simple-publication')).toContainText('Изменения отправлены в Git');
+  expect(await positions.jsonValue()).toEqual([42, 24]);
+});

@@ -8,6 +8,7 @@ export { useRunPolling, type UseRunPollingResult } from './useRunPolling';
 
 export type { RunLike as PolledRunLike, NodeExecutionLike as PolledNodeExecutionLike } from '../model/types';
 
+export { usePrStates } from './usePrStates';
 export { useNodeDetail, type UseNodeDetailArgs, type UseNodeDetailResult } from './useNodeDetail';
 export {
   useRunPublishActions,

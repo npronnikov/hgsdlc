@@ -100,6 +100,7 @@ export interface RunFeedState {
   counts?: RunEventCounts;
   overview?: unknown;
   invalidated?: boolean;
+  accessDenied?: boolean;
   /** Run IDs whose section revisions have remained valid since a complete snapshot. */
   sectionReadyRunIds?: readonly string[];
 }
@@ -348,11 +349,10 @@ class RunEventConnection {
       if (!controller.signal.aborted && error instanceof RunResyncError && error.scopeChanged) {
         this.invalidate();
       }
-      if (!controller.signal.aborted && (error as Error)?.message?.startsWith('401')) {
-        this.invalidate();
-        this.close();
-      } else if (!controller.signal.aborted && error instanceof ApiRequestError && error.status === 403) {
-        this.invalidate();
+      const unauthorized = (error as Error)?.message?.startsWith('401') || (error instanceof ApiRequestError && error.status === 401);
+      if (!controller.signal.aborted && (unauthorized || (error instanceof ApiRequestError && error.status === 403))) {
+        this.publish({ ...EMPTY_RUN_FEED, invalidated: true, accessDenied: true });
+        if (unauthorized || this.detail) this.close();
       }
     } finally {
       if (idleTimer !== null) clearTimeout(idleTimer);

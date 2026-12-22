@@ -4,7 +4,7 @@ import { idempotencyHeader, useRunSectionRefresh } from '@shared/index';
 import { approveGate, loadGateReview, reworkGate, startGateReview, submitGateReviewDecision } from '../api/gateApi';
 import type { ReworkRequest } from '../api/gateApi';
 import { isGateCommandReceipt, isReviewClosed } from '../model/reviewTypes';
-import type { GateCommandReceipt } from '../model/reviewTypes';
+import type { GateCommandReceipt, GateSubmission } from '../model/reviewTypes';
 import type { GateActionReceipt, GateReview, GateReviewState, ReviewVerdict, StartGateReviewRequest } from '../model/reviewTypes';
 
 export interface UseGateReviewArgs {
@@ -12,9 +12,11 @@ export interface UseGateReviewArgs {
   runId?: string | null;
   active?: boolean;
   enabled: boolean;
+  queued?: boolean;
   actorId?: string;
   onResolved?: () => void | Promise<void>;
   onReworkConflict?: () => void;
+  onSubmitted?: GateSubmission;
   onAcceptedCommand?: (receipt: GateCommandReceipt) => void;
   /** Read comments without workspace; false reports a superseded read. clearConflict is explicit refresh only. */
   onRefreshComments?: (clearConflict?: boolean) => Promise<void | boolean>;
@@ -25,9 +27,10 @@ interface PendingCommand {
   kind: CommandKind;
   epoch: number;
   startsReworkReview?: boolean;
+  onSubmitted?: GateSubmission;
   send: () => Promise<GateReviewState | GateActionReceipt>;
 }
-export function useGateReview({ gateId, runId, active = true, actorId, enabled, onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand }: UseGateReviewArgs) {
+export function useGateReview({ gateId, runId, active = true, actorId, enabled, queued = false, onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand, onSubmitted }: UseGateReviewArgs) {
   const context = JSON.stringify([actorId, runId, gateId]);
   const contextRef = useRef(context);
   contextRef.current = context;
@@ -191,6 +194,9 @@ export function useGateReview({ gateId, runId, active = true, actorId, enabled, 
       if (selectedRef.current === command.gateId) setSubmitting(null);
       return false;
     }
+    const kind = command.kind === 'start-review' ? (command.startsReworkReview ? 'rework' : 'approve')
+      : command.kind === 'review-decision' ? 'decision' : command.kind;
+    command.onSubmitted?.(kind, isGateCommandReceipt(receipt) ? receipt.command_id : undefined);
     if (selectedRef.current !== command.gateId || command.epoch !== selectionEpoch.current) return false;
     pending.current = null;
     setCanRetry(false);
@@ -212,12 +218,12 @@ export function useGateReview({ gateId, runId, active = true, actorId, enabled, 
   }, [handleConflict, load]);
 
   const currentState = stateContextRef.current === context ? state : null;
-  const canSend = currentState?.gate_id === gateId && !error && !loading && !isReviewClosed(state?.phase) && !conflict && !canRetry && !submitting;
+  const canSend = !queued && currentState?.gate_id === gateId && !error && !loading && !isReviewClosed(state?.phase) && !conflict && !canRetry && !submitting;
   const approve = async (comment: string) => {
     if (!gateId || !state?.permissions.can_approve || !canSend) return false;
     const body = { expectedGateVersion: state.gate_version, comment, reviewedArtifactVersionIds: [] };
     const key = idempotencyHeader();
-    return execute({ gateId, epoch: selectionEpoch.current, kind: 'approve', send: () => approveGate(gateId, body, key) });
+    return execute({ gateId, epoch: selectionEpoch.current, kind: 'approve', onSubmitted, send: () => approveGate(gateId, body, key) });
   };
   const rework = async (params: Omit<ReworkRequest, 'expectedGateVersion'>) => {
     if (!gateId || !state?.permissions.can_rework || !canSend) return false;
@@ -225,7 +231,7 @@ export function useGateReview({ gateId, runId, active = true, actorId, enabled, 
       selectedMessageIds: params.selectedMessageIds?.slice(), selectedReviewSlotIds: params.selectedReviewSlotIds?.slice(),
       expectedGateVersion: state.gate_version };
     const key = idempotencyHeader();
-    return execute({ gateId, epoch: selectionEpoch.current, kind: 'rework', send: () => reworkGate(gateId, body, key) });
+    return execute({ gateId, epoch: selectionEpoch.current, kind: 'rework', onSubmitted, send: () => reworkGate(gateId, body, key) });
   };
   const start = async (initialVerdict: ReviewVerdict, comment: string, rework?: StartGateReviewRequest['rework']) => {
     if (!gateId || !state?.permissions.can_start_review || state.cycle || !canSend) return false;
@@ -233,17 +239,17 @@ export function useGateReview({ gateId, runId, active = true, actorId, enabled, 
       initial_verdict: initialVerdict, comment, client_request_id: idempotencyHeader(),
       ...(rework ? { rework: { ...rework, reviewed_artifact_version_ids: [...(rework.reviewed_artifact_version_ids ?? [])],
         selected_message_ids: rework.selected_message_ids?.slice(), selected_review_slot_ids: rework.selected_review_slot_ids?.slice() } } : {}) };
-    return execute({ gateId, epoch: selectionEpoch.current, kind: 'start-review',
+    return execute({ gateId, epoch: selectionEpoch.current, kind: 'start-review', onSubmitted,
       startsReworkReview: initialVerdict === 'REWORK', send: () => startGateReview(gateId, body) });
   };
   const decide = async (verdict: ReviewVerdict, comment: string) => {
     if (!gateId || !state?.cycle || !state.permissions.can_review_decide || !state.permissions.reviewer_role || !canSend) return false;
     const body = { expected_cycle_version: state.cycle.version, reviewer_role: state.permissions.reviewer_role,
       verdict, comment, client_request_id: idempotencyHeader() };
-    return execute({ gateId, epoch: selectionEpoch.current, kind: 'review-decision', send: () => submitGateReviewDecision(gateId, body) });
+    return execute({ gateId, epoch: selectionEpoch.current, kind: 'review-decision', onSubmitted, send: () => submitGateReviewDecision(gateId, body) });
   };
-  const retry = async () => pending.current ? execute(pending.current) : false;
-  return { state: currentState, permissions: !error && !loading ? currentState?.permissions ?? null : null, loading, error, conflict, reworkConflict, canRetry,
+  const retry = async () => !queued && pending.current ? execute(pending.current) : false;
+  return { state: currentState, permissions: !error && !loading ? currentState?.permissions ?? null : null, loading, error, conflict, reworkConflict, canRetry: !queued && canRetry,
     submitting, canSend, refresh, handleConflict, approve, rework, start, decide, retry };
 }
 export type UseGateReviewResult = ReturnType<typeof useGateReview>;

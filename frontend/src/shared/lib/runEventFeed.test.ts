@@ -260,6 +260,8 @@ describe('shared stream subscriptions', () => {
     deliver(snapshot([projection(2)]));
     disconnect();
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(states.at(-1)).toMatchObject({ ready: false, invalidated: true, runs: [] });
+    expect(states.at(-1)).toMatchObject({ ready: false, invalidated: true, accessDenied: true, runs: [] });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(streamSseEvents).toHaveBeenCalledTimes(2);
   });
 });

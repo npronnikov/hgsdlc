@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { World } from '../fixtures/api-world';
 import { RunConsolePage } from '../pages/RunConsolePage';
@@ -43,4 +44,47 @@ test('gate-takeover: start переводит ран в human_takeover, continue
       .poll(async () => (await world.listAudit()).some((e) => e.event_type === 'human_takeover_completed'), { timeout: 15000 })
       .toBe(true);
   });
+});
+
+test('Simple Mode keeps unsaved Monaco edits after returning to Gate and external completion', async ({ page, request }) => {
+  test.setTimeout(100_000);
+  const world = new World(request);
+  await world.withProject();
+  await world.publishFlow('ai-gate-smoke');
+  await world.launchRun({ debugMode: false });
+  await world.waitForGate('human_approval', 60_000);
+  const gate = (await world.getRun()).current_gate!;
+  const response = await request.post('/api/gates/' + gate.gate_id + '/takeover/start', {
+    headers: { ...world.authHeaders(), 'Idempotency-Key': randomUUID() },
+    data: { expected_gate_version: gate.resource_version, comment: 'Check the editor', takeover_mode: 'local' },
+  });
+  expect(response.ok(), 'local takeover accepted').toBe(true);
+  await world.waitForStatus('human_takeover');
+  await page.goto('/#/run-console?runId=' + world.runId + '&view=simple');
+  const simple = page.getByTestId('simple-run');
+  const editor = page.getByTestId(TESTIDS.run.codeEditor);
+  const open = simple.getByRole('button', { name: 'Show changes' });
+  await open.click();
+  await editor.getByText(/^Changes \(\d+\)/).click();
+  await editor.getByRole('button', { name: /notes\.md/ }).click();
+  await editor.getByText('Source', { exact: true }).click();
+  const save = editor.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeVisible();
+  const lines = editor.locator('.view-lines');
+  await lines.click();
+  await page.keyboard.insertText('UNSAVED_LOCAL_DRAFT');
+  await expect(lines).toContainText('UNSAVED_LOCAL_DRAFT');
+  await expect(save).toBeEnabled();
+  await simple.getByRole('button', { name: 'Open Gate', exact: true }).click();
+  await expect(editor).toBeHidden();
+  await open.click();
+  await expect(lines).toContainText('UNSAVED_LOCAL_DRAFT');
+  await expect(save).toBeEnabled();
+  await world.continueTakeover();
+  await world.waitForStatus('completed');
+  await expect(new RunConsolePage(page).statusBadge()).toHaveText('Completed', { timeout: 15_000 });
+  await open.click();
+  await expect(lines).toContainText('UNSAVED_LOCAL_DRAFT');
+  await expect(save).toHaveCount(0);
+  await expect(editor.getByRole('note')).toContainText('Unsaved draft');
 });

@@ -15,6 +15,7 @@ interface Props {
   error: string | null;
   /** Active thread key; changing it (thread switch) re-pins to the bottom. */
   activeThreadKey: string;
+  readingPosition?: React.MutableRefObject<{ key: string; top: number } | undefined>;
   /** Older message pages remain on the server (LC-3). When true (and onLoadMore
    *  provided) a "Load more" control is rendered at the top of the list. */
   hasMore?: boolean;
@@ -32,6 +33,7 @@ export function AssistantMessageList({
   isTyping,
   error,
   activeThreadKey,
+  readingPosition,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -41,8 +43,7 @@ export function AssistantMessageList({
 }: Props): JSX.Element {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
-  const [atBottom, setAtBottom] = useState(true);
+  const [atBottom, setAtBottom] = useState(readingPosition?.current?.key !== activeThreadKey);
   const [unread, setUnread] = useState(0);
   const prevLenRef = useRef(messages.length);
   // Prepend (LC-3) detection: the previous top message is still present, but no
@@ -52,13 +53,16 @@ export function AssistantMessageList({
   const lastMutationRef = useRef<'prepend' | 'append' | 'none'>('none');
   const rafRef = useRef<number | null>(null);
 
-  const scrollToBottom = useCallback((behavior: ScrollBehavior) => {
+  const scrollToBottom = useCallback(() => {
     if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
     // rAF-batch (#19): coalesce scroll requests across a burst of streamed chunks
     // into one frame so we don't fight the user's scroll on every token.
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
-      bottomRef.current?.scrollIntoView({ behavior });
+      // Only move the message list. scrollIntoView also scrolls the enclosing Run
+      // when history arrives asynchronously or a Gate conversation changes.
+      const list = scrollRef.current;
+      if (list) list.scrollTop = list.scrollHeight;
     });
   }, []);
 
@@ -66,18 +70,24 @@ export function AssistantMessageList({
     const el = scrollRef.current;
     if (!el) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
+    if (readingPosition) readingPosition.current = near ? undefined : { key: activeThreadKey, top: el.scrollTop };
     setAtBottom(near);
     if (near) setUnread(0);
-  }, []);
+  }, [activeThreadKey, readingPosition]);
 
-  // Thread switch: always re-pin to the newest and clear any stale unread count.
-  useEffect(() => {
+  // A portal switch remounts this list while the conversation is still open.
+  useLayoutEffect(() => {
+    if (readingPosition?.current?.key === activeThreadKey && scrollRef.current) {
+      scrollRef.current.scrollTop = readingPosition.current.top;
+      return;
+    }
+    if (readingPosition) readingPosition.current = undefined;
     prevLenRef.current = messages.length;
     prevFirstIdRef.current = messages[0]?.id ?? null;
     setAtBottom(true);
     setUnread(0);
     // Defer one frame so the new messages are painted before scrolling.
-    scrollToBottom('auto');
+    scrollToBottom();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeThreadKey]);
 
@@ -116,7 +126,7 @@ export function AssistantMessageList({
     }
     if (atBottom) {
       // 'auto' not 'smooth': smooth fires intermediate scroll events that stall autoscroll mid-stream (#19).
-      scrollToBottom('auto');
+      scrollToBottom();
     }
   }, [messages, isTyping, atBottom, scrollToBottom]);
 
@@ -130,13 +140,13 @@ export function AssistantMessageList({
   const jumpToBottom = useCallback(() => {
     setUnread(0);
     setAtBottom(true);
-    scrollToBottom('auto');
+    scrollToBottom();
   }, [scrollToBottom]);
 
   if (messages.length === 0 && !isTyping && !error && proposals.length === 0) {
     return (
       <div
-        data-testid={TESTIDS.assistant.empty}
+        className="assistant-empty" data-testid={TESTIDS.assistant.empty}
         style={{ flex: 1, display: 'grid', placeItems: 'center', padding: 16 }}
       >
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('assistant.empty')} />
@@ -148,13 +158,15 @@ export function AssistantMessageList({
     <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex' }}>
       <div
         ref={scrollRef}
+        className="assistant-messages"
+        data-testid={TESTIDS.assistant.messages}
         onScroll={handleScroll}
         aria-live="polite"
         aria-label={t('assistant.title')}
         style={{
           flex: 1,
           overflowY: 'auto',
-          padding: 12,
+          padding: '12px 12px calc(12px + var(--assistant-input-overlap, 0px))',
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
@@ -195,13 +207,12 @@ export function AssistantMessageList({
             style={{ margin: 0, whiteSpace: 'pre-line' }}
           />
         )}
-        <div ref={bottomRef} />
       </div>
       {unread > 0 && (
         <div
           style={{
             position: 'absolute',
-            bottom: 8,
+            bottom: 'calc(8px + var(--assistant-input-overlap, 0px))',
             left: '50%',
             transform: 'translateX(-50%)',
           }}
@@ -229,6 +240,7 @@ function Bubble({ role, text }: { role: ChatMessage['role']; text: string }): JS
   return (
     <div style={{ display: 'flex', justifyContent: isUser ? 'flex-end' : 'flex-start' }}>
       <div
+        className={isUser ? 'assistant-user-message' : 'assistant-reply'}
         data-testid={TESTIDS.assistant.bubble(role)}
         style={{
           maxWidth: '80%',

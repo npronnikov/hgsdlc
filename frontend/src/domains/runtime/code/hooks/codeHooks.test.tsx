@@ -605,6 +605,21 @@ describe('useCodeWorkbench', () => {
     expect(result.current.isDirty).toBe(true);
   });
 
+  it('compares a resumed Run to the draft base without replacing the unsaved file', async () => {
+    const source = makeDataSource();
+    const { result, rerender } = renderHook((version: number) => useCodeWorkbench({
+      dataSource: source, refreshKey: version, reconcileKey: version,
+      editMode: version ? 'readonly' : 'direct-save',
+    }), { initialProps: 0 });
+    await act(async () => result.current.openFile('README.md'));
+    act(() => result.current.onEdit('local draft'));
+    vi.mocked(source.loadFile).mockResolvedValueOnce({ content: 'changed upstream', hash: 'H2' });
+    await act(async () => rerender(1));
+    expect(result.current.draftOutdated).toBe(true);
+    expect(result.current.editedContent).toBe('local draft');
+    expect(source.loadFile).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a draft visible and skips diff polling after edit mode becomes readonly', async () => {
     const { result, rerender } = renderHook(
       ({ rk, editMode }: { rk: number; editMode: 'direct-save' | 'readonly' }) =>

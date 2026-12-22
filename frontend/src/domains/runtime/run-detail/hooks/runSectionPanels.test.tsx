@@ -206,6 +206,19 @@ describe('Run Console section panels', () => {
     expect(result.current.filterEventType).toBe('gate_opened');
   });
 
+  it('preserves expanded audit entries while the panel is hidden and resets them for a new Run', async () => {
+    const { result, rerender } = renderHook(({ enabled, runId }) => useAuditEvents({ enabled, runId }),
+      { initialProps: { enabled: true, runId: 'run-1' }, wrapper });
+    await tick();
+    act(() => result.current.setExpandedEventKeys(['event-1']));
+    rerender({ enabled: false, runId: 'run-1' });
+    rerender({ enabled: true, runId: 'run-1' });
+    await tick();
+    expect(result.current.expandedEventKeys).toEqual(['event-1']);
+    rerender({ enabled: true, runId: 'run-2' });
+    expect(result.current.expandedEventKeys).toEqual([]);
+  });
+
   it('refreshes both External Gate execution and exchanges only for its own revision', async () => {
     const view = render(<ExternalGatePanel runId="run-1" nodeExecutionId="attempt" active />, { wrapper });
     snapshot();

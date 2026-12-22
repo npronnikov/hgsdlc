@@ -34,15 +34,18 @@ it('submits field values only and presents the queued answer read-only', async (
   vi.mocked(loadGateClarification).mockResolvedValue(original);
   vi.mocked(answerGateClarification).mockResolvedValue({ gate_id: 'first', decision_id: 'answer', run_status: 'queued' });
   const onAnswered = vi.fn();
-  render(<GateClarificationPanel runId="run" gateId="first" onAnswered={onAnswered} />);
+  const onDraftChange = vi.fn();
+  render(<GateClarificationPanel runId="run" gateId="first" onAnswered={onAnswered} onDraftChange={onDraftChange} />);
   const field = await screen.findByTestId('human-input-input-mode');
   fireEvent.change(field, { target: { value: 'Fast mode' } });
+  expect(onDraftChange).toHaveBeenLastCalledWith('first', 'mode — Fast mode');
   fireEvent.click(screen.getByTestId('ai-clarification-answer'));
   await waitFor(() => {
     expect(answerGateClarification).toHaveBeenCalledWith('first', {
       expected_gate_version: 1, request_id: expect.any(String), answers: { mode: 'Fast mode' },
     });
     expect(onAnswered).toHaveBeenCalledOnce();
+    expect(onDraftChange).toHaveBeenLastCalledWith('first', '');
     expect(screen.queryByTestId('ai-clarification-answer')).toBeNull();
     expect(screen.getByText('Fast mode')).toBeInTheDocument();
   });

@@ -13,7 +13,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@shared/index';
 import { createGateCodeDataSource } from '@domains/runtime/code';
 import { isReviewClosed } from '../model/reviewTypes';
-import type { GateCommandReceipt } from '../model/reviewTypes';
+import type { GateCommandReceipt, GateSubmission } from '../model/reviewTypes';
 import { artifactEditablePath } from '../model/gateUtils';
 import { useGateRun } from './useGateRun';
 import { useGateBuffer } from './useGateBuffer';
@@ -32,11 +32,13 @@ export interface UseGateArgs {
   gateId?: string | null;
   active?: boolean;
   onResolved?: () => void | Promise<void>;
+  onSubmitted?: GateSubmission;
+  onCommentSubmitted?: (gateId: string, fields: Record<string, string>) => void;
   onRefreshComments?: () => Promise<void>;
   onSourceRefresh?: () => Promise<unknown>;
 }
 
-export function useGate({ runId, gateId, active = true, onResolved, onRefreshComments, onSourceRefresh }: UseGateArgs) {
+export function useGate({ runId, gateId, active = true, onResolved, onSubmitted, onCommentSubmitted, onRefreshComments, onSourceRefresh }: UseGateArgs) {
   const { user, token } = useAuth();
   const actorId = `${token || ''}:${typeof user?.id === 'string' ? user.id : user?.username || ''}`;
   const run = useGateRun({ runId, gateId, active, onResolved });
@@ -55,6 +57,7 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     || Number(run.gate?.resource_version) >= Number(localCommand.resource_version));
   const commandId = serverHasLatest ? serverCommandId : localCommand?.command_id;
   const commandStatus = useGateCommandStatus(commandScope, gateId, commandId, active, commandId === localCommand?.command_id, selectedRunId);
+  const queued = commandStatus === 'accepted';
   const commentsRef = useRef<UseGateReviewCommentsResult | null>(null);
   const resetRework = useRef<() => void>(() => {});
   const refreshComments = useCallback(async (clearConflict = false) => {
@@ -62,7 +65,7 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     if (updated) await onRefreshComments?.();
     return updated ?? false;
   }, [onRefreshComments]);
-  const review = useGateReview({ runId: selectedRunId, gateId, actorId, active, enabled: knownApproval, onResolved,
+  const review = useGateReview({ runId: selectedRunId, gateId, actorId, active, enabled: knownApproval, queued, onResolved, onSubmitted,
     onRefreshComments: refreshComments, onReworkConflict: () => resetRework.current(), onAcceptedCommand });
   const inputDiscussionRef = useRef<{ identity: string; permissions: InputGatePermissions } | null>(null);
   const discussionIdentity = JSON.stringify([runId, gateId, actorId]);
@@ -73,7 +76,7 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     permissions: { ...inputDiscussionRef.current.permissions.permissions, can_comment: false } } : null) : retainedInput
     ? { ...retainedInput, phase: 'closed', permissions: { ...retainedInput.permissions, can_comment: false, can_submit: false, can_rework: false } } : undefined;
   const comments = useGateReviewComments({ runId: selectedRunId, gateId, actorId, active, enabled: knownApproval || knownInput || !!retainedInput, review: review.state, input: discussionInput,
-    canSend: discussionInput ? !run.loading : review.canSend, onSaved: run.isInput ? run.refresh : review.refresh,
+    onCommentSubmitted, canSend: discussionInput ? !run.loading : review.canSend, onSaved: run.isInput ? run.refresh : review.refresh,
     onRefresh: run.isInput ? async () => { await run.refresh(); return refreshComments(true); } : async () => !!(await review.refresh({ requireComments: true })),
     onSourceRefresh,
     onConflict: run.isInput ? async () => { await run.refresh(); } : review.handleConflict });
@@ -125,6 +128,8 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     reworkComments.selectedIds, reworkComments.selectedReasonIds);
   const reworkInstructionPreview = composeCommentReworkInstruction(run.isInput ? composeReworkInstruction(buffer.reworkInstruction, buffer.reworkRequests) : buffer.reworkInstruction, reworkComments.comments, reworkComments.selectedIds,
       reworkComments.reasons, reworkComments.selectedReasonIds);
+  const canRework = !queued && ((run.isInput && run.canUseRework)
+    || (!closed && run.isApproval && review.permissions?.can_rework === true));
   const canSubmitRework = run.isApproval
     ? !!reworkInstructionPreview.trim()
     : !!reworkInstructionPreview.trim() && (!run.isInput || run.canUseRework);
@@ -157,11 +162,12 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     refresh,
     onResolved,
     onAcceptedCommand,
+    onSubmitted,
     onInputReworkConflict: () => resetRework.current(),
   });
 
-  const canRetryInput = run.isInput && !!run.inputPermissions && !run.inputPermissionsError && actions.canRetryInput;
-  const canRetryRework = run.isInput && !!run.inputPermissions && !run.inputPermissionsError && actions.canRetryRework;
+  const canRetryInput = !queued && run.isInput && !!run.inputPermissions && !run.inputPermissionsError && actions.canRetryInput;
+  const canRetryRework = !queued && run.isInput && !!run.inputPermissions && !run.inputPermissionsError && actions.canRetryRework;
 
   // Data source, привязывающий общий workbench к эндпоинтам гейта. Пересобираем по gateId и
   // (для takeover-диффа) review head SHA.
@@ -202,19 +208,19 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     isInput: run.isInput,
     discussionClosed: !!retainedInput,
     isApproval: run.isApproval,
-    canUseRework: (run.isInput && run.canUseRework) || (!closed && run.isApproval && review.permissions?.can_rework === true),
+    canUseRework: canRework,
     isTakeoverInProgress,
-    canSubmitInput: run.canSubmitInput,
+    canSubmitInput: run.canSubmitInput && !queued,
     canRetryInput,
     canRetryRework,
     canViewCode: run.canViewCode,
     inputCodeReady: run.inputCodeReady,
     inputPermissions: run.inputPermissions,
     inputPermissionsError: run.inputPermissionsError,
-    canApprove: !closed && run.isApproval && review.permissions?.can_approve === true,
-    canRework: (run.isInput && run.canUseRework) || (!closed && run.isApproval && review.permissions?.can_rework === true),
-    canStartReview: review.state?.phase === 'AWAITING_ASSIGNEE_DECISION' && run.isApproval && review.permissions?.can_start_review === true && !review.state?.cycle,
-    canStartTakeover: !closed && run.isApproval && review.permissions?.can_takeover === true && !isTakeoverInProgress,
+    canApprove: !queued && !closed && run.isApproval && review.permissions?.can_approve === true,
+    canRework,
+    canStartReview: !queued && review.state?.phase === 'AWAITING_ASSIGNEE_DECISION' && run.isApproval && review.permissions?.can_start_review === true && !review.state?.cycle,
+    canStartTakeover: !queued && !closed && run.isApproval && review.permissions?.can_takeover === true && !isTakeoverInProgress,
     review,
     commandStatus,
     comments,
@@ -234,7 +240,7 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
         reviewed_artifact_version_ids: [],
       })
       : Promise.resolve(false),
-    canContinueTakeover: isTakeoverInProgress && review.permissions?.can_takeover === true,
+    canContinueTakeover: !queued && isTakeoverInProgress && review.permissions?.can_takeover === true,
     isGateWaitingForAnotherRole: run.isGateWaitingForAnotherRole,
     gateRoleWarningText: run.gateRoleWarningText,
     gateAssigneeRoleLabel: run.gateAssigneeRoleLabel,
@@ -276,9 +282,9 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     // действия
     refresh,
     approve: actions.approve,
-    requestRework: () => run.isApproval || (run.isInput && (run.canUseRework || canRetryRework))
+    requestRework: () => canRework || canRetryRework
       ? actions.requestRework() : Promise.resolve(false),
-    submitInput: () => run.canSubmitInput || canRetryInput ? actions.submitInput() : Promise.resolve(),
+    submitInput: () => !queued && (run.canSubmitInput || canRetryInput) ? actions.submitInput() : Promise.resolve(),
     startTakeover: (mode?: Parameters<typeof actions.startTakeover>[0]) => review.permissions?.can_takeover && review.canSend ? actions.startTakeover(mode) : Promise.resolve({ status: 'failed' as const }),
     continueTakeover: (options: Parameters<typeof actions.continueTakeover>[0]) => review.permissions?.can_takeover && review.canSend ? actions.continueTakeover(options) : Promise.resolve(false),
     // The existing local request contract belongs exclusively to human_input.

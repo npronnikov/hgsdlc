@@ -82,12 +82,15 @@ vi.mock('@domains/runtime/run-detail', async () => {
       useEffect(() => {
         keepAliveProbe.runCodeEditorMounts += 1;
       }, []);
-      return <div>Run code editor</div>;
+      return <div>Run code editor<input aria-label="editor draft" /></div>;
     },
     HumanGatePanel: ({
-      onTakeoverStarted,
+      onTakeoverStarted, gateId, onDraftChange, onDraftSubmitted,
     }: {
       onTakeoverStarted?: (result: { mode: 'local' | 'ide' }) => void;
+      gateId: string;
+      onDraftChange?: (id: string, fields: Record<string, string>) => void;
+      onDraftSubmitted?: (id: string, fields: Record<string, string>, commandId?: string) => void;
     }) => {
       useEffect(() => {
         keepAliveProbe.humanGatePanelMounts += 1;
@@ -95,14 +98,26 @@ vi.mock('@domains/runtime/run-detail', async () => {
       // Локальный стейт как у useGateBuffer: keep-alive обязан сохранять его
       // между табами, а не только избегать ремоунта.
       const [draft, setDraft] = useState('');
+      const [comment, setComment] = useState('');
+      const fields = (text: string, generalBody: string) => ({
+        ...(text ? { 'rework:instruction': text } : {}), ...(generalBody ? { generalBody } : {}),
+      });
       return (
         <div>
           <div>Human gate panel</div>
           <input
             aria-label="gate rework draft"
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              onDraftChange?.(gateId, fields(event.target.value, comment));
+            }}
           />
+          <button type="button" onClick={() => onDraftSubmitted?.(gateId, fields(draft, ''), 'our-command')}>Submit test draft</button>
+          <input aria-label="general comment" value={comment} onChange={event => {
+            setComment(event.target.value);
+            onDraftChange?.(gateId, fields(draft, event.target.value));
+          }} />
           <button type="button" onClick={() => onTakeoverStarted?.({ mode: 'local' })}>
             Start local takeover
           </button>
@@ -478,6 +493,170 @@ describe('RunDetailView takeover navigation', () => {
     document.body.innerHTML = '';
   });
 
+  it('retains the same editor on a direct Simple entry and round trip through Classic', async () => {
+    vi.mocked(apiRequest).mockImplementation(async path => {
+      if (path === '/runs/run-1') return { ...buildGateRunResponse(), status: 'human_takeover' };
+      if (path === '/runs/run-1/nodes') return [];
+      return [];
+    });
+    const view = (simple: boolean) => <MemoryRouter><RunDetailView runId="run-1" simple={simple} /></MemoryRouter>;
+    const { rerender } = render(view(true));
+    fireEvent.click(await screen.findByRole('button', { name: /show changes/i }));
+    fireEvent.change(screen.getByLabelText('editor draft'), { target: { value: 'keep me' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Open Gate' }));
+    expect(await screen.findByText('Human gate panel')).toBeVisible();
+    rerender(view(false));
+    rerender(view(true));
+    fireEvent.click(await screen.findByRole('button', { name: /show changes/i }));
+    expect(screen.getByLabelText('editor draft')).toHaveValue('keep me');
+    expect(keepAliveProbe.runCodeEditorMounts).toBe(1);
+  });
+
+  it('keeps confirmed steps during a temporary nodes failure', async () => {
+    vi.useFakeTimers();
+    try {
+      let available = true;
+      vi.mocked(apiRequest).mockImplementation(async path => {
+        if (path === '/runs/run-1') return { ...buildRunResponse(), status: 'running', current_node_id: 'new-node' };
+        if (path === '/runs/run-1/nodes') {
+          if (!available) throw { status: 503 };
+          return [{ node_id: 'old-node', status: 'succeeded', node_kind: 'command', node_execution_id: 'old-1', current_line: true }];
+        }
+        return [];
+      });
+      render(<MemoryRouter><RunDetailView runId="run-1" simple /></MemoryRouter>);
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(screen.getByText('old-node')).toBeInTheDocument();
+      available = false;
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      expect(screen.getByText('old-node')).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      available = true;
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['conflict', 'invalid', 'cancelled', 'applied'])('dismisses only the visible comment before %s', async finalStatus => {
+    vi.useFakeTimers();
+    try {
+      let open = true;
+      let status = 'accepted';
+      vi.mocked(apiRequest).mockImplementation(async path => {
+        if (path === '/runs/run-1') return open ? buildGateRunResponse() : { ...buildRunResponse(), status: 'running' };
+        if (path === '/gates/gate-1/commands/our-command') return { gate_id: 'gate-1', command_id: 'our-command', status };
+        return [];
+      });
+      render(<MemoryRouter><RunDetailView runId="run-1" simple /></MemoryRouter>);
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      fireEvent.click(screen.getByRole('button', { name: 'Open Gate' }));
+      fireEvent.change(screen.getByLabelText('gate rework draft'), { target: { value: 'submitted' } });
+      fireEvent.change(screen.getByLabelText('general comment'), { target: { value: 'independent' } });
+      fireEvent.click(screen.getByText('Submit test draft'));
+      open = false;
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(screen.getByDisplayValue('independent')).toHaveAttribute('readonly');
+      fireEvent.click(document.querySelector('.ant-alert-close-icon')!);
+      status = finalStatus;
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      expect(screen.queryByDisplayValue('independent')).toBeNull();
+      if (status === 'applied') expect(screen.queryByDisplayValue('submitted')).toBeNull();
+      else expect(screen.getByDisplayValue('submitted')).toHaveAttribute('readonly');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['applied', 'conflict', 'new-edit', 'new-comment', 'accepted'])('tracks the exact submitted Gate draft after closure: %s', async state => {
+    vi.useFakeTimers();
+    try {
+      let open = true;
+      vi.mocked(apiRequest).mockImplementation(async path => {
+        if (path === '/runs/run-1') return open ? buildGateRunResponse() : { ...buildRunResponse(), status: 'running' };
+        if (path === '/gates/gate-1/commands/our-command') {
+          return { gate_id: 'gate-1', command_id: 'our-command', status: state === 'new-comment' || state === 'new-edit' ? 'applied' : state };
+        }
+        return [];
+      });
+      render(<MemoryRouter><RunDetailView runId="run-1" simple /></MemoryRouter>);
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      fireEvent.click(screen.getByRole('button', { name: 'Open Gate' }));
+      const field = screen.getByLabelText('gate rework draft');
+      fireEvent.change(field, { target: { value: 'rework note' } });
+      const other = screen.getByLabelText('general comment');
+      if (state === 'accepted') fireEvent.change(other, { target: { value: 'independent' } });
+      fireEvent.click(screen.getByText('Submit test draft'));
+      if (state === 'new-comment') fireEvent.change(other, { target: { value: 'independent' } });
+      if (state === 'new-edit') fireEvent.change(field, { target: { value: 'later change' } });
+      open = false;
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      await act(() => vi.advanceTimersByTimeAsync(5));
+      if (state !== 'new-edit') expect(vi.mocked(apiRequest).mock.calls
+        .filter(([path]) => path.endsWith('/commands/our-command'))).toHaveLength(1);
+      expect(screen.queryByLabelText('gate rework draft')).toBeNull();
+      if (state === 'applied') expect(screen.queryByDisplayValue('rework note')).toBeNull();
+      else if (state === 'new-comment' || state === 'accepted') expect(screen.getByDisplayValue('independent')).toHaveAttribute('readonly');
+      else expect(screen.getByDisplayValue(state === 'new-edit' ? 'later change' : 'rework note')).toHaveAttribute('readonly');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps unsent text after external resolution and clears the whole view on revocation', async () => {
+    vi.useFakeTimers();
+    try {
+      let state = 'human_takeover';
+      vi.mocked(apiRequest).mockImplementation(async path => {
+        if (path !== '/runs/run-1') return [];
+        if (state === 'denied') throw Object.assign(new Error('denied'), { status: 403 });
+        return state === 'human_takeover' ? { ...buildGateRunResponse(), status: state } : { ...buildRunResponse(), status: state };
+      });
+      render(<MemoryRouter><RunDetailView runId="run-1" simple /></MemoryRouter>);
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      fireEvent.click(screen.getByRole('button', { name: /show changes/i }));
+      fireEvent.change(screen.getByLabelText('editor draft'), { target: { value: 'code edit' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Open Gate' }));
+      fireEvent.change(screen.getByLabelText('gate rework draft'), { target: { value: 'rework note' } });
+      state = 'running';
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      expect(screen.queryByLabelText('gate rework draft')).toBeNull();
+      expect(screen.getByDisplayValue('rework note')).toHaveAttribute('readonly');
+      fireEvent.click(screen.getByRole('button', { name: /show changes/i }));
+      expect(screen.getByLabelText('editor draft')).toHaveValue('code edit');
+      state = 'denied';
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      expect(screen.getByText('Run removed or access denied')).toBeVisible();
+      expect(screen.queryByDisplayValue('rework note')).toBeNull();
+      expect(screen.queryByDisplayValue('code edit')).toBeNull();
+      expect(screen.queryByTestId('simple-run')).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not request the external check or journal while Simple is hidden', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(apiRequest).mockImplementation(async path => {
+        if (path === '/runs/run-1') return { ...buildRunResponse(), current_node_id: 'check', status: 'waiting_external_gate' };
+        if (path === '/runs/run-1/nodes') return [{ node_id: 'check', node_execution_id: 'attempt', node_kind: 'external_gate' }];
+        if (path.includes('/external-gates?')) return [{ id: 'check-id', status: 'WAITING' }];
+        return [];
+      });
+      const reads = () => vi.mocked(apiRequest).mock.calls.filter(([path]) => path.includes('/external-gates'));
+      const view = (simple: boolean) => <MemoryRouter><RunDetailView runId="run-1" simple={simple} /></MemoryRouter>;
+      const { rerender } = render(view(false));
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(reads()).toHaveLength(0);
+      rerender(view(true));
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(reads().map(([path]) => path)).toEqual([
+        '/runs/run-1/external-gates?nodeExecutionId=attempt', '/external-gates/executions/check-id/exchanges',
+      ]);
+      rerender(view(false));
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(reads()).toHaveLength(2);
+      rerender(view(true));
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(reads()).toHaveLength(4);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('opens the existing Code tab after local takeover starts', async () => {
     mockGateRunApi();
     renderView();
@@ -594,6 +773,7 @@ describe('RunDetailView run summary', () => {
 
   it('hides retry action when backend retryable codes exclude failed error', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1/diagnosis') return { retryable: false, recoverable: false };
       if (path === '/runs/run-1') {
         return {
           ...buildRunResponse(),
@@ -721,6 +901,7 @@ describe('RunDetailView repeat run', () => {
 
   function mockRunApi(run: Record<string, unknown>): void {
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1/diagnosis') return { retryable: false, recoverable: false, republishable: true };
       if (path === '/runs/run-1') return run;
       if (path === '/runs/run-1/nodes') return [];
       if (path === '/settings/runtime') return { workspace_root: '/tmp/workspace' };
@@ -917,6 +1098,7 @@ describe('RunDetailView cleared run', () => {
 
   it('shows the cleared badge, disables node retry, and keeps the full-flow restart', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1/diagnosis') return { retryable: false, recoverable: false };
       if (path === '/runs/run-1') {
         return {
           ...buildRunResponse(),
@@ -955,6 +1137,7 @@ describe('RunDetailView cleared run', () => {
 
   it('keeps node retry enabled for a non-cleared failed run', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1/diagnosis') return { retryable: true, recoverable: false, code: 'AGENT_EXECUTION_FAILED' };
       if (path === '/runs/run-1') {
         return {
           ...buildRunResponse(),
@@ -1008,6 +1191,7 @@ describe('RunDetailView cleared run actions', () => {
 
   function mockClearedRunApi(run: Record<string, unknown>): void {
     vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1/diagnosis') return { retryable: false, recoverable: false, republishable: false };
       if (path === '/runs/run-1') return run;
       if (path === '/runs/run-1/nodes') return [];
       if (path === '/settings/runtime') return { workspace_root: '/tmp/workspace' };

@@ -9,6 +9,7 @@ interface GateClarificationHistoryProps {
   runId: string;
   executionId: string;
   revision?: unknown;
+  active?: boolean;
   onAnswered?: () => void;
 }
 
@@ -16,9 +17,9 @@ export function GateClarificationHistory(props: GateClarificationHistoryProps): 
   return <ClarificationHistory key={JSON.stringify([props.runId, props.executionId])} {...props} />;
 }
 
-function ClarificationHistory({ runId, executionId, revision, onAnswered }: GateClarificationHistoryProps): JSX.Element {
+function ClarificationHistory({ runId, executionId, revision, active = true, onAnswered }: GateClarificationHistoryProps): JSX.Element {
   const { t } = useTranslation();
-  const { gates, error } = useGateClarificationHistory(runId, executionId, revision);
+  const { gates, error } = useGateClarificationHistory(runId, executionId, revision, active);
   const [selected, setSelected] = useState<string>();
 
   if (error) return <Alert type="error" showIcon message={t('clarification.loadFailed')} description={error.message} />;
@@ -36,7 +37,7 @@ function ClarificationHistory({ runId, executionId, revision, onAnswered }: Gate
           date: gate.opened_at ? new Date(gate.opened_at).toLocaleString() : '',
         }),
         extra: <StatusTag value={gate.status} />,
-        children: <GateClarificationPanel gateId={gate.gate_id} runId={runId} active={selected === gate.gate_id}
+        children: <GateClarificationPanel gateId={gate.gate_id} runId={runId} active={active && selected === gate.gate_id}
           onAnswered={onAnswered} />,
       }))}
     />

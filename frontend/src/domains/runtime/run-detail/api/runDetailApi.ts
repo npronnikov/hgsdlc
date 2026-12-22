@@ -128,16 +128,17 @@ export { fetchPrStates } from '@domains/runtime/lib';
 
 // ───────── GET: node artifacts list + content ─────────
 
-export function fetchNodeArtifacts(runId: string): Promise<NodeArtifact[]> {
-  return apiRequest<NodeArtifact[]>(`/runs/${runId}/artifacts`);
+export function fetchNodeArtifacts(runId: string, signal?: AbortSignal): Promise<NodeArtifact[]> {
+  return apiRequest<NodeArtifact[]>(`/runs/${runId}/artifacts`, { signal });
 }
 
 export function fetchArtifactContent(
   runId: string,
   artifactVersionId: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   return apiRequest<{ content?: string }>(
-    `/runs/${runId}/artifacts/${artifactVersionId}/content`,
+    `/runs/${runId}/artifacts/${artifactVersionId}/content`, { signal },
   ).then((response) => String(response?.content || ''));
 }
 

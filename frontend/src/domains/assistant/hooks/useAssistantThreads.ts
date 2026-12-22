@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -19,7 +19,7 @@ import { buildBenchmarkChanges } from '../model/benchmarkLiveState';
 import { readChatModels, writeChatModelOptions } from '../model/chatModelsCache';
 import { prefetchChatModels } from './chatModelsPrefetch';
 import type { AssistantMode } from './useAssistantMode';
-import { isAbort, nowIso } from './assistantThreadStore';
+import { accessDenied, isAbort, nowIso } from './assistantThreadStore';
 
 /** 'context' — чаты текущего contextKey (null-ключ = общие); 'all' — все чаты юзера. */
 export type AssistantScope = 'context' | 'all';
@@ -27,6 +27,7 @@ export type AssistantScope = 'context' | 'all';
 // Chat-mode engine: conversation list, message hydration, streaming send, new/select/delete. Gate-mode effects no-op.
 export interface UseAssistantThreadsArgs {
   mode: AssistantMode;
+  visible?: boolean;
   resolving: boolean;
   isTyping: boolean;
   pageCtx: DerivedPageContext;
@@ -38,6 +39,7 @@ export interface UseAssistantThreadsArgs {
   activeConversationId: string | null;
   setActiveConversationId: (id: string | null) => void;
   setDraft: (value: string) => void;
+  restoreDraft?: (text: string, id: string | null) => void;
   threadsRef: MutableRefObject<Map<string, ChatMessage[]>>;
   abortRef: MutableRefObject<AbortController | null>;
   activeThreadKeyRef: MutableRefObject<string>;
@@ -76,6 +78,7 @@ export interface UseAssistantThreads {
 
 export function useAssistantThreads({
   mode,
+  visible = true,
   resolving,
   isTyping,
   pageCtx,
@@ -85,6 +88,7 @@ export function useAssistantThreads({
   activeConversationId,
   setActiveConversationId,
   setDraft,
+  restoreDraft,
   threadsRef,
   abortRef,
   activeThreadKeyRef,
@@ -95,6 +99,10 @@ export function useAssistantThreads({
   const { t } = useTranslation();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [listReady, setListReady] = useState(false);
+  const listDenied = useRef(false);
+  const retryList = useRef<ReturnType<typeof setTimeout>>();
+  const [historyReady, setHistoryReady] = useState(false);
 
   // ─── Cursor pagination (#18) ───
   // Refs hold live cursors (read inside loadMore without re-creating the callback each page).
@@ -140,6 +148,7 @@ export function useAssistantThreads({
     [activeConversationId],
   );
   useEffect(() => {
+    if (!visible) return;
     if (mode !== 'chat') {
       setModelOptions([]);
       setModelState('');
@@ -177,7 +186,7 @@ export function useAssistantThreads({
     if (!modelPickRef.current.get(activeConversationId) && seeded?.currentModelId) {
       setModelState(seeded.currentModelId);
     }
-    if (isTyping) return;
+    if (isTyping || !historyReady) return;
     let active = true;
     const controller = new AbortController();
     void fetchAssistantChatModels(activeConversationId, controller.signal)
@@ -197,16 +206,18 @@ export function useAssistantThreads({
       active = false;
       controller.abort();
     };
-  }, [mode, activeConversationId, isTyping]);
+  }, [visible, mode, activeConversationId, isTyping, historyReady]);
 
   // Refs guard "Load more" against double-fetch (the loadingMore* state is async, so two clicks in one cycle both pass).
   const loadingMoreConvRef = useRef(false);
   const loadingMoreMsgRef = useRef(false);
-  // In-flight lazy create in send: a sync guard (isTyping re-renders too late to block a second send).
-  const creatingRef = useRef(false);
-  // Mirrors the load effect's active flag for loadMoreConversations (loadMoreMessages is guarded by activeThreadKeyRef).
-  const mountedRef = useRef(true);
-  useEffect(() => () => { mountedRef.current = false; }, []);
+  // Pagination, rename and deletion belong to this window's session/Run.
+  const lifetime = useRef<AbortController>();
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    return () => controller.abort();
+  }, []);
 
   // Live prop mirrors for post-await stale checks: a create/loadMore resolving after
   // the context or selection moved on must not hijack the panel (synced in render —
@@ -217,40 +228,53 @@ export function useAssistantThreads({
   activeConversationIdRef.current = activeConversationId;
   const listFilterRef = useRef('');
   listFilterRef.current = scope === 'context' && contextKey ? contextKey : '';
-  // The hydration effect reads the live typing flag through a ref: with isTyping
-  // in its deps its own setIsTyping(true) would re-run it and double-fetch.
-  const isTypingRef = useRef(isTyping);
-  isTypingRef.current = isTyping;
-
   // ───────── CHAT mode: load the conversation list (context-filtered in scope 'context') ─────────
   useEffect(() => {
     if (!listEnabled) return;
     let active = true;
     const controller = new AbortController();
     setConversationsLoading(true);
+    setListReady(false);
+    listDenied.current = false;
     setError(null);
     // Смена scope/contextKey только рефетчит список: идущий ход живёт в своём кэше
     // (#19) и не рвётся навигацией; аборт делает только смена выбора треда.
     loadingMoreConvRef.current = false;
     setLoadingMoreConversations(false);
     const filter = scope === 'context' && contextKey ? { contextKey } : {};
-    void (async () => {
+    const loadList = async (mayRetry: boolean) => {
       try {
         const page = await listConversations({ ...filter, signal: controller.signal });
         if (!active) return;
         const list = page.items;
+        setListReady(true);
+        setError(null);
         setConversations(list);
         conversationsCursorRef.current = page.nextCursor;
         setHasMoreConversations(page.nextCursor !== null);
         // Пустой список = пустая панель с живым input (чат создаётся лениво в send).
         if (scope === 'context') setActiveConversationId(list[0]?.id ?? null);
       } catch (e) {
-        if (active && !isAbort(e)) setError(t('assistant.failedToLoadConversations'));
+        if (!active || isAbort(e)) return;
+        setConversations([]);
+        setHasMoreConversations(false);
+        setActiveConversationId(null);
+        setError(t('assistant.failedToLoadConversations'));
+        listDenied.current = accessDenied(e);
+        if (!listDenied.current && mayRetry) {
+          retryList.current = setTimeout(() => {
+            if (!active) return;
+            setConversationsLoading(true);
+            void loadList(false);
+          }, 3000);
+        }
       } finally {
         if (active) setConversationsLoading(false);
       }
-    })();
+    };
+    void loadList(true);
     return () => {
+      clearTimeout(retryList.current);
       active = false;
       controller.abort();
     };
@@ -260,10 +284,11 @@ export function useAssistantThreads({
   // hydratedKeyRef: сбросы (abort/error/typing) только при СМЕНЕ выбора; флаг
   // isTyping не драйвит эффект — конец хода не сбрасывает ошибку завершившегося turn'а.
   const hydratedKeyRef = useRef<string>('');
-  useEffect(() => {
+  useLayoutEffect(() => {
     const key = `chat:${activeConversationId ?? 'none'}`;
     if (mode !== 'chat') {
       hydratedKeyRef.current = '';
+      setHistoryReady(false);
       return;
     }
     const selectionChanged = hydratedKeyRef.current !== key;
@@ -271,14 +296,16 @@ export function useAssistantThreads({
     // Навигация/ленивое создание переключает выбор ПОД идущим ходом (в т.ч. на
     // пустой контекст) — не рвём контроллер и не гасим typing; аборт делает
     // только явная смена выбора (selectConversation/newChat/clear).
-    const turnInFlight = isTypingRef.current;
+    // A cancelled history fetch is not a running turn. Only a live send/create
+    // owns typing after a switch through Gate.
+    const turnInFlight = abortRef.current && !abortRef.current.signal.aborted;
     if (selectionChanged && !turnInFlight) {
-      abortRef.current?.abort();
-      setError(null);
+      if (activeConversationId) setError(null);
       setIsTyping(false);
     }
     // Нулевой выбор (пустой контекст/удаление последнего чата) — пустая панель.
     if (!activeConversationId) {
+      setHistoryReady(true);
       setMessages([]);
       setHasMoreMessages(false);
       return;
@@ -286,6 +313,7 @@ export function useAssistantThreads({
 
     const cached = threadsRef.current.get(activeConversationId);
     if (cached) {
+      setHistoryReady(true);
       setMessages(cached);
       // Restore this thread's pagination position from the per-conversation cursor.
       setHasMoreMessages((messageCursorsRef.current.get(activeConversationId) ?? null) !== null);
@@ -293,6 +321,9 @@ export function useAssistantThreads({
     }
     let active = true;
     const controller = new AbortController();
+    setHistoryReady(false);
+    setMessages([]);
+    setHasMoreMessages(false);
     setIsTyping(true);
     // Page 1 = newest N, ascending; nextCursor leads into the past (LC-3).
     void fetchConversationMessages(activeConversationId, { signal: controller.signal })
@@ -302,6 +333,7 @@ export function useAssistantThreads({
         threadsRef.current.set(activeConversationId, history);
         messageCursorsRef.current.set(activeConversationId, page.nextCursor);
         setMessages(history);
+        setHistoryReady(true);
         setHasMoreMessages(page.nextCursor !== null);
       })
       .catch((e) => {
@@ -309,69 +341,51 @@ export function useAssistantThreads({
       })
       .finally(() => {
         // Typing может принадлежать фоновому ходу другого треда — не гасим чужой.
-        if (active && !turnInFlight) setIsTyping(false);
+        if (active && !abortRef.current) setIsTyping(false);
       });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [mode, activeConversationId, abortRef, threadsRef, activeThreadKeyRef, isTypingRef, setMessages, setIsTyping, setError, t]);
+  }, [mode, activeConversationId, abortRef, threadsRef, setMessages, setIsTyping, setError, t]);
 
-  // Apply a chunk to thread k's placeholder; a switched-away thread touches only its cache (#19).
-  const appendChunk = useCallback(
-    (k: string, placeholderId: string, chunk: string) => {
-      if (activeThreadKeyRef.current === k) {
-        setMessages((prev) => {
-          const next = prev.map((m) =>
-            m.id === placeholderId ? { ...m, text: m.text + chunk } : m,
-          );
-          threadsRef.current.set(k, next);
-          return next;
-        });
-      } else {
-        const cached = threadsRef.current.get(k) ?? [];
-        threadsRef.current.set(
-          k,
-          cached.map((m) => (m.id === placeholderId ? { ...m, text: m.text + chunk } : m)),
-        );
-      }
-    },
-    [activeThreadKeyRef, threadsRef, setMessages],
-  );
+  const streaming = useRef<{ id: string; controller: AbortController }>();
+  const revokeHistory = useCallback((id: string) => {
+    threadsRef.current.delete(id);
+    messageCursorsRef.current.delete(id);
+    const turn = streaming.current;
+    if (turn?.id === id && abortRef.current === turn.controller) {
+      turn.controller.abort();
+      abortRef.current = null;
+      setIsTyping(false);
+    }
+    if (activeThreadKeyRef.current === id) {
+      setMessages([]);
+      setHasMoreMessages(false);
+      setHistoryReady(false);
+    }
+  }, [threadsRef, abortRef, activeThreadKeyRef, setIsTyping, setMessages]);
 
-  /** Drop an empty placeholder left by an aborted/errored stream (#19). */
-  const dropEmptyPlaceholder = useCallback(
-    (k: string, placeholderId: string) => {
-      if (activeThreadKeyRef.current === k) {
-        setMessages((prev) => {
-          const next = prev.filter((m) => !(m.id === placeholderId && m.text === ''));
-          if (next.length !== prev.length) threadsRef.current.set(k, next);
-          return next;
-        });
-      } else {
-        const cached = threadsRef.current.get(k);
-        if (!cached) return;
-        const next = cached.filter((m) => !(m.id === placeholderId && m.text === ''));
-        if (next.length !== cached.length) threadsRef.current.set(k, next);
-      }
-    },
-    [activeThreadKeyRef, threadsRef, setMessages],
-  );
+  // Update the cache first. React can defer or replay a state updater after
+  // a different conversation has become visible.
+  const updateThread = useCallback((key: string, update: (messages: ChatMessage[]) => ChatMessage[]) => {
+    const existing = threadsRef.current.get(key);
+    if (!existing) return;
+    const next = update(existing);
+    threadsRef.current.set(key, next);
+    if (activeThreadKeyRef.current === key) setMessages(next);
+  }, [activeThreadKeyRef, threadsRef, setMessages]);
 
+  const readOnly = conversations.some(c => c.id === activeConversationId && c.kind === 'GATE');
+  const ready = listReady && historyReady && !readOnly && !resolving;
   const send = useCallback(
     async (text: string) => {
       const trimmed = text.trim();
-      if (!trimmed || isTyping || resolving || creatingRef.current) return;
-      if (mode !== 'chat') return;
-      // GATE conversations are read-only from the assistant surface; the input is
-      // disabled for them, this is a defensive net against any stray invocation.
-      const activeConv = conversations.find((c) => c.id === activeConversationId);
-      if (activeConv?.kind === 'GATE') return;
+      if (!trimmed || isTyping || !ready || mode !== 'chat' || abortRef.current) return;
 
       // Ленивое создание: пустой контекст → чат создаётся первым сообщением.
       let conversationId = activeConversationId;
       if (!conversationId) {
-        creatingRef.current = true;
         const createController = new AbortController();
         // Как в newChat: смена выбора/действие панели могут отменить идущий create.
         abortRef.current = createController;
@@ -381,6 +395,7 @@ export function useAssistantThreads({
         try {
           const created = await createConversation(contextKey ?? undefined, createController.signal);
           // Контекст или выбор ушли вперёд (навигация/newChat) — протухший create отбрасываем.
+          if (createController.signal.aborted || abortRef.current !== createController) return;
           if (contextKeyRef.current !== ctxAtSend || activeConversationIdRef.current !== selectionAtSend) {
             setIsTyping(false);
             return;
@@ -402,11 +417,14 @@ export function useAssistantThreads({
           setActiveConversationId(conversationId);
         } catch (e) {
           // Серверное сообщение (например, кап 20) информативнее generic-строки.
-          if (!isAbort(e)) setError((e as Error)?.message || t('assistant.failedToCreateConversation'));
-          setIsTyping(false);
+          if (!createController.signal.aborted && !isAbort(e)) {
+            if (accessDenied(e)) setListReady(false);
+            setError((e as Error)?.message || t('assistant.failedToCreateConversation'));
+            restoreDraft?.(text, null);
+          }
+          if (abortRef.current === createController) setIsTyping(false);
           return;
         } finally {
-          creatingRef.current = false;
           if (abortRef.current === createController) abortRef.current = null;
         }
       }
@@ -415,25 +433,15 @@ export function useAssistantThreads({
       setError(null);
       const k = conversationId;
       const userMsg: ChatMessage = { id: uuidv4(), role: 'user', text: trimmed };
-      setMessages((prev) => {
-        const next = [...prev, userMsg];
-        threadsRef.current.set(k, next);
-        return next;
-      });
-      setDraft('');
-      setIsTyping(true);
-
       const controller = new AbortController();
       abortRef.current = controller;
+      streaming.current = { id: k, controller };
       const placeholderId = uuidv4();
-      setMessages((prev) => {
-        const next = [
-          ...prev,
-          { id: placeholderId, role: 'assistant', text: '' } as ChatMessage,
-        ];
-        threadsRef.current.set(k, next);
-        return next;
-      });
+      updateThread(k, previous => [...previous, userMsg, { id: placeholderId, role: 'assistant', text: '' }]);
+      const dropEmptyPlaceholder = () => updateThread(k, messages =>
+        messages.filter(m => !(m.id === placeholderId && m.text === '')));
+      setDraft('');
+      setIsTyping(true);
 
       // Consumed only when the turn reached the agent (a chunk or {done}); a pre-agent failure keeps the pick.
       let turnReachedAgent = false;
@@ -450,52 +458,64 @@ export function useAssistantThreads({
           if (controller.signal.aborted) return;
           if (event.type === 'message' && typeof event.text === 'string') {
             turnReachedAgent = true;
-            appendChunk(k, placeholderId, event.text);
+            const chunk = event.text;
+            updateThread(k, messages => messages.map(m =>
+              m.id === placeholderId ? { ...m, text: m.text + chunk } : m));
           } else if (event.type === 'done') {
             turnReachedAgent = true;
           } else if (event.type === 'error') {
             // Деталь от агента (например, "ACP agent error -32603: Internal error") —
             // второй строкой под нашим человекочитаемым сообщением.
             const base = event.message || event.code || t('assistant.streamFailed');
+            restoreDraft?.(text, k);
             setError(event.detail ? `${base}\n${event.detail}` : base);
             // Симметрично catch-abort: убираем пустой плейсхолдер (#19).
-            dropEmptyPlaceholder(k, placeholderId);
+            dropEmptyPlaceholder();
           }
           // 'ping' = heartbeat keepalive (no-op); 'done' resolves streamAssistantChat, isTyping cleared in finally.
         });
         if (!controller.signal.aborted && !finished) {
           // Транспорт оборвался до {done}/{error} (прокси/таймаут на середине хода).
+          if (!turnReachedAgent) restoreDraft?.(text, k);
           setError(t('assistant.streamFailed'));
-          dropEmptyPlaceholder(k, placeholderId);
+          dropEmptyPlaceholder();
         }
       } catch (e) {
-        if (!isAbort(e)) {
+        if (!controller.signal.aborted && !isAbort(e)) {
+          if (!turnReachedAgent) restoreDraft?.(text, k);
           setError((e as Error)?.message ?? t('assistant.requestFailed'));
+          if (accessDenied(e)) {
+            revokeHistory(k);
+            return;
+          }
         }
         // All three error paths (abort / in-band error event / thrown error) drop
         // the empty placeholder symmetrically (#19); no-op if partial text arrived.
-        dropEmptyPlaceholder(k, placeholderId);
+        dropEmptyPlaceholder();
       } finally {
         // A completed turn consumes the pick: the post-turn refetch adopts the
         // session's authoritative current model (self-heals a silently skipped one).
+        if (streaming.current?.controller === controller) streaming.current = undefined;
         if (turnReachedAgent) modelPickRef.current.delete(k);
         // The backward cursor (into the past) never re-fetches the optimistic
         // tail, so the pagination position survives a send (LC-3). A turn ending
         // in the background (panel moved to another context) still owns typing
         // until a later action replaced the controller.
-        if (activeThreadKeyRef.current === k || abortRef.current === controller) {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
           setIsTyping(false);
         }
-        if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [isTyping, resolving, mode, activeConversationId, contextKey, conversations, pageCtx, model, setDraft, threadsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setError, setActiveConversationId, appendChunk, dropEmptyPlaceholder, adoptPendingPick, t],
+    [isTyping, ready, mode, activeConversationId, contextKey, pageCtx, model, setDraft, restoreDraft,
+      threadsRef, abortRef, revokeHistory, setIsTyping, setError, setActiveConversationId, updateThread, adoptPendingPick, t],
   );
 
   const selectConversation = useCallback(
     (id: string) => {
       if (!listEnabled) return;
       abortRef.current?.abort();
+      abortRef.current = null;
       setIsTyping(false);
       setError(null);
       setActiveConversationId(id);
@@ -505,15 +525,17 @@ export function useAssistantThreads({
   );
 
   const newChat = useCallback(async () => {
-    if (!listEnabled) return;
+    if (!listEnabled || listDenied.current || conversationsLoading) return;
+    clearTimeout(retryList.current);
     abortRef.current?.abort();
-    setIsTyping(false);
+    setIsTyping(true);
     setError(null);
     const controller = new AbortController();
     // Register the create controller so a follow-up action can abort an in-flight create.
     abortRef.current = controller;
     try {
       const created = await createConversation(contextKey ?? undefined, controller.signal);
+      if (controller.signal.aborted || contextKeyRef.current !== contextKey) return;
       // Как в ленивом send: pick из пустой панели до создания уезжает в новый чат.
       adoptPendingPick(created.id);
       const fresh: ConversationSummary = {
@@ -523,6 +545,7 @@ export function useAssistantThreads({
         context_key: contextKey,
         updated_at: nowIso(),
       };
+      setListReady(true);
       setConversations((prev) => [fresh, ...prev]);
       threadsRef.current.set(created.id, []);
       messageCursorsRef.current.set(created.id, null);
@@ -530,11 +553,14 @@ export function useAssistantThreads({
       setMessages([]);
     } catch (e) {
       // Серверное сообщение (например, кап 20) информативнее generic-строки.
-      if (!isAbort(e)) setError((e as Error)?.message || t('assistant.failedToCreateConversation'));
+      if (!controller.signal.aborted && !isAbort(e)) setError((e as Error)?.message || t('assistant.failedToCreateConversation'));
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setIsTyping(false);
+      }
     }
-  }, [listEnabled, contextKey, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError, adoptPendingPick, t]);
+  }, [listEnabled, conversationsLoading, contextKey, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError, adoptPendingPick, t]);
 
   const clear = useCallback(async (): Promise<boolean> => {
     if (mode !== 'chat') return false;
@@ -542,13 +568,16 @@ export function useAssistantThreads({
     // pick the first remaining, or an empty panel (the next send creates lazily).
     if (!activeConversationId) return false;
     abortRef.current?.abort();
+    abortRef.current = null;
     setIsTyping(false);
     setError(null);
     const targetId = activeConversationId;
-    const controller = new AbortController();
+    const signal = lifetime.current?.signal;
     try {
-      await deleteConversation(targetId, controller.signal);
+      await deleteConversation(targetId, signal);
+      if (signal?.aborted) return false;
     } catch (e) {
+      if (signal?.aborted) return false;
       if (!isAbort(e)) {
         setError(t('assistant.failedToDeleteConversation'));
         // Delete failed: conversation still exists server-side and in the list.
@@ -571,9 +600,10 @@ export function useAssistantThreads({
       if (mode !== 'chat') return false;
       const trimmed = title.trim();
       if (!trimmed) return false;
-      const controller = new AbortController();
+      const signal = lifetime.current?.signal;
       try {
-        const updated = await renameConversationApi(id, trimmed, controller.signal);
+        const updated = await renameConversationApi(id, trimmed, signal);
+        if (signal?.aborted) return false;
         setConversations((prev) =>
           prev.map((c) =>
             c.id === id
@@ -583,15 +613,12 @@ export function useAssistantThreads({
         );
         return true;
       } catch (e) {
-        if (!isAbort(e)) setError(t('assistant.rename_error'));
+        if (!signal?.aborted && !isAbort(e)) setError(t('assistant.rename_error'));
         return false;
       }
     },
     [mode, setError, t],
   );
-
-  // Send is safe once the list has settled (lazy create covers a null selection).
-  const ready = !conversationsLoading;
 
   // ─── Load more conversations (#18): append the next (older) page ───
   const loadMoreConversations = useCallback(() => {
@@ -600,15 +627,15 @@ export function useAssistantThreads({
     if (!cursor || loadingMoreConvRef.current) return;
     loadingMoreConvRef.current = true;
     setLoadingMoreConversations(true);
-    const controller = new AbortController();
+    const signal = lifetime.current?.signal;
     // Страницу чужого фильтра (scope/contextKey сменились в полёте) не дописываем
     // и курсор нового контекста не затираем.
     const filterAtStart = listFilterRef.current;
-    const stale = () => listFilterRef.current !== filterAtStart;
+    const stale = () => signal?.aborted || listFilterRef.current !== filterAtStart;
     const filter = scope === 'context' && contextKey ? { contextKey } : {};
-    void listConversations({ ...filter, cursor, signal: controller.signal })
+    void listConversations({ ...filter, cursor, signal })
       .then((page) => {
-        if (!mountedRef.current || stale()) return;
+        if (stale()) return;
         // Conversations are newest-first; pages go older → append at the end.
         setConversations((prev) => {
           const seen = new Set(prev.map((c) => c.id));
@@ -618,13 +645,13 @@ export function useAssistantThreads({
         setHasMoreConversations(page.nextCursor !== null);
       })
       .catch((e) => {
-        if (mountedRef.current && !stale() && !isAbort(e)) setError(t('assistant.failedToLoadMoreConversations'));
+        if (!stale() && !isAbort(e)) setError(t('assistant.failedToLoadMoreConversations'));
       })
       .finally(() => {
         // List-эффект нового фильтра уже сбросил флаги — не мешаем новому циклу.
         if (stale()) return;
         loadingMoreConvRef.current = false;
-        if (mountedRef.current) setLoadingMoreConversations(false);
+        setLoadingMoreConversations(false);
       });
   }, [listEnabled, scope, contextKey, setConversations, setError, t]);
 
@@ -636,11 +663,13 @@ export function useAssistantThreads({
     loadingMoreMsgRef.current = true;
     setLoadingMoreMessages(true);
     const k = activeConversationId;
-    const controller = new AbortController();
-    void fetchConversationMessages(k, { cursor, signal: controller.signal })
+    const signal = lifetime.current?.signal;
+    void fetchConversationMessages(k, { cursor, signal })
       .then((page) => {
+        if (signal?.aborted) return;
         // Messages are oldest-first; pages go older → prepend at the top.
-        const cached = threadsRef.current.get(k) ?? [];
+        const cached = threadsRef.current.get(k);
+        if (!cached || messageCursorsRef.current.get(k) !== cursor) return;
         const merged = prependOlderMessages(cached, page.items);
         threadsRef.current.set(k, merged);
         messageCursorsRef.current.set(k, page.nextCursor);
@@ -652,13 +681,16 @@ export function useAssistantThreads({
         }
       })
       .catch((e) => {
-        if (!isAbort(e)) setError(t('assistant.failedToLoadMoreMessages'));
+        if (signal?.aborted || isAbort(e)) return;
+        if (accessDenied(e)) revokeHistory(k);
+        if (activeThreadKeyRef.current === k) setError(t('assistant.failedToLoadMoreMessages'));
       })
       .finally(() => {
+        if (signal?.aborted) return;
         loadingMoreMsgRef.current = false;
         setLoadingMoreMessages(false);
       });
-  }, [mode, activeConversationId, activeThreadKeyRef, threadsRef, setMessages, setError, t]);
+  }, [mode, activeConversationId, activeThreadKeyRef, threadsRef, setMessages, setError, revokeHistory, t]);
 
   return {
     conversations,

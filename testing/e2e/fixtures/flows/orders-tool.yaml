@@ -1,0 +1,28 @@
+id: orders-tool
+version: "0.1"
+canonical_name: orders-tool@0.1
+title: Проверить схему экспорта
+start_node_id: prepare
+failure_node_id: fail
+nodes:
+  - id: prepare
+    title: Проверить схему экспорта
+    type: command
+    execution_context: []
+    instruction: |
+      set -eu
+      orders-schema-check --input orders.csv
+    on_success:
+      transition: done
+  - id: done
+    title: Готово
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+  - id: fail
+    title: Ошибка
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

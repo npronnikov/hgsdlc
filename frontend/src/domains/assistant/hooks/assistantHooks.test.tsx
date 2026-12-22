@@ -1,7 +1,7 @@
 // Слитный сьют: 7 исходных файлов (рецепт merge-suites v2 + канонический мок-харнесс).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { DRAFT_PREFIX, readDraft, removeDraft, setChatNoneContext, threadKey, writeDraft } from './assistantThreadStore';
+import { DRAFT_PREFIX, readDraft, removeDraft, threadKey, writeDraft } from './assistantThreadStore';
 import { act, renderHook, waitFor, render } from '@testing-library/react';
 import { fetchCurrentGateId, fetchPendingProposals, fetchProposals, createConversation, deleteConversation, fetchAssistantChatModelCatalog, fetchAssistantChatModels, fetchConversationMessages, listConversations, streamAssistantMessage, askGate, fetchGateChat, fetchGateChatModels, fetchRunGates } from '../api';
 import type { ConversationCreated, ConversationSummary, RunGateSummary } from '../api';
@@ -12,7 +12,8 @@ import { streamAssistantEvents, unauthorizedError, type AssistantSseEvent } from
 import { getAssistantProposals, resetAssistantProposals, upsertAssistantProposal, type AssistantProposal, derivePageContext } from '../model';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import { useAssistantProposalEvents } from './useAssistantProposalEvents';
-import { useCallback, useState, useRef, type MutableRefObject } from 'react';
+import { useCallback, useState, useRef } from 'react';
+import { useAssistantChat } from './useAssistantChat';
 import { useAssistantThreads } from './useAssistantThreads';
 import type { UseAssistantThreads } from './useAssistantThreads';
 import type { ChatModelsResponse } from '@domains/runtime/gate';
@@ -74,7 +75,6 @@ vi.mock('react-router-dom', () => ({
 
 describe('assistantThreadStore.test', () => {
 afterEach(() => {
-  setChatNoneContext(null);
   sessionStorage.clear();
 });
 
@@ -84,8 +84,7 @@ describe('threadKey', () => {
   });
 
   it('namespaces the empty panel by the window context', () => {
-    setChatNoneContext('run:r1');
-    expect(threadKey('chat', null, null)).toBe('chat:none@run:r1');
+    expect(threadKey('chat', null, null, 'run:r1')).toBe('chat:none@run:r1');
   });
 
   it('falls back to a shared key without a context', () => {
@@ -93,28 +92,23 @@ describe('threadKey', () => {
   });
 
   it('keeps the gate branch context-free', () => {
-    setChatNoneContext('run:r1');
-    expect(threadKey('gate', 'g1', null)).toBe('gate:g1');
+    expect(threadKey('gate', 'g1', null, 'run:r1')).toBe('gate:g1');
     expect(threadKey('gate', null, null)).toBe('gate:__none__');
   });
 });
 
 describe('empty-panel draft', () => {
   it('does not leak from one screen context into another', () => {
-    setChatNoneContext('run:r1');
-    writeDraft(threadKey('chat', null, null), 'question about run A');
+    writeDraft(threadKey('chat', null, null, 'run:r1'), 'question about run A');
 
-    setChatNoneContext('flow-editor:f-1');
-    expect(readDraft(threadKey('chat', null, null))).toBeNull();
+    expect(readDraft(threadKey('chat', null, null, 'flow-editor:f-1'))).toBeNull();
 
-    setChatNoneContext('run:r1');
-    expect(readDraft(threadKey('chat', null, null))).toBe('question about run A');
+    expect(readDraft(threadKey('chat', null, null, 'run:r1'))).toBe('question about run A');
     expect(sessionStorage.getItem(`${DRAFT_PREFIX}chat:none@run:r1`)).toBe('question about run A');
   });
 
   it('removeDraft evicts the namespaced key', () => {
-    setChatNoneContext('run:r1');
-    const key = threadKey('chat', null, null);
+    const key = threadKey('chat', null, null, 'run:r1');
     writeDraft(key, 'draft');
     removeDraft(key);
     expect(readDraft(key)).toBeNull();
@@ -752,6 +746,73 @@ describe('useAssistantThreads send() contract', () => {
     expect(vi.mocked(streamAssistantMessage).mock.lastCall?.[1].model).toBe('qwen-plus');
   });
 
+  it.each([null, 'run:r-1'])('enables a confirmed new chat after a transient list failure in %s', async contextKey => {
+    vi.mocked(listConversations).mockRejectedValueOnce({ status: 503 });
+    const out = renderThreads({ contextKey });
+    await waitFor(() => expect(out.error).toBeTruthy());
+    expect(out.hook.ready).toBe(false);
+    await act(async () => out.hook.newChat());
+    expect(out.hook.ready).toBe(true);
+    await sendTurn(out, 'hello');
+    expect(vi.mocked(streamAssistantMessage).mock.calls[0]?.[0]).toBe('c-new');
+  });
+
+  it('evicts a denied history and prevents a late stream from restoring it', async () => {
+    const out = renderThreads();
+    await waitFor(() => expect(out.hook.hasMoreMessages).toBe(true));
+    const stream = deferred<boolean>();
+    vi.mocked(streamAssistantMessage).mockReturnValueOnce(stream.promise);
+    act(() => { void out.hook.send('hello'); });
+    vi.mocked(fetchConversationMessages).mockRejectedValueOnce({ status: 403 });
+    await act(async () => out.hook.loadMoreMessages());
+    expect(out.error).toBeTruthy();
+    expect(out.hook.ready).toBe(false);
+    expect(out.hook.hasMoreMessages).toBe(false);
+    const [, , signal, onEvent] = vi.mocked(streamAssistantMessage).mock.calls[0]!;
+    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      onEvent({ type: 'message', text: 'late' });
+      stream.resolve(false);
+    });
+    expect(out.messages).toEqual([]);
+  });
+
+  it('keeps the active thread on background denial and retains its cursor on 503', async () => {
+    const out = renderThreads();
+    await waitFor(() => expect(out.hook.hasMoreMessages).toBe(true));
+    const page = deferred<{ items: ChatMessage[]; nextCursor: string }>();
+    vi.mocked(fetchConversationMessages).mockReturnValueOnce(page.promise);
+    act(() => out.hook.loadMoreMessages());
+    await act(async () => out.hook.selectConversation('c2'));
+    await act(async () => page.reject({ status: 403 }));
+    expect(out.error).toBeFalsy();
+    expect(out.messages).toHaveLength(1);
+    vi.mocked(fetchConversationMessages).mockRejectedValueOnce({ status: 503 });
+    await act(async () => out.hook.loadMoreMessages());
+    expect(out.hook.hasMoreMessages).toBe(true);
+    expect(out.hook.ready).toBe(true);
+    await act(async () => out.hook.loadMoreMessages());
+    expect(out.messages).toHaveLength(2);
+    vi.mocked(fetchConversationMessages).mockRejectedValueOnce({ status: 403 });
+    await act(async () => out.hook.selectConversation('c1'));
+    expect(out.hook.ready).toBe(false);
+    expect(out.messages).toEqual([]);
+  });
+
+  it('does not restore an evicted history from an in-flight older page', async () => {
+    const out = renderThreads();
+    await waitFor(() => expect(out.hook.hasMoreMessages).toBe(true));
+    const page = deferred<{ items: ChatMessage[]; nextCursor: string }>();
+    vi.mocked(fetchConversationMessages).mockReturnValueOnce(page.promise);
+    act(() => out.hook.loadMoreMessages());
+    vi.mocked(streamAssistantMessage).mockRejectedValueOnce({ status: 403 });
+    await sendTurn(out, 'hello');
+    await act(async () => page.resolve({ items: [{ id: 'm0', role: 'user', text: 'older' }], nextCursor: 'another' }));
+    expect(out.messages).toEqual([]);
+    expect(out.hook.hasMoreMessages).toBe(false);
+    expect(out.hook.ready).toBe(false);
+  });
+
   it('keeps the backward cursor across a sent turn so older history stays loadable', async () => {
     const out = renderThreads();
     await waitFor(() => expect(out.hook.hasMoreMessages).toBe(true));
@@ -1047,7 +1108,6 @@ interface Props {
 
 interface Captured {
   hook: UseGateChat;
-  abortRef: MutableRefObject<AbortController | null>;
 }
 
 // Прокидывает пропсы в хук и позволяет менять их поверх рендера.
@@ -1060,7 +1120,6 @@ function renderGateChat(initial: Props): { current: Props; out: Captured; rerend
     const [, setIsTypingState] = useState(false);
     const [, setErrorState] = useState<string | null>(null);
     const threadsRef = useRef<Map<string, ChatMessage[]>>(new Map());
-    const abortRef = useRef<AbortController | null>(null);
     const activeThreadKeyRef = useRef<string>('');
     const setIsTyping = useCallback((v: boolean) => setIsTypingState(v), []);
     const setError = useCallback((e: string | null) => setErrorState(e), []);
@@ -1071,13 +1130,13 @@ function renderGateChat(initial: Props): { current: Props; out: Captured; rerend
       resolving: false,
       isTyping: false,
       threadsRef,
-      abortRef,
+      setDraft: () => {},
       activeThreadKeyRef,
       setMessages,
       setIsTyping,
       setError,
     });
-    Object.assign(out, { hook, abortRef });
+    Object.assign(out, { hook });
     return null;
   }
   const { rerender } = render(<Harness {...initial} />);
@@ -1099,18 +1158,6 @@ beforeEach(() => {
 });
 
 describe('useGateChat', () => {
-  it('entering gate mode does not abort a foreign (chat) stream', async () => {
-    const chatStream = new AbortController();
-    const h = renderGateChat({ mode: 'chat', gateId: null });
-    h.out.abortRef.current = chatStream;
-    act(() => {
-      Object.assign(h.current, { mode: 'gate', gateId: 'g-1' });
-      h.rerender();
-    });
-    await act(async () => {});
-    expect(chatStream.signal.aborted).toBe(false);
-  });
-
   it('switching gate rows resets model/session to the new gate session defaults', async () => {
     vi.mocked(fetchGateChatModels)
       .mockResolvedValueOnce(models({ current_model_id: 'm1', current_session_id: 's1' }))
@@ -1383,4 +1430,77 @@ describe('useRunGateRows auto-select state machine', () => {
     expect(h.out.rows[0]).toMatchObject({ label: 'Review changes.', conversationId: 'c-1' });
   });
 });
+});
+
+describe('Run and Gate chat isolation', () => {
+  function mount() {
+    vi.mocked(askGate).mockClear();
+    vi.mocked(listConversations).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(fetchGateChat).mockResolvedValue([]);
+    vi.mocked(fetchGateChatModels).mockResolvedValue({ available_models: [], available_sessions: [] });
+    vi.mocked(fetchAssistantChatModelCatalog).mockResolvedValue({ available_models: [], available_sessions: [] });
+    return renderHook(({ gateId }: { gateId: string | null }) => useAssistantChat({
+      mode: gateId ? 'gate' : 'chat', gateId, runId: 'r1', contextKey: 'run:r1',
+      scope: 'context', resolving: false, pageCtx: derivePageContext('/run-console', '?runId=r1'), listEnabled: true,
+    }), { initialProps: { gateId: 'direct' } as { gateId: string | null } });
+  }
+
+  it('entering Gate does not abort a live Run stream and later restores its complete reply', async () => {
+    const { result, rerender } = mount();
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    rerender({ gateId: null });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    vi.mocked(createConversation).mockResolvedValueOnce({
+      id: 'turn', title: null, kind: 'ASSISTANT', context_key: 'run:r1', created_at: '', updated_at: '',
+    });
+    let finish!: () => void;
+    vi.mocked(streamAssistantMessage).mockImplementationOnce((_id, _ctx, _signal, onEvent) =>
+      new Promise(resolve => {
+        finish = () => { onEvent({ type: 'message', text: 'answer' }); resolve(true); };
+      }));
+    act(() => result.current.send('question'));
+    await waitFor(() => expect(finish).toBeDefined());
+    const signal = vi.mocked(streamAssistantMessage).mock.calls.at(-1)![2];
+    rerender({ gateId: 'direct' });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(signal.aborted).toBe(false);
+    await act(async () => finish());
+    expect(result.current.messages).toEqual([]);
+    rerender({ gateId: null });
+    expect(result.current.messages.map(m => m.text)).toEqual(['question', 'answer']);
+    expect(result.current.isTyping).toBe(false);
+  });
+
+  it('displays the direct Gate reply with no Run threads and restores rejected text', async () => {
+    vi.mocked(askGate).mockResolvedValueOnce('response').mockRejectedValueOnce({ status: 403 });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    act(() => result.current.send('question'));
+    await waitFor(() => expect(result.current.messages.at(-1)?.text).toBe('response'));
+    expect(result.current.isTyping).toBe(false);
+    act(() => { result.current.send('keep'); result.current.setDraft(''); });
+    await waitFor(() => expect(result.current.draft).toBe('keep'));
+    expect(result.current.ready).toBe(false);
+    expect(result.current.isTyping).toBe(false);
+  });
+
+  it('does not block Run input after the Gate closes or display history for a forbidden Gate', async () => {
+    let finish!: (value: string) => void;
+    vi.mocked(askGate).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const { result, rerender } = mount();
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    act(() => result.current.send('late'));
+    rerender({ gateId: null });
+    await act(async () => finish('private'));
+    expect(result.current.isTyping).toBe(false);
+    expect(result.current.messages).toEqual([]);
+    vi.mocked(fetchGateChat).mockRejectedValueOnce({ status: 403 });
+    vi.mocked(fetchGateChatModels).mockRejectedValueOnce({ status: 403 });
+    rerender({ gateId: 'denied' });
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    expect(result.current.ready).toBe(false);
+    expect(result.current.messages).toEqual([]);
+    act(() => result.current.send('blocked'));
+    expect(askGate).toHaveBeenCalledTimes(1);
+  });
 });

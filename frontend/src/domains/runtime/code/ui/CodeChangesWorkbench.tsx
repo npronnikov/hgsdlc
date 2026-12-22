@@ -56,9 +56,12 @@ function filterRepositoryGroups(
 export interface CodeChangesWorkbenchProps {
   dataSource: DataSourceAdapter;
   refreshKey?: number;
+  reconcileKey?: number;
   backgroundRefreshEnabled?: boolean;
   showFullTree?: boolean;
   editMode?: EditMode;
+  /** Only the Run editor may keep showing a local draft after takeover ends. */
+  showReadOnlyDraft?: boolean;
   // gate capabilities (default: off — identical behavior to the Code tab):
   filterPaths?: string[] | null;
   actionPaths?: string[] | null;
@@ -103,9 +106,11 @@ export interface CodeChangesWorkbenchProps {
 export function CodeChangesWorkbench({
   dataSource,
   refreshKey = 0,
+  reconcileKey,
   backgroundRefreshEnabled = true,
   showFullTree = true,
   editMode = 'readonly',
+  showReadOnlyDraft = false,
   filterPaths = null,
   actionPaths = null,
   editablePaths = null,
@@ -197,6 +202,7 @@ export function CodeChangesWorkbench({
   const wb = useCodeWorkbench({
     dataSource,
     refreshKey,
+    reconcileKey,
     backgroundRefreshEnabled,
     editMode,
     initialBuffer,
@@ -557,9 +563,9 @@ export function CodeChangesWorkbench({
             {wb.summary.truncated && <Tag color="orange">{t('code.truncated')}</Tag>}
           </Space>
         </div>
-        <div style={{ flex: 1, minHeight: 0 }}>
+        <div className="code-files-content" style={{ flex: 1, minHeight: 0 }}>
           {panel === 'tree' ? (
-            <CodeFileTree dataSource={dataSource} onSelectFile={handleTreeSelect} />
+            <CodeFileTree reconcileKey={reconcileKey} dataSource={dataSource} onSelectFile={handleTreeSelect} />
           ) : changedView === 'tree' ? (
             <ChangedFilesTree
               changes={listChanges}
@@ -601,6 +607,8 @@ export function CodeChangesWorkbench({
         diffMode={diffMode}
         onDiffModeChange={setDiffMode}
         editMode={editMode}
+        showReadOnlyDraft={showReadOnlyDraft}
+        draftOutdated={wb.draftOutdated}
         editedContent={wb.editedContent}
         isDirty={wb.isDirty}
         onEdit={wb.onEdit}

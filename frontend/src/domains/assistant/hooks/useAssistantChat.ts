@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
+import { useCallback, useContext, useLayoutEffect, useEffect, useRef, useState } from 'react';
 import type { ConversationSummary } from '../api';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import type { ChatModelOption, ChatSessionOption } from '@domains/runtime/gate';
@@ -10,6 +11,7 @@ import { useAssistantThreads } from './useAssistantThreads';
 
 export interface UseAssistantChatArgs {
   mode: AssistantMode;
+  visible?: boolean;
   gateId: string | null;
   runId: string | null;
   resolving: boolean;
@@ -67,6 +69,7 @@ export interface UseAssistantChat {
 // Facade over useGateChat (gate) and useAssistantThreads (chat); routes send/clear/ready by mode.
 export function useAssistantChat({
   mode,
+  visible = true,
   gateId,
   runId,
   resolving,
@@ -75,6 +78,10 @@ export function useAssistantChat({
   scope,
   listEnabled,
 }: UseAssistantChatArgs): UseAssistantChat {
+  const sessionKey = useContext(RunEventSessionContext);
+  const [gateMessages, setGateMessages] = useState<ChatMessage[]>([]);
+  const [gateTyping, setGateTyping] = useState(false);
+  const [gateError, setGateError] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isTyping, setIsTyping] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,54 +99,58 @@ export function useAssistantChat({
   const [draft, setDraftState] = useState('');
 
   // Closure-race guard (#19): the thread the UI currently shows; a switched-away stream updates only its own cache.
-  const activeThreadKeyRef = useRef<string>(threadKey(mode, gateId, activeConversationId));
-  useEffect(() => {
-    activeThreadKeyRef.current = threadKey(mode, gateId, activeConversationId);
-  }, [mode, gateId, activeConversationId]);
+  const activeThreadKey = threadKey(mode, gateId, activeConversationId, contextKey);
+  const draftKeyFor = useCallback(
+    (thread: string) => JSON.stringify([sessionKey, runId, thread]),
+    [sessionKey, runId],
+  );
+  const draftKey = draftKeyFor(activeThreadKey);
+  const activeThreadKeyRef = useRef(activeThreadKey);
+  activeThreadKeyRef.current = activeThreadKey;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  const setIsTypingSafe = useCallback((v: boolean) => setIsTyping(v), []);
-  const setErrorSafe = useCallback((e: string | null) => setError(e), []);
   // Ref синхронно: ленивое создание в send переключает выбор под ногами стрима —
   // рендер-эффект успел бы только после прилёта первых чанков.
   const setActiveConversationIdSafe = useCallback(
     (id: string | null) => {
-      activeThreadKeyRef.current = threadKey('chat', null, id);
+      if (modeRef.current === 'chat') activeThreadKeyRef.current = threadKey('chat', null, id, contextKey);
       setActiveConversationId(id);
     },
-    [],
+    [contextKey],
   );
+
+  // The target is captured at submission. A late rejection must never replace
+  // a draft typed in another conversation while the request was in flight.
+  const saveDraft = useCallback((text: string, target: string) => {
+    const key = draftKeyFor(target);
+    draftsRef.current.set(key, text);
+    if (text) writeDraft(key, text);
+    else removeDraft(key);
+    if (activeThreadKeyRef.current === target) setDraftState(text);
+  }, [draftKeyFor]);
+  const setDraft = useCallback((text: string) => saveDraft(text, activeThreadKey), [saveDraft, activeThreadKey]);
 
   const gate = useGateChat({
     mode,
     gateId,
     runId,
     resolving,
-    isTyping,
+    isTyping: gateTyping,
     threadsRef,
-    abortRef,
     activeThreadKeyRef,
-    setMessages,
-    setIsTyping: setIsTypingSafe,
-    setError: setErrorSafe,
+    setMessages: setGateMessages,
+    setIsTyping: setGateTyping,
+    setError: setGateError,
+    setDraft,
   });
-
-  // setDraft is needed by the chat engine (clears the input on send); defined
-  // here because the draft store is shared across modes.
-  const setDraft = useCallback(
-    (value: string) => {
-      setDraftState(value);
-      const key = threadKey(mode, gateId, activeConversationId);
-      draftsRef.current.set(key, value);
-      writeDraft(key, value);
-    },
-    [mode, gateId, activeConversationId],
-  );
 
   const threads = useAssistantThreads({
     mode,
+    visible,
     resolving,
     isTyping,
     pageCtx,
@@ -149,21 +160,22 @@ export function useAssistantChat({
     activeConversationId,
     setActiveConversationId: setActiveConversationIdSafe,
     setDraft,
+    restoreDraft: (text, id) => saveDraft(text, threadKey('chat', null, id, contextKey)),
     threadsRef,
     abortRef,
     activeThreadKeyRef,
     setMessages,
-    setIsTyping: setIsTypingSafe,
-    setError: setErrorSafe,
+    setIsTyping,
+    setError,
   });
 
   // ───────── Draft (#19): load on thread switch, persist on change ─────────
-  useEffect(() => {
-    const key = threadKey(mode, gateId, activeConversationId);
+  useLayoutEffect(() => {
+    const key = draftKey;
     const fromMap = draftsRef.current.get(key);
     const fromStorage = readDraft(key);
     setDraftState(fromMap ?? fromStorage ?? '');
-  }, [mode, gateId, activeConversationId]);
+  }, [draftKey]);
 
   const send = useCallback(
     (text: string) => {
@@ -185,19 +197,17 @@ export function useAssistantChat({
     const deletedId = activeConversationId;
     const ok = await threads.clear();
     if (ok && deletedId) {
-      draftsRef.current.delete(deletedId);
-      removeDraft(deletedId);
+      draftsRef.current.delete(draftKey);
+      removeDraft(draftKey);
     }
-  }, [mode, gate, threads, activeConversationId]);
+  }, [mode, gate, threads, activeConversationId, draftKey]);
 
   const ready = mode === 'gate' ? gate.ready : threads.ready;
 
-  const activeThreadKey = threadKey(mode, gateId, activeConversationId);
-
   return {
-    messages,
-    isTyping,
-    error,
+    messages: mode === 'gate' ? gateMessages : messages,
+    isTyping: mode === 'gate' ? gateTyping : isTyping,
+    error: mode === 'gate' ? gateError : error,
     send,
     clear,
     draft,
@@ -217,8 +227,8 @@ export function useAssistantChat({
     hasMoreConversations: threads.hasMoreConversations,
     loadingMoreConversations: threads.loadingMoreConversations,
     loadMoreConversations: threads.loadMoreConversations,
-    hasMoreMessages: threads.hasMoreMessages,
-    loadingMoreMessages: threads.loadingMoreMessages,
+    hasMoreMessages: mode === 'chat' && threads.hasMoreMessages,
+    loadingMoreMessages: mode === 'chat' && threads.loadingMoreMessages,
     loadMoreMessages: threads.loadMoreMessages,
     ready,
     selectConversation: threads.selectConversation,

@@ -321,6 +321,25 @@ function makeDataSource(nodes: CodeTreeData['nodes']): DataSourceAdapter {
 }
 
 describe('CodeFileTree', () => {
+  it('loads a collapsed folder on demand after reconciliation', async () => {
+    const dataSource = makeDataSource([]);
+    const load = vi.fn(async (path?: string): Promise<CodeTreeData> => ({
+      nodes: path ? [{ kind: 'file', path: 'dir/item', name: 'child' }] : [{ kind: 'dir', path: 'dir', name: 'directory' }],
+    }));
+    dataSource.loadTree = load;
+    const props = { dataSource, onSelectFile: vi.fn() };
+    const { rerender } = render(<CodeFileTree {...props} reconcileKey={0} />);
+    fireEvent.click(await screen.findByText('directory'));
+    await screen.findByText('child');
+    fireEvent.click(screen.getByText('directory'));
+    await waitFor(() => expect(screen.queryByText('child')).toBeNull());
+    await act(async () => rerender(<CodeFileTree {...props} reconcileKey={1} />));
+    expect(load.mock.calls.map(([path]) => path)).toEqual(['', 'dir', '']);
+    fireEvent.click(screen.getByText('directory'));
+    await screen.findByText('child');
+    expect(load).toHaveBeenLastCalledWith('dir');
+  });
+
   it('рисует artifact-бейдж на produced-узлах и не рисует на прочих', async () => {
     const dataSource = makeDataSource([
       { name: 'Sample.java', path: 'src/demo/Sample.java', kind: 'file', produced: true },

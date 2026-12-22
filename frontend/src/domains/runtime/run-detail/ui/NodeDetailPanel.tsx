@@ -120,8 +120,11 @@ function NodeDetailPanelImpl({
   nodeExecutions = [],
   activeTabKey = null,
   panelVisible = true,
+  canRecover = true,
+  canRetryPublish = true,
   onTabChange = null,
   showPublicationTab = true,
+  onReadError,
   onRunUpdated,
 }: NodeDetailPanelProps): JSX.Element {
   const { isDark } = useThemeMode();
@@ -150,6 +153,7 @@ function NodeDetailPanelImpl({
     runId,
     isAiNode,
     isArtifactsTabEligibleNode,
+    panelVisible: panelVisible && visibleTab === 'artifacts',
     promptVisible: panelVisible && (visibleTab === 'prompt' || visibleTab === 'info'),
   });
 
@@ -172,8 +176,8 @@ function NodeDetailPanelImpl({
 
   const isExternalGateNode = normalizedNodeKind === 'external_gate';
 
-const copyFullUserRequest = useCallback(async (): Promise<void> => {
-    if (!hasUserRequest) {
+  const copyFullUserRequest = useCallback(async (): Promise<void> => {
+    if (!hasUserRequest || run?.feature_request_preview) {
       return;
     }
     try {
@@ -182,7 +186,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
     } catch (err) {
       message.errorFrom(err, t('runDetail.copyUserRequestFailed'));
     }
-  }, [fullUserRequest, hasUserRequest, t]);
+  }, [fullUserRequest, hasUserRequest, run?.feature_request_preview, t]);
 
   // ───── RUN MODE: узел не выбран, есть runId ─────
   if (!nodeModel) {
@@ -206,6 +210,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
             hasUserRequest={hasUserRequest}
             copyFullUserRequest={copyFullUserRequest}
             recoverRunLoading={recoverRunLoading}
+            canRecover={canRecover}
             onRecoverRun={recoverRun}
           />
         ),
@@ -222,10 +227,12 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
         label: t('runDetail.tabPublish'),
         children: (
           <PublishPipeline
+            onReadError={onReadError}
             run={run}
             repositories={runRepositories}
             publishPhaseVisible={publishPhaseVisible}
-            visible={panelVisible}
+            visible={panelVisible && visibleTab === 'publish'}
+            canRetryPublish={canRetryPublish}
             retryPublishLoading={retryPublishLoading}
             onRetryPublish={retryPublish}
           />
@@ -239,7 +246,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
             runId={runId}
             nodeExecutions={nodeExecutions}
             autoRefresh={runActive}
-            enabled={panelVisible}
+            enabled={panelVisible && visibleTab === 'audit'}
             refreshIntervalMs={5000}
           />
         ),
@@ -358,7 +365,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
         runId={runId}
         nodeExecutionId={nodeExecution.node_execution_id}
         monacoTheme={monacoTheme}
-        visible={panelVisible}
+        visible={panelVisible && visibleTab === 'log'}
         controlsContainer={logControlsContainer}
       />
     </div>
@@ -387,11 +394,12 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
         {isExternalGateNode && (
           <Descriptions.Item label={t('runDetail.externalGateTitle')}>
             <ExternalGatePanel
+              onReadError={onReadError}
               key={nodeExecution.node_execution_id}
               runId={runId}
               nodeExecutionId={String(nodeExecution.node_execution_id ?? '')}
               active={runActive}
-              visible={panelVisible}
+              visible={panelVisible && visibleTab === 'info'}
             />
           </Descriptions.Item>
         )}
@@ -480,7 +488,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
       preFilterNodeExecutionId={nodeExecution.node_execution_id}
       hideNodeExecutionFilter
       autoRefresh={runActive}
-      enabled={panelVisible}
+      enabled={panelVisible && visibleTab === 'audit'}
       refreshIntervalMs={5000}
     />
   ) : (
@@ -602,6 +610,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
       label: t('clarification.history'),
       style: { overflowY: 'auto' } satisfies CSSProperties,
       children: <GateClarificationHistory runId={runId} executionId={nodeExecution.node_execution_id}
+        active={panelVisible && visibleTab === 'clarifications'}
         revision={run?.resource_version} onAnswered={onRunUpdated} />,
     }] : []),
     { key: 'audit', label: t('runDetail.tabAudit'), children: auditTab },

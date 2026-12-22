@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import { v4 as uuidv4 } from 'uuid';
 import { askGate, fetchGateChat, fetchGateChatModels } from '../api';
 import type { ChatMessage } from '../model';
 import type { ChatModelOption, ChatSessionOption } from '@domains/runtime/gate';
 import type { AssistantMode } from './useAssistantMode';
-import { isAbort, threadKey } from './assistantThreadStore';
+import { accessDenied, isAbort, threadKey } from './assistantThreadStore';
 
 // «gate-ask завершён» → useRunGateRows рефетчит список строк (ход создаёт
 // GATE-разговор: label/conversationId строк устаревают).
-export type GateAskListener = () => void;
+export type GateAskListener = (runId: string | null) => void;
 const gateAskListeners = new Set<GateAskListener>();
 
 export function subscribeGateAskSettled(listener: GateAskListener): () => void {
@@ -19,8 +19,8 @@ export function subscribeGateAskSettled(listener: GateAskListener): () => void {
   };
 }
 
-export function notifyGateAskSettled(): void {
-  gateAskListeners.forEach((listener) => listener());
+export function notifyGateAskSettled(runId: string | null = null): void {
+  gateAskListeners.forEach((listener) => listener(runId));
 }
 
 // Gate-mode engine: hydrates gate chat + selectors, sends via askGate. Shared state owned by the facade.
@@ -31,10 +31,10 @@ export interface UseGateChatArgs {
   resolving: boolean;
   isTyping: boolean;
   threadsRef: MutableRefObject<Map<string, ChatMessage[]>>;
-  abortRef: MutableRefObject<AbortController | null>;
   activeThreadKeyRef: MutableRefObject<string>;
   setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
   setIsTyping: (v: boolean) => void;
+  setDraft: (text: string) => void;
   setError: (e: string | null) => void;
 }
 
@@ -60,11 +60,11 @@ export function useGateChat({
   resolving,
   isTyping,
   threadsRef,
-  abortRef,
   activeThreadKeyRef,
   setMessages,
   setIsTyping,
   setError,
+  setDraft,
 }: UseGateChatArgs): UseGateChat {
   const { t } = useTranslation();
   const [model, setModel] = useState('');
@@ -72,149 +72,157 @@ export function useGateChat({
   const [dedicatedSession, setDedicatedSession] = useState(false);
   const [modelOptions, setModelOptions] = useState<ChatModelOption[]>([]);
   const [sessionOptions, setSessionOptions] = useState<ChatSessionOption[]>([]);
+  const [historyReady, setHistoryReady] = useState(false);
+  const pending = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const requests = pending.current;
+    return () => requests.forEach(request => request.abort());
+  }, []);
   const [selectorsReady, setSelectorsReady] = useState(false);
 
-  // ───────── GATE mode: lazily hydrate gate chat history on key change ─────────
-  useEffect(() => {
-    if (mode !== 'gate') return;
-    const k = threadKey(mode, gateId, null);
-    // Чужой (чатовый) стрим не рвём: авто-выбор гейт-строки не должен убивать
-    // идущий ответ — чанки и так пишутся в кэш своего треда (#19).
-    setError(null);
+  const clearSelectors = useCallback(() => {
+    setModelOptions([]);
+    setSessionOptions([]);
+    setDedicatedSession(false);
+    setModel('');
+    setSession('');
+    setSelectorsReady(false);
+  }, []);
+
+  // History and selectors belong to one Gate. Never let a late success of
+  // either request repopulate the panel after the other has reported denial.
+  useLayoutEffect(() => {
+    clearSelectors();
+    setHistoryReady(false);
+    setMessages([]);
     setIsTyping(false);
+    setError(null);
+    if (mode !== 'gate' || !gateId) return;
+
+    const k = threadKey(mode, gateId, null);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const fail = (error: unknown, message: string) => {
+      if (signal.aborted || isAbort(error)) return;
+      if (accessDenied(error)) {
+        controller.abort();
+        threadsRef.current.delete(k);
+        clearSelectors();
+        setHistoryReady(false);
+        setMessages([]);
+        setIsTyping(false);
+      }
+      setError(message);
+    };
 
     const cached = threadsRef.current.get(k);
     if (cached) {
-      setMessages(cached);
-      return;
-    }
-    if (gateId) {
-      let active = true;
-      const controller = new AbortController();
+      setIsTyping(pending.current.has(k));
+    } else {
       setIsTyping(true);
-      void fetchGateChat(gateId, controller.signal)
+      void fetchGateChat(gateId, signal)
         .then((history) => {
-          if (!active) return;
+          if (signal.aborted) return;
           threadsRef.current.set(k, history);
           setMessages(history);
+          setHistoryReady(true);
         })
-        .catch((e) => {
-          if (active && !isAbort(e)) setError(t('assistant.failedToLoadChatHistory'));
-        })
+        .catch(error => fail(error, t('assistant.failedToLoadChatHistory')))
         .finally(() => {
-          if (active) setIsTyping(false);
+          if (!signal.aborted) setIsTyping(false);
         });
-      return () => {
-        active = false;
-        controller.abort();
-      };
     }
-    threadsRef.current.set(k, []);
-    setMessages([]);
-  }, [mode, gateId, abortRef, threadsRef, setMessages, setIsTyping, setError, t]);
 
-  // Смена гейт-строки обнуляет model/session (у каждого гейта своя сессия
-  // агента): иначе ask уходит с моделью предыдущего гейта.
-  useEffect(() => {
-    setModel('');
-    setSession('');
-    setDedicatedSession(false);
-  }, [gateId]);
-
-  // Load selectors when entering gate mode.
-  useEffect(() => {
-    if (mode !== 'gate' || !gateId) {
-      setModelOptions([]);
-      setSessionOptions([]);
-      setDedicatedSession(false);
-      setModel('');
-      setSession('');
-      setSelectorsReady(false);
-      return;
-    }
-    let active = true;
-    const controller = new AbortController();
-    setSelectorsReady(false);
-    void fetchGateChatModels(gateId, undefined, controller.signal)
+    void fetchGateChatModels(gateId, undefined, signal)
       .then((data) => {
-        if (!active) return;
+        if (signal.aborted) return;
+        // Reopening a cached thread still requires a successful Gate access check.
+        const current = threadsRef.current.get(k);
+        if (cached && !current) return;
+        if (cached && current) {
+          setMessages(current);
+          setHistoryReady(true);
+        }
         setModelOptions(data.available_models ?? []);
         setSessionOptions(data.available_sessions ?? []);
         setDedicatedSession(data.dedicated_session === true);
-        setModel((prev) => prev || data.current_model_id || '');
-        setSession((prev) => prev || data.current_session_id || '');
+        setModel(data.current_model_id || '');
+        setSession(data.current_session_id || '');
         setSelectorsReady(true);
       })
-      .catch((e) => {
-        if (active && !isAbort(e)) {
-          setError(t('assistant.failedToLoadModelsSessions'));
-          setSelectorsReady(true);
-        }
-      });
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [mode, gateId, setError, t]);
+      .catch(error => fail(error, t('assistant.failedToLoadModelsSessions')));
 
+    return () => controller.abort();
+  }, [mode, gateId, clearSelectors, threadsRef, setMessages, setIsTyping, setError, t]);
+
+  const ready = mode === 'gate' && !!gateId && historyReady && selectorsReady && !resolving;
   const send = useCallback(
     async (text: string) => {
       const trimmed = text.trim();
-      if (!trimmed || isTyping || resolving) return;
-      if (mode !== 'gate' || !gateId) return;
-
-      setError(null);
-      const userMsg: ChatMessage = { id: uuidv4(), role: 'user', text: trimmed };
+      if (!trimmed || isTyping || !ready || !gateId) return;
       const k = threadKey(mode, gateId, null);
-      setMessages((prev) => {
-        const next = [...prev, userMsg];
-        threadsRef.current.set(k, next);
-        return next;
-      });
-      setIsTyping(true);
+      if (pending.current.has(k)) return;
+      const previous = threadsRef.current.get(k);
+      if (!previous) return;
 
       const controller = new AbortController();
-      abortRef.current = controller;
+      pending.current.set(k, controller);
+      const userMsg: ChatMessage = { id: uuidv4(), role: 'user', text: trimmed };
+      const turn = [...previous, userMsg];
+      threadsRef.current.set(k, turn);
+      setMessages(turn);
+      setDraft('');
+      setError(null);
+      setIsTyping(true);
       try {
         const reply = await askGate(
           gateId,
           { question: trimmed, model: model || undefined, sessionId: session || undefined },
           controller.signal,
         );
+        if (controller.signal.aborted || !threadsRef.current.has(k)) return;
         const replyMsg: ChatMessage = { id: uuidv4(), role: 'assistant', text: reply };
-        if (activeThreadKeyRef.current === k) {
-          setMessages((prev) => {
-            const next = [...prev, replyMsg];
-            threadsRef.current.set(k, next);
-            return next;
-          });
-        } else {
-          const cached = threadsRef.current.get(k) ?? [];
-          threadsRef.current.set(k, [...cached, replyMsg]);
+        const complete = [...turn, replyMsg];
+        threadsRef.current.set(k, complete);
+        if (activeThreadKeyRef.current === k) setMessages(complete);
+      } catch (error) {
+        if (!isAbort(error) && !controller.signal.aborted) {
+          const denied = accessDenied(error) || !threadsRef.current.has(k);
+          if (denied) threadsRef.current.delete(k);
+          else threadsRef.current.set(k, previous);
+          setDraft(text);
+          if (activeThreadKeyRef.current === k) {
+            setMessages(denied ? [] : previous);
+            if (denied) {
+              setHistoryReady(false);
+              clearSelectors();
+            }
+            setError((error as Error)?.message ?? t('assistant.requestFailed'));
+          }
         }
-      } catch (e) {
-        if (!isAbort(e)) setError((e as Error)?.message ?? t('assistant.requestFailed'));
       } finally {
-        // Only the still-active thread owns the shared typing flag (#19).
-        if (activeThreadKeyRef.current === k) setIsTyping(false);
-        if (abortRef.current === controller) abortRef.current = null;
-        // The turn may have lazily created the GATE conversation → rows refresh.
-        notifyGateAskSettled();
+        if (pending.current.get(k) === controller) {
+          pending.current.delete(k);
+          if (activeThreadKeyRef.current === k) setIsTyping(false);
+          if (!controller.signal.aborted) notifyGateAskSettled(runId);
+        }
       }
     },
-    [isTyping, resolving, mode, gateId, model, session, threadsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setError, t],
+    [ready, isTyping, mode, gateId, runId, model, session, threadsRef, activeThreadKeyRef,
+      clearSelectors, setDraft, setMessages, setIsTyping, setError, t],
   );
 
   const clear = useCallback(() => {
-    if (mode !== 'gate') return;
+    if (mode !== 'gate' || !historyReady) return;
     // Gate mode: clear local view only (no server-side delete).
-    abortRef.current?.abort();
     const k = threadKey(mode, gateId, null);
+    pending.current.get(k)?.abort();
+    pending.current.delete(k);
     threadsRef.current.set(k, []);
     setMessages([]);
     setError(null);
     setIsTyping(false);
-  }, [mode, gateId, abortRef, threadsRef, setMessages, setError, setIsTyping]);
+  }, [mode, gateId, historyReady, threadsRef, setMessages, setError, setIsTyping]);
 
   const contextHint = (() => {
     if (mode !== 'gate') return '';
@@ -227,8 +235,6 @@ export function useGateChat({
     const attempt = so?.attempt_no || so?.attemptNo || 1;
     return `${runPart}${t('assistant.gateContextNodeAttempt', { node, attempt })}`;
   })();
-
-  const ready = !resolving;
 
   return {
     model,

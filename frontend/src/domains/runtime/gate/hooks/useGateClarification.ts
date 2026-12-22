@@ -17,6 +17,7 @@ export function useGateClarification(
   runId: string | null | undefined,
   active: boolean,
   onAnswered?: () => void,
+  onSubmitted?: () => void,
 ) {
   const { t } = useTranslation();
   const [gate, setGate] = useState<GateClarification | null>(null);
@@ -98,6 +99,7 @@ export function useGateClarification(
         request_id: request.current.id,
         answers,
       });
+      if (receipt.gate_id === gateId && submittedAuthorization === authorizationEpoch.current) onSubmitted?.();
       if (!mounted.current || selectionRef.current !== submittedSelection || submittedAuthorization !== authorizationEpoch.current) return;
       accepted.current = true;
       setGate({

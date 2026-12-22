@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { Suspense } from 'react';
+import { Suspense, type PropsWithChildren } from 'react';
 import type { AuthUser, Role } from '@shared/auth/AuthContext';
 import { canEditCatalog, canViewCatalog } from '@shared/rbac/roleModel';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -47,7 +47,7 @@ vi.mock('@app/shell', async () => {
   const { Outlet } = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
   return { AppShell: () => <Outlet /> };
 });
-vi.mock('@domains/assistant', () => ({ AssistantOverlay: () => null }));
+vi.mock('@domains/assistant', () => ({ AssistantOverlay: ({ children }: PropsWithChildren) => children }));
 
 const page = (label: string) => () => <div>{label}</div>;
 
