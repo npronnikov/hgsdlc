@@ -4,8 +4,10 @@ import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionReposi
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
 import ru.hgd.sdlc.application.externalgate.result.ExternalGateViews.ExecutionView;
 import ru.hgd.sdlc.application.externalgate.result.ExternalGateViews.ExchangeView;
+import ru.hgd.sdlc.application.shared.content.SafeOutputJson;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity;
+import ru.hgd.sdlc.domain.shared.util.SecretText;
 
 import java.util.List;
 import java.util.Optional;
@@ -50,15 +52,23 @@ public class ExternalGateRunViews {
                 source.getProviderType(), source.getCompletionMode() == null ? null : source.getCompletionMode().name(),
                 source.getStatus() == null ? null : source.getStatus().name(),
                 source.getDeadlineAt(), source.getExternalPhase(), source.getExternalLocator(), source.getPollCount(),
-                source.getRoute(), source.getErrorCode(), source.getStartedAt(), source.getFinishedAt(),
-                source.getStepSummaryJson());
+                source.getRoute(), SecretText.redactOutput(source.getErrorCode()), source.getStartedAt(), source.getFinishedAt(),
+                SafeOutputJson.summary(source.getStepSummaryJson()));
     }
 
     private static ExchangeView exchange(ExternalGateExchangeEntity source) {
         return new ExchangeView(source.getId(), source.getSequenceNo(), source.getDirection() == null ? null : source.getDirection().name(),
-                source.getExchangeType(), source.getDuplicateCount(), source.getRequestMethod(), source.getRequestUrl(),
-                source.getRequestHeadersJson(), source.getRequestBody(), source.getResponseCode(),
-                source.getResponseBody(), source.getObservation(), source.getErrorCode(), source.getDurationMs(),
+                source.getExchangeType(), source.getDuplicateCount(), source.getRequestMethod(),
+                safeRequestUrl(source.getRequestUrl()),
+                SafeOutputJson.journal(source.getRequestHeadersJson()), SafeOutputJson.journal(source.getRequestBody()),
+                source.getResponseCode(), SafeOutputJson.journal(source.getResponseBody()),
+                SecretText.redactOutput(source.getObservation()), SecretText.redactOutput(source.getErrorCode()), source.getDurationMs(),
                 source.getCreatedAt());
+    }
+
+    private static String safeRequestUrl(String url) {
+        // A stored query can already contain the journal marker, which is not valid URI syntax.
+        if (url == null) return null;
+        return SecretText.redactOutput(ExternalGateRedactor.safeUrl(url.replace("<redacted>", "redacted")));
     }
 }

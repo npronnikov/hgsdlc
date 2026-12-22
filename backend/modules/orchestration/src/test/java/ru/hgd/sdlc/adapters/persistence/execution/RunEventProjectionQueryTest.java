@@ -65,6 +65,8 @@ class RunEventProjectionQueryTest {
         jdbc.update("INSERT INTO gate_instances VALUES (?, ?, ?, 'gate', 'HUMAN_APPROVAL', 'AWAITING_ASSIGNEE_DECISION', 'DEV', TIMESTAMP '2026-01-01 09:00:00', NULL, 3)",
                 gate, first, attempt);
         jdbc.update("INSERT INTO node_executions VALUES (?, ?, 'gate', 'human_approval', 1, TRUE, 'WAITING_GATE', TIMESTAMP '2026-01-01 08:55:00', NULL, NULL, NULL, NULL, 4)", attempt, first);
+        jdbc.update("UPDATE runs SET error_code=? WHERE id=?", "password='fake detail'", first);
+        jdbc.update("UPDATE node_executions SET error_code=? WHERE id=?", "token=fake", attempt);
         jdbc.update("INSERT INTO audit_events VALUES (?, ?)", UUID.randomUUID(), first);
         jdbc.update("INSERT INTO run_repositories VALUES (?, 'main', 'PENDING', 'PENDING', 'PENDING', NULL, NULL, 1, 0)", first);
         var query = new RunEventProjectionQueryImpl(new NamedParameterJdbcTemplate(dataSource));
@@ -79,6 +81,8 @@ class RunEventProjectionQueryTest {
         assertEquals(gate, run.currentGate().gateId());
         assertEquals(3, run.currentGate().resourceVersion());
         assertEquals(attempt, run.attempts().getFirst().nodeExecutionId());
+        assertEquals("[REDACTED:password]", run.errorCode());
+        assertEquals("[REDACTED:password]", run.attempts().getFirst().errorCode());
         assertEquals("main", run.repositories().getFirst().alias());
         assertNull(snapshot.counts());
         assertEquals(200, run.featureRequestPreview().length());

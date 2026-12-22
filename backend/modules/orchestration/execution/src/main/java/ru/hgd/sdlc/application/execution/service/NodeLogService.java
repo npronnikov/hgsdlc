@@ -36,6 +36,7 @@ public class NodeLogService implements LocalNodeLogReader {
     private static final Logger log = LoggerFactory.getLogger(NodeLogService.class);
     private static final int NODE_LOG_CHUNK_SIZE = 256 * 1024;
 
+    private final LogSnapshot.Cache snapshots = new LogSnapshot.Cache();
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final RunWorkspacePaths runWorkspacePaths;
@@ -84,12 +85,16 @@ public class NodeLogService implements LocalNodeLogReader {
                 .resolve(execution.getNodeId())
                 .resolve("attempt-" + execution.getAttemptNo());
         boolean ai = NodeKind.AI.equals(execution.getNodeKind());
-        String logFileName = source == NodeLogSource.STDERR
+        String logFileName = source.stderr()
                 ? (ai ? "agent.stderr.log" : "command.stderr.log")
                 : (ai ? "agent.stdout.log" : "command.stdout.log");
         Path logPath = nodeDir.resolve(logFileName);
         boolean running = execution.getStatus() == NodeExecutionStatus.RUNNING
                 || execution.getStatus() == NodeExecutionStatus.CREATED;
+        if (source != NodeLogSource.STDOUT && source != NodeLogSource.STDERR) {
+            boolean tail = source == NodeLogSource.STDOUT_TAIL || source == NodeLogSource.STDERR_TAIL;
+            return snapshot(run, logPath, running, ai && !source.stderr(), tail, offset);
+        }
         if (!workspacePort.exists(logPath)) {
             return new NodeLogResult("", offset, running);
         }
@@ -97,6 +102,24 @@ public class NodeLogService implements LocalNodeLogReader {
             return readAiNodeLog(run, logPath, offset, running);
         }
         return readRawNodeLog(logPath, offset, running);
+    }
+
+    // Fix the upper bound before reading. Decode only complete records so a chunk
+    // boundary never splits a UTF-8 character, an agent event or a credential.
+    private NodeLogResult snapshot(RunEntity run, Path path, boolean running, boolean ai, boolean tail, long cursor) {
+        if (!workspacePort.exists(path)) {
+            snapshots.invalidate(path);
+            if (cursor != 0) throw new NotFoundException("Log snapshot expired");
+            return new NodeLogResult("", 0, running, 0);
+        }
+        try {
+            if (!ai) return snapshots.read(workspacePort, path, running, tail, cursor, raw -> raw);
+            var parser = resolveParser(resolveCodingAgent(run));
+            return snapshots.read(workspacePort, path, running, tail, cursor,
+                    (raw, continuingLine, state) -> acpAgentLogParser.parseSnapshot(raw, parser, continuingLine, running, state));
+        } catch (IOException ex) {
+            throw new java.io.UncheckedIOException("Cannot read log snapshot", ex);
+        }
     }
 
     private NodeLogResult readRawNodeLog(Path logPath, long offset, boolean running) {

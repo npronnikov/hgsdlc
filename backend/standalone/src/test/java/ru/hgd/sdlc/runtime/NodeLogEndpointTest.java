@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -23,6 +24,8 @@ import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -49,6 +52,49 @@ class NodeLogEndpointTest extends RuntimeIntegrationTestBase {
         configureRuntime(tempDir, null);
         projectId = createProject("file:///unused.git").getId();
         authToken = loginAsTestUser();
+    }
+
+    @Test
+    void snapshotAndDiagnosisRequireAuthenticationAndMaskLogOutput() throws Exception {
+        RunEntity run = createRun("build", "command", "qwen", true);
+        var attempt = createNodeExecution(run.getId(), "build", "command", 1, NodeExecutionStatus.RUNNING);
+        Path dir = Path.of(run.getWorkspaceRoot(), ".hgsdlc", "nodes", "build", "attempt-1");
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve("command.stderr.log"), "private first line\n" + "password=secretvalue\n".repeat(8));
+        String endpoint = "/api/runs/{runId}/nodes/{attempt}/log-snapshot";
+        mockMvc.perform(get(endpoint, run.getId(), attempt.getId())).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/runs/{runId}/diagnosis", run.getId())).andExpect(status().isUnauthorized());
+        var result = mockMvc.perform(get(endpoint, run.getId(), attempt.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("source", "stderr"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.lines").value(9))
+                .andReturn();
+        var content = objectMapper.readTree(result.getResponse().getContentAsByteArray()).path("data").path("content").asText();
+        org.assertj.core.api.Assertions.assertThat(content).doesNotContain("first line", "secretvalue");
+        org.assertj.core.api.Assertions.assertThat(content.lines()).hasSize(8);
+    }
+
+    @Test
+    void nodeResponseMasksSummaryAndErrorWithoutChangingTheStoredAttempt() throws Exception {
+        var run = createRun("build", "command", "qwen", true);
+        var attempt = createNodeExecution(run.getId(), "build", "command", 1, NodeExecutionStatus.SUCCEEDED);
+        attempt.setStepSummaryJson("""
+                {"actions":["password='fake value","continued text'","done"],"nested":{"apiToken":"fake-token"}}
+                """);
+        attempt.setErrorCode("token=fake");
+        attempt.setErrorMessage("password=\"fake diagnostic\"");
+        nodeExecutionRepository.save(attempt);
+
+        var response = mockMvc.perform(get("/api/runs/{runId}/nodes", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        var node = objectMapper.readTree(response).path("data").get(0);
+        assertThat(node.toString()).doesNotContain("fake", "continued text", "diagnostic");
+        var summary = objectMapper.readTree(node.path("step_summary_json").asText());
+        assertThat(summary.path("actions").get(2).asText()).isEqualTo("done");
+        assertThat(nodeExecutionRepository.findById(attempt.getId()).orElseThrow().getStepSummaryJson())
+                .contains("fake-token");
     }
 
     @Test
@@ -204,6 +250,40 @@ class NodeLogEndpointTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content").value("rm: nonexistent\n"))
                 .andExpect(jsonPath("$.data.running").value(false));
+    }
+
+    @Test
+    void diagnosisFindsTheExactFailureBeyondTheLatestHundredEventsAndMasksBothSources() throws Exception {
+        var run = createRun("build", "command", "qwen", true);
+        var attempt = createNodeExecution(run.getId(), "build", "command", 1, NodeExecutionStatus.FAILED);
+        String code = "COMMAND_EXECUTION_FAILED";
+        attempt.setErrorCode(code);
+        attempt.setErrorMessage("Build stopped: password='fake text'");
+        nodeExecutionRepository.save(attempt);
+        run.setStatus(RunStatus.FAILED);
+        run.setFinishedAt(Instant.now());
+        run.setErrorCode(code);
+        runRepository.save(run);
+
+        auditEventRepository.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .nodeExecutionId(attempt.getId()).eventType("node_execution_failed")
+                .eventTime(Instant.now()).actorType(ActorType.SYSTEM)
+                .payloadJson("{\"stderr\":\"Permission denied: password='fake evidence'\"}").build());
+        for (int i = 0; i < 101; i++) {
+            auditEventRepository.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                    .eventType("unrelated").eventTime(Instant.now()).actorType(ActorType.SYSTEM).build());
+        }
+
+        var body = mockMvc.perform(get("/api/runs/{runId}/diagnosis", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.execution").value(attempt.getId().toString()))
+                .andExpect(jsonPath("$.data.event").value("node_execution_failed"))
+                .andExpect(jsonPath("$.data.retryable").value(false))
+                .andReturn().getResponse().getContentAsByteArray();
+        var diagnosis = objectMapper.readTree(body).path("data");
+        assertThat(diagnosis.path("message").asText()).contains("Build stopped").doesNotContain("fake", "text");
+        assertThat(diagnosis.path("evidence").asText()).contains("Permission denied").doesNotContain("fake", "evidence");
     }
 
     private RunEntity createRun(String nodeId, String nodeKind, String codingAgent, boolean atLoggedAttempt) {

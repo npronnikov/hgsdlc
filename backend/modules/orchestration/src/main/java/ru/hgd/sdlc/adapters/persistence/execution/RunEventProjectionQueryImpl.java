@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.event.RunProjection;
 import ru.hgd.sdlc.application.execution.event.RunProjectionFilter;
 import ru.hgd.sdlc.application.execution.port.in.RunEventProjectionQuery;
 import ru.hgd.sdlc.application.execution.service.RunReadQueryService;
+import ru.hgd.sdlc.domain.shared.util.SecretText;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -146,7 +147,7 @@ public class RunEventProjectionQueryImpl implements RunEventProjectionQuery {
             result.computeIfAbsent(id, ignored -> new ArrayList<>()).add(new RunProjection.Attempt(
                     uuid(rs, "id"), rs.getString("node_id"), rs.getString("node_kind"), rs.getInt("attempt_no"),
                     rs.getString("status"), rs.getObject("current_line", Boolean.class), instant(rs, "started_at"),
-                    instant(rs, "finished_at"), rs.getString("error_code"), rs.getString("requested_model"),
+                    instant(rs, "finished_at"), SecretText.redactOutput(rs.getString("error_code")), rs.getString("requested_model"),
                     rs.getString("effective_model"), rs.getLong("resource_version")));
         });
         return result;
@@ -206,7 +207,7 @@ public class RunEventProjectionQueryImpl implements RunEventProjectionQuery {
                 instant(rs, "cleared_at"), rs.getString("created_by"), rs.getString("flow_canonical_name"),
                 rs.getString("launch_source"), rs.getBoolean("debug_mode"), rs.getString("target_branch"),
                 rs.getString("work_branch"), rs.getString("publish_mode"), rs.getString("publish_status"),
-                rs.getString("publish_error_step"), rs.getString("error_code"), rs.getString("worker_id"),
+                rs.getString("publish_error_step"), SecretText.redactOutput(rs.getString("error_code")), rs.getString("worker_id"),
                 rs.getString("feature_request_preview"), rs.getLong("resource_version"), null, null, null, null, List.of(), true,
                 sections, null),
                 uuid(rs, "team_id"));

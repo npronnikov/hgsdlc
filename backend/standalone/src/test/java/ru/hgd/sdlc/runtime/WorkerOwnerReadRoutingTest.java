@@ -144,6 +144,20 @@ class WorkerOwnerReadRoutingTest {
     }
 
     @Test
+    void logSnapshotChecksViewRightsAndReportsMissingOwnerWithoutReturningPartialContent() throws Exception {
+        var runId = UUID.randomUUID();
+        var actor = mock(User.class);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
+        ownerDataMvc(ownerDataQueries(Optional.empty(), "api"))
+                .perform(get("/api/runs/{runId}/nodes/{attempt}/log-snapshot", runId, UUID.randomUUID())
+                        .param("tail", "false"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("run_worker_unavailable"))
+                .andExpect(jsonPath("$.data.content").doesNotExist());
+        verify(authorization).requireRunView(runId, actor);
+    }
+
+    @Test
     void apiWithNoRemoteWorkspaceReaderReturnsUnavailableWithoutReadingLocalFiles() throws Exception {
         var runId = UUID.randomUUID();
         var actor = mock(User.class);

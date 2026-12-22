@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint.RepositoryChe
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunCheckpoint;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -218,7 +219,8 @@ public class RevisitWorkspaceService {
         var checkpoints = new ArrayList<RepositoryCheckpoint>();
         if (run.usesPerAttemptCheckpoints() || !keepChanges) {
             String primarySha = TextUtil.trimToNull(target.getPreAttemptSha());
-            if (primarySha == null || (run.usesPerAttemptCheckpoints() && TextUtil.trimToNull(target.getCheckpointRef()) == null)) {
+            if (!RunCheckpoint.available(
+                    run.usesPerAttemptCheckpoints(), primarySha, target.getCheckpointRef())) {
                 throw run.usesPerAttemptCheckpoints()
                         ? new ConflictException("PRE_ATTEMPT_SHA_NOT_FOUND: target checkpoint is missing")
                         : new ValidationException("PRE_ATTEMPT_SHA_NOT_FOUND: target checkpoint is missing");

@@ -60,6 +60,18 @@ public class RunOwnerDataController {
         return new NodeLogResponse(result.content(), result.offset(), result.running());
     }
 
+    @GetMapping("/runs/{runId}/nodes/{nodeExecutionId}/log-snapshot")
+    public NodeLogResult logSnapshot(
+            @PathVariable UUID runId, @PathVariable UUID nodeExecutionId, @AuthenticationPrincipal User user,
+            @RequestParam(defaultValue = "stdout") String source, @RequestParam(defaultValue = "true") boolean tail,
+            @RequestParam(defaultValue = "0") long cursor,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        boolean stderr = "stderr".equalsIgnoreCase(source);
+        var stream = tail ? (stderr ? NodeLogSource.STDERR_TAIL : NodeLogSource.STDOUT_TAIL)
+                : (stderr ? NodeLogSource.STDERR_SNAPSHOT : NodeLogSource.STDOUT_SNAPSHOT);
+        return queries.findNodeLog(runId, nodeExecutionId, cursor, stream, user, authorization);
+    }
+
     /** Последнее наблюдаемое состояние PR-группы для вкладки «Публикация». */
     @GetMapping("/runs/{runId}/pr-states")
     public List<PrStateResponse> listPrStates(@PathVariable UUID runId, @AuthenticationPrincipal User user,

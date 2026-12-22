@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeReposit
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRetry;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
+import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
 
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -27,6 +29,32 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class ExternalGateRunControllerTest {
+
+    @Test
+    void masksHistoricalExchangeFieldsBeforeReturningThemForDisplayAndCopy() throws Exception {
+        var run = execution(UUID.randomUUID(), UUID.randomUUID());
+        var repository = mock(ExternalGateExecutionRepository.class);
+        when(repository.findById(run.getId())).thenReturn(Optional.of(run));
+        var journal = mock(ExternalGateExchangeRepository.class);
+        var exchange = ExternalGateExchangeEntity.builder()
+                .id(UUID.randomUUID()).sequenceNo(1).createdAt(Instant.now())
+                .requestUrl("https://example.test/trigger?token=fake-query")
+                .requestHeadersJson("{\"Authorization\":\"Bearer fake-header\"}")
+                .requestBody("password='fake request'")
+                .responseBody("""
+                        {"nested":{"apiToken":"fake-body","ok":true},
+                         "variables":[{"key":"PASSWORD","value":"fake-variable"}]}
+                        """)
+                .observation("token=fake-observation").build();
+        when(journal.findByExecutionIdOrderBySequenceNo(run.getId())).thenReturn(List.of(exchange));
+        var response = controller(repository, journal)
+                .perform(get("/api/external-gates/executions/{executionId}/exchanges", run.getId()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(response).doesNotContain("fake", "request'").contains("<redacted>", "example.test/trigger");
+        var json = new ObjectMapper();
+        assertThat(json.readTree(json.readTree(response).get(0).path("response_body").asText())
+                .path("nested").path("ok").asBoolean()).isTrue();
+    }
 
     @Test
     void runGatesFiltersByRequestedNodeExecution() throws Exception {
@@ -75,9 +103,12 @@ class ExternalGateRunControllerTest {
     }
 
     private static MockMvc controller(ExternalGateExecutionRepository repository) {
+        return controller(repository, mock(ExternalGateExchangeRepository.class));
+    }
+
+    private static MockMvc controller(ExternalGateExecutionRepository repository, ExternalGateExchangeRepository journal) {
         return MockMvcBuilders.standaloneSetup(new ExternalGateRunController(
-                new ExternalGateRunViews(repository, mock(ExternalGateExchangeRepository.class),
-                        mock(ExternalGateDispatchRetry.class)),
+                new ExternalGateRunViews(repository, journal, mock(ExternalGateDispatchRetry.class)),
                 mock(ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository.class),
                 mock(AuthorizationService.class),
                 new ObjectMapper())).build();

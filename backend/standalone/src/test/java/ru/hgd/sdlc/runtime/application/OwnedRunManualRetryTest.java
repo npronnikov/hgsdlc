@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.RunRecoveryTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunManualRetry;
 import ru.hgd.sdlc.application.execution.service.RunManualRetryPreparation;
@@ -57,7 +58,8 @@ class OwnedRunManualRetryTest {
         policy.setRetryableNodeErrorCodes(List.of("NODE_VALIDATION_FAILED", "AGENT_EXECUTION_FAILED",
                 "AGENT_SESSION_RESUME_FAILED", "ACP_REQUEST_FAILED", "ACP_TIMEOUT", "NODE_SUMMARY_VALIDATION_FAILED",
                 "MAX_LOOP_COUNT_EXCEEDED", "COMMAND_EXECUTION_FAILED"));
-        var preparation = new RunManualRetryPreparation(attempts, policy, mock(ExternalGateBindingService.class),
+        var preparation = new RunManualRetryPreparation(attempts, mock(ExecutionAuditEventRepository.class),
+                policy, mock(ExternalGateBindingService.class),
                 workspace, audit, new JsonPayloads(new ObjectMapper().findAndRegisterModules()));
         IdentityPort identities = mock(IdentityPort.class);
         when(identities.resolveActorId(actor)).thenReturn(actor.getId().toString());
@@ -117,6 +119,21 @@ class OwnedRunManualRetryTest {
         var run = failedRun("draft", "CHECKOUT_FAILED");
         when(runs.findById(runId)).thenReturn(Optional.of(run));
         assertThrows(ConflictException.class, () -> retry.retry(work("draft", null), actor));
+        verifyNoInteractions(state, workspace, recovery);
+    }
+
+    @Test
+    void successfulRetryAndMissingCheckpointAreRejectedBeforeReservation() {
+        var run = failedRun("draft", "AGENT_EXECUTION_FAILED");
+        var failed = attempt("draft", "ai", 1, run.getErrorCode(), true);
+        var success = attempt("draft", "ai", 2, run.getErrorCode(), true);
+        success.setStatus(NodeExecutionStatus.SUCCEEDED);
+        when(runs.findById(runId)).thenReturn(Optional.of(run));
+        when(attempts.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(failed, success));
+        assertThrows(ConflictException.class, () -> retry.retry(work("draft", success.getId()), actor));
+        failed.setCheckpointRef(" ");
+        when(attempts.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(failed));
+        assertThrows(ConflictException.class, () -> retry.retry(work("draft", failed.getId()), actor));
         verifyNoInteractions(state, workspace, recovery);
     }
 

@@ -102,6 +102,12 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
         return Files.readAllBytes(path);
     }
     @Override
+    public FileStamp fileStamp(Path path) throws IOException {
+        var attrs = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class);
+        return new FileStamp(java.util.Arrays.asList(attrs.fileKey(), attrs.creationTime()), attrs.size(), attrs.lastModifiedTime());
+    }
+
+    @Override
     public long size(Path path) throws IOException {
         return Files.size(path);
     }

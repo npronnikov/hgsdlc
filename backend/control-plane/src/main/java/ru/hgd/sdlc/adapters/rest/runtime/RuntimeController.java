@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
+import ru.hgd.sdlc.application.execution.result.RunDiagnosis;
+import ru.hgd.sdlc.domain.shared.util.SecretText;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.NodeView;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -67,6 +69,16 @@ public class RuntimeController {
                 snapshots.failureSnapshotAvailabilityForResponse(run, repositories, authorization, true),
                 executionQueryUseCase.findRunWorkerId(runId).orElse(null)
         );
+    }
+
+    @GetMapping("/runs/{runId}/diagnosis")
+    public RunDiagnosis getDiagnosis(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        var run = authorizationService.requireRunViewSnapshot(runId, user);
+        return RunDiagnosis.resolve(run, executionQueryUseCase.findNodeViews(runId),
+                (id, type) -> executionQueryUseCase.findAuditPage(runId, id, type, null, null, 1)
+                        .events().stream().findFirst().orElse(null),
+                executionQueryUseCase.retryableNodeErrorCodes(),
+                ru.hgd.sdlc.application.authz.IdentityAuthorization.canUseRunConsole(user));
     }
 
     @GetMapping("/runs/{runId}/launch-params")
@@ -365,12 +377,12 @@ public class RuntimeController {
                     run.status().name().toLowerCase(),
                     run.currentNodeId(),
                     run.queuedGateId(),
-                    run.queuedGateId() == null ? null : run.queuedReason(),
+                    run.queuedReason(),
                     run.featureRequest(),
                     run.workspaceRoot(),
                     workerId,
-                    run.errorCode(),
-                    run.errorMessage(),
+                    SecretText.redactOutput(run.errorCode()),
+                    SecretText.redactOutput(run.errorMessage()),
                     run.createdBy(),
                     run.createdAt(),
                     run.startedAt(),
@@ -426,6 +438,7 @@ public class RuntimeController {
             @JsonProperty("run_id") UUID runId,
             @JsonProperty("node_id") String nodeId,
             @JsonProperty("node_kind") String nodeKind,
+            @JsonProperty("current_line") Boolean currentLine,
             @JsonProperty("attempt_no") int attemptNo,
             @JsonProperty("status") String status,
             @JsonProperty("started_at") Instant startedAt,
@@ -448,19 +461,20 @@ public class RuntimeController {
                     execution.runId(),
                     execution.nodeId(),
                     execution.nodeKind(),
+                    execution.currentLine(),
                     execution.attemptNo(),
                     execution.status().name().toLowerCase(),
                     execution.startedAt(),
                     execution.finishedAt(),
-                    execution.errorCode(),
-                    execution.errorMessage(),
+                    SecretText.redactOutput(execution.errorCode()),
+                    SecretText.redactOutput(execution.errorMessage()),
                     execution.preAttemptSha(),
                     execution.checkpointRef(),
                     execution.preAttemptCreatedAt(),
                     execution.agentSessionId(),
                     execution.requestedModel(),
                     execution.effectiveModel(),
-                    execution.stepSummaryJson(),
+                    RunDiagnosis.safeSummary(execution.stepSummaryJson()),
                     tokenUsage,
                     execution.resourceVersion()
             );

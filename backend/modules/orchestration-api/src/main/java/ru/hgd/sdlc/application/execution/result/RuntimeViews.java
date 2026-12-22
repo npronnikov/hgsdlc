@@ -34,7 +34,8 @@ public final class RuntimeViews {
                           String currentNodeId, String featureRequest, String contextFileManifestJson,
                           String workspaceRoot, String errorCode, String errorMessage, String tokenUsageJson,
                           boolean debugMode, RunGateMode gateMode, String createdBy, Instant createdAt,
-                          Instant startedAt, Instant finishedAt, Instant clearedAt, long resourceVersion) {}
+                          Instant startedAt, Instant finishedAt, Instant clearedAt, long resourceVersion,
+                          boolean benchmarkProtected, boolean perAttemptCheckpoints) {}
 
     public record GateView(UUID id, UUID runId, UUID nodeExecutionId, String nodeId, GateKind gateKind,
                            GateStatus status, String assigneeRole, String payloadJson, Integer clarificationTurn,

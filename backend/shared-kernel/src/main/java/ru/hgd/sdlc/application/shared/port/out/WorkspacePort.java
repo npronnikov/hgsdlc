@@ -39,6 +39,9 @@ public interface WorkspacePort {
 
     byte[] readAllBytes(Path path) throws IOException;
 
+    record FileStamp(Object key, long length, java.nio.file.attribute.FileTime modified) {}
+    FileStamp fileStamp(Path path) throws IOException;
+
     long size(Path path) throws IOException;
 
     void copy(Path source, Path target, CopyOption... options) throws IOException;

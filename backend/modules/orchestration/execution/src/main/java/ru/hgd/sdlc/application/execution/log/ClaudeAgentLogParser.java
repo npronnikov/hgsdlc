@@ -17,10 +17,28 @@ public final class ClaudeAgentLogParser implements AgentLogParser {
         return "claude".equals(TextUtil.normalize(codingAgent));
     }
 
+    /** One stream, never shared by separate requests or attempts. */
+    public static final class State {
+        private String lastOutput = "";
+
+        public State copy() {
+            var state = new State();
+            state.lastOutput = lastOutput;
+            return state;
+        }
+
+        public int retainedChars() {
+            return lastOutput.length();
+        }
+    }
+
     @Override
     public String parseChunk(String rawChunk) {
+        return parseChunk(rawChunk, new State());
+    }
+
+    String parseChunk(String rawChunk, State state) {
         StringBuilder output = new StringBuilder();
-        String lastOutput = "";
         int start = 0;
         while (start < rawChunk.length()) {
             int newline = rawChunk.indexOf('\n', start);
@@ -28,9 +46,9 @@ public final class ClaudeAgentLogParser implements AgentLogParser {
             String line = rawChunk.substring(start, end);
             ExtractedLine extracted = extractLine(line);
             if (!extracted.text().isEmpty()
-                    && (!extracted.result() || !extracted.body().equals(stripTrailingNewline(lastOutput)))) {
+                    && (!extracted.result() || !extracted.body().equals(stripTrailingNewline(state.lastOutput)))) {
                 output.append(extracted.text());
-                lastOutput = extracted.body();
+                state.lastOutput = extracted.body();
             }
             if (newline < 0) {
                 break;

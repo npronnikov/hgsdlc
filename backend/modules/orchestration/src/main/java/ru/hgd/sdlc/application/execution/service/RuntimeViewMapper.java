@@ -37,7 +37,8 @@ public final class RuntimeViewMapper {
                 entity.getContextFileManifestJson(), entity.getWorkspaceRoot(), entity.getErrorCode(),
                 entity.getErrorMessage(), entity.getTokenUsageJson(), entity.isDebugMode(),
                 entity.getGateMode(), entity.getCreatedBy(), entity.getCreatedAt(), entity.getStartedAt(),
-                entity.getFinishedAt(), entity.getClearedAt(), entity.getResourceVersion());
+                entity.getFinishedAt(), entity.getClearedAt(), entity.getResourceVersion(),
+                entity.isBenchmarkProtected(), entity.usesPerAttemptCheckpoints());
     }
 
     public static GateView gate(GateInstanceEntity entity) {
