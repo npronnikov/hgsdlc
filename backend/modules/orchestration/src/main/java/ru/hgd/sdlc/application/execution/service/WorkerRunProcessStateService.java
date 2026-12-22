@@ -17,7 +17,7 @@ public class WorkerRunProcessStateService implements WorkerRunProcessState {
 
     @Override
     public Optional<RunState> find(UUID runId) {
-        return runs.findById(runId).map(run -> new RunState(run.getStatus(), run.getLaunchSource()));
+        return runs.findById(runId).map(run -> new RunState(run.getStatus(), run.getLaunchSource(), run.getClearedAt() != null));
     }
 
     @Override

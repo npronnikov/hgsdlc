@@ -443,7 +443,6 @@ public class AiNodeExecutionService {
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-        materializeWorkspaceSettings(run, workingRoot);
         List<AcpMcpServer> mcpConfig = materializeMcpConfig(run, flowModel, node, projectRoot, workingRoot);
         try {
             agentInvocationContext = strategy.materializeWorkspace(new CodingAgentPort.MaterializationRequest(
@@ -806,6 +805,7 @@ public class AiNodeExecutionService {
             Path projectRoot,
             Path workingRoot
     ) {
+        materializeWorkspaceSettings(run, workingRoot);
         try {
             return mcpWorkspaceMaterializer.materialize(run, flowModel, node, projectRoot, workingRoot);
         } catch (ValidationException ex) {

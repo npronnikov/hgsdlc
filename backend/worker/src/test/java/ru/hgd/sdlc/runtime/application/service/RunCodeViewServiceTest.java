@@ -383,6 +383,29 @@ class RunCodeViewServiceTest {
     }
 
     @Test
+    void hidesRunAgentStorageAndItsAliases() throws Exception {
+        RunEntity run = readyRun("base-sha");
+        when(workspacePort.isDirectory(projectRoot)).thenReturn(true);
+        withRootChildren(run, ".claude-profile", ".codex-home", "README.md", "alias");
+        when(workspacePort.realPathIfExists(projectRoot)).thenReturn(projectRoot);
+        when(workspacePort.realPathIfExists(projectRoot.resolve("alias")))
+                .thenReturn(projectRoot.resolve(".claude-profile/projects/session.jsonl"));
+        assertEquals(List.of("README.md"), service.listTree(run.getId(), null).nodes().stream()
+                .map(RunCodeTreeResult.RunCodeTreeNode::name).toList());
+        org.mockito.Mockito.verify(workspacePort).realPathIfExists(projectRoot);
+        for (String path : List.of(".claude-profile/projects/session.jsonl", ".codex-home/auth.json", "alias")) {
+            when(core.sanitizePath(path)).thenReturn(path);
+            assertThrows(NotFoundException.class, () -> service.readFile(run.getId(), path));
+            assertThrows(NotFoundException.class, () -> service.readRawFile(run.getId(), path));
+            assertThrows(NotFoundException.class, () -> service.buildFileDiff(run.getId(), path));
+        }
+        // A changed Git link is reviewable metadata even when its target is hidden.
+        when(core.listChanges(eq(run), any(RunRepositoryWorkspace.class), any())).thenReturn(List.of(
+                new GitChangeEntry("alias", "modified", 1, 1, false, false)));
+        assertEquals(List.of("alias"), service.listChanges(run.getId()).changes().stream().map(GitChangeEntry::path).toList());
+    }
+
+    @Test
     void treeAlwaysHidesGit() {
         RunEntity run = readyRun("base-sha");
         when(workspacePort.isDirectory(projectRoot)).thenReturn(true);

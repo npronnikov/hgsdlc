@@ -429,8 +429,8 @@ public class AssistantAcpSessionStore {
             Duration handshakeTimeout = Duration.ofSeconds(
                     Math.min(limits().turnTimeout().toSeconds(), HANDSHAKE_TIMEOUT_SECONDS));
             UUID contextId = conversationActivityId(UUID.fromString(key));
-            started = processLauncher.start(
-                    agent, workspace, contextId, handshakeTimeout);
+            started = processLauncher.startTransient(
+                    agent, workspace, contextId, Map.of(), handshakeTimeout);
             process = started.process();
             connection = started.connection();
             AcpClientSideConnection.SessionResult created = connection.newSession(workspace, handshakeTimeout);

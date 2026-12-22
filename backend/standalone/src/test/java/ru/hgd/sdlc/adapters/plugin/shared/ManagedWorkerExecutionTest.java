@@ -32,6 +32,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -109,7 +110,8 @@ class ManagedWorkerExecutionTest {
             var another = groups.spawn(new ProcessExecutionRequest(anotherId, List.of("/bin/sleep", "120"),
                     volume, 120, null, null, true));
             try {
-                var started = launcher.start("qwen", volume, UUID.randomUUID(), Duration.ofSeconds(5));
+                var started = launcher.startTransient("qwen", volume, UUID.randomUUID(), Map.of(),
+                        Duration.ofSeconds(5));
                 try {
                     assertEquals(2, tickets.readAll().size());
                 } finally {
@@ -443,8 +445,8 @@ class ManagedWorkerExecutionTest {
                 var settings = mock(AcpProcessSettings.class);
                 when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn("/bin/true");
                 var launcher = new AcpProcessLauncher(settings, new ObjectMapper(), groups);
-                assertThrows(AcpRuntimeException.class, () -> launcher.start("qwen", lateAcp, run,
-                        Duration.ofSeconds(1)));
+                assertThrows(AcpRuntimeException.class, () -> launcher.startTransient("qwen", lateAcp, run,
+                        Map.of(), Duration.ofSeconds(1)));
                 assertFalse(Files.exists(lateAcp));
                 assertEquals(List.of(sibling), tickets.readAll().stream().map(LaunchTicket::runId).toList());
                 assertTrue(second.isAlive());

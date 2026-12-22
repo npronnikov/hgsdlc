@@ -29,6 +29,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
+import ru.hgd.sdlc.support.AcpShellFixture;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -51,7 +52,8 @@ class AcpAgentModelProbeTest {
     @Test
     void workerProbePreservesTheStageOfAnAcpInitializationFailure() {
         var launcher = Mockito.mock(AcpProcessLauncher.class);
-        Mockito.when(launcher.start(Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any(Duration.class)))
+        Mockito.when(launcher.startTransient(Mockito.anyString(), Mockito.any(), Mockito.any(),
+                        Mockito.anyMap(), Mockito.any(Duration.class)))
                 .thenThrow(new AcpProcessLauncher.InitializationFailure(
                         new AcpRuntimeException("ACP_CALL_FAILED", "handshake rejected")));
         var processManager = Mockito.mock(AcpProcessManager.class);
@@ -84,10 +86,11 @@ class AcpAgentModelProbeTest {
                 Mockito.mock(Process.class),
                 connection
         );
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
+                Mockito.eq(Map.of()),
                 Mockito.any(Duration.class)
         )).thenReturn(started);
         AcpAgentModelProbe probe = new AcpAgentModelProbe(
@@ -108,35 +111,61 @@ class AcpAgentModelProbeTest {
     }
 
     @Test
-    void materializesRuntimeAgentSettingsBeforeStartingProbe() {
-        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
-        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
-                .thenReturn(new AcpClientSideConnection.SessionResult(
-                        "session-1",
-                        new AcpClientSideConnection.SessionModelState(List.of(), null)
-                ));
-        AcpProcessLauncher launcher = launcherReturning(connection);
-        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
-        Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
-        RunWorkspaceBootstrap workspaceBootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
-        AcpAgentModelProbe probe = new AcpAgentModelProbe(
-                launcher,
-                processManager,
-                tempDir,
-                Duration.ofSeconds(30),
-                workspaceBootstrap
-        );
+    void qwenProbeIsolatesWorkerSettingsAndHistoryInTheTemporaryWorkspace() throws Exception {
+        var settings = Mockito.mock(AcpProcessSettings.class);
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
+                "[[ . -ef \"$HGSDLC_ACP_WORKSPACE_ROOT\" ]] || exit 1; "
+                        + "printf '%s\\n' \"$HGSDLC_ACP_WORKSPACE_ROOT\" \"$QWEN_HOME\" \"$QWEN_RUNTIME_DIR\" > ../observed; "
+                        + AcpShellFixture.command(tempDir.resolve("peer"), "normal"));
+        var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper()));
+        Mockito.doAnswer(call -> {
+            var builder = (ProcessBuilder) call.callRealMethod();
+            builder.environment().put("QWEN_HOME", tempDir.resolve("worker").toString());
+            builder.environment().put("QWEN_RUNTIME_DIR", tempDir.resolve("history").toString());
+            return builder;
+        }).when(launcher).newProcessBuilder(Mockito.anyString());
+        var manager = Mockito.mock(AcpProcessManager.class);
+        Mockito.when(manager.acquireTransientSlot()).thenReturn(UUID.randomUUID());
+        var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(10), null);
+        Assertions.assertEquals("fixture-model", probe.probeModels("qwen").getFirst().modelId());
+        var paths = Files.readAllLines(tempDir.resolve("observed"));
+        Path root = Path.of(paths.getFirst());
+        Assertions.assertEquals(root.resolve(".qwen/runtime/profile"), Path.of(paths.get(1)));
+        Assertions.assertEquals(root.resolve(".qwen/runtime"), Path.of(paths.get(2)));
+        Assertions.assertFalse(Files.exists(root));
+    }
 
-        probe.probeModels("codex");
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void codexProbeAppliesRuntimeSettingsInsteadOfWorkerConfig(boolean enabled) throws Exception {
+        var settings = Mockito.mock(AcpProcessSettings.class);
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("codex")).thenReturn(
+                "printf '%s' \"$CODEX_CONFIG\" > ../observed; " + AcpShellFixture.command(tempDir.resolve("peer"), "normal"));
+        var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper()));
+        Mockito.doAnswer(call -> {
+            var builder = (ProcessBuilder) call.callRealMethod();
+            builder.environment().put("CODEX_HOME", tempDir.resolve("worker").toString());
+            builder.environment().put("CODEX_CONFIG", "{\"model_provider\":\"worker\"}");
+            return builder;
+        }).when(launcher).newProcessBuilder(Mockito.anyString());
+        var manager = Mockito.mock(AcpProcessManager.class);
+        Mockito.when(manager.acquireTransientSlot()).thenReturn(UUID.randomUUID());
+        var bootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
+        String runtime = "{\"model_provider\":\"runtime\"}";
+        Mockito.when(bootstrap.materializeAgentSettingsJson(Mockito.eq("codex"), Mockito.any(Path.class)))
+                .thenAnswer(call -> {
+                    if (!enabled) return null;
+                    Path dir = Files.createDirectory(call.<Path>getArgument(1).resolve(".codex"));
+                    return Files.writeString(dir.resolve("settings.json"), runtime);
+                });
 
-        var order = Mockito.inOrder(workspaceBootstrap, launcher);
-        order.verify(workspaceBootstrap).materializeAgentSettingsJson(Mockito.eq("codex"), Mockito.any(Path.class));
-        order.verify(launcher).start(
-                Mockito.eq("codex"),
-                Mockito.any(Path.class),
-                Mockito.any(UUID.class),
-                Mockito.any(Duration.class)
-        );
+        var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(10), bootstrap);
+        Assertions.assertEquals("fixture-model", probe.probeModels("codex").getFirst().modelId());
+        Assertions.assertEquals(enabled ? runtime : "{}", Files.readString(tempDir.resolve("observed")));
+        var order = Mockito.inOrder(bootstrap, launcher);
+        order.verify(bootstrap).materializeAgentSettingsJson(Mockito.eq("codex"), Mockito.any(Path.class));
+        order.verify(launcher).startTransient(Mockito.eq("codex"), Mockito.any(Path.class), Mockito.any(UUID.class),
+                Mockito.eq(Map.of("CODEX_CONFIG", enabled ? runtime : "{}")), Mockito.any(Duration.class));
     }
 
     @Test
@@ -153,10 +182,11 @@ class AcpAgentModelProbeTest {
                 Mockito.mock(Process.class),
                 connection
         );
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
+                Mockito.eq(Map.of()),
                 Mockito.any(Duration.class)
         )).thenReturn(started);
         AcpAgentModelProbe probe = new AcpAgentModelProbe(
@@ -201,10 +231,11 @@ class AcpAgentModelProbeTest {
         );
 
         Assertions.assertEquals("ACP_PROCESS_LIMIT_REACHED", exception.getErrorCode());
-        Mockito.verify(launcher, Mockito.never()).start(
+        Mockito.verify(launcher, Mockito.never()).startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
+                Mockito.any(),
                 Mockito.any(Duration.class)
         );
         Mockito.verify(processManager, Mockito.never()).releaseTransientSlot(Mockito.any());
@@ -317,10 +348,11 @@ class AcpAgentModelProbeTest {
                 Mockito.mock(Process.class),
                 connection
         );
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
+                Mockito.eq(Map.of()),
                 Mockito.any(Duration.class)
         )).thenAnswer(invocation -> {
             Thread.sleep(20);
@@ -337,10 +369,11 @@ class AcpAgentModelProbeTest {
 
         org.mockito.ArgumentCaptor<Duration> initializeTimeout = org.mockito.ArgumentCaptor.forClass(Duration.class);
         org.mockito.ArgumentCaptor<Duration> sessionTimeout = org.mockito.ArgumentCaptor.forClass(Duration.class);
-        Mockito.verify(launcher).start(
+        Mockito.verify(launcher).startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
+                Mockito.eq(Map.of()),
                 initializeTimeout.capture()
         );
         Mockito.verify(connection).newSession(Mockito.any(), sessionTimeout.capture());
@@ -363,10 +396,11 @@ class AcpAgentModelProbeTest {
                 Mockito.mock(Process.class),
                 connection
         );
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
+                Mockito.eq(Map.of()),
                 Mockito.any(Duration.class)
         )).thenReturn(started);
         Mockito.doThrow(new IllegalStateException("stop failed")).when(launcher).stop(started);
@@ -413,8 +447,8 @@ class AcpAgentModelProbeTest {
                 var spawned = fixture.processes.spawn(new ProcessExecutionRequest(owner, List.of("/bin/true"),
                         workspace, 0, null, null, false));
                 return new AcpProcessLauncher.StartedAcpProcess("codex-acp", spawned, connection);
-            }).when(fixture.launcher).start(Mockito.eq("codex"), Mockito.any(Path.class), Mockito.any(UUID.class),
-                    Mockito.any(Duration.class));
+            }).when(fixture.launcher).startTransient(Mockito.eq("codex"), Mockito.any(Path.class), Mockito.any(UUID.class),
+                    Mockito.eq(Map.of("CODEX_CONFIG", "{}")), Mockito.any(Duration.class));
             Mockito.when(fixture.platform.stopAndConfirm(Mockito.any(), Mockito.any())).thenAnswer(call -> {
                 var ticket = call.<LaunchTicket>getArgument(0);
                 Assertions.assertEquals(1, fixture.manager.liveCount());
@@ -543,10 +577,11 @@ class AcpAgentModelProbeTest {
 
     private AcpProcessLauncher launcherReturning(AcpClientSideConnection connection) {
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
-        Mockito.when(launcher.start(
+        Mockito.when(launcher.startTransient(
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
+                Mockito.eq(Map.of()),
                 Mockito.any(Duration.class)
         )).thenReturn(new AcpProcessLauncher.StartedAcpProcess(
                 "codex-acp",

@@ -6,6 +6,17 @@ import org.junit.jupiter.api.Test;
 class RunCodePathVisibilityTest {
 
     @Test
+    void hidesRunLocalAgentOutputAndKeepsWorkspaceSettingsVisible() {
+        for (String path : java.util.List.of(".qwen/runtime", ".gigacode/runtime/projects/session.jsonl",
+                ".claude-profile", ".claude-profile/.credentials.json", ".codex-home/auth.json")) {
+            Assertions.assertTrue(RunCodePathVisibility.isHiddenWorkspacePath(path), path);
+        }
+        Assertions.assertFalse(RunCodePathVisibility.isHiddenWorkspacePath(".qwen/settings.json"));
+        Assertions.assertFalse(RunCodePathVisibility.isHiddenWorkspacePath("main/.qwen/runtime/source.txt"));
+        Assertions.assertFalse(RunCodePathVisibility.isHidden(".qwen/runtime/source.txt"));
+    }
+
+    @Test
     void hidesUserCtxFilesUnderHgsdlc() {
         Assertions.assertTrue(RunCodePathVisibility.isHidden(".hgsdlc/user_ctx/spec.md"));
         Assertions.assertTrue(RunCodePathVisibility.isHidden(".hgsdlc/user_ctx/data.xlsx.csv"));

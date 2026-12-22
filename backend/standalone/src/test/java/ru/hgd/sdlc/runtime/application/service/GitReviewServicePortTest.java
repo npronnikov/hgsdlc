@@ -10,6 +10,8 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
@@ -23,6 +25,8 @@ import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.service.GitReviewService;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -566,8 +570,9 @@ class GitReviewServicePortTest {
         );
     }
 
-    @Test
-    void collectGateChangesExcludesCurrentAgentWorkspacePaths() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void collectGateChangesExcludesAgentFilesOnlyAtRunRoot(boolean nestedRepository) throws Exception {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
@@ -582,9 +587,11 @@ class GitReviewServicePortTest {
         ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths producedArtifactPaths =
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths.class);
         Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
+        var paths = new RunWorkspacePaths(settingsService, workspaceFs);
+        var repositories = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunGitReviewCore gitReviewCore = new RunGitReviewCore(
                 gitProperties(30),
-                new RunWorkspacePaths(settingsService, workspaceFs),
+                paths,
                 processExecutionPort,
                 workspacePort,
                 objectMapper,
@@ -594,12 +601,11 @@ class GitReviewServicePortTest {
                 runRepository,
                 gateInstanceRepository,
                 objectMapper,
-                new RunWorkspacePaths(settingsService, workspaceFs),
+                paths,
                 runBranchSyncService,
                 artifactVersionRepository,
                 gitReviewCore,
-                workspacePort
-        , RunRepositoryWorkspaceFixture.singleRepository(new RunWorkspacePaths(settingsService, workspaceFs)), null,
+                workspacePort, repositories, null,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
@@ -612,6 +618,9 @@ class GitReviewServicePortTest {
                 .workspaceRoot("/tmp/runtime-review-" + runId)
                 .flowSnapshotJson(flowSnapshotJson)
                 .build();
+        var root = nestedRepository ? paths.resolveProjectRoot(run) : paths.resolveRunWorkspaceRoot(run);
+        Mockito.when(repositories.repositoriesForRun(run)).thenReturn(List.of(
+                new RunRepositoryWorkspace(runId, "main", root, null, null, null, null)));
         GateInstanceEntity gate = GateInstanceEntity.builder()
                 .id(gateId)
                 .runId(runId)
@@ -660,9 +669,13 @@ class GitReviewServicePortTest {
 
         GateChangesResult result = service.collectGateChanges(gateId, reviewer);
 
-        Assertions.assertEquals(1, result.filesChanged());
-        Assertions.assertEquals("README.md", result.gitChanges().get(0).path());
-        Assertions.assertEquals("modified", result.gitChanges().get(0).status());
+        Assertions.assertEquals(nestedRepository ? 2 : 1, result.filesChanged());
+        if (nestedRepository) {
+            Assertions.assertEquals("main/.gigacode/skills/legacy/SKILL.md", result.gitChanges().getFirst().workspacePath());
+            Assertions.assertEquals("deleted", result.gitChanges().getFirst().status());
+        }
+        Assertions.assertEquals("README.md", result.gitChanges().getLast().path());
+        Assertions.assertEquals("modified", result.gitChanges().getLast().status());
     }
 
     @Test

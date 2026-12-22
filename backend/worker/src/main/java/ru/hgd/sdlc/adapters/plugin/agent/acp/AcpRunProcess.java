@@ -29,10 +29,16 @@ public record AcpRunProcess(
     }
 
     public static final class State {
+        final String settingsHash;
         private volatile AcpProcessStatus status;
         private volatile Instant lastSeenAt;
 
         public State(AcpProcessStatus status, Instant lastSeenAt) {
+            this(status, lastSeenAt, "");
+        }
+
+        State(AcpProcessStatus status, Instant lastSeenAt, String settingsHash) {
+            this.settingsHash = settingsHash;
             this.status = status;
             this.lastSeenAt = lastSeenAt;
         }

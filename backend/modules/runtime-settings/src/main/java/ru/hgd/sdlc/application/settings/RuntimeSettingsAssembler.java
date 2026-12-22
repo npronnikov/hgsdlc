@@ -353,12 +353,16 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
             String normalizedAgentSettingsJson = agentSettingsJson != null
                     ? normalizer.normalizeAgentSettingsJson(agentSettingsJson)
                     : systemSettingStore.getRuntimeAgentSettingsJson(normalizedAgent);
-            SystemSetting settingsJsonSetting = systemSettingStore.updateRuntimeAgentSettingsJson(
-                    normalizedAgent, normalizedAgentSettingsJson, actorId);
-
             boolean normalizedAgentSettingsJsonEnabled = agentSettingsJsonEnabled != null
                     ? agentSettingsJsonEnabled
                     : systemSettingStore.isRuntimeAgentSettingsJsonEnabled(normalizedAgent);
+            if ("codex".equals(normalizedAgent) && normalizedAgentSettingsJsonEnabled
+                    && (agentSettingsJson != null || Boolean.TRUE.equals(agentSettingsJsonEnabled)
+                    || !normalizedAgent.equals(before.codingAgent()))) {
+                CodexRuntimeSettings.normalize(normalizedAgentSettingsJson);
+            }
+            SystemSetting settingsJsonSetting = systemSettingStore.updateRuntimeAgentSettingsJson(
+                    normalizedAgent, normalizedAgentSettingsJson, actorId);
             SystemSetting settingsJsonEnabledSetting = systemSettingStore.updateRuntimeAgentSettingsJsonEnabled(
                     normalizedAgent, normalizedAgentSettingsJsonEnabled, actorId);
             boolean normalizedAgentLoginShellEnabled = agentLoginShellEnabled != null

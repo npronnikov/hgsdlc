@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -195,6 +196,7 @@ public class RunGitReviewCore {
             );
         }
 
+        visibleWorkingTreePath(run, repository, sanitizedPath);
         String ref = ((WorkingTreeBase) base).ref();
         // Validate an HTML source before asking Git for the working-tree patch.
         String htmlContent = isHtmlPath(sanitizedPath) ? readCurrentFileContent(run, repository, sanitizedPath) : null;
@@ -245,12 +247,7 @@ public class RunGitReviewCore {
         }
         List<TrackedChange> trackedChanges = parseTrackedChanges(trackedResult.stdout());
 
-        String excludedAgentPrefix = resolveExcludedAgentPrefix(run);
-        if (excludedAgentPrefix != null && !trackedChanges.isEmpty()) {
-            trackedChanges = trackedChanges.stream()
-                    .filter((item) -> !isAgentWorkspacePath(item.path(), excludedAgentPrefix))
-                    .toList();
-        }
+        String agentDir = excludedAgentDir(run);
         CommandResult numstatResult = runGitQuery(
                 run,
                 repository.root(),
@@ -263,11 +260,12 @@ public class RunGitReviewCore {
 
         List<GitChangeEntry> result = new ArrayList<>();
         for (TrackedChange trackedChange : trackedChanges) {
+            String workspacePath = workspacePathFor(run, repository, trackedChange.path());
+            if (agentDir != null && RunCodePathVisibility.isWithin(workspacePath, agentDir)) continue;
             GitNumstat stat = numstatByPath.get(trackedChange.path());
             int added = stat == null ? 0 : stat.added();
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
-            String workspacePath = workspacePathFor(run, repository, trackedChange.path());
             result.add(new GitChangeEntry(
                     repository.alias(), trackedChange.path(), workspacePath,
                     trackedChange.status(), added, removed, binary,
@@ -284,20 +282,16 @@ public class RunGitReviewCore {
             throw new ValidationException("Failed to read untracked git changes for run: " + run.getId());
         }
         List<String> untrackedPaths = parseUntrackedPaths(untrackedResult.stdout());
-        if (excludedAgentPrefix != null) {
-            untrackedPaths = untrackedPaths.stream()
-                    .filter((path) -> !isAgentWorkspacePath(path, excludedAgentPrefix))
-                    .toList();
-        }
         for (String path : untrackedPaths) {
             if (result.stream().anyMatch((entry) -> path.equals(entry.path()))) {
                 continue;
             }
+            String workspacePath = workspacePathFor(run, repository, path);
+            if (agentDir != null && RunCodePathVisibility.isWithin(workspacePath, agentDir)) continue;
             GitNumstat stat = readUntrackedNumstat(run, repository, path);
             int added = stat == null ? 0 : stat.added();
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
-            String workspacePath = workspacePathFor(run, repository, path);
             result.add(new GitChangeEntry(
                     repository.alias(), path, workspacePath, "untracked", added, removed, binary,
                     isProduced(workspacePath, producedSet) || isProduced(path, producedSet)));
@@ -406,14 +400,6 @@ public class RunGitReviewCore {
      * or {@code null} when no agent is configured. Used to hide agent scaffolding from views.
      */
     public String excludedAgentDir(RunEntity run) {
-        String prefix = resolveExcludedAgentPrefix(run);
-        if (prefix == null) {
-            return null;
-        }
-        return prefix.endsWith("/") ? prefix.substring(0, prefix.length() - 1) : prefix;
-    }
-
-    private String resolveExcludedAgentPrefix(RunEntity run) {
         if (run == null) {
             return null;
         }
@@ -427,21 +413,10 @@ public class RunGitReviewCore {
             if (codingAgent == null || !codingAgent.matches("[a-z0-9_-]+")) {
                 return null;
             }
-            return "." + codingAgent + "/";
+            return "." + codingAgent;
         } catch (JsonProcessingException ex) {
             return null;
         }
-    }
-
-    private boolean isAgentWorkspacePath(String path, String excludedAgentPrefix) {
-        String normalizedPath = path == null ? "" : path.replace('\\', '/');
-        if (normalizedPath.startsWith(excludedAgentPrefix)) {
-            return true;
-        }
-        String prefixWithoutTrailingSlash = excludedAgentPrefix.endsWith("/")
-                ? excludedAgentPrefix.substring(0, excludedAgentPrefix.length() - 1)
-                : excludedAgentPrefix;
-        return normalizedPath.equals(prefixWithoutTrailingSlash);
     }
 
     private GitNumstat readUntrackedNumstat(RunEntity run, RunRepositoryWorkspace repository, String path) {
@@ -569,10 +544,19 @@ public class RunGitReviewCore {
     /** Size/binary metadata for a blob at a specific revision, without its content. */
     public record RevisionBlob(boolean exists, long size, boolean binary) {}
 
+    private Path visibleWorkingTreePath(RunEntity run, RunRepositoryWorkspace repository, String path) {
+        Path resolved = repository.root().resolve(path).normalize();
+        if (!resolved.startsWith(repository.root())
+                || RunCodePathVisibility.isHiddenTarget(workspacePort, runWorkspacePaths.resolveRunWorkspaceRoot(run), resolved)) {
+            throw new NotFoundException("File not found: " + path);
+        }
+        return resolved;
+    }
+
     private String readCurrentFileContent(RunEntity run, RunRepositoryWorkspace repository, String path) {
-        Path projectRoot = repository.root();
-        Path resolved = projectRoot.resolve(path).normalize();
-        if (!resolved.startsWith(projectRoot) || !workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
+        // A link may have changed while Git was running.
+        Path resolved = visibleWorkingTreePath(run, repository, path);
+        if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             return "";
         }
         try {
