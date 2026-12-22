@@ -281,7 +281,7 @@ class AiNodeExecutionServiceTest {
                 .id(runId)
                 .flowSnapshotJson("{\"coding_agent\":\"codex\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
                 .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
-                .status(RunStatus.RUNNING)
+                .status(RunStatus.QUEUED)
                 .build();
         NodeModel node = NodeModel.builder()
                 .id("draft")
@@ -320,14 +320,14 @@ class AiNodeExecutionServiceTest {
                         "MCP secret is unavailable for server 'github', binding 'auth:bearer'"
                 ));
 
-        NodeFailureException ex = Assertions.assertThrows(
-                NodeFailureException.class,
-                () -> service.prepareOwnedTurn(run, node, execution)
-        );
+        var queued = new RunWork(runId, "worker", UUID.randomUUID(), 1, "draft", null);
+        NodeFailureException ex = Assertions.assertThrows(NodeFailureException.class,
+                () -> service.execute(new OwnedNodeStep(queued, run, node, execution)));
 
         Assertions.assertEquals("MCP_CONFIG_MATERIALIZATION_FAILED", ex.getErrorCode());
         Assertions.assertTrue(ex.getMessage().contains("github"));
         Mockito.verify(codingAgentPort, Mockito.never()).materializeWorkspace(Mockito.any());
+        Mockito.verifyNoInteractions(nodeExecutionTxService, acpRuntimePort);
     }
 
     @Test
@@ -481,6 +481,40 @@ class AiNodeExecutionServiceTest {
         var order = Mockito.inOrder(runWorkspaceBootstrap, codingAgentPort);
         order.verify(runWorkspaceBootstrap).materializeAgentSettingsJson(run, Path.of("/tmp/run-root"));
         order.verify(codingAgentPort).materializeWorkspace(Mockito.any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true,false", "false,false,false", "true,false,false", "true,true,true", "true,false,true", "false,false,true"})
+    void invalidInputRecordsFailureOnlyForCurrentOwnerWithoutInvokingAgent(
+            boolean accepted, boolean stillOwned, boolean absolutePath) {
+        UUID id = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(id).status(RunStatus.QUEUED)
+                .flowSnapshotJson("{\"coding_agent\":\"codex\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS).build();
+        NodeModel node = NodeModel.builder().id("draft").nodeKind("ai").handlers(Map.of()).build();
+        var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(id)
+                .nodeId("draft").nodeKind("ai").attemptNo(1).build();
+        var queued = new RunWork(id, "worker", UUID.randomUUID(), 1, "draft", null);
+        var active = new RunWork(id, "worker", queued.incarnationId(), 2, "draft", attempt.getId());
+        var paths = new ru.hgd.sdlc.application.execution.support.RunWorkspacePaths(null, null);
+        var failure = absolutePath
+                ? Assertions.assertThrows(NodeFailureException.class,
+                        () -> paths.resolvePath(run, "run", "/out.json"))
+                : new NodeFailureException("MISSING_EXECUTION_CONTEXT", "Missing required artifact_ref: input.json", false);
+        Mockito.when(nodeExecutionSupportService.resolveExecutionContext(run, node)).thenThrow(failure);
+        Mockito.when(nodeExecutionTxService.recordAiPreparationFailureStart(Mockito.eq(queued), Mockito.argThat(plan ->
+                plan.attemptId().equals(attempt.getId()) && plan.attemptNo() == 1 && "ai".equals(plan.nodeKind())
+                        && "test-sha".equals(plan.checkpoint().sha())))).thenReturn(accepted);
+        Mockito.when(nodeExecutionTxService.findCommittedStart(Mockito.eq(queued), Mockito.any(), Mockito.isNull()))
+                .thenReturn(stillOwned ? Optional.of(active) : Optional.empty());
+        Mockito.when(transitions.finishOwnedFailure(active, failure)).thenReturn(StepResult.FAILURE_RECORDED);
+
+        var result = service.execute(new OwnedNodeStep(queued, run, node, attempt));
+        Assertions.assertEquals(stillOwned ? StepResult.FAILURE_RECORDED : StepResult.NO_CONFIRMED_ADVANCE, result);
+        Mockito.verify(nodeExecutionTxService, Mockito.times(accepted ? 1 : 0))
+                .findCommittedStart(Mockito.eq(queued), Mockito.any(), Mockito.isNull());
+        Mockito.verify(transitions, Mockito.times(stillOwned ? 1 : 0)).finishOwnedFailure(active, failure);
+        Mockito.verifyNoInteractions(acpRuntimePort, tokenUsageCaptureService);
     }
 
     @Test

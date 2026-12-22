@@ -332,11 +332,11 @@ public class AgentPromptBuilder {
         for (Map<String, Object> contextEntry : resolvedContext) {
             String type = TextUtil.normalize(asString(contextEntry.get("type")));
             switch (type) {
-                case "artifact_ref" -> {
+                case "file_ref", "artifact_ref" -> {
                     String artifactKey = TextUtil.trimToNull(asString(contextEntry.get("artifact_key")));
                     String path = normalizePromptInputPath(TextUtil.trimToNull(asString(contextEntry.get("path"))), run);
                     String transferMode = TextUtil.normalize(asString(contextEntry.get("transfer_mode")));
-                    if ("by_value".equals(transferMode)) {
+                    if ("artifact_ref".equals(type) && "by_value".equals(transferMode)) {
                         String content = TextUtil.trimToNull(asString(contextEntry.get("content")));
                         String sizeBytes = String.valueOf(asLong(contextEntry.get("size_bytes")));
                         long sizeTokensApprox = asLong(contextEntry.get("size_tokens_approx"));

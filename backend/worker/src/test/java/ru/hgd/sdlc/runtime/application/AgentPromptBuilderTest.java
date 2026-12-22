@@ -168,7 +168,10 @@ class AgentPromptBuilderTest {
                 "artifact_key", "questions",
                 "path", workspaceRoot + "/.hgsdlc/nodes/human-answer-questions/attempt-1/questions.md",
                 "transfer_mode", "by_ref"
-        ));
+        ), Map.of("type", "file_ref", "path", workspaceRoot + "/docs/schema.json",
+                "transfer_mode", "by_ref", "content", "must-not-inline"),
+                Map.of("type", "file_ref", "path", workspaceRoot + "/.hgsdlc/report.json",
+                        "transfer_mode", "by_value", "content", "must-not-inline"));
 
         AgentPromptBuilder.AgentPromptPackage promptPackage = builder.build(
                 run,
@@ -181,6 +184,9 @@ class AgentPromptBuilderTest {
 
         String prompt = promptPackage.prompt();
         Assertions.assertTrue(prompt.contains("questions: .hgsdlc/nodes/human-answer-questions/attempt-1/questions.md"));
+        Assertions.assertTrue(prompt.contains("docs/schema.json"));
+        Assertions.assertTrue(prompt.contains(".hgsdlc/report.json"));
+        Assertions.assertFalse(prompt.contains("must-not-inline"));
         Assertions.assertFalse(prompt.contains(workspaceRoot));
         Assertions.assertFalse(prompt.contains("Собрать план реализации"));
         Assertions.assertFalse(prompt.contains("Запрос пользователя:"));

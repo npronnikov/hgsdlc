@@ -188,6 +188,19 @@ public class NodeExecutionSupportService {
             boolean required = Boolean.TRUE.equals(entry.getRequired());
             switch (type) {
                 case "user_request" -> resolved.add(Map.of("type", "user_request", "value", run.getFeatureRequest()));
+                case "file_ref" -> {
+                    Path path = "project".equals(TextUtil.normalize(entry.getScope()))
+                            ? artifactPathResolver.resolveProjectArtifactPath(run, entry.getPath()).absolutePath()
+                            : runWorkspacePaths.resolvePath(run, entry.getScope(), entry.getPath());
+                    if (!workspacePort.exists(path) || workspacePort.isDirectory(path)) {
+                        if (required) {
+                            throw new NodeFailureException("MISSING_EXECUTION_CONTEXT",
+                                    "Missing required file_ref: path=" + entry.getPath(), false);
+                        }
+                        continue;
+                    }
+                    resolved.add(Map.of("type", type, "path", path.toString(), "transfer_mode", "by_ref"));
+                }
                 case "artifact_ref" -> {
                     Path path = artifactPathResolver.resolveArtifactRefPath(run, entry.getNodeId(), entry.getScope(), entry.getPath());
                     if (path == null || !workspacePort.exists(path)) {
