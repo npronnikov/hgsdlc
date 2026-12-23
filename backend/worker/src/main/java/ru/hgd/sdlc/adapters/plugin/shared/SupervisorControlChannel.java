@@ -113,10 +113,12 @@ final class SupervisorControlChannel implements Closeable {
                     }
                     frame.put(value);
                 }
+                // The helper can send its final frame and exit between an empty read and a liveness check.
+                boolean helperExited = !helper.isAlive();
                 input.clear();
                 int count = socket.read(input);
                 input.flip();
-                if (count < 0 || count == 0 && !helper.isAlive()) {
+                if (count < 0 || count == 0 && helperExited) {
                     throw new EOFException("Supervisor ended without a complete control frame");
                 }
                 if (count == 0) {

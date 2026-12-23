@@ -16,6 +16,12 @@ import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCance
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 
 import java.io.IOException;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.Channels;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -35,6 +41,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @EnabledOnOs({OS.LINUX, OS.MAC})
 class LinuxSubreaperProcessLauncherTest {
@@ -258,6 +266,29 @@ class LinuxSubreaperProcessLauncherTest {
                     "setsid /bin/sh -c 'echo $$ > judge-child.pid; exec /bin/sleep 120' & "
                             + "while [ ! -s judge-child.pid ]; do sleep 0.02; done; ");
             assertEquals(0, notifications.get());
+        }
+    }
+
+    @Test
+    void readsFinalConfirmationWhenHelperExitsDuringLivenessCheck() throws Exception {
+        var path = workspace.resolve("control.sock");
+        var helper = mock(Process.class);
+        try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            listener.bind(UnixDomainSocketAddress.of(path)).configureBlocking(false);
+            try (var peer = SocketChannel.open(listener.getLocalAddress());
+                 var control = SupervisorControlChannel.accept(listener, helper, "ticket", "nonce",
+                         Files.getOwner(path), new ObjectMapper(), SupervisorControlChannel.after(WAIT))) {
+                when(helper.isAlive()).thenAnswer(invocation -> {
+                    Channels.newOutputStream(peer).write("""
+                            {"v":1,"ticket":"ticket","nonce":"nonce","type":"EXIT_CONFIRMED","reason":"ROOT_EXITED","rootExit":{"kind":"exitCode","value":0},"allChildrenReaped":true}
+                            """.getBytes(StandardCharsets.UTF_8));
+                    peer.shutdownOutput();
+                    return false;
+                });
+
+                var frame = control.receive(SupervisorControlChannel.after(WAIT));
+                assertEquals(ExitEvidence.treeReaped(), frame.evidence());
+            }
         }
     }
 
