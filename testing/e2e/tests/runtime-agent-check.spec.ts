@@ -18,7 +18,7 @@ test('checks the saved coding agent in the Execution settings dialog', async ({ 
   const dialog = page.getByRole('dialog', { name: 'Agent availability check' });
   await expect(dialog.getByTestId('coding-agent-check-command')).toHaveText(launchCommand.trim());
   await expect(dialog.getByTestId('coding-agent-check-status')).toContainText('Agent started successfully. Found 1 model.');
-  await expect(dialog).toContainText('Worker Solo');
+  await expect(dialog).toContainText('Worker · @Solo');
   const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   await expect.poll(async () => {
     const box = await dialog.boundingBox();

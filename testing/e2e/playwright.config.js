@@ -1,8 +1,14 @@
 import { defineConfig, devices } from '@playwright/test';
 
-// e2e — регрессионная проверка: см. README.md.
-// Сценарии НЕЗАВИСИМЫ (каждый строит свой «мир» через World, без общей цепочки выполнения) —
-// поэтому структурно готовы к параллелизму/шардированию. workers: 2 — для 2-ядерного
+// Диагностика MCP временно переключает общего агента с Claude на Codex.
+// Зависимые от этой настройки сценарии выполняются по очереди.
+const runtimeAgentTests = [
+  '**/mcp-diagnostics.spec.ts',
+  '**/product-owner-profile-journey.spec.ts',
+  '**/runtime-agent-check.spec.ts',
+];
+
+// workers: 2 — для 2-ядерного
 // e2e-раннера; 4-ядерный профиль поднимает их через E2E_WORKERS в runner.envs
 // (113 сценариев: 4 воркера на 4c — 4.4 мин против 10.7 мин на 2c). Flaky-маркер
 // после CI retry требует разбора исходного падения, даже если повтор прошёл.
@@ -15,6 +21,7 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   globalSetup: './global-setup',
   use: {
+    ...devices['Desktop Chrome'],
     baseURL: process.env.E2E_BASE_URL || 'http://127.0.0.1:4173',
     storageState: process.env.E2E_STORAGE_STATE || './storageState.json',
     trace: 'off',
@@ -22,6 +29,7 @@ export default defineConfig({
     video: 'off',
   },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'chromium', testIgnore: runtimeAgentTests },
+    { name: 'chromium-runtime-agent', testMatch: runtimeAgentTests, workers: 1 },
   ],
 });
