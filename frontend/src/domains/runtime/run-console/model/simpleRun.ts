@@ -81,7 +81,7 @@ export function confirmedCause(code: string | null | undefined, text: string) {
 
 export function lengthFailure(text: string) {
   const relevant = logRows(text).filter(line => !/\b(solved|resolved|prior|warning)\b/i.test(line)).join('\n');
-  const matches = [...relevant.matchAll(/expected length:\s*(\d+)\s+received length:\s*(\d+)/gi)];
+  const matches = [...relevant.matchAll(/expected length:\s*(\d+)\s+(?:·\s+)?received length:\s*(\d+)/gi)];
   const first = matches[0];
   if (!first || matches.some(m => m[1] !== first[1] || m[2] !== first[2])) return;
   return { expected: first[1], actual: first[2], sample: first[0] };
