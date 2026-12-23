@@ -273,8 +273,9 @@ public class OwnedExternalGateWork {
 
     private static AppendExchangeRequest exchange(ExternalGateExecutionEntity gate, String type,
             ExternalGateHttpRequest request, ExternalGateHttpResponse response, String observation, String errorCode) {
+        // Even a local poll error needs a terminal exchange. Both request columns are mandatory.
         return new AppendExchangeRequest(gate.getId(), ExternalGateExchangeDirection.OUTBOUND,
-                type, null, request == null ? null : request.method(), request == null ? null : request.url(),
+                type, null, request == null ? "NOT_SENT" : request.method(), request == null ? "<not-sent>" : request.url(),
                 request == null ? null : request.headers(), request == null ? null : request.body(),
                 response == null ? null : response.statusCode(), response == null ? null : response.headers(),
                 response == null ? null : response.body(), observation, errorCode, null);

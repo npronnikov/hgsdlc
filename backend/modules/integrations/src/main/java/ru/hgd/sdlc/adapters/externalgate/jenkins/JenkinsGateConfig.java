@@ -33,8 +33,11 @@ public record JenkinsGateConfig(
 
     /** URL джобы с учётом вложенных папок: payments/preview-e2e → /job/payments/job/preview-e2e. */
     public String jobUrl() {
-        String base = trimTrailingSlash(baseUrl);
-        StringBuilder url = new StringBuilder(base);
+        return trimTrailingSlash(baseUrl) + jobUrlPath();
+    }
+
+    String jobUrlPath() {
+        StringBuilder url = new StringBuilder();
         for (String segment : jobPath.split("/")) {
             if (!segment.isBlank()) {
                 url.append("/job/").append(segment);

@@ -143,9 +143,16 @@ public class OwnedExternalGateWorker implements OwnedExternalGateAction {
         var prepared = prepare(work, candidate);
         if (prepared == null || !gates.isDue(work, candidate)) return;
         var gate = candidate.gate();
-        var request = prepared.provider().buildPollRequest(prepared.config(),
-                new ExternalGateProviderPort.ProviderExecutionState(gate.getExternalPhase(), gate.getExternalLocator()),
-                prepared.secret());
+        ExternalGateHttpRequest request;
+        try {
+            request = prepared.provider().buildPollRequest(prepared.config(),
+                    new ExternalGateProviderPort.ProviderExecutionState(gate.getExternalPhase(), gate.getExternalLocator()),
+                    prepared.secret());
+        } catch (ProtocolException failure) {
+            // An invalid saved locator cannot recover like a temporarily missing queue item (HTTP 404).
+            gates.savePollError(work, candidate, failure.code(), failure.getMessage(), null, null);
+            return;
+        }
         ExternalGateHttpResponse response = null;
         try {
             response = transport.execute(request, properties.getHttpTimeout());
