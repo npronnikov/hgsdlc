@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { Targets } from '../hooks/embeddedChat';
 import { Alert, Button, Empty, Spin, theme } from 'antd';
 import { ArrowDownOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -10,6 +12,7 @@ import { FLOW_EDIT_TYPE } from '../model';
 const STICK_THRESHOLD_PX = 80;
 
 interface Props {
+  embedded?: Targets['embedded'];
   messages: ChatMessage[];
   isTyping: boolean;
   error: string | null;
@@ -29,6 +32,7 @@ interface Props {
 }
 
 export function AssistantMessageList({
+  embedded,
   messages,
   isTyping,
   error,
@@ -43,7 +47,8 @@ export function AssistantMessageList({
 }: Props): JSX.Element {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [atBottom, setAtBottom] = useState(readingPosition?.current?.key !== activeThreadKey);
+  const feed = embedded?.feed;
+  const atBottom = useRef(readingPosition?.current?.key !== activeThreadKey);
   const [unread, setUnread] = useState(0);
   const prevLenRef = useRef(messages.length);
   // Prepend (LC-3) detection: the previous top message is still present, but no
@@ -59,21 +64,27 @@ export function AssistantMessageList({
     // into one frame so we don't fight the user's scroll on every token.
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
-      // Only move the message list. scrollIntoView also scrolls the enclosing Run
-      // when history arrives asynchronously or a Gate conversation changes.
-      const list = scrollRef.current;
-      if (list) list.scrollTop = list.scrollHeight;
+      const list = feed ?? scrollRef.current;
+      if (list && scrollRef.current && atBottom.current && !scrollRef.current.closest('[hidden]')) {
+        list.scrollTop = list.scrollHeight;
+      }
     });
-  }, []);
+  }, [feed]);
 
   const handleScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
+    const el = feed ?? scrollRef.current;
+    if (!el || !scrollRef.current || scrollRef.current.closest('[hidden]')) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
     if (readingPosition) readingPosition.current = near ? undefined : { key: activeThreadKey, top: el.scrollTop };
-    setAtBottom(near);
+    atBottom.current = near;
     if (near) setUnread(0);
-  }, [activeThreadKey, readingPosition]);
+  }, [activeThreadKey, readingPosition, feed]);
+
+  useLayoutEffect(() => {
+    if (!feed) return;
+    feed.addEventListener('scroll', handleScroll);
+    return () => feed.removeEventListener('scroll', handleScroll);
+  }, [feed, handleScroll]);
 
   // A portal switch remounts this list while the conversation is still open.
   useLayoutEffect(() => {
@@ -84,17 +95,18 @@ export function AssistantMessageList({
     if (readingPosition) readingPosition.current = undefined;
     prevLenRef.current = messages.length;
     prevFirstIdRef.current = messages[0]?.id ?? null;
-    setAtBottom(true);
+    atBottom.current = true;
     setUnread(0);
-    // Defer one frame so the new messages are painted before scrolling.
-    scrollToBottom();
+    // The Run owns its reading position, including when a portal remounts.
+    if (feed) handleScroll();
+    else scrollToBottom();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeThreadKey]);
+  }, [activeThreadKey, feed]);
 
   // Before paint: keep the viewport anchored when an older page is prepended
   // (otherwise the whole list visually jumps to a different message).
   useLayoutEffect(() => {
-    const el = scrollRef.current;
+    const el = feed ?? scrollRef.current;
     const firstId = messages[0]?.id ?? null;
     const prevFirstId = prevFirstIdRef.current;
     const isPrepend =
@@ -103,7 +115,10 @@ export function AssistantMessageList({
     if (el) {
       if (isPrepend) {
         const delta = el.scrollHeight - prevHeightRef.current;
-        if (delta > 0) el.scrollTop += delta;
+        // When the Run summary is in view, adding history below it must not move it.
+        const readingChat = !feed || (scrollRef.current &&
+          scrollRef.current.getBoundingClientRect().top <= feed.getBoundingClientRect().top);
+        if (readingChat && delta > 0) el.scrollTop += delta;
         lastMutationRef.current = 'prepend';
       } else {
         lastMutationRef.current =
@@ -112,23 +127,29 @@ export function AssistantMessageList({
       prevHeightRef.current = el.scrollHeight;
     }
     prevFirstIdRef.current = firstId;
-  }, [messages]);
+  }, [messages, feed]);
 
   // New content in the SAME thread: stick to bottom if the user was pinned,
   // otherwise bump the "↓ N new" counter instead of hijacking scroll (#19).
   // Prepended history pages are not "new" content — no counter, no jump.
   useEffect(() => {
     const delta = messages.length - prevLenRef.current;
+    const initialHistory = prevLenRef.current === 0 && !isTyping;
     prevLenRef.current = messages.length;
     if (lastMutationRef.current === 'prepend') return;
-    if (delta > 0 && !atBottom) {
+    // Gate history also uses the typing indicator while the first page loads.
+    if (feed && (!messages.length || initialHistory || (!isTyping && delta === 0))) {
+      handleScroll();
+      return;
+    }
+    if (delta > 0 && !atBottom.current) {
       setUnread((u) => u + delta);
     }
-    if (atBottom) {
+    if (atBottom.current) {
       // 'auto' not 'smooth': smooth fires intermediate scroll events that stall autoscroll mid-stream (#19).
       scrollToBottom();
     }
-  }, [messages, isTyping, atBottom, scrollToBottom]);
+  }, [messages, isTyping, feed, handleScroll, scrollToBottom]);
 
   useEffect(
     () => () => {
@@ -139,7 +160,7 @@ export function AssistantMessageList({
 
   const jumpToBottom = useCallback(() => {
     setUnread(0);
-    setAtBottom(true);
+    atBottom.current = true;
     scrollToBottom();
   }, [scrollToBottom]);
 
@@ -154,18 +175,42 @@ export function AssistantMessageList({
     );
   }
 
+  const jump = unread > 0 && (
+    <div
+      style={{
+        position: 'absolute',
+        bottom: embedded ? '100%' : 8,
+        left: '50%',
+        transform: 'translateX(-50%)',
+      }}
+    >
+      <Button
+        size="small"
+        shape="round"
+        type="primary"
+        data-testid={TESTIDS.assistant.newMessages}
+        icon={<ArrowDownOutlined />}
+        aria-label={t('assistant.jump_to_new')}
+        onClick={jumpToBottom}
+      >
+        {t('assistant.new_messages', { count: unread })}
+      </Button>
+    </div>
+  );
+
   return (
     <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex' }}>
       <div
         ref={scrollRef}
         className="assistant-messages"
+        data-has-messages={messages.length > 0 || undefined}
         data-testid={TESTIDS.assistant.messages}
-        onScroll={handleScroll}
+        onScroll={feed ? undefined : handleScroll}
         aria-live="polite"
         aria-label={t('assistant.title')}
         style={{
           flex: 1,
-          overflowY: 'auto',
+          overflowY: feed ? 'visible' : 'auto',
           padding: '12px 12px calc(12px + var(--assistant-input-overlap, 0px))',
           display: 'flex',
           flexDirection: 'column',
@@ -208,28 +253,7 @@ export function AssistantMessageList({
           />
         )}
       </div>
-      {unread > 0 && (
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 'calc(8px + var(--assistant-input-overlap, 0px))',
-            left: '50%',
-            transform: 'translateX(-50%)',
-          }}
-        >
-          <Button
-            size="small"
-            shape="round"
-            type="primary"
-            data-testid={TESTIDS.assistant.newMessages}
-            icon={<ArrowDownOutlined />}
-            aria-label={t('assistant.jump_to_new')}
-            onClick={jumpToBottom}
-          >
-            {t('assistant.new_messages', { count: unread })}
-          </Button>
-        </div>
-      )}
+      {embedded && jump ? createPortal(jump, embedded.input) : jump}
     </div>
   );
 }

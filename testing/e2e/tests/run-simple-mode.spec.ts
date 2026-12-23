@@ -368,7 +368,22 @@ exit 1
   expect(await offset()).toBe(42);
   await feed.evaluate(el => { el.scrollTop = 24; });
   await expect.poll(offset).toBe(24);
-  await expect(page.getByTestId('simple-toggle-gate')).toBeVisible({ timeout: 17_000 });
+  // Opening the Gate briefly renders the chat loading indicator without any messages.
+  // Keep that intermediate state visible long enough to check the scroll range.
+  let showHistory!: () => void;
+  const historyReady = new Promise<void>(resolve => { showHistory = resolve; });
+  await page.route('**/api/gates/*/chat', async route => {
+    await historyReady;
+    await route.continue();
+  });
+  try {
+    await expect(page.getByTestId('simple-toggle-gate')).toBeVisible({ timeout: 17_000 });
+    await expect(page.getByTestId(TESTIDS.assistant.typing)).toBeVisible();
+    expect(await offset()).toBe(24);
+  } finally {
+    showHistory();
+  }
+  await expect(page.getByTestId(TESTIDS.assistant.typing)).toBeHidden();
   expect(await offset()).toBe(24);
   expect(await positions.jsonValue()).toEqual([42, 24]);
   await world.approve('Проверено');

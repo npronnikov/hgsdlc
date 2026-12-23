@@ -6,7 +6,7 @@ import { TESTIDS } from '../../../../frontend/src/shared/testids/testids';
 import { chooseAntSelectOption } from '../../lib/antd';
 import { verifyGateHistory } from '../../lib/gate-ask';
 
-test('Simple Mode — сообщения прокручиваются под полем ввода, последний ответ доступен целиком', async ({ request, page }) => {
+test('Simple Mode — одна прокрутка для запуска и чата, последний ответ доступен целиком', async ({ request, page }) => {
   test.setTimeout(90_000);
   const world = new World(request);
   await world.withProject();
@@ -23,6 +23,8 @@ test('Simple Mode — сообщения прокручиваются под п�
   const input = page.getByTestId(TESTIDS.assistant.input);
   const reply = page.getByTestId(TESTIDS.assistant.bubble('assistant')).last();
   const composer = input.locator('..');
+  const distanceFromEnd = () => feed.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await input.fill('Line one\nLine two\nLine three');
@@ -32,14 +34,16 @@ test('Simple Mode — сообщения прокручиваются под п�
       el.clientHeight >= 3 * parseFloat(getComputedStyle(el).lineHeight) && el.getAnimations().length === 0,
     )).toBe(true);
     await feed.evaluate(el => { el.scrollTop = el.scrollHeight; });
-    await messages.evaluate(el => { el.scrollTop = el.scrollHeight; });
-    await expect(reply).toBeInViewport({ ratio: 1 });
+    await expect(messages).toHaveCSS('overflow-y', 'visible');
+    expect(await messages.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
     const box = (await composer.boundingBox())!;
     const tail = (await reply.boundingBox())!;
     expect(tail.y + tail.height).toBeLessThan(box.y);
+    expect(box.y - tail.y - tail.height).toBeLessThan(48);
+    await expect(reply).toBeInViewport({ ratio: 1 });
     const position = await feed.evaluate(el => el.scrollTop);
     // Move the answer under the top edge of the composer and hit-test the overlapping text.
-    await messages.evaluate((el, by) => { el.scrollTop -= by; }, box.y - tail.y + 4);
+    await feed.evaluate((el, by) => { el.scrollTop -= by; }, box.y - tail.y + 4);
     const behind = (await reply.boundingBox())!;
     expect(behind.y).toBeGreaterThan(box.y);
     expect(await messages.evaluate((el, y) => el.getBoundingClientRect().bottom > y, behind.y + 5)).toBe(true);
@@ -48,12 +52,27 @@ test('Simple Mode — сообщения прокручиваются под п�
       return el.contains(document.elementFromPoint(left + width / 2, y));
     }, behind.y + 5)).toBe(true);
     expect(await composer.boundingBox()).toEqual(box);
-    expect(await feed.evaluate(el => el.scrollTop)).toBe(position);
-    await messages.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    expect(await feed.evaluate(el => el.scrollTop)).toBeLessThan(position);
+    expect(await messages.evaluate(el => el.scrollTop)).toBe(0);
+    await feed.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await expect(reply).toBeInViewport({ ratio: 1 });
     await expect(input).toHaveValue('Line one\nLine two\nLine three');
     await input.clear();
   }
+
+  // Scroll over chat text, then deliver a real reply while the reader is away from the end.
+  await messages.hover();
+  await page.mouse.wheel(0, -250);
+  await expect.poll(distanceFromEnd).toBeGreaterThan(150);
+  const reading = await feed.evaluate(el => el.scrollTop);
+  await assistant.askGate(gate, 'Which file should I review next?');
+  const jump = page.getByTestId(TESTIDS.assistant.newMessages);
+  await expect(jump).toBeInViewport();
+  expect(await feed.evaluate(el => el.scrollTop)).toBe(reading);
+  await jump.click();
+  await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
+  await expect(reply).toBeInViewport({ ratio: 1 });
+  await expect(jump).toBeHidden();
 });
 
 test('Direct Simple Mode entry at an AI approval Gate keeps the conversation across views', async ({ request, page }) => {

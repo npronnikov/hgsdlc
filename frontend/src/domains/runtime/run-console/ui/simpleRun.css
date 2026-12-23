@@ -21,7 +21,7 @@
 .simple-pin { flex: none; max-height: 44%; overflow: auto; margin-block: 12px 10px; }
 .simple-feed { position: relative; flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; scrollbar-width: thin; scrollbar-gutter: stable both-edges; }
 /* Keep the current scroll range while one attempt's log replaces another. */
-.simple-run:not(.is-large) .simple-feed::after {
+.simple-run:not(.is-large) .simple-feed:not(:has(.assistant-messages[data-has-messages]))::after {
   content: '';
   position: absolute;
   top: 100%;
@@ -172,12 +172,9 @@
 .simple-history, .simple-dock { width: min(var(--chat-width), 100%); margin-inline: auto; }
 .simple-history .assistant-empty { display: none !important; }
 .simple-history:has(.assistant-messages) {
-  display: flex;
   flex: none;
   margin-top: auto;
-  max-height: calc(42dvh + var(--assistant-input-overlap));
 }
-.simple-history .assistant-messages { scroll-padding-bottom: var(--assistant-input-overlap); }
 .simple-history > div { min-width: 0; }
 .simple-history .assistant-user-message { background: var(--soft) !important; border: 0 !important; border-radius: 18px !important; }
 .simple-history .assistant-reply { max-width: 100% !important; border: 0 !important; padding-inline: 0 !important; }

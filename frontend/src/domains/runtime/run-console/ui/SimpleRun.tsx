@@ -194,7 +194,7 @@ export function SimpleRun(props: Props) {
       void document.documentElement.requestFullscreen().catch(() => { nativeScreen.current = false; });
     }
   }
-  const { feed, column } = useSimpleFeed(active && !large);
+  const { feed, column } = useSimpleFeed(active && !large, props.chat?.feed);
   useLayoutEffect(() => {
     if (panelOpen && gate && feed.current) feed.current.scrollTop = 0;
   }, [panelOpen, gate, feed]);
