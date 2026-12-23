@@ -38,7 +38,7 @@ export function RunConsolePage(): JSX.Element {
     );
   }
 
-  return <RunDetailView key={runId} runId={runId} canOperate={canUseRunConsole(user)}
+  return <RunDetailView key={runId} username={user?.username} runId={runId} canOperate={canUseRunConsole(user)}
     simple={resolveRunView(searchParams.get('view'), mode) === 'simple'} />;
 }
 

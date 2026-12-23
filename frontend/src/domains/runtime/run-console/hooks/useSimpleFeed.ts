@@ -25,7 +25,7 @@ export function useSimpleFeed(enabled: boolean, sharedFeed?: React.RefObject<HTM
       if (!viewport.clientHeight) return;
       // The chat uses the natural height of the feed. A new message may already
       // have scrolled it in this frame, before the scroll event is delivered.
-      if (content.querySelector('.assistant-messages[data-has-messages]')) {
+      if (content.querySelector('.simple-history:not([hidden]) .assistant-messages[data-has-messages]')) {
         if (!showingMessages && viewport.scrollTop === applied) viewport.scrollTop = reading.current;
         if (!showingMessages) reserve(0);
         showingMessages = true;

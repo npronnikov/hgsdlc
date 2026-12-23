@@ -146,7 +146,7 @@ export function AssistantWindow({ onClose, targets, hidden }: {
   const history = (
     <AssistantMessageList
       embedded={embedded}
-      readingPosition={embedded ? undefined : readingPosition}
+      readingPosition={embedded?.feed ? undefined : readingPosition}
       messages={chat.messages}
       isTyping={chat.isTyping}
       error={chat.error}

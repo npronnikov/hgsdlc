@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Button, theme } from 'antd';
 import { Link } from 'react-router-dom';
-import { FileTextOutlined, SafetyOutlined, StopOutlined, CodeOutlined, ReloadOutlined, CheckCircleFilled, CloseCircleFilled, DownOutlined, ExpandOutlined, CompressOutlined, UpOutlined, BranchesOutlined, LoadingOutlined } from '@ant-design/icons';
+import { CommentOutlined, FileTextOutlined, SafetyOutlined, StopOutlined, CodeOutlined, ReloadOutlined, CheckCircleFilled, CloseCircleFilled, DownOutlined, ExpandOutlined, CompressOutlined, UpOutlined, BranchesOutlined, LoadingOutlined } from '@ant-design/icons';
 import type { useEmbeddedChat } from '@domains/assistant';
 import { publication, CopyOutput, ExternalGatePanel, RunElapsed, usePrStates, type RunLike } from '@domains/runtime/run-detail';
 import { resolveRunType, formatDate, displayUserName } from '@domains/runtime/lib';
@@ -12,11 +12,13 @@ import type { useDiagnosis } from '../hooks/useSimpleRun';
 import { cause, confirmedCause, doneSteps, failureLine, lengthFailure, nodeTitle, type Attempt, type RunAction } from '../model/simpleRun';
 import { SimpleLog, type LogView } from './SimpleLog';
 import { useSimpleFeed } from '../hooks/useSimpleFeed';
+import { useSimpleSplit } from '../hooks/useSimpleSplit';
 import './simpleRun.css';
 
 const RECENT_STEPS = 5;
 
 interface Props {
+  username?: string;
   chat?: ReturnType<typeof useEmbeddedChat>;
   active: boolean;
   run: RunLike;
@@ -37,7 +39,7 @@ interface Props {
   onDenied?: (error: unknown) => void;
 }
 
-function Task({ run, project }: Pick<Props, 'run' | 'project'>) {
+function Task({ run, project, children }: React.PropsWithChildren<Pick<Props, 'run' | 'project'>>) {
   const { t } = useTranslation();
   const [more, setMore] = useState(false);
   const [full, setFull] = useState(false);
@@ -59,6 +61,7 @@ function Task({ run, project }: Pick<Props, 'run' | 'project'>) {
       <FileTextOutlined /><strong>{t('runInfo.userRequest')}</strong>{run.feature_request_preview && ' · ' + t('simpleRun.preview')}
       <CopyOutput text={task} disabled={run.feature_request_preview} label={t('runInfo.copyFullUserRequest')} compact />
       <div className="simple-spacer" />
+      {children}
       <Button type="text" size="small" data-testid="simple-params" aria-expanded={more} onClick={() => setMore(!more)}>
         {t('simpleRun.parameters')}{more ? <UpOutlined /> : <DownOutlined />}
       </Button>
@@ -177,6 +180,11 @@ export function SimpleRun(props: Props) {
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const [large, setLarge] = useState(false);
+  const layout = useSimpleSplit(props.username, props.gateVisible);
+  const split = layout.wide && !!props.chat && !layout.hidden && !large;
+  const chatId = useId();
+  const statusId = useId();
+  const toggleLabel = t(layout.hidden ? 'simpleRun.showChat' : 'simpleRun.hideChat');
   const [logView, setLogView] = useState<LogView>('tail');
   const [showAllSteps, setShowAllSteps] = useState(false);
   const stepsId = useId();
@@ -268,13 +276,24 @@ export function SimpleRun(props: Props) {
       {t(large ? 'simpleRun.exit' : 'simpleRun.full')}
     </Button>}
   </div>;
-  return <div hidden={!active} className={'simple-run' + (panelOpen ? ' is-wide' : '') + (large ? ' is-large' : '')}
+  return <div hidden={!active} ref={layout.root}
+    className={'simple-run' + (panelOpen ? ' is-wide' : '') + (large ? ' is-large' : '')
+      + (split ? ' is-split' : '') + (layout.hidden ? ' chat-hidden' : '')}
     data-testid="simple-run"
-    style={{ '--paper': token.colorBgContainer, '--soft': token.colorFillQuaternary, '--edge': token.colorBorderSecondary,
+    style={{ gridTemplateColumns: split ? layout.columns : undefined, '--form-width': layout.centeredWidth,
+      '--paper': token.colorBgContainer, '--soft': token.colorFillQuaternary, '--edge': token.colorBorderSecondary,
       '--ink': token.colorText, '--dim': token.colorTextSecondary, '--good': token.colorSuccess,
       '--bad': token.colorError, '--info': token.colorInfo, '--warn': token.colorWarning } as React.CSSProperties}>
-    <div hidden={large} className="simple-pin"><Task run={run} project={project} /></div>
-    <div className="simple-feed" ref={feed} data-testid="simple-feed">
+    <div hidden={large} className="simple-pin">
+      <Task run={run} project={project}>
+        {props.chat && <Button type="text" size="small" data-testid="simple-toggle-chat"
+          aria-label={toggleLabel} title={toggleLabel} aria-expanded={!layout.hidden}
+          aria-controls={chatId} icon={<CommentOutlined />} onClick={layout.toggle}>
+          <span className="simple-chat-label">{toggleLabel}</span>
+        </Button>}
+      </Task>
+    </div>
+    <div className="simple-feed" id={statusId} ref={feed} data-testid="simple-feed">
       <div className="simple-column" ref={column}>
         {staleSince != null && <Alert type="warning" message={t('simpleRun.stale', { time: new Date(staleSince).toLocaleTimeString() })} />}
         {gate && panelOpen ? <div className="simple-row simple-gate-head">
@@ -316,10 +335,16 @@ export function SimpleRun(props: Props) {
         {!gate && (canShowCode ? <Button icon={<CodeOutlined />} onClick={toggleCode} aria-expanded={code}>
           {t(code ? 'simpleRun.fold' : 'simpleRun.changes')}
         </Button> : completed && run.cleared_at && <p>{t('runConsole.clearedRunHint')}</p>)}
-        <div className="simple-workbench" hidden={!panelOpen} ref={active ? attach : undefined} />
-        <div hidden={large} ref={props.chat?.history} className="simple-history" />
+        <div className="simple-workbench" data-testid="simple-workbench" hidden={!panelOpen} ref={active ? attach : undefined} />
+        <div hidden={large || layout.hidden || layout.wide} ref={props.chat?.history} className="simple-history" />
       </div>
     </div>
-    <div hidden={large} ref={props.chat?.dock} className="simple-dock" />
+    {split && <div role="separator" aria-orientation="vertical" aria-controls={statusId}
+      aria-label={t('simpleRun.resizeChat')} title={t('simpleRun.resizeHint')} tabIndex={0}
+      className="simple-divider" data-testid="simple-divider" {...layout.separator} />}
+    <div id={chatId} className="simple-chat" hidden={large || layout.hidden}>
+      {layout.wide && <div ref={props.chat?.setSideHistory} className="simple-history simple-side-history" />}
+      <div ref={props.chat?.dock} className="simple-dock" />
+    </div>
   </div>;
 }

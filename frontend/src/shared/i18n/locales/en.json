@@ -22,6 +22,10 @@
     "modelHint": "Select a configuration or flow to load models"
   },
   "simpleRun": {
+    "showChat": "Show chat",
+    "hideChat": "Hide chat",
+    "resizeChat": "Resize status and chat",
+    "resizeHint": "Drag to resize. Double-click to restore the 70/30 split.",
     "openGate": "Open Gate",
     "closeGate": "Collapse Gate",
     "approval": "Approval required",

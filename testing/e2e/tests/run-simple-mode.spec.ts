@@ -8,6 +8,14 @@ import { TESTIDS } from '../../../frontend/src/shared/testids/testids';
 
 const lightCodeBackground = 'rgb(242, 244, 248)';
 
+async function expectPlainStatus(page: Page, card: 'simple-summary' | 'simple-error') {
+  for (const id of [card, TESTIDS.run.status]) {
+    const status = page.getByTestId(id);
+    await expect(status).toHaveCSS('background-image', 'none');
+    await expect(status).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  }
+}
+
 test.use({ viewport: { width: 1536, height: 1050 } });
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -61,13 +69,22 @@ test('Simple Mode — выполнение, лог, согласование, в
   const log = summary.getByTestId('simple-log');
   const status = summary.getByText('Всё идёт по плану. От вас ничего не требуется.');
   await expect(log).toContainText('8 из 500 строк');
+  await expectPlainStatus(page, 'simple-summary');
   await expect(log.locator('.simple-lines')).toHaveCSS('background-color', lightCodeBackground);
   const statusBox = (await status.boundingBox())!;
   expect((await log.boundingBox())!.y).toBeGreaterThanOrEqual(statusBox.y + statusBox.height);
   await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
-  expect(await page.getByTestId('simple-task').evaluate(el => el.getBoundingClientRect().width)).toBe(1024);
-  expect(await input.locator('..').evaluate(el => el.getBoundingClientRect().width)).toBe(788);
-  await expect(page.getByTestId('simple-expand-request')).toHaveCount(0);
+  const divider = simple.getByTestId('simple-divider');
+  await expect(divider).toHaveAttribute('aria-valuenow', '70');
+  const middle = (await divider.boundingBox())!;
+  const taskBox = (await simple.getByTestId('simple-task').boundingBox())!;
+  const inputBox = (await input.locator('..').boundingBox())!;
+  expect(taskBox.x + taskBox.width).toBeLessThan(middle.x);
+  expect(inputBox.x).toBeGreaterThan(middle.x + middle.width);
+  expect(inputBox.width).toBeLessThanOrEqual(788);
+  const requestHeading = simple.getByTestId('simple-request');
+  const clipped = await requestHeading.evaluate(el => el.scrollHeight > el.clientHeight + 1);
+  await expect(page.getByTestId('simple-expand-request')).toHaveCount(clipped ? 1 : 0);
   await capture(page, '01-running');
   await page.getByTestId('simple-params').click();
   await expect(page.getByTestId('simple-task')).toContainText('Orders Web');
@@ -119,39 +136,47 @@ test('Simple Mode — выполнение, лог, согласование, в
   await world.waitForGate('human_approval', 45_000);
   const openGate = page.getByTestId('simple-toggle-gate');
   await expect(openGate).toHaveText('Открыть Gate');
+  await expectPlainStatus(page, 'simple-summary');
   await expect(simple.getByTestId('simple-summary')).toContainText('Проверить экспорт заказов с фильтром по статусу');
   await expect(page.getByTestId(TESTIDS.gate.summaryCard)).toHaveCount(0);
   await capture(page, '02-gate-summary');
   await openGate.click();
   await new RunConsolePage(page).waitForGate();
+  await expect(page.getByTestId(TESTIDS.gate.summaryCard).locator('.ant-tag').first())
+    .toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(simple.getByText('exportOrders.js', { exact: false }).first()).toBeVisible();
   await expect(simple.locator('.monaco-editor .view-line').filter({ hasText: 'exportOrders' }).first()).toBeVisible();
   const gateCode = simple.locator('.monaco-editor .lines-content:visible').filter({ hasText: 'exportOrders' }).first();
-  await expect(gateCode).toHaveCSS('background-color', lightCodeBackground);
+  const paper = await simple.evaluate(el => getComputedStyle(el).backgroundColor);
+  await expect(gateCode).toHaveCSS('background-color', paper);
   const files = simple.getByRole('region', { name: 'Файлы', exact: true });
   const filePane = files.locator('.code-files-content');
-  await expect(filePane).toHaveCSS('background-color', lightCodeBackground);
+  await expect(filePane).toHaveCSS('background-color', paper);
   await files.getByTestId('changed-files-view-toggle').getByText('Дерево').click();
   const tree = filePane.locator('.ant-tree').first();
   await expect(tree).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   const selectedFile = tree.locator('.ant-tree-node-selected').filter({ hasText: 'exportOrders.js' });
   await expect(selectedFile).toBeVisible();
   await expect(selectedFile).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(selectedFile).not.toHaveCSS('background-color', lightCodeBackground);
+  await expect(selectedFile).not.toHaveCSS('background-color', paper);
   await expect(simple.getByText('Лог команды')).toHaveCount(0);
-  await expect(simple.getByTestId(TESTIDS.assistant.input)).toBeVisible();
+  await expect(input).toBeHidden();
+  await expect(divider).toHaveCount(0);
   await expect(input).toHaveValue('');
   await capture(page, '02-gate');
   await openGate.click();
   await expect(page.getByTestId(TESTIDS.gate.summaryCard)).toBeHidden();
   await expect(simple.getByTestId('simple-summary')).toBeVisible();
+  await expect(input).toBeVisible();
+  await expect(divider).toHaveAttribute('aria-valuenow', '70');
   await openGate.click();
   await new RunConsolePage(page).waitForGate();
+  await simple.getByTestId('simple-toggle-chat').click();
   await input.fill('Черновик согласования');
   await page.getByTestId('simple-fullscreen').click();
   await expect(simple).toHaveClass(/is-large/);
-  await expect(gateCode).toHaveCSS('background-color', lightCodeBackground);
-  await expect(filePane).toHaveCSS('background-color', lightCodeBackground);
+  await expect(gateCode).toHaveCSS('background-color', paper);
+  await expect(filePane).toHaveCSS('background-color', paper);
   await expect(selectedFile).toBeVisible();
   await expect(page.getByTestId('simple-task')).toBeHidden();
   await expect(input).toBeHidden();
@@ -166,9 +191,20 @@ test('Simple Mode — выполнение, лог, согласование, в
   await new RunConsolePage(page).toggleMode();
   await expect(simple).toBeVisible();
   await expect(input).toHaveValue('Черновик согласования');
+  await page.getByTestId('profile-menu').click();
+  await page.getByRole('menuitem', { name: 'Тёмная тема' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const darkPaper = await simple.evaluate(el => getComputedStyle(el).backgroundColor);
+  expect(darkPaper).not.toBe(paper);
+  await expect(gateCode).toHaveCSS('background-color', darkPaper);
+  await expect(filePane).toHaveCSS('background-color', darkPaper);
+  await page.getByTestId('profile-menu').click();
+  await page.getByRole('menuitem', { name: 'Светлая тема' }).click();
+  await expect(gateCode).toHaveCSS('background-color', paper);
   await world.approve('Фильтр и кодировка проверены');
   await world.waitForStatus('completed', 30000);
   await expect(simple.getByText('Завершено без публикации')).toBeVisible({ timeout: 15000 });
+  await expectPlainStatus(page, 'simple-summary');
   await expect(page.getByTestId('simple-publication')).toContainText('orders-web');
   await expect(simple).not.toContainText('Журнал публикации');
   await expect(simple).not.toContainText('Технические подробности');
@@ -178,7 +214,7 @@ test('Simple Mode — выполнение, лог, согласование, в
   await capture(page, '04-completed');
   await simple.getByRole('button', { name: 'Показать изменения' }).click();
   const projectFiles = simple.getByTestId(TESTIDS.run.codeEditor).locator('.code-files-content');
-  await expect(projectFiles).toHaveCSS('background-color', lightCodeBackground);
+  await expect(projectFiles).toHaveCSS('background-color', paper);
   await expect(projectFiles.getByRole('tree')).toBeVisible();
   await expect(projectFiles.locator('.ant-tree')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 });
@@ -257,6 +293,7 @@ test('Simple Mode — ошибка подготовки до первой поп
   await expect(error).toContainText('missing-release');
   await expect(error).not.toContainText('Попытка');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expectPlainStatus(page, 'simple-error');
   await expect(error.locator('pre')).toHaveCSS('background-color', 'rgb(32, 39, 53)');
   await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
   await capture(page, '08-checkout');

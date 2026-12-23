@@ -17,11 +17,46 @@
 :root[data-theme="dark"] .simple-run { --simple-code-bg: #202735; }
 .simple-run [hidden], .simple-run[hidden] { display: none !important; }
 .simple-run.is-wide { --form-width: 1443px; }
+.simple-run.chat-hidden, .simple-run.is-split { --form-width: 100%; }
+.simple-run.is-split {
+  display: grid;
+  grid-template-rows: fit-content(44%) minmax(0, 1fr);
+}
+.simple-run.is-split .simple-pin { grid-area: 1 / 1; max-height: none; }
+.simple-run.is-split .simple-feed { grid-area: 2 / 1; min-width: 0; }
+.simple-divider {
+  grid-area: 1 / 2 / -1;
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  margin-block: 12px;
+}
+.simple-divider::before, .simple-divider::after {
+  content: '';
+  grid-area: 1 / 1;
+  border-radius: 4px;
+  background: var(--edge);
+}
+.simple-divider::before { width: 1px; height: 100%; }
+.simple-divider::after { width: 4px; height: 36px; background: color-mix(in srgb, var(--dim) 52%, var(--edge)); }
+.simple-divider:is(:hover, :focus-visible, :active)::before,
+.simple-divider:is(:hover, :focus-visible, :active)::after { background: var(--info); }
+.simple-chat { display: contents; }
+.simple-run.is-split .simple-chat {
+  grid-area: 1 / 3 / -1;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+  padding-top: 8px;
+}
 .simple-pin, .simple-column { width: min(var(--form-width), 100% - 2 * var(--gutter)); margin-inline: auto; }
-.simple-pin { flex: none; max-height: 44%; overflow: auto; margin-block: 12px 10px; }
+.simple-pin { container: task / inline-size; flex: none; max-height: 44%; overflow: auto; margin-block: 12px 10px; }
 .simple-feed { position: relative; flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; scrollbar-width: thin; scrollbar-gutter: stable both-edges; }
 /* Keep the current scroll range while one attempt's log replaces another. */
-.simple-run:not(.is-large) .simple-feed:not(:has(.assistant-messages[data-has-messages]))::after {
+.simple-run:not(.is-large) .simple-feed:not(:has(.simple-history:not([hidden]) .assistant-messages[data-has-messages]))::after {
   content: '';
   position: absolute;
   top: 100%;
@@ -65,12 +100,18 @@
 .simple-task code, .simple-publish code { padding: 1px 5px; background: var(--soft); border-radius: 5px; font-size: 12px; }
 .simple-card {
   --tone: var(--info);
-  border: 1px solid color-mix(in srgb, var(--tone) 23%, var(--edge));
-  background: linear-gradient(110deg, color-mix(in srgb, var(--tone) 5%, var(--paper)), var(--paper) 80%);
+  border: 1px solid var(--edge);
   padding: 11px 14px;
   border-radius: 12px;
   margin-bottom: 10px;
 }
+.simple-run .status-chip.ant-tag,
+.status-chip.ant-tag[data-simple-run] {
+  background: transparent !important;
+  border-color: var(--border) !important;
+}
+.simple-run .human-approval-summary .ant-tag,
+.simple-run .gate-review-status-row .ant-tag { background: transparent; }
 .simple-card.simple-gate { --tone: var(--warn); }
 .simple-card.simple-success { --tone: var(--good); }
 .simple-card.simple-error { --tone: var(--bad); }
@@ -155,17 +196,33 @@
 }
 .simple-error .simple-action { margin-top: 10px; }
 .simple-run .simple-action:not(:disabled):hover { background: var(--dim); color: var(--paper); }
-.simple-workbench { height: max(440px, 58dvh); overflow: auto; margin-top: 8px; }
-.simple-workbench .human-approval-gate-compact { padding: 0; gap: 8px; }
-.simple-gate-head { padding-block: 3px; }
+.simple-workbench {
+  --simple-code-bg: var(--paper);
+  height: max(440px, 58dvh);
+  overflow: auto;
+  margin-top: 8px;
+}
+/* Let the Gate use the space below its header, including after the task expands. */
+.simple-feed:has(.simple-gate-head) { scrollbar-gutter: auto; }
+.simple-column:has(> .simple-gate-head) {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding-bottom: 0;
+}
+.simple-gate-head { flex: none; padding: 3px var(--gutter); }
+.simple-gate-head ~ .simple-workbench { height: auto; flex: 1 0 0; min-height: 0; }
+.simple-run:not(.is-split, .chat-hidden, .is-large) .simple-gate-head ~ .simple-workbench { min-height: 380px; }
+.simple-workbench .human-approval-gate-compact { padding: 0; gap: 8px; overflow: auto; }
 .simple-gate-head > .anticon { color: var(--warn); }
 .simple-run.is-large { position: fixed; inset: 0; z-index: 990; border-radius: 0; }
-.simple-run.is-large .simple-column { display: flex; flex-direction: column; width: calc(100% - 24px); height: 100%; padding: 6px 0; }
+.simple-run.is-large .simple-column { padding: 6px 0; }
 .simple-run.is-large .simple-gate-head { position: sticky; top: 0; z-index: 6; background: var(--paper); }
 .simple-run.is-large .simple-workbench { flex: 1 0 auto; height: auto; min-height: 380px; }
 /* The dock stays in the layout as it grows. Only the top edge overlaps the conversation. */
 .simple-run:has(.assistant-messages) { --assistant-input-overlap: 40px; }
-.simple-run:not(.is-large) .simple-feed:has(.assistant-messages) {
+.simple-run:not(.is-large, .chat-hidden) .simple-feed:has(.assistant-messages) {
   margin-bottom: calc(-1 * var(--assistant-input-overlap));
   scroll-padding-bottom: var(--assistant-input-overlap);
 }
@@ -176,6 +233,24 @@
   margin-top: auto;
 }
 .simple-history > div { min-width: 0; }
+.simple-chat .simple-side-history {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin-bottom: calc(-1 * var(--assistant-input-overlap, 0px));
+}
+.simple-side-history .assistant-messages {
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: var(--assistant-input-overlap);
+}
+.simple-side-history .assistant-messages > div {
+  width: min(var(--chat-width), 100%);
+  margin-inline: auto;
+}
+.simple-chat .simple-side-history .assistant-empty { display: grid !important; }
+.simple-chat .simple-dock { container: composer / inline-size; }
 .simple-history .assistant-user-message { background: var(--soft) !important; border: 0 !important; border-radius: 18px !important; }
 .simple-history .assistant-reply { max-width: 100% !important; border: 0 !important; padding-inline: 0 !important; }
 .simple-dock {
@@ -186,7 +261,7 @@
   width: min(var(--chat-width), 100% - 2 * var(--gutter));
 }
 .simple-dock:empty { display: none; }
-.simple-feed:has(.assistant-messages) + .simple-dock::before {
+.simple-run:not(.is-large):has(.assistant-messages) .simple-dock::before {
   content: '';
   position: absolute;
   z-index: -1;
@@ -241,6 +316,15 @@
   .simple-lines > div { gap: 6px; }
   .simple-dock { padding: 4px 0 max(8px, env(safe-area-inset-bottom)); }
   .simple-composer { padding: 6px; gap: 4px; }
+}
+@container task (max-width: 470px) {
+  .simple-chat-label { display: none; }
+}
+@container composer (max-width: 300px) {
+  .simple-models > div { flex-direction: column; align-items: stretch !important; }
+  .simple-models .ant-select { width: 100%; }
+}
+@container composer (max-width: 560px) {
   .simple-tools { flex-wrap: wrap; gap: 0; }
   .simple-chats, .simple-models { flex-basis: 145px; }
   .simple-tools:has(.simple-models .ant-select + .ant-select) > div { flex-basis: 100%; max-width: 100%; }

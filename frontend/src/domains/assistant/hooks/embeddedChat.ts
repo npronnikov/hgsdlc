@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
 
 export interface Targets {
@@ -22,13 +22,16 @@ export function useEmbeddedChat(
   const feed = useRef<HTMLDivElement>(null);
   const history = useRef<HTMLDivElement>(null);
   const dock = useRef<HTMLDivElement>(null);
+  // Only the history portal moves when the layout changes. The composer keeps focus and its draft.
+  const [sideHistory, setSideHistory] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (!register) return;
-    const embedded = allowed && enabled && history.current && dock.current
-      ? { history: history.current, input: dock.current, feed: feed.current } : null;
+    const target = sideHistory ?? history.current;
+    const embedded = allowed && enabled && target && dock.current
+      ? { history: target, input: dock.current, feed: sideHistory ? null : feed.current } : null;
     const mount = { runId, session, allowed, gateId, embedded, onAccessDenied };
     register(mount);
     return () => register(current => current === mount ? null : current);
-  }, [register, session, runId, allowed, enabled, gateId, onAccessDenied]);
-  return { history, dock, feed };
+  }, [register, session, runId, allowed, enabled, gateId, onAccessDenied, sideHistory]);
+  return { history, dock, feed, setSideHistory };
 }

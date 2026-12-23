@@ -86,6 +86,19 @@ export function AssistantMessageList({
     return () => feed.removeEventListener('scroll', handleScroll);
   }, [feed, handleScroll]);
 
+  // Keep the latest reply visible when the side pane is resized or shown again.
+  const sidePane = !!embedded && !feed;
+  const empty = messages.length === 0 && !isTyping && !error && proposals.length === 0;
+  useLayoutEffect(() => {
+    const list = scrollRef.current;
+    if (!sidePane || !list) return;
+    const observer = new ResizeObserver(() => {
+      if (atBottom.current && list.clientHeight) scrollToBottom();
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [sidePane, empty, scrollToBottom]);
+
   // A portal switch remounts this list while the conversation is still open.
   useLayoutEffect(() => {
     if (readingPosition?.current?.key === activeThreadKey && scrollRef.current) {
@@ -164,7 +177,7 @@ export function AssistantMessageList({
     scrollToBottom();
   }, [scrollToBottom]);
 
-  if (messages.length === 0 && !isTyping && !error && proposals.length === 0) {
+  if (empty) {
     return (
       <div
         className="assistant-empty" data-testid={TESTIDS.assistant.empty}

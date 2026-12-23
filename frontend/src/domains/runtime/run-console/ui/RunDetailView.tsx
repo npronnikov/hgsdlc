@@ -99,6 +99,7 @@ export interface RunDetailViewProps {
   runId: string;
   navigate?: NavigateFunction;
   simple?: boolean;
+  username?: string;
   canOperate?: boolean;
 }
 
@@ -142,7 +143,7 @@ function ClosedGateDraft({ gateId, runId, draft, save }: {
       aria-label={t('simpleRun.closedDraft')} style={{ width: '100%' }} />} />;
 }
 
-export function RunDetailView({ runId, simple = false, canOperate = true }: RunDetailViewProps): JSX.Element {
+export function RunDetailView({ runId, username, simple = false, canOperate = true }: RunDetailViewProps): JSX.Element {
   const { t } = useTranslation();
   const { run, nodes, nodesStale, auditEventsCount, loading, reload, staleSince, denied, revoke, onReadError } = useRunDetail({ runId });
   const diagnosis = useDiagnosis(runId, ['failed', 'crashed', 'publish_failed'].includes(run?.status)
@@ -586,7 +587,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
   return (
     <div className="flow-debugger-page run-console-debug-page">
       <HeaderBreadcrumbChipsPortal>
-        <StatusTag value={run.status} data-testid="run-status" />
+        <StatusTag value={run.status} data-testid="run-status" data-simple-run={simple || undefined} />
         {isRunCleared && (
           <Tooltip title={`${t('runConsole.clearedRunHint')}${run.cleared_at ? ` (${formatDate(run.cleared_at)})` : ''}`}>
             <Tag data-testid="run-cleared-tag">{t('runConsole.clearedRunBadge')}</Tag>
@@ -610,7 +611,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
       {Object.entries(gateDrafts).map(([id, draft]) => id !== displayedGateId && (
         <ClosedGateDraft key={id} runId={runId} gateId={id} draft={draft} save={saveDraft} />
       ))}
-      {(simple || visited) && <SimpleRun chat={chat} active={simple} run={run} nodes={nodes} project={projectName} onDenied={onReadError}
+      {(simple || visited) && <SimpleRun username={username} chat={chat} active={simple} run={run} nodes={nodes} project={projectName} onDenied={onReadError}
         diagnosis={diagnosis} nodesStale={nodesStale} staleSince={staleSince} gate={gateOpen} attach={attach} code={simplePanel === 'code' && !isRunCleared}
         gateVisible={gateOpen && simplePanel === 'gate'} toggleGate={() => setSimplePanel(showGate ? null : 'gate')}
         toggleCode={() => setSimplePanel(showCode ? null : 'code')} primary={primary} editorAvailable={editorVisited && !isRunCleared} onAction={performAction} />}
