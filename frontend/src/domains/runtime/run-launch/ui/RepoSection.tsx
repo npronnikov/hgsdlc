@@ -72,8 +72,8 @@ export function RepoSection({ vm }: RepoSectionProps): JSX.Element {
           </Button>
         )}
       </div>
-      {selectedProjectRepositories.length > 0 && branchOverridesOpen && (
-        <div className="run-launch-branch-overrides-fields">
+      {selectedProjectRepositories.length > 0 && (
+        <div className="run-launch-branch-overrides-fields" hidden={!branchOverridesOpen}>
           {selectedProjectRepositories.map((repository) => (
             <Form.Item
               key={repository.alias}

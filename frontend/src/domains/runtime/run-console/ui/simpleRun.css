@@ -246,21 +246,9 @@
   .simple-tools:has(.simple-models .ant-select + .ant-select) > div { flex-basis: 100%; max-width: 100%; }
 }
 
-/* The header lives in a portal outside the Run page. Keep both modes reachable. */
-.run-mode-controls .ant-segmented-item-label .anticon { display: none; }
 .hg-header-right:has(.run-mode-controls) { flex-shrink: 0; }
 @media (max-width: 860px) {
   .run-mode-action-label { display: none; }
   .hg-header:has(.run-mode-controls) .hg-breadcrumbs > :not(.hg-breadcrumb-chips, a:nth-of-type(2)) { display: none; }
   .hg-header:has(.run-mode-controls) .hg-breadcrumb-chips { flex-shrink: 0; max-width: 100%; }
-}
-@media (max-width: 580px) {
-  .run-mode-controls .ant-segmented-item-label .anticon { display: inline-flex; }
-  .run-mode-controls .ant-segmented-item-label .anticon + span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
 }

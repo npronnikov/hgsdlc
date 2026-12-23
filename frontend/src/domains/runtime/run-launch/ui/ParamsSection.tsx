@@ -160,6 +160,7 @@ function isSpreadsheetFile(name: string): boolean {
 }
 
 interface UserFilesUploadControlProps {
+  compact?: boolean;
   fileList?: UploadFile[];
   onChange?: UploadProps['onChange'];
   id?: string;
@@ -169,6 +170,7 @@ interface UserFilesUploadControlProps {
 }
 
 export function UserFilesUploadControl({
+  compact,
   fileList = [],
   onChange,
   id,
@@ -222,16 +224,17 @@ export function UserFilesUploadControl({
         <Button
           type="text"
           icon={<PaperClipOutlined />}
+          title={t('runLaunch.attachUserFiles')}
           aria-label={t('runLaunch.fieldUserFiles')}
           aria-describedby={ariaDescribedBy}
           aria-invalid={ariaInvalid ?? (status === 'error' || undefined)}
         >
-          {t('runLaunch.attachUserFiles')}
+          {!compact && t('runLaunch.attachUserFiles')}
         </Button>
       </Upload>
-      <span className="run-launch-request-composer-summary" aria-live="polite">
-        {summary}
-      </span>
+      {(!compact || fileList.length > 0) && (
+        <span className="run-launch-request-composer-summary" aria-live="polite">{summary}</span>
+      )}
       {errorId && errors.length > 0 && (
         <span id={errorId} className="run-launch-request-field-error-a11y">
           {errors[0]}
@@ -241,11 +244,28 @@ export function UserFilesUploadControl({
   );
 }
 
+export function AttachmentField({ compact = false }: { compact?: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <Form.Item
+      className={compact ? 'launch-attachments' : undefined}
+      name="user_files"
+      noStyle={!compact}
+      valuePropName="fileList"
+      getValueFromEvent={normalizeUserFilesEvent}
+      rules={[userFilesValidator(t)]}
+    >
+      <UserFilesUploadControl compact={compact} />
+    </Form.Item>
+  );
+}
+
 interface FeatureRequestControlProps {
   value?: string;
   onChange?: React.ChangeEventHandler<HTMLTextAreaElement>;
   id?: string;
   rows?: number;
+  autoSize?: { minRows: number; maxRows: number };
   placeholder?: string;
   'aria-describedby'?: string;
   'aria-invalid'?: boolean | 'true' | 'false';
@@ -271,7 +291,7 @@ function FeatureRequestControl(props: FeatureRequestControlProps): JSX.Element {
 /** Композер «задачи»: описание (feature_request) + приложенные файлы. Живёт в
  *  блоке «Задача» (TaskSection); здесь определён, потому что контролы и
  *  валидатор user_files — часть этого же контракта запуска. */
-export function FeatureRequestComposer({ vm }: ParamsSectionProps): JSX.Element {
+export function FeatureRequestComposer({ vm, compact }: ParamsSectionProps & { compact?: boolean }): JSX.Element {
   const { t } = useTranslation();
   const prevUserFiles = (Form.useWatch('prev_user_files', vm.form) as string[] | undefined) || [];
   return (
@@ -286,23 +306,16 @@ export function FeatureRequestComposer({ vm }: ParamsSectionProps): JSX.Element 
           <Form.Item
             name="feature_request"
             noStyle
-            rules={[{ required: true, message: t('runLaunch.validationDescribeFeature') }]}
+            rules={[{ required: true, whitespace: true, message: t('runLaunch.validationDescribeFeature') }]}
           >
             <FeatureRequestControl
               id="run-launch-feature-request"
-              rows={6}
+              rows={compact ? 3 : 6}
+              autoSize={compact ? { minRows: 3, maxRows: 8 } : undefined}
               placeholder={t('runLaunch.placeholderDescribeChange')}
             />
           </Form.Item>
-          <Form.Item
-            name="user_files"
-            noStyle
-            valuePropName="fileList"
-            getValueFromEvent={normalizeUserFilesEvent}
-            rules={[userFilesValidator(t)]}
-          >
-            <UserFilesUploadControl />
-          </Form.Item>
+          {!compact && <AttachmentField />}
         </div>
       </Form.Item>
       <Form.Item name="prev_user_files" hidden>

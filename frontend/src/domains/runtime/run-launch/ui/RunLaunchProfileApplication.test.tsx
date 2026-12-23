@@ -1,3 +1,4 @@
+import { RunViewContext } from '@shared/lib/runView';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Form, Input } from 'antd';
 import type { ReactNode } from 'react';
@@ -46,7 +47,7 @@ vi.mock('../hooks', async () => ({
   }),
 }));
 vi.mock('./TaskSection', () => ({ TaskSection: () => <Form.Item name="feature_request"><Input aria-label="Task" /></Form.Item> }));
-vi.mock('./ParamsSection', () => ({ ParamsSection: () => <><Form.Item name="publish_mode"><Input /></Form.Item><Form.Item name="gate_mode"><Input /></Form.Item><Form.Item name="ai_session_mode"><Input /></Form.Item></> }));
+vi.mock('./ParamsSection', () => ({ AttachmentField: () => null, ParamsSection: () => <><Form.Item name="publish_mode"><Input /></Form.Item><Form.Item name="gate_mode"><Input /></Form.Item><Form.Item name="ai_session_mode"><Input /></Form.Item></> }));
 vi.mock('./RunModelSection', () => ({ RunModelSection: () => null }));
 vi.mock('./ExternalGateSection', async () => ({ ...(await vi.importActual('./ExternalGateSection')), ExternalGateSection: () => null }));
 vi.mock('./ReviewSection', () => ({ ReviewSection: ({ vm }: { vm: UseRunLaunchResult }) => { mocks.vm = vm; return null; } }));
@@ -76,8 +77,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function mount() {
-  render(<MemoryRouter><RunLaunchPage /></MemoryRouter>);
+async function mount(mode: 'simple' | 'classic' = 'classic') {
+  render(<MemoryRouter><RunViewContext.Provider value={mode}><RunLaunchPage /></RunViewContext.Provider></MemoryRouter>);
   await waitFor(() => expect(mocks.vm.projects).toHaveLength(2));
   fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'Keep this draft' } });
 }
@@ -106,6 +107,28 @@ describe('launch profile application with the real form state', () => {
     mocks.flows.mockResolvedValue([flow]);
     mocks.details.mockReset().mockResolvedValue(flow);
     mocks.list.mockReset().mockResolvedValue([profile('first'), profile('other-project', PROJECT_B), profile('missing-flow', PROJECT_B, 'removed@1.0')]);
+  });
+
+  it('retains the task, selected profile and registered overrides across compact and full layouts', async () => {
+    mocks.listProject.mockResolvedValue([profile('compact')]);
+    await mount('simple');
+    await choose('compact');
+    const toggle = () => fireEvent.click(screen.getByTestId('launch-parameters'));
+    await waitFor(() => expect(mocks.vm.form.getFieldValue('publish_mode')).toBe('pr'));
+    expect(screen.getByTestId('launch-parameters')).toHaveAttribute('aria-expanded', 'false');
+    toggle();
+    act(() => mocks.vm.setBranchOverridesOpen(() => true));
+    const input = document.querySelector('#repository_branch_overrides_main')!;
+    fireEvent.change(input, { target: { value: 'release' } });
+    act(() => mocks.vm.setBranchOverridesOpen(() => false));
+    const full = mocks.vm.form.getFieldsValue();
+    expect(full.repository_branch_overrides.main).toBe('release');
+    toggle();
+    expect(mocks.vm.form.getFieldsValue()).toEqual(full);
+    expect(screen.getByLabelText('Task')).toHaveValue('Keep this draft');
+    expect(document.querySelector('.launch-summary')).toHaveTextContent('release');
+    expect(document.querySelector('.launch-summary strong')).toBeTruthy();
+    expect(document.querySelectorAll('form')).toHaveLength(1);
   });
 
   it('waits for initial flow loading before applying and labelling the profile', async () => {
@@ -217,6 +240,28 @@ describe('launch profile application with the real form state', () => {
     fireEvent.keyDown(screen.getByLabelText('Task'), { key: 'Enter', ctrlKey: true });
     expect(mocks.shortcut).not.toHaveBeenCalled();
     expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  it('warns before overwriting a shared profile and preserves the draft on conflict', async () => {
+    mocks.listProject.mockResolvedValueOnce([{ ...profile('existing'), shared_with_product_owner: true, resource_version: 4 }]);
+    mocks.save.mockRejectedValueOnce(new Error('Version conflict'));
+    await mount();
+    await loadInitialFlow();
+    fireEvent.click(screen.getByRole('button', { name: /Save launch config/ }));
+    const name = await screen.findByPlaceholderText('Configuration name');
+    fireEvent.change(name, { target: { value: 'existing' } });
+    fireEvent.keyDown(name, { key: 'Enter', keyCode: 13, which: 13 });
+    await waitFor(() => expect(screen.getByText(/revoke product owner access/)).toBeVisible());
+    expect(mocks.save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    expect(await screen.findByText('Version conflict')).toBeInTheDocument();
+    const [project, payload] = mocks.save.mock.calls[0]!;
+    expect(project).toBe(PROJECT_A);
+    expect(payload.expected_resource_version).toBe(4);
+    expect(payload).not.toHaveProperty('feature_request');
+    expect(payload).not.toHaveProperty('user_files');
+    expect(mocks.vm.form.getFieldValue('feature_request')).toBe('Keep this draft');
+    expect(screen.getByRole('dialog')).toBeVisible();
   });
 
   it('blocks confirmation and Enter in an already open save dialog during preparation', async () => {

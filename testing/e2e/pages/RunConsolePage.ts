@@ -9,8 +9,13 @@ export class RunConsolePage {
   }
 
   async open(runId: string): Promise<this> {
-    await this.page.goto(`/#/run-console?runId=${runId}`);
+    await this.page.goto(`/#/run-console?runId=${runId}&view=classic`);
     return this;
+  }
+
+  async toggleMode(): Promise<void> {
+    await this.page.getByTestId('profile-menu').click();
+    await this.page.getByTestId('toggle-run-view').click();
   }
 
   async waitForGate(timeout = 30000): Promise<this> {

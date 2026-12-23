@@ -64,13 +64,20 @@ nodes:
   try {
     const page = await context.newPage();
     await page.goto(`/#/run-launch?projectId=${world.projectId}`);
+    await page.getByTestId('launch-parameters').click();
     await chooseAntSelectOption(page, page.locator('.run-launch-flow-item .ant-select'), `${flowId}@0.1`);
     const envInput = page.getByRole('textbox', { name: 'Check name' });
     await expect(envInput).toHaveAttribute('placeholder', 'Enter a release name');
     await page.locator('#run-launch-feature-request').fill(`Write release marker for ${tag}`);
+    await page.getByTestId('launch-parameters').click();
+    await expect(page.getByTestId('launch-run')).toBeDisabled();
+    await page.getByRole('button', { name: 'Open parameters' }).click();
+    await expect(envInput).toBeFocused();
     await envInput.fill(value);
     await chooseAntSelectOption(page, page.locator('.run-launch-publish-mode-item .ant-select'), 'No publication');
-    await page.locator('.page-header-controls .ant-btn-primary').click();
+    await page.getByTestId('launch-parameters').click();
+    await expect(page.locator('.launch-summary')).not.toContainText(value);
+    await page.locator('#run-launch-feature-request').press('Control+Enter');
     await expect(page).toHaveURL(/run-console\?runId=/);
     const runId = new URL(page.url().replace('/#/', '/')).searchParams.get('runId');
     expect(runId).toBeTruthy();

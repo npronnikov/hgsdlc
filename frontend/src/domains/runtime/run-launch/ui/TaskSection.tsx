@@ -15,8 +15,9 @@ import { FeatureRequestComposer } from './ParamsSection';
 
 interface TaskSectionProps {
   vm: UseRunLaunchResult;
+  compact?: boolean;
 }
 
-export function TaskSection({ vm }: TaskSectionProps): JSX.Element {
-  return <FeatureRequestComposer vm={vm} />;
+export function TaskSection({ vm, compact }: TaskSectionProps): JSX.Element {
+  return <FeatureRequestComposer vm={vm} compact={compact} />;
 }

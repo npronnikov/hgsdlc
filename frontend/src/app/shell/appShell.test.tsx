@@ -11,6 +11,7 @@ import i18n from '@shared/i18n/index';
 // символов (useAuth, canUse*, useThemeMode, setLocale, ...), поэтому голая фабрика
 // {apiRequest, message} из version-сьюта голодала бы навигационный describe после
 // слияния. Spread реала + точечные override с семантикой исходного version-сьюта.
+const userPermissions = vi.hoisted(() => ({ benchmark: true, run_console: true, product_launch: false }));
 const apiRequestMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@shared/index', async () => {
@@ -19,7 +20,7 @@ vi.mock('@shared/index', async () => {
     ...actual,
     apiRequest: apiRequestMock,
     message: { success: vi.fn(), error: vi.fn(), errorFrom: vi.fn() },
-    useAuth: () => ({ user: { username: 'tester', permissions: { benchmark: true } },
+    useAuth: () => ({ user: { username: 'tester', permissions: userPermissions },
       logout: vi.fn(), refreshUser: vi.fn(), permissionsLoading: false, permissionsError: null }),
     useThemeMode: () => ({ isDark: false, toggleMode: vi.fn() }),
   };
@@ -163,4 +164,36 @@ describe('AppShell navigation', () => {
     expect(groups[0]?.children.map((item) => item.key)).toEqual(['/projects', '/analytics']);
   });
 });
+});
+
+it('places the target mode between language and logout, including when the sidebar is collapsed', async () => {
+  await i18n.changeLanguage('en');
+  render(<MemoryRouter><AppShell /></MemoryRouter>);
+  const profile = screen.getByTestId('profile-menu');
+  fireEvent.click(profile);
+  const target = await screen.findByTestId('toggle-run-view');
+  expect(target).toHaveTextContent('Classic Mode');
+  const item = target.closest('li')!;
+  expect(item.previousElementSibling).toHaveTextContent(i18n.t('language.menuLabel'));
+  expect(item.nextElementSibling).toHaveTextContent(i18n.t('user.menu.logout'));
+  expect(item.querySelector('.anticon-apartment')).toBeTruthy();
+  fireEvent.click(target);
+  fireEvent.click(profile);
+  await waitFor(() => expect(screen.getByTestId('toggle-run-view')).toHaveTextContent('Simple Mode'));
+  expect(item.querySelector('.anticon-align-left')).toBeTruthy();
+  expect(i18n.language).toBe('en');
+});
+
+it('does not offer console mode for product-only users', async () => {
+  userPermissions.run_console = false;
+  userPermissions.product_launch = true;
+  try {
+    render(<MemoryRouter><AppShell /></MemoryRouter>);
+    fireEvent.click(screen.getByTestId('profile-menu'));
+    await screen.findByText(i18n.t('user.menu.logout'));
+    expect(screen.queryByTestId('toggle-run-view')).not.toBeInTheDocument();
+  } finally {
+    userPermissions.run_console = true;
+    userPermissions.product_launch = false;
+  }
 });

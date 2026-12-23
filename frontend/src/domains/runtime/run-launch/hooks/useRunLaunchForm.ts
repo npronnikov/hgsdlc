@@ -158,7 +158,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     };
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t]);
+  }, []);
 
   // ───────── reset repository_aliases при смене project ─────────
   useEffect(() => {
@@ -242,7 +242,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     void loadLaunchConfig();
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form, selectedFlowId, flows, projects, projectIdValue, t]);
+  }, [form, selectedFlowId, flows, projects, projectIdValue]);
 
   // ───────── derived options ─────────
   const projectOptions = useMemo<NamedOption[]>(

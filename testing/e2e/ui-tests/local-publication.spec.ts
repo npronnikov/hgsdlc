@@ -81,6 +81,7 @@ for (const locale of [
     });
     const submitted = await prepare(page, locale.language);
     await page.goto('/#/run-launch');
+    await page.getByTestId('launch-parameters').click();
     const modeItem = page.locator('.run-launch-publish-mode-item');
     await expect(modeItem.locator('.ant-select-selection-item')).toHaveText('Branch');
     await chooseAntSelectOption(page, page.locator('.run-launch-flow-item .ant-select'), 'local-flow@1.0');
@@ -94,7 +95,7 @@ for (const locale of [
     await expect.poll(() => submitted()?.publish_mode).toBe('local');
 
     // View a persisted local Run as well as the newly submitted request.
-    await page.goto('/#/run-console?runId=local-run');
+    await page.goto('/#/run-console?runId=local-run&view=classic');
     await page.getByRole('tab', { name: locale.publish, exact: true }).click();
     await page.getByRole('button', { name: locale.fullscreen, exact: true }).click();
     await expect(page.getByRole('heading', { name: locale.headline, exact: true })).toBeVisible();

@@ -7,13 +7,13 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { fetchAccessibleLaunchProfiles, searchLaunchProfiles } from '../api/launchProfilesApi';
+import { fetchProjectLaunchProfiles, fetchAccessibleLaunchProfiles, searchLaunchProfiles } from '../api/launchProfilesApi';
 import { useLaunchProfileSearch } from './useLaunchProfiles';
 import type { ProjectLaunchProfile } from '../model/launchProfileTypes';
 
 vi.mock('../api/launchProfilesApi', async () => {
   const actual = await vi.importActual<typeof import('../api/launchProfilesApi')>('../api/launchProfilesApi');
-  return { ...actual, searchLaunchProfiles: vi.fn(), fetchAccessibleLaunchProfiles: vi.fn() };
+  return { ...actual, fetchProjectLaunchProfiles: vi.fn(), searchLaunchProfiles: vi.fn(), fetchAccessibleLaunchProfiles: vi.fn() };
 });
 
 const searchMock = vi.mocked(searchLaunchProfiles);
@@ -345,4 +345,30 @@ describe('useLaunchProfileSearch', () => {
     expect(result.current.results).toEqual([]);
     expect(result.current.status).toBe('idle');
   });
+});
+
+it('filters all project configurations locally and rejects stale scopes', async () => {
+  const projectList = vi.mocked(fetchProjectLaunchProfiles);
+  const profiles = Array.from({ length: 25 }, (_, i) => profile({ id: String(i), name: 'Profile ' + i }));
+  projectList.mockResolvedValueOnce(profiles);
+  const { result, rerender } = renderHook((project: string) => useLaunchProfileSearch(project), { initialProps: 'a' });
+  expect(projectList).not.toHaveBeenCalled();
+  await act(async () => result.current.setOpen(true));
+  expect(projectList).toHaveBeenCalledWith('a');
+  act(() => result.current.setSearchText('  PROFILE 24 '));
+  expect(result.current.results).toEqual([profiles[24]]);
+  act(() => result.current.setSearchText(''));
+  expect(result.current.results).toHaveLength(25);
+  expect(projectList).toHaveBeenCalledTimes(1);
+  let resolve!: (value: ProjectLaunchProfile[]) => void;
+  projectList.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  rerender('b');
+  expect(result.current.open).toBe(false);
+  act(() => result.current.setOpen(true));
+  rerender('c');
+  projectList.mockResolvedValueOnce([]);
+  await act(async () => result.current.setOpen(true));
+  await act(async () => resolve(profiles));
+  expect(result.current.results).toEqual([]);
+  expect(result.current.emptyProject).toBe(true);
 });

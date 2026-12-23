@@ -34,7 +34,7 @@ test('multi-repo-changes-view: в ране мульти-репо изменён�
   });
 
   await test.step('Когда: в рановой консоли открываем вкладку Code, переключаемся на Changes и выбираем Sample.java', async () => {
-    await page.goto(`/#/run-console?runId=${world.runId}`);
+    await page.goto(`/#/run-console?runId=${world.runId}&view=classic`);
     await page.getByTestId('run-status').waitFor({ state: 'visible', timeout: 30000 });
     // Уведомление о гейте перекрывает Code и Changes; наведение курсора приостанавливает его таймер.
     await page.mouse.move(0, 0);

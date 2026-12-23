@@ -1,0 +1,120 @@
+/* Меню профиля общее для формы запуска и консоли. */
+:is(#hg-launch, #rsm-demo) .hg-profile {
+  position: relative;
+  width: 52px;
+  margin-inline: auto;
+  --menu-hover: light-dark(#f2f4f7, #2d333b);
+  --menu-accent: light-dark(#047857, #51dbaf);
+}
+:is(#hg-launch, #rsm-demo) .hg-profile button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 11px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  border-radius: 6px;
+}
+:is(#hg-launch, #rsm-demo) .hg-profile button.hg-profile-trigger {
+  min-height: 40px;
+  justify-content: center;
+  padding: 0;
+}
+:is(#hg-launch, #rsm-demo) .hg-profile-trigger b {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #4f46e5;
+  color: #fff;
+  font-size: 11px;
+}
+:is(#hg-launch, #rsm-demo) .hg-profile-trigger span { display: none }
+@container (min-width: 781px) {
+  #rsm-demo .wide-nav .hg-profile { width: 100% }
+  #rsm-demo .wide-nav .hg-profile-trigger span { display: inline }
+  #rsm-demo .wide-nav .hg-profile button.hg-profile-trigger { justify-content: flex-start; padding-left: 24px }
+}
+:is(#hg-launch, #rsm-demo) .hg-profile button:is(:hover:enabled,[aria-expanded=true]) {
+  background: var(--menu-hover);
+}
+:is(#hg-launch, #rsm-demo) .hg-profile :is(.hg-profile-menu,.hg-languages) {
+  position: absolute;
+  z-index: 15;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 2px 6px #1018280d, 0 8px 28px #10182823;
+}
+:is(#hg-launch, #rsm-demo) .hg-profile-menu {
+  bottom: calc(100% + 5px);
+  left: 0;
+  width: min(224px, 100cqw - 30px);
+}
+:is(#hg-launch, #rsm-demo) .hg-profile-menu svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+:is(#hg-launch, #rsm-demo) .hg-profile-menu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 0;
+}
+:is(#hg-launch, #rsm-demo) .hg-profile-menu .hg-language svg:last-child {
+  width: 13px;
+  margin-left: auto;
+}
+:is(#hg-launch, #rsm-demo) .hg-language-row { position: relative }
+:is(#hg-launch, #rsm-demo) .hg-languages {
+  top: -5px;
+  left: calc(100% + 8px);
+  width: 137px;
+}
+:is(#hg-launch, #rsm-demo) .hg-languages button[aria-pressed=true] {
+  color: var(--menu-accent);
+  background: var(--mint);
+}
+:is(#hg-launch, #rsm-demo) .hg-languages button[aria-pressed=true]::after {
+  content: "✓";
+  margin-left: auto;
+}
+:is(#hg-launch, #rsm-demo) a[data-view-link] { text-decoration: none }
+:is(#hg-launch, #rsm-demo) .hg-mobile-link { display: none; font-size: 13px; color: inherit; padding: 10px 0 }
+@container (max-width: 780px) {
+  :is(#hg-launch, #rsm-demo) .hg-mobile-link { display: block }
+  :is(#hg-launch, #rsm-demo) .hg-profile { margin: 0 }
+}
+@container (max-width: 410px) {
+  :is(#hg-launch, #rsm-demo) .hg-profile .hg-languages {
+    position: static;
+    box-shadow: none;
+    width: auto;
+    border: 0;
+    padding: 2px 0 2px 25px;
+  }
+  :is(#hg-launch, #rsm-demo) .hg-language[aria-expanded=true] svg:last-child { transform: rotate(90deg) }
+}
+@media (pointer: coarse) {
+  :is(#hg-launch, #rsm-demo) .hg-profile button,
+  :is(#hg-launch, #rsm-demo) .hg-profile button.hg-profile-trigger { min-height: 44px }
+}
+@media (max-height: 420px) {
+  :is(#hg-launch, #rsm-demo) .hg-profile-menu { max-height: calc(100dvh - 74px); overflow: auto }
+  :is(#hg-launch, #rsm-demo) .hg-profile .hg-languages { position: static; width: auto; box-shadow: none }
+}

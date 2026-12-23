@@ -464,6 +464,38 @@ function renderSection(
 }
 
 describe('RunModelSection', () => {
+  it('uses the same model field in chat and full layouts and hides stale choices while loading', async () => {
+    const data = preflightData({ available_models: [
+      { model_id: 'model-a', name: 'Model A' },
+      { model_id: 'model-b', name: 'Model B' },
+    ] });
+    const section = (compact: boolean, loading = false) => {
+      const vm = {
+        selectedProjectId: 'project-1',
+        selectedFlowCanonical: 'flow-1@1.0',
+        modelPreflight: { data, ready: !loading, loading },
+      } as UseRunLaunchResult;
+      return (
+        <Form initialValues={{ run_model: 'model-a' }}>
+          <RunModelSection vm={vm} compact={compact} />
+        </Form>
+      );
+    };
+    const { rerender, container } = render(section(true));
+    const selected = () => container.querySelector('.ant-select-selection-item');
+    expect(selected()).toHaveTextContent('model-a');
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Coding agent model' }));
+    await userEvent.click(await screen.findByText('Model B (model-b)'));
+    expect(selected()).toHaveTextContent('model-b');
+    rerender(section(false));
+    expect(selected()).toHaveTextContent('Model B (model-b)');
+    rerender(section(true));
+    expect(selected()).toHaveTextContent('model-b');
+    rerender(section(true, true));
+    expect(screen.getByRole('combobox')).toBeDisabled();
+    expect(selected()).toBeNull();
+  });
+
   it('renders the model field with defaulted and unavailable node notices', () => {
     renderSection({
       data: preflightData({

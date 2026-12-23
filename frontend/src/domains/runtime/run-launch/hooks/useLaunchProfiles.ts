@@ -46,11 +46,18 @@ export interface LaunchProfileSearch {
   results: ProjectLaunchProfile[];
   status: LaunchProfileSearchStatus;
   searching: boolean;
+  emptyProject: boolean;
 }
 
 /** Открытие загружает список; ввод фильтрует его с задержкой 250 мс. */
-export function useLaunchProfileSearch(): LaunchProfileSearch {
-  const [open, setOpen] = useState(false);
+export function useLaunchProfileSearch(projectId?: string | null): LaunchProfileSearch {
+  // undefined = cross-project search, null = no project selected yet.
+  const [scope, setScope] = useState<string | null | undefined>(null);
+  const open = scope !== null && scope === projectId;
+  const setOpen = (value: boolean) => {
+    setScope(value ? projectId : null);
+    if (!value) setSearchText('');
+  };
   const [searchText, setSearchText] = useState('');
   const [results, setResults] = useState<ProjectLaunchProfile[]>([]);
   const [status, setStatus] = useState<LaunchProfileSearchStatus>('idle');
@@ -58,6 +65,12 @@ export function useLaunchProfileSearch(): LaunchProfileSearch {
   // когда он приходит в окне дебаунса нового ввода (до отправки нового запроса).
   const sequenceRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const query = projectId ? '' : searchText.trim();
+  useEffect(() => {
+    setScope(null);
+    setSearchText('');
+  }, [projectId]);
 
   useEffect(() => {
     if (timerRef.current) {
@@ -71,10 +84,10 @@ export function useLaunchProfileSearch(): LaunchProfileSearch {
       setStatus('idle');
       return;
     }
-    const trimmed = searchText.trim();
+    const trimmed = query;
     setStatus('loading');
     const load = (): void => {
-      void (trimmed ? search(trimmed) : fetchAccessible())
+      void (projectId ? fetchProfiles(projectId) : trimmed ? search(trimmed) : fetchAccessible())
         .then((items) => {
           if (sequence !== sequenceRef.current) {
             return;
@@ -101,15 +114,21 @@ export function useLaunchProfileSearch(): LaunchProfileSearch {
       }
       sequenceRef.current += 1;
     };
-  }, [open, searchText]);
+  }, [open, query, projectId]);
+
+  const filter = searchText.trim().toLowerCase();
+  const matches = projectId && filter ? results.filter(item =>
+    [item.name, item.project_name, item.flow_canonical_name].some(value => value?.toLowerCase().includes(filter)),
+  ) : results;
 
   return {
     open,
     setOpen,
     searchText,
     setSearchText,
-    results,
+    results: matches,
     status,
+    emptyProject: Boolean(projectId && status === 'success' && !results.length),
     searching: status === 'loading',
   };
 }

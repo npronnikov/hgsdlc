@@ -1,33 +1,8 @@
-/**
- * RunLaunchPage — композитор страницы запуска прогона.
- * Порт 1:1 из frontend/src/pages/RunLaunch.jsx:506-914 (return JSX).
- *
- * Декомпозиция GOD-страницы (916 строк) на секции:
- *   - поиск конфигурации запуска — именованные конфигурации проекта,
- *     применяются явным выбором (значения грузятся лениво после выбора);
- *   - RepoSection:   проект/репозитории/branch-overrides/alias-mapping
- *   - FlowSection:   flow-select + artifacts repository
- *   - ParamsSection: feature_request, env-vars, publish/gate modes, work_branch, hooks
- *   - Flow Parameters (skills/subagents summary) — в левой колонке под Launch Parameters,
- *     как в v1 (RunLaunch.jsx:855-881). Раньше порт ошибочно уносил её в правую колонку.
- *   - ReviewSection: предпросмотр графа (правая колонка, только preview-card).
- *
- * Машиная граница ui→api: страница не делает apiRequest — только через useRunLaunch (→ api/).
- * Исключение — конфигурации запуска: их поиск/чтение/сохранение живут в отдельном
- * api-модуле launchProfilesApi и не смешиваются с потоком запуска.
- *
- * R9 DOM-контракт: классы `run-launch-page`, `run-launch-grid`, `run-launch-left`,
- * `run-launch-left-column`, `run-launch-form-card`, `run-launch-section`,
- * `run-launch-section-title`, `run-launch-section-params`, `run-launch-meta`,
- * `run-launch-param-section`, `run-launch-param-header`, `flow-preview-list`,
- * `run-launch-right`, `page-header`, `page-header-controls` сохранены дословно.
- * Кнопка Launch — внутри HeaderActionsPortal (как в v1).
- */
-
-import { Alert, Button, Card, Col, Form, Input, Modal, Row, Select, Spin, Tag, message } from 'antd';
-import { PlayCircleOutlined, SaveOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Col, Form, Input, Modal, Row, Tag, message } from 'antd';
+import { ArrowUpOutlined, PlayCircleOutlined, SaveOutlined, SettingOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { RunViewContext } from '@shared/lib/runView';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   useRunLaunch,
@@ -36,30 +11,37 @@ import {
   fetchProjectLaunchProfiles,
   saveProjectLaunchProfile,
 } from '../hooks';
+import { LaunchProfileSelect } from './LaunchProfileSelect';
 import { TaskSection } from './TaskSection';
 import { RepoSection } from './RepoSection';
 import { FlowSection } from './FlowSection';
 import { McpPreflightSection } from './McpPreflightSection';
-import { ParamsSection } from './ParamsSection';
+import { AttachmentField, ParamsSection } from './ParamsSection';
 import { ReviewSection } from './ReviewSection';
 import { RunModelSection } from './RunModelSection';
 import { ExternalGateSection, availableExternalGateBindings, externalGateLaunchReady } from './ExternalGateSection';
 import { applyLaunchProfileToForm } from '../model/launchProfileForm';
-import type { ProjectLaunchProfile } from '../model/launchProfileTypes';
+import type { ProjectLaunchProfile, RunLaunchFormValues } from '../model';
+import { LaunchSummary } from './LaunchSummary';
+import { useLaunchIssue } from './useLaunchIssue';
+import './launchSimple.css';
 
 const PROFILE_NAME_MAX = 128;
 
 export function RunLaunchPage(): JSX.Element {
   const { t } = useTranslation();
+  const mode = useContext(RunViewContext);
+  const [expanded, setExpanded] = useState(false);
+  const compact = mode === 'simple' && !expanded;
+  useEffect(() => setExpanded(false), [mode]);
   const vm = useRunLaunch();
   const { form, launching, retryAvailable, canLaunch, handleLaunch, handleLaunchShortcut, handleNewLaunch,
     launchConfig } = vm;
   // Late binding внешних гейтов: подсказки/выбор адаптера по префлайту выбранного флоу
   const externalGatePreflight = useExternalGatePreflight(vm.selectedProjectId, vm.selectedFlowCanonical);
   // missing-адаптер или невыбранный choice блокируют запуск, как model-preflight.ready
-  const externalGateBindings = Form.useWatch('external_gate_bindings', form) as
-    | Record<string, string>
-    | undefined;
+  const values = (Form.useWatch([], { form, preserve: true }) ?? {}) as RunLaunchFormValues;
+  const externalGateBindings = values.external_gate_bindings;
   const preflightCurrent = Boolean(vm.selectedProjectId && vm.selectedFlowCanonical
     && !externalGatePreflight.loading && !externalGatePreflight.error
     && externalGatePreflight.resolvedFor === `${vm.selectedProjectId}\u0000${vm.selectedFlowCanonical}`);
@@ -79,17 +61,16 @@ export function RunLaunchPage(): JSX.Element {
     externalGatePreflight.resolvedFor, externalGateBindings, form, messageApi, t,
     vm.selectedProjectId, vm.selectedFlowCanonical]);
 
-  // ───────── поиск конфигураций запуска (кросс-проектный) ─────────
-  // дебаунс/sequence/отмена — внутри хука; страница только потребляет результаты
-  const {
-    open: profileListOpen,
-    setOpen: setProfileListOpen,
-    searchText,
-    setSearchText,
-    results: searchResults,
-    status: searchStatus,
-    searching,
-  } = useLaunchProfileSearch();
+  const search = useLaunchProfileSearch(compact ? vm.selectedProjectId : undefined);
+  const [existingProfile, setExistingProfile] = useState<ProjectLaunchProfile>();
+  const [baseline, setBaseline] = useState('');
+  const settingsKey = (values: RunLaunchFormValues) => JSON.stringify([
+    values.repository_aliases, values.repository_branch_overrides, vm.repositoryAliasMapping,
+    values.flow_repository_alias, values.publish_mode, values.gate_mode, values.work_branch || '',
+    values.external_gate_bindings || {}, values.env || {},
+    // The automatic model may arrive after the profile.
+    values.run_model === vm.modelPreflight?.data?.selected_model ? undefined : values.run_model,
+  ]);
   const [selectedProfile, setSelectedProfile] = useState<{ value: string; label: string }>();
   // конфигурация, ждущая готовности формы после переключения проекта/флоу
   const pendingProfileRef = useRef<ProjectLaunchProfile | null>(null);
@@ -99,6 +80,8 @@ export function RunLaunchPage(): JSX.Element {
   const [profileName, setProfileName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
 
+  const changed = Boolean(selectedProfile && baseline !== settingsKey(values));
+  const issue = useLaunchIssue(vm, values, externalGatePreflight, externalGateReady, profileApplying);
   const formContextReady = Boolean(
     vm.selectedProjectId && vm.selectedFlowId && vm.selectedFlowCanonical
     && !launchConfig.loading && !launchConfig.error
@@ -124,7 +107,9 @@ export function RunLaunchPage(): JSX.Element {
     && launchConfig.flow?.canonical_name === profile.flow_canonical_name;
 
   const commitProfile = (profile: ProjectLaunchProfile): void => {
+    form.setFieldValue('external_gate_bindings', {});
     applyLaunchProfileToForm(form, profile);
+    setBaseline(settingsKey(form.getFieldsValue(true)));
     setSelectedProfile({ value: profile.id, label: profile.name });
     messageApi.success(t('runLaunch.launchProfileApplied', { name: profile.name }));
   };
@@ -134,12 +119,11 @@ export function RunLaunchPage(): JSX.Element {
   const applySearchResult = (profile: ProjectLaunchProfile): void => {
     // Проверяем сценарий до смены проекта, чтобы отказ не менял текущую форму.
     const flow = vm.flows.find((item) => item.canonical_name === profile.flow_canonical_name);
-    if (!flow) {
+    if (!flow || profile.flow_status !== 'ok') {
       messageApi.error(t('runLaunch.launchProfileFlowMissing', { flow: profile.flow_canonical_name }));
       return;
     }
-    setProfileListOpen(false);
-    setSearchText('');
+    search.setOpen(false);
     setPendingProfile(null);
     if (vm.selectedProjectId === profile.project_id
       && vm.selectedFlowCanonical === profile.flow_canonical_name
@@ -150,9 +134,12 @@ export function RunLaunchPage(): JSX.Element {
     setSelectedProfile(undefined);
     setPendingProfile(profile);
     if (vm.selectedProjectId !== profile.project_id) {
+      form.setFieldsValue({ work_branch: undefined, run_model: undefined });
+      form.setFieldValue('env', {});
       vm.handleProjectChange(profile.project_id);
     }
     if (vm.selectedFlowCanonical !== profile.flow_canonical_name) {
+      form.setFieldValue('env', {});
       vm.handleFlowChange(flow.flow_id);
     }
   };
@@ -181,30 +168,65 @@ export function RunLaunchPage(): JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [launchConfig, vm.selectedProjectId, vm.selectedFlowId, vm.selectedFlowCanonical]);
 
-  // ───────── сохранение: имя всегда спрашиваем, дефолта нет ─────────
-  const canSendLaunch = retryAvailable || (canLaunch && externalGateReady);
+  const resetSelection = () => {
+    setSelectedProfile(undefined);
+    setPendingProfile(null);
+    search.setOpen(false);
+  };
+  const editor = {
+    ...vm,
+    handleProjectChange: (id: string) => {
+      resetSelection();
+      vm.handleProjectChange(id);
+      vm.handleFlowChange('');
+      form.setFieldsValue({ work_branch: undefined, publish_mode: undefined, gate_mode: 'require_all_gates' });
+    },
+    handleFlowChange: (id: string) => {
+      resetSelection();
+      form.setFieldValue('env', {});
+      form.setFieldValue('external_gate_bindings', {});
+      vm.handleFlowChange(id);
+    },
+  };
+  const newReady = formActionsReady && canLaunch && externalGateReady && !issue;
+  const canSendLaunch = retryAvailable || newReady;
   const launchFromForm = (): void => {
-    if (!canUseForm() || !canSendLaunch) return;
+    if (!retryAvailable && (!canUseForm() || !newReady)) return;
     void handleLaunch();
   };
 
-  const launchShortcutFromForm = (event: Parameters<typeof handleLaunchShortcut>[0]): void => {
-    if (!canUseForm() || !canSendLaunch) {
+  const launchShortcutFromForm = (event: React.KeyboardEvent<HTMLFormElement>): void => {
+    if (event.nativeEvent.isComposing || nameModalOpen || !canSendLaunch || (!retryAvailable && !canUseForm())) {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) event.preventDefault();
       return;
     }
     handleLaunchShortcut(event);
   };
 
+  const page = useRef<HTMLDivElement>(null);
+  const showParameters = (field?: string) => {
+    setExpanded(true);
+    if (!field) return;
+    if (field === 'mapping') vm.setRepositoryMappingOpen(() => true);
+    requestAnimationFrame(() => {
+      const input = field === 'mapping'
+        ? page.current?.querySelector<HTMLElement>('.run-launch-alias-mapping-fields input')
+        : document.getElementById(field);
+      input?.focus();
+      input?.scrollIntoView?.({ block: 'center' });
+    });
+  };
+
   const openSaveModal = (): void => {
     if (!canUseForm()) return;
+    setExistingProfile(undefined);
     setProfileName('');
     setNameError(null);
     setNameModalOpen(true);
   };
 
   const confirmSaveProfile = async (): Promise<void> => {
-    if (!canUseForm()) return;
+    if (!canUseForm() || savingProfile) return;
     const name = profileName.trim();
     if (!name) {
       setNameError(t('runLaunch.launchProfileNameRequired'));
@@ -223,20 +245,26 @@ export function RunLaunchPage(): JSX.Element {
         'gate_mode',
         'external_gate_bindings',
       ]);
-      // существующее имя = обновление той конфигурации (CAS по её свежей версии);
-      // новое имя = новая конфигурация
-      const current = await fetchProjectLaunchProfiles(vm.selectedProjectId);
-      if (!canUseForm()) return;
-      const existing = current.find((item) => item.name === name);
-      await saveProjectLaunchProfile(vm.selectedProjectId, {
+      if (!existingProfile) {
+        const current = await fetchProjectLaunchProfiles(vm.selectedProjectId);
+        if (!canUseForm()) return;
+        const existing = current.find(item => item.name === name);
+        if (existing) {
+          setExistingProfile(existing);
+          return;
+        }
+      }
+      const saved = await saveProjectLaunchProfile(vm.selectedProjectId, {
         name,
         flow_canonical_name: vm.selectedFlowCanonical,
         flow_repository_alias: values.flow_repository_alias ?? null,
         publish_mode: values.publish_mode,
         gate_mode: values.gate_mode,
         external_gate_bindings: (values.external_gate_bindings as Record<string, string>) ?? {},
-        expected_resource_version: existing ? existing.resource_version : null,
+        expected_resource_version: existingProfile?.resource_version ?? null,
       });
+      setSelectedProfile({ value: saved.id, label: saved.name });
+      setBaseline(settingsKey(form.getFieldsValue(true)));
       setNameModalOpen(false);
       messageApi.success(t('runLaunch.launchProfileSaved'));
     } catch (error) {
@@ -246,27 +274,48 @@ export function RunLaunchPage(): JSX.Element {
     }
   };
 
+  const send = compact && !retryAvailable;
+  const launchLabel = t(retryAvailable ? 'runLaunch.retryLaunchButton' : 'runLaunch.launchButton');
+  const launchButtons = (
+    <>
+      <Button
+        type={send ? 'text' : 'primary'}
+        shape={send ? 'circle' : 'default'}
+        className={send ? 'launch-send' : undefined}
+        aria-label={launchLabel}
+        aria-keyshortcuts="Control+Enter Meta+Enter"
+        title={send ? launchLabel : undefined}
+        data-testid="launch-run"
+        icon={send ? <ArrowUpOutlined /> : <PlayCircleOutlined aria-hidden="true" />}
+        onClick={launchFromForm}
+        loading={launching}
+        disabled={!canSendLaunch}
+      >
+        {!send && launchLabel}
+      </Button>
+      {retryAvailable && (
+        <Button
+          disabled={launching || !newReady}
+          onClick={() => { if (canUseForm() && canLaunch && externalGateReady) void handleNewLaunch(); }}
+        >
+          {t('runLaunch.separateLaunchButton')}
+        </Button>
+      )}
+    </>
+  );
+  const toggle = mode === 'simple' && (
+    <Button type="text" data-testid="launch-parameters" aria-controls="launch-settings launch-advanced launch-preview"
+      aria-expanded={!compact} icon={compact ? <SettingOutlined /> : <UpOutlined />}
+      onClick={() => setExpanded(!expanded)}>
+      {t(compact ? 'runView.expand' : 'runView.collapse')}
+    </Button>
+  );
+
   return (
-    <div className="run-launch-page">
-      <HeaderActionsPortal>
+    <div ref={page} className={`run-launch-page${compact ? ' launch-compact' : ''}`}>
+      {!compact && <HeaderActionsPortal>
         <div className="page-header page-header-controls">
-          <Button
-            type="primary"
-            icon={<PlayCircleOutlined aria-hidden="true" />}
-            onClick={launchFromForm}
-            loading={launching}
-            disabled={!formActionsReady || !canSendLaunch}
-          >
-            {t(retryAvailable ? 'runLaunch.retryLaunchButton' : 'runLaunch.launchButton')}
-          </Button>
-          {retryAvailable && (
-            <Button
-              disabled={launching || !formActionsReady || !canLaunch || !externalGateReady}
-              onClick={() => { if (canUseForm() && canLaunch && externalGateReady) void handleNewLaunch(); }}
-            >
-              {t('runLaunch.separateLaunchButton')}
-            </Button>
-          )}
+          {launchButtons}
           <Button
             icon={<SaveOutlined />}
             onClick={openSaveModal}
@@ -277,14 +326,14 @@ export function RunLaunchPage(): JSX.Element {
             {t('runLaunch.launchProfileSave')}
           </Button>
         </div>
-      </HeaderActionsPortal>
+      </HeaderActionsPortal>}
       {messageContext}
       <Modal
         title={t('runLaunch.launchProfileNameTitle')}
         open={nameModalOpen}
         onOk={() => void confirmSaveProfile()}
-        onCancel={() => setNameModalOpen(false)}
-        okText={t('runLaunch.launchProfileSave')}
+        onCancel={() => { if (!savingProfile) setNameModalOpen(false); }}
+        okText={t(existingProfile ? 'runView.update' : 'runLaunch.launchProfileSave')}
         cancelText={t('common.cancel')}
         confirmLoading={savingProfile}
         okButtonProps={{ disabled: !canSaveProfile }}
@@ -292,126 +341,108 @@ export function RunLaunchPage(): JSX.Element {
       >
         <div className="run-launch-profile-name-field">
           <Input
+            disabled={savingProfile}
             autoFocus
             maxLength={PROFILE_NAME_MAX}
             value={profileName}
             placeholder={t('runLaunch.launchProfileNamePlaceholder')}
             onChange={(event) => {
+              setExistingProfile(undefined);
               setProfileName(event.target.value);
               setNameError(null);
             }}
             onPressEnter={() => void confirmSaveProfile()}
           />
+          {existingProfile && <Alert type="warning" showIcon message={t('runView.exists')}
+            description={existingProfile.shared_with_product_owner ? t('runView.unshare') : undefined} />}
           {nameError && <Alert type="error" showIcon message={nameError} />}
         </div>
       </Modal>
       <Row gutter={[16, 16]} className="run-launch-grid">
-        <Col xs={24} lg={12} className="run-launch-left">
+        <Col xs={24} lg={compact ? 24 : 12} className="run-launch-left">
           <div className="run-launch-left-column">
             <Card className="run-launch-form-card">
               <Form layout="vertical" form={form} onKeyDown={launchShortcutFromForm}>
                 <div className="run-launch-section run-launch-section-task">
-                  <div className="run-launch-section-title">{t('runLaunch.userTaskSectionTitle')}</div>
-                  <TaskSection vm={vm} />
+                  {compact ? <h1><label htmlFor="run-launch-feature-request">{t('runView.heading')}</label></h1> : (
+                    <div className="run-launch-section-title launch-task-title">
+                      {t('runLaunch.userTaskSectionTitle')}{toggle}
+                    </div>
+                  )}
+                  <TaskSection vm={vm} compact={compact} />
                 </div>
-                <div className="run-launch-section">
+                <div className="run-launch-section launch-picks">
                   <div className="run-launch-section-title">{t('runLaunch.launchParameters')}</div>
-                  {/* Поиск конфигурации — первой строкой секции: задача задана,
-                      подбираем сохранённую конфигурацию под неё */}
-                  <Select
-                    className="run-launch-profile-search"
-                    aria-label={t('runLaunch.launchProfileSearchPlaceholder')}
-                    placeholder={t('runLaunch.launchProfileSearchPlaceholder')}
-                    showSearch
-                    filterOption={false}
-                    allowClear
-                    labelInValue
-                    value={selectedProfile ?? null}
-                    searchValue={searchText}
-                    open={profileListOpen}
-                    loading={searching}
-                    onOpenChange={setProfileListOpen}
-                    notFoundContent={searchStatus === 'error' ? (
-                      <Alert type="error" showIcon message={t('runLaunch.launchProfileSearchError')} />
-                    ) : searching ? (
-                      <span className="run-launch-profile-search-status" role="status">
-                        <Spin size="small" />
-                        <span>{t('common.loading')}</span>
-                      </span>
-                    ) : searchStatus === 'success' ? t('runLaunch.launchProfileNoneFound') : null}
-                    options={searchResults.map((item) => ({
-                      value: item.id,
-                      profile: item,
-                      label: (
-                        <div className="run-launch-profile-search-option">
-                          <span className="run-launch-profile-search-name">{item.name}</span>
-                          <span className="run-launch-profile-search-flow">({item.flow_canonical_name})</span>
-                          {item.project_name && (
-                            <span className="run-launch-profile-search-project">{item.project_name}</span>
-                          )}
+                  {compact && <AttachmentField compact />}
+                  <LaunchProfileSelect compact={compact} search={search} projectId={vm.selectedProjectId}
+                    manual={Boolean(vm.selectedFlowId)} selectedProfile={selectedProfile}
+                    onSelect={applySearchResult} onClear={resetSelection} />
+                  <RepoSection vm={editor} />
+                  <div id="launch-settings" hidden={compact}>
+                    <div className="run-launch-flow-setup">
+                      <FlowSection vm={editor} />
+                      {vm.selectedProjectId && vm.selectedFlowCanonical && (
+                        <McpPreflightSection preflight={vm.mcpPreflight} />
+                      )}
+                      <ExternalGateSection
+                        requiredEnvKeys={vm.requiredEnvVars}
+                        nodes={externalGatePreflight.nodes}
+                        loading={externalGatePreflight.loading}
+                      />
+                    </div>
+                  </div>
+                  <RunModelSection vm={vm} compact={compact} />
+                  {compact && <div className="launch-inline-buttons">{launchButtons}</div>}
+                  <div id="launch-advanced" hidden={compact}>
+                    <ParamsSection vm={vm} />
+                  </div>
+                </div>
+                {compact && <>
+                  <div className="launch-below">
+                    {formContextReady && <LaunchSummary vm={vm} values={values} changed={changed} />}
+                    {toggle}
+                  </div>
+                  {!!vm.modelPreflight?.data?.unavailable_model_nodes?.length && (
+                    <Alert type="warning" showIcon message={t('runLaunch.modelsUnavailableNodes', {
+                      count: vm.modelPreflight.data.unavailable_model_nodes.length,
+                    })} />
+                  )}
+                  {values.publish_mode === 'direct_push' && <Alert type="warning" showIcon message={t('runLaunch.warningDirectPush')} />}
+                </>}
+                {issue && (compact || externalGatePreflight.error || launchConfig.error ||
+                  issue.field === 'mapping' || issue.field.startsWith('env_')) ? (
+                  <div className="launch-issue" role="status">
+                    {search.emptyProject && !vm.selectedFlowId ? t('runLaunch.launchProfileNoneFound') : issue.message}
+                    {(compact || issue.field === 'mapping') && issue.field && <Button type="link" onClick={() => showParameters(issue.field)}>
+                      {t(vm.selectedFlowId ? 'runView.open' : 'runView.setup')}
+                    </Button>}
+                    {issue.retry && <Button type="link" onClick={issue.retry}>{t('common.retry')}</Button>}
+                  </div>
+                ) : null}
+                {!compact && (
+                  <div className="run-launch-section run-launch-section-params">
+                    <div className="run-launch-section-title">{t('runLaunch.flowParameters')}</div>
+                    <div className="run-launch-meta">
+                      {([
+                        [t('runLaunch.expectedSkills'), launchConfig.skills],
+                        [t('runLaunch.expectedSubagents'), launchConfig.subagents],
+                      ] as const).map(([label, items]) => (
+                        <div key={label} className="run-launch-param-section">
+                          <div className="run-launch-param-header"><div>{label}</div><Tag>{items.length}</Tag></div>
+                          <div className="mono flow-preview-list">
+                            {items.map(item => `> ${item}`).join('\n') || '—'}
+                          </div>
                         </div>
-                      ),
-                    }))}
-                    onSearch={(value: string) => setSearchText(value)}
-                    onSelect={(_value, option: { profile?: ProjectLaunchProfile }) => {
-                      if (option.profile) {
-                        applySearchResult(option.profile);
-                      }
-                    }}
-                    onClear={() => {
-                      setPendingProfile(null);
-                      setSelectedProfile(undefined);
-                      setSearchText('');
-                    }}
-                  />
-                  <RepoSection vm={vm} />
-                  <div className="run-launch-flow-setup">
-                    <FlowSection vm={vm} />
-                    {vm.selectedProjectId && vm.selectedFlowCanonical && (
-                      <McpPreflightSection preflight={vm.mcpPreflight} />
-                    )}
-                    <ExternalGateSection
-                      requiredEnvKeys={vm.requiredEnvVars}
-                      nodes={externalGatePreflight.nodes}
-                      loading={externalGatePreflight.loading}
-                    />
-                  </div>
-                  <RunModelSection vm={vm} />
-                  <ParamsSection vm={vm} />
-                </div>
-                <div className="run-launch-section run-launch-section-params">
-                  <div className="run-launch-section-title">{t('runLaunch.flowParameters')}</div>
-                  <div className="run-launch-meta">
-                    <div className="run-launch-param-section">
-                      <div className="run-launch-param-header">
-                        <div>{t('runLaunch.expectedSkills')}</div>
-                        <Tag>{(launchConfig?.skills || []).length}</Tag>
-                      </div>
-                      <div className="mono flow-preview-list">
-                        {(launchConfig?.skills || []).length > 0
-                          ? launchConfig.skills.map((skill) => `> ${skill}`).join('\n')
-                          : '—'}
-                      </div>
-                    </div>
-                    <div className="run-launch-param-section">
-                      <div className="run-launch-param-header">
-                        <div>{t('runLaunch.expectedSubagents')}</div>
-                        <Tag>{(launchConfig?.subagents || []).length}</Tag>
-                      </div>
-                      <div className="mono flow-preview-list">
-                        {(launchConfig?.subagents || []).length > 0
-                          ? launchConfig.subagents.map((subagent) => `> ${subagent}`).join('\n')
-                          : '—'}
-                      </div>
+                      ))}
                     </div>
                   </div>
-                </div>
+                )}
               </Form>
             </Card>
           </div>
         </Col>
-        <Col xs={24} lg={12} className="run-launch-right">
-          <ReviewSection vm={vm} />
+        <Col xs={24} lg={12} id="launch-preview" hidden={compact} className="run-launch-right">
+          <ReviewSection vm={vm} visible={!compact} />
         </Col>
       </Row>
     </div>

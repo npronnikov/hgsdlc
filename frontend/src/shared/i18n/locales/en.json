@@ -1,4 +1,26 @@
 {
+  "runView": {
+    "simple": "Simple Mode",
+    "classic": "Classic Mode",
+    "heading": "What needs to be done?",
+    "expand": "All parameters",
+    "collapse": "Collapse parameters",
+    "choose": "Choose a configuration",
+    "manual": "Manual setup",
+    "setup": "Set up manually",
+    "open": "Open parameters",
+    "changed": "Parameters changed",
+    "update": "Update",
+    "exists": "A configuration with this name exists. Update it?",
+    "unshare": "Updating will revoke product owner access.",
+    "gateError": "Could not check external gates.",
+    "chooseGate": "Select an external gate adapter.",
+    "checkGate": "Check external gate adapter availability.",
+    "gateLoading": "Checking launch parameters…",
+    "select": "Select a configuration or set up a flow manually.",
+    "model": "Model",
+    "modelHint": "Select a configuration or flow to load models"
+  },
   "simpleRun": {
     "openGate": "Open Gate",
     "closeGate": "Collapse Gate",

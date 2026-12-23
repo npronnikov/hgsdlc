@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Simple Mode · HG SDLC · Макет запуска</title>
+  <title>Консоль запусков · HG SDLC · Макет</title>
+  <link rel="stylesheet" href="simple-mode.css">
+  <script src="simple-mode.js"></script>
   <style>
     body { margin: 0; background: light-dark(#fff, #202020); }
     #rsm-demo { height: 100vh; height: 100dvh; display: flex; flex-direction: column }
@@ -99,19 +101,21 @@
       #rsm-demo .samples { grid-template-columns: repeat(2, minmax(0,1fr)); padding: 0 6px 8px }
       #rsm-demo .samples button { padding: 6px 8px; gap: 2px }
     }
-    #rsm-demo .scenarios, #rsm-demo .modes { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--soft) }
-    #rsm-demo :is(.scenarios,.modes) button { background: transparent; border: none; color: var(--muted); min-height: 28px; padding: 4px 10px; border-radius: 8px }
-    #rsm-demo :is(.scenarios,.modes) button[aria-pressed=true] {
+    #rsm-demo .scenarios { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--soft) }
+    #rsm-demo .scenarios button { background: transparent; border: none; color: var(--muted); min-height: 28px; padding: 4px 10px; border-radius: 8px }
+    #rsm-demo .scenarios button[aria-pressed=true] {
       color: var(--ink); background: var(--paper); box-shadow: 0 1px 3px #1018281a, 0 0 0 1px var(--line);
     }
     #rsm-demo .app { display: flex; background: var(--bg); border-top: 1px solid var(--line); }
     #rsm-demo:fullscreen { display: flex; flex-direction: column; width: 100%; height: 100%; background: var(--paper); }
     #rsm-demo:fullscreen .app { height: 100%; border: 0 }
     #rsm-demo.focus-mode .preview-controls { display: none }
-    #rsm-demo .sider { flex: 0 0 59px; background: var(--subtle); border-right: 1px solid var(--line);
-      padding: 8px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; scrollbar-width: thin }
+    #rsm-demo .sider { flex: 0 0 72px; background: var(--subtle); border-right: 1px solid var(--line); z-index: 10;
+      padding: 8px 3px; display: flex; flex-direction: column; gap: 4px; min-height: 0 }
+    #rsm-demo #rsm-nav { min-height: 0; overflow-y: auto; scrollbar-width: thin }
+    #rsm-demo .sider a.side-item:hover { background: var(--soft); color: var(--ink) }
     #rsm-demo .app.wide-nav .sider { flex-basis: 240px }
-    #rsm-demo .app:not(.wide-nav) .sider :is(span,.side-group) { display: none }
+    #rsm-demo .app:not(.wide-nav) .sider :is(.logo-row span,.side-item span,.side-group) { display: none }
     #rsm-demo .logo-row, #rsm-demo .side-item { display: flex; align-items: center; justify-content: center; gap: 12px; font-weight: 600 }
     #rsm-demo .logo-row { margin: 6px 0 10px }
     #rsm-demo .logo-row small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400 }
@@ -122,8 +126,7 @@
     #rsm-demo .side-item svg { width: 16px; height: 16px }
     #rsm-demo .side-item.active { background: var(--line); color: var(--ink) }
     #rsm-demo .wide-nav :is(.logo-row,.side-item) { justify-content: start; padding-inline: 12px }
-    #rsm-demo .side-end { margin-top: auto; border-top: 1px solid var(--line) }
-    #rsm-demo .side-end b { display: grid; place-items: center; border-radius: 50%; width: 24px; height: 24px; color: var(--ink); background: var(--strong); font-size: 11px }
+    #rsm-demo .side-end { flex: none; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line) }
     #rsm-demo .top { flex: none; min-height: 56px; padding: 10px 18px; background: var(--paper); z-index: 8 }
     #rsm-demo .trail { color: var(--dim) }
     #rsm-demo .trail span:nth-child(3) { color: var(--ink); font-weight: 550 }
@@ -372,7 +375,6 @@
     #rsm-demo .classic .cl-event::before { content: ""; width: 8px; height: 8px; background: var(--cl-tone, var(--muted)); border-radius: 50%; margin-top: 4px }
     #rsm-demo .classic .cl-meta { grid-column: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 11px; font-weight: 400; color: var(--muted) }
     #rsm-demo .classic .cl-meta > span:last-child { margin-left: auto }
-    #rsm-demo .classic .cl-footer { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; padding-top: 6px }
     @container runmock (max-width: 890px) {
       #rsm-demo .classic { grid-template-columns: minmax(0, 1fr) }
       #rsm-demo .classic .cl-facts { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 6px; padding: 8px }
@@ -410,7 +412,6 @@
       #rsm-demo .top { min-height: 0 }
       #rsm-demo .trail { gap: 6px; font-size: 12px }
       #rsm-demo .mode-row { gap: 6px }
-      #rsm-demo .modes button { font-size: 12px; padding: 4px 7px }
       #rsm-demo .demo-bar > span { display: none }
       #rsm-demo .workbench, #rsm-demo.focus-mode .workbench { grid-template-columns: minmax(0,1fr) }
       #rsm-demo .files { border-right: 0; border-bottom: 1px solid var(--line); display:flex; flex-wrap:wrap; align-items:center }
@@ -418,9 +419,14 @@
       #rsm-demo .files h2 { margin: 4px }
       #rsm-demo .app.wide-nav .sider { flex-basis: 182px }
     }
-    @container runmock (max-width: 740px) {
-      #rsm-demo .sider, #rsm-demo .trail button { display: none }
-      #rsm-demo .mode-row { width: 100%; justify-content: space-between }
+    @container runmock (max-width: 780px) {
+      #rsm-demo .app { flex-direction: column }
+      #rsm-demo .app .sider, #rsm-demo .app.wide-nav .sider {
+        order: 1; flex: none; border: 0; border-top: 1px solid var(--line); padding: 3px 15px max(3px,env(safe-area-inset-bottom)) 9px;
+      }
+      #rsm-demo .sider > :not(.side-end), #rsm-demo .side-end .side-item, #rsm-demo .trail button { display: none }
+      #rsm-demo .side-end { display: flex; align-items: center; justify-content: space-between; padding: 0; border: 0 }
+      #rsm-demo .mode-row { margin-left: auto }
       #rsm-demo .top { gap: 6px; padding: 8px 12px }
       #rsm-demo .publication { grid-template-columns: repeat(2, minmax(0,1fr)) }
       #rsm-demo .publication > div:first-child { grid-column: 1 / -1 }
@@ -441,7 +447,7 @@
       #rsm-demo .intro { padding-bottom: 14px }
       #rsm-demo .intro .flex { gap: 4px }
       #rsm-demo .intro .quiet { padding-inline: 2px }
-      #rsm-demo .modes button, #rsm-demo .mode-row .cta { padding: 4px 6px; font-size: 11.5px }
+      #rsm-demo .mode-row .cta { padding: 4px 6px; font-size: 11.5px }
       #rsm-demo .entry { gap: 7px; font-size: 11px; grid-template-columns: 3ch 8ch minmax(0,1fr) }
       #rsm-demo .log .box-top { padding: 7px 10px; gap: 4px }
       #rsm-demo .log-actions { justify-content: space-between; width: 100% }
@@ -461,15 +467,13 @@
     @container runmock (max-width: 399px) {
       #rsm-demo .scenarios { display: grid; grid-template-columns: 1fr 1fr; width: 100% }
       #rsm-demo .mode-row { justify-content: end }
-      #rsm-demo .modes { flex: 1 }
-      #rsm-demo .modes button { flex: 1 }
       #rsm-demo .mode-row .cta svg:first-child { display: none }
       #rsm-demo .review-buttons { width: 100% }
       #rsm-demo .dock, #rsm-demo .conversation, #rsm-demo.focus-mode .conversation { width: calc(100% - 22px) }
       #rsm-demo .trail { gap: 4px }
     }
     @media (pointer:coarse) {
-      #rsm-demo button, #rsm-demo .scenarios button, #rsm-demo .modes button, #rsm-demo .code-row, #rsm-demo button.quiet, #rsm-demo button.suggest, #rsm-demo select { min-height: 44px }
+      #rsm-demo button, #rsm-demo .scenarios button, #rsm-demo .code-row, #rsm-demo button.quiet, #rsm-demo button.suggest, #rsm-demo select { min-height: 44px }
       #rsm-demo .code-row { align-items: center }
       #rsm-demo .send { width: 44px; height: 44px }
       #rsm-demo textarea, #rsm-demo .compose textarea { font-size: 16px }
@@ -494,7 +498,8 @@
       <div id="rsm-nav"></div>
       <div class="side-end">
         <div class="side-item" aria-label="Настройки"><i data-icon="settings"></i><span>Настройки</span></div>
-        <div class="side-item" aria-label="Профиль"><b>PE</b><span>petrova</span></div>
+        <div class="hg-profile"></div>
+        <a class="hg-mobile-link" data-view-link href="run-launch-simple-mode.html">Запуск задачи</a>
       </div>
     </aside>
     <div class="workspace">
@@ -505,10 +510,6 @@
           <span id="rsm-badge" aria-live="polite"></span>
         </div>
         <div class="flex mode-row">
-          <div class="modes" role="group" aria-label="Вид запуска">
-            <button data-view="simple">Simple Mode</button>
-            <button data-view="classic">Классический</button>
-          </div>
           <div class="popup">
             <button class="cta" data-act="actions" aria-expanded="false"><i data-icon="holder"></i>Действия<i data-icon="chevron"></i></button>
             <div class="dropdown" id="rsm-actions" hidden></div>
@@ -655,7 +656,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     ['Каталог', ['flows','Сценарии'], ['bot','Навыки'], ['subagents','Субагенты']]
   ];
   get('#rsm-nav').innerHTML = groups.map(([title,...items]) => `<div class="side-group">${title}</div>`
-    + items.map(([name, label]) => `<div aria-label="${label}" class="side-item ${name === 'runs' ? 'active' : ''}">${icon(name)}<span>${label}</span></div>`).join('')).join('');
+    + items.map(([name, label]) => name === 'launch'
+      ? `<a data-view-link href="run-launch-simple-mode.html" class="side-item" aria-label="${label}">${icon(name)}<span>${label}</span></a>`
+      : `<div aria-label="${label}" class="side-item ${name === 'runs' ? 'active' : ''}">${icon(name)}<span>${label}</span></div>`).join('')).join('');
   all('[data-icon]').forEach(node => { node.outerHTML = icon(node.dataset.icon); });
 
 
@@ -827,7 +830,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     },
     error: Object.fromEntries(Object.entries(failures).map(([id,f]) => [id, f.category]))
   };
-  const ui = { screen: 'running', view: 'simple', source: 'ai', expanded: false, proof: false,
+  const ui = { screen: 'running', source: 'ai', expanded: false, proof: false,
     showCode: false, params: false, stream: 'stdout', channel: '', selectedAction: '', sourceView: false };
   const gate = { action: '', verdict: '', file: 0, editor: '', drafts: {}, history: [], selected: new Set(), instruction: '', inputs: {}, sent: {}, policy: 'new' };
   const chat = { drafts: {}, turns: {} };
@@ -1295,8 +1298,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     <section class="cl-box">
       <div class="cl-head">Хронология выполнения</div>
       <div class="cl-history">${trace || 'Пока нет выполнений'}</div>
-    </section>
-    <div class="cl-footer"><button data-view="simple">${icon('chat')} Вернуться в Simple Mode</button></div>`;
+    </section>`;
   }
 
 
@@ -1345,13 +1347,13 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
   function render() {
     if (!Object.hasOwn(variants[ui.screen],ui.source)) ui.source = Object.keys(variants[ui.screen])[0];
-    const isSimple = ui.view === 'simple';
+    const isSimple = hgSimpleMode.enabled;
     const isGate = isSimple && ui.screen === 'gate';
     if (!isGate && root.classList.contains('focus-mode')) leaveGateMode();
     fullscreenButton.hidden = !isGate;
     get('.dock').hidden = !isSimple;
     get('#rsm-heading').textContent = {running:'Исполнение', gate:'Gate', completed:'Результат', error:'Ошибка'}[ui.screen];
-    const locationKey = [ui.view,ui.screen,ui.source].join('/');
+    const locationKey = [isSimple,ui.screen,ui.source].join('/');
     const switched = feed.dataset.location !== locationKey;
     if (switched) {
       feed.dataset.location = locationKey;
@@ -1362,7 +1364,6 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     const keepLog = previousLog && !switched && previousLog.dataset.stream === ui.stream;
     const logTop = keepLog ? previousLog.scrollTop : null;
     all('[data-screen]').forEach(btn => btn.setAttribute('aria-pressed', btn.dataset.screen === ui.screen));
-    all('.modes button').forEach(btn => btn.setAttribute('aria-pressed', btn.dataset.view === ui.view));
     get('.app').dataset.kind = ui.screen;
     get('#rsm-source').hidden = ui.screen === 'error';
     get('#rsm-source').innerHTML = options(variants[ui.screen],ui.source);
@@ -1485,14 +1486,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   root.addEventListener('click', event => {
     const btn = event.target.closest('button');
     if (!btn || btn.disabled) return;
-    const { screen, view, act, key } = btn.dataset;
+    const { screen, act, key } = btn.dataset;
     if (screen) {
       changeVariant(screen, screen === ui.screen ? ui.source : '');
-      return;
-    }
-    if (view) {
-      ui.view = view;
-      update(`.modes [data-view="${view}"]`);
       return;
     }
     if (act === 'actions' || act === 'gate-actions') {
@@ -1676,13 +1672,16 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (ui.screen !== screen || ui.source !== source) {
       Object.assign(ui,{screen,source,channel:'',selectedAction:'',proof:false,expanded:false,showCode:false,sourceView:false,stream:'stdout'});
     }
-    render();
   }
   window.addEventListener('hashchange', () => {
     const route = ui.screen === 'error' ? 'error/' + ui.source : ui.screen;
-    if (location.hash !== '#' + route) fromHash();
+    if (location.hash !== '#' + route) {
+      fromHash();
+      render();
+    }
   });
   fromHash();
+  hgSimpleMode.bind(root, render);
 })();
 </script>
 </body>

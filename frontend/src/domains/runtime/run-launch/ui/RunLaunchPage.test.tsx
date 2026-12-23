@@ -1,3 +1,4 @@
+import { RunViewContext } from '@shared/lib/runView';
 /**
  * Видимые состояния поиска конфигураций в консоли запуска: ошибка обязана
  * отличаться от «нет совпадений» и не должна трогать заполненную форму, а
@@ -149,7 +150,7 @@ function PageHarness({
     handleProjectChange: vi.fn(),
     handleFlowChange: vi.fn(),
   } as unknown as UseRunLaunchResult;
-  return <RunLaunchPage />;
+  return <RunViewContext.Provider value="classic"><RunLaunchPage /></RunViewContext.Provider>;
 }
 
 function searchInput(): HTMLElement {

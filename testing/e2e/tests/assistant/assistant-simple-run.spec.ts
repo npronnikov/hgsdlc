@@ -1,3 +1,4 @@
+import { RunConsolePage } from '../../pages/RunConsolePage';
 import { expect } from '@playwright/test';
 import { test } from '../../fixtures/assistant-test';
 import { World } from '../../fixtures/api-world';
@@ -129,15 +130,14 @@ test('Direct Simple Mode entry at an AI approval Gate keeps the conversation acr
   await input.fill('What should I check first?');
   await assistant.send();
   await sent;
-  const mode = page.getByTestId('run-mode');
-  await mode.locator('label').nth(1).click();
+  await new RunConsolePage(page).toggleMode();
   await expect(page.getByTestId('simple-run')).toBeHidden();
   const received = page.waitForResponse(response => response.url().endsWith(path));
   release();
   expect((await received).ok()).toBe(true);
-  await mode.getByText('Simple Mode').click();
+  await new RunConsolePage(page).toggleMode();
   await expect(page.getByTestId(TESTIDS.assistant.bubble('assistant'))).toHaveCount(2);
-  // Even when message history loads below the fold, it must only scroll its own container.
+  // Remounting the conversation must not move the reader away from the Gate.
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect(await feed.evaluate(el => el.scrollTop)).toBe(30);
   await expect(heading).toBeInViewport();

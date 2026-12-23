@@ -33,6 +33,7 @@ test('launch UI requires an adapter choice and dispatches only to the selected J
     const selectedId = await addAdapter('Second Jenkins', second.url);
 
     await page.goto('/#/run-launch');
+    await page.getByTestId('launch-parameters').click();
     await chooseAntSelectOption(page, page.locator('.run-launch-project-item .ant-select'), projectName);
     await chooseAntSelectOption(page, page.locator('.run-launch-flow-item .ant-select'), world.flowCanonicalName!);
     await page.locator('.run-launch-section-task textarea').first().fill('External gate adapter UI selection');

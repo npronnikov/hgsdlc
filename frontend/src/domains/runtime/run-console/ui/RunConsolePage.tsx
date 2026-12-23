@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+import { RunViewContext, resolveRunView } from '@shared/lib/runView';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth, getRunDetailPath, canUseProductLaunch, canUseRunConsole } from '@shared/index';
 import { RunListView } from './RunListView';
@@ -13,7 +15,8 @@ import { RunDetailView } from './RunDetailView';
 export function RunConsolePage(): JSX.Element {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const mode = useContext(RunViewContext);
+  const [searchParams] = useSearchParams();
   const runId = searchParams.get('runId');
   const statusFilter = searchParams.get('status');
   const projectFilter = searchParams.get('projectId');
@@ -35,13 +38,8 @@ export function RunConsolePage(): JSX.Element {
     );
   }
 
-  return <RunDetailView key={runId} runId={runId} canOperate={canUseRunConsole(user)} simple={searchParams.get('view') === 'simple'}
-    onViewChange={simple => {
-      const next = new URLSearchParams(searchParams);
-      if (simple) next.set('view', 'simple');
-      else next.delete('view');
-      setSearchParams(next);
-    }} />;
+  return <RunDetailView key={runId} runId={runId} canOperate={canUseRunConsole(user)}
+    simple={resolveRunView(searchParams.get('view'), mode) === 'simple'} />;
 }
 
 export default RunConsolePage;

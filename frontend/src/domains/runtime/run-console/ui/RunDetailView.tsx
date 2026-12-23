@@ -10,12 +10,12 @@ import React, {
 import { useTranslation } from 'react-i18next';
 import { Link, NavigateFunction } from 'react-router-dom';
 import {
-  Alert, Segmented, Badge, Button, Card, Dropdown, Space, Switch, Tag, Tooltip, Typography,
+  Alert, Badge, Button, Card, Dropdown, Space, Switch, Tag, Tooltip, Typography,
 } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   ArrowUpOutlined, CompressOutlined, DownOutlined, ExpandOutlined, LeftOutlined, RightOutlined, MinusCircleOutlined,
-  HolderOutlined, ReloadOutlined, ApartmentOutlined, AlignLeftOutlined,
+  HolderOutlined, ReloadOutlined,
 } from '@ant-design/icons';
 import { HeaderActionsPortal, HeaderBreadcrumbChipsPortal } from '@app/shell';
 import {
@@ -100,7 +100,6 @@ export interface RunDetailViewProps {
   navigate?: NavigateFunction;
   simple?: boolean;
   canOperate?: boolean;
-  onViewChange?: (simple: boolean) => void;
 }
 
 interface GateDraft {
@@ -143,7 +142,7 @@ function ClosedGateDraft({ gateId, runId, draft, save }: {
       aria-label={t('simpleRun.closedDraft')} style={{ width: '100%' }} />} />;
 }
 
-export function RunDetailView({ runId, simple = false, canOperate = true, onViewChange }: RunDetailViewProps): JSX.Element {
+export function RunDetailView({ runId, simple = false, canOperate = true }: RunDetailViewProps): JSX.Element {
   const { t } = useTranslation();
   const { run, nodes, nodesStale, auditEventsCount, loading, reload, staleSince, denied, revoke, onReadError } = useRunDetail({ runId });
   const diagnosis = useDiagnosis(runId, ['failed', 'crashed', 'publish_failed'].includes(run?.status)
@@ -597,12 +596,6 @@ export function RunDetailView({ runId, simple = false, canOperate = true, onView
       <HeaderActionsPortal>
         <div className="page-header page-header-controls run-mode-controls">
           <Space wrap>
-            {onViewChange && <Segmented data-testid="run-mode" value={simple ? 'simple' : 'classic'}
-              options={[
-                { value: 'simple', label: <span title="Simple Mode"><AlignLeftOutlined aria-hidden /><span>Simple Mode</span></span> },
-                { value: 'classic', label: <span title={t('simpleRun.classic')}><ApartmentOutlined aria-hidden /><span>{t('simpleRun.classic')}</span></span> },
-              ]}
-              onChange={value => onViewChange(value === 'simple')} />}
             {runActions != null && runActions.length > 0 && (
               <Dropdown trigger={['click']} menu={{ items: runActions, onClick: onRunAction }}>
                 <Button type="primary" aria-label={t('runConsole.actionsForRun')} title={t('runConsole.actionsForRun')} icon={<HolderOutlined aria-hidden="true" />}>

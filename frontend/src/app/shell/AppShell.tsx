@@ -2,6 +2,7 @@ import { Suspense, useEffect, useRef, useState, type MutableRefObject, type Reac
 import { Alert, Button, Layout, Menu, Space, Avatar, Typography, Dropdown, Spin, type MenuProps } from 'antd';
 import {
   ApartmentOutlined,
+  AlignLeftOutlined,
   AppstoreOutlined,
   BarChartOutlined,
   BulbOutlined,
@@ -42,6 +43,7 @@ import {
   type PermissionHaver,
 } from '@shared/index';
 import { hasCompletePermissions } from '@shared/auth/types';
+import { RunViewContext, useRunViewPreference } from '@shared/lib/runView';
 import { routeMeta } from './routeMeta';
 import { VersionModal } from './versionModal';
 
@@ -133,9 +135,22 @@ export function AppShell(): JSX.Element {
   const location = useLocation();
   const confirmLogout: ShellOutletContext['confirmLogout'] = useRef(null);
   const { user, logout, refreshUser, permissionsLoading, permissionsError } = useAuth();
+  const runView = useRunViewPreference(user?.username);
+  const showRunView = canUseRunConsole(user) || (canUseRunList(user) && !canUseProductLaunch(user));
   const { isDark, toggleMode } = useThemeMode();
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(true);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    // Cancel pending menu focus on Escape, and leave the editor focused on hover.
+    if (!profileOpen || document.activeElement !== profileButton.current) return;
+    const frame = requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>('#profile-actions [role="menuitem"]')?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [profileOpen]);
   const [settingsProjectLabel, setSettingsProjectLabel] = useState<string | null>(null);
   const [benchmarkRunContext, setBenchmarkRunContext] = useState<{
     runId: string; benchmarkId: string | null; caseOrdinal: number | null;
@@ -211,6 +226,11 @@ export function AppShell(): JSX.Element {
         { key: 'language-en', label: t('language.enFull') },
       ],
     },
+    ...(showRunView ? [{
+      key: 'toggle-run-view',
+      icon: runView.mode === 'simple' ? <ApartmentOutlined /> : <AlignLeftOutlined />,
+      label: <span data-testid="toggle-run-view">{t(runView.mode === 'simple' ? 'runView.classic' : 'runView.simple')}</span>,
+    }] : []),
     { key: 'logout', icon: <LogoutOutlined />, label: t('user.menu.logout') },
     { key: 'divider', type: 'divider' },
     { key: 'version', icon: <InfoCircleOutlined />, label: t('user.menu.version') },
@@ -372,14 +392,18 @@ export function AppShell(): JSX.Element {
           />
           <div className={`sider-controls ${collapsed ? 'is-collapsed' : ''}`}>
             <Dropdown
+              onOpenChange={setProfileOpen}
               trigger={['hover', 'click']}
               menu={{
+                id: 'profile-actions',
                 items: userMenuItems,
                 selectable: true,
                 selectedKeys: [`language-${currentLocale}`],
                 onClick: ({ key }) => {
                   if (key === 'language-ru' || key === 'language-en') {
                     void setLocale(key === 'language-ru' ? 'ru' : 'en');
+                  } else if (key === 'toggle-run-view') {
+                    runView.toggle();
                   } else if (key === 'logout') {
                     if (confirmLogout.current) confirmLogout.current(logout);
                     else void logout();
@@ -391,10 +415,12 @@ export function AppShell(): JSX.Element {
                 },
               }}
             >
-              <div className={`profile-menu-trigger ${collapsed ? 'is-collapsed' : ''}`}>
+              <button ref={profileButton} type="button" aria-label={displayName} aria-haspopup="menu"
+                aria-expanded={profileOpen} data-testid="profile-menu"
+                className={`profile-menu-trigger ${collapsed ? 'is-collapsed' : ''}`}>
                 <Avatar size={24} style={{ backgroundColor: '#4f46e5', flexShrink: 0 }}>{initials}</Avatar>
                 {!collapsed && <span>{displayName}</span>}
-              </div>
+              </button>
             </Dropdown>
           </div>
         </Sider>
@@ -541,7 +567,9 @@ export function AppShell(): JSX.Element {
                 </div>
               )}
             >
-              <Outlet context={{ confirmLogout } satisfies ShellOutletContext} />
+              <RunViewContext.Provider value={runView.mode}>
+                <Outlet key={user?.username} context={{ confirmLogout } satisfies ShellOutletContext} />
+              </RunViewContext.Provider>
             </Suspense>
           </Content>
         </Layout>

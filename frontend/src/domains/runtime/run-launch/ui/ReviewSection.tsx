@@ -23,10 +23,12 @@ import type { UseRunLaunchResult } from '../hooks';
 
 interface ReviewSectionProps {
   vm: UseRunLaunchResult;
+  visible?: boolean;
 }
 
-export function ReviewSection({ vm }: ReviewSectionProps): JSX.Element {
+export function ReviewSection({ vm, visible = true }: ReviewSectionProps): JSX.Element | null {
   const { t } = useTranslation();
+  if (!visible) return null;
   const { launchConfig, selectedFlowId } = vm;
   return (
     <Card className="run-launch-preview-card">

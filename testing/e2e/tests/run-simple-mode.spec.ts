@@ -52,7 +52,6 @@ test('Simple Mode — выполнение, лог, согласование, в
   await world.launchRun({ debugMode: false, featureRequest: 'Добавить экспорт заказов в CSV с фильтром по статусу. Кириллица должна корректно открываться в Excel.' });
   await page.goto('/#/run-console?runId=' + world.runId + '&view=simple');
   const input = page.getByTestId(TESTIDS.assistant.input);
-  const mode = page.getByTestId('run-mode');
   const simple = page.getByTestId('simple-run');
   const lines = page.getByTestId('simple-line');
   await expect(simple).toBeVisible();
@@ -162,9 +161,9 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(page.getByTestId('simple-task')).toBeVisible();
   await expect(input).toBeInViewport();
   await expect(input).toHaveValue('Черновик согласования');
-  await mode.getByText('Классический').click();
+  await new RunConsolePage(page).toggleMode();
   await expect(simple).toBeHidden();
-  await mode.getByText('Simple Mode').click();
+  await new RunConsolePage(page).toggleMode();
   await expect(simple).toBeVisible();
   await expect(input).toHaveValue('Черновик согласования');
   await world.approve('Фильтр и кодировка проверены');
@@ -210,14 +209,14 @@ for (const [flow, requestText, reason, image] of [
       await expect(page.getByTestId('simple-request')).toBeInViewport();
       await expect(page.getByTestId(TESTIDS.assistant.send)).toBeInViewport();
       expect(await page.getByTestId('simple-run').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      const modes = page.getByTestId('run-mode');
+      const modes = page.getByTestId('profile-menu');
       await expect(modes).toBeInViewport({ ratio: 1 });
       await expect(page.getByRole('button', { name: 'Действия с запуском' })).toBeInViewport({ ratio: 1 });
       await expect(new RunConsolePage(page).statusBadge()).toBeInViewport({ ratio: 1 });
       await capture(page, '07-access-narrow');
-      await modes.locator('label').nth(1).click();
+      await new RunConsolePage(page).toggleMode();
       await expect(page.getByTestId('simple-run')).toBeHidden();
-      await modes.locator('label').first().click();
+      await new RunConsolePage(page).toggleMode();
       await expect(cause).toBeVisible();
     }
     if (flow === 'orders-count') {
