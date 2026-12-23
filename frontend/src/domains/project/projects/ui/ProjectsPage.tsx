@@ -7,8 +7,16 @@
  *
  * TESTIDS (через @shared/index → TESTIDS):
  *   - TESTIDS.project.new   → "New project" button
- *   - TESTIDS.project.card  → каждая Card проекта
- *   - TESTIDS.project.team  → Select team в форме (корень AntD Select)
+ *   - TESTIDS.project.card        → каждая Card проекта
+ *   - TESTIDS.project.team        → Select team в форме (корень AntD Select)
+ *   - TESTIDS.project.search      → поиск по имени, репозиторию и алиасу
+ *   - TESTIDS.project.teamFilter  → фильтр по команде (корень AntD Select)
+ *
+ * Фильтры верхней панели (поиск, команда, статус) живут в адресе страницы.
+ *
+ * Список запрашивается целиком один раз и сужается в памяти. Карточки рисуются виртуально
+ * (useVirtualGrid): в DOM есть только ряды у видимой области, поэтому память и скорость
+ * не зависят от длины списка. Ряд принимает высоту самой высокой своей карточки.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -20,6 +28,7 @@ import {
   MinusCircleOutlined,
   MoreOutlined,
   PlusOutlined,
+  SearchOutlined,
   SettingOutlined,
   UndoOutlined,
 } from '@ant-design/icons';
@@ -36,9 +45,12 @@ import {
   useAuth,
 } from '@shared/index';
 import { validateRepositoryMatchesProvider } from '../../lib';
+import { useCardHeightEstimator } from '../lib/cardHeight';
+import { useVirtualGrid } from '../lib/useVirtualGrid';
 import {
   useProjects,
   useFilteredProjects,
+  emptyProjectFilters,
   deriveRepositoryAlias,
   repositoriesForForm,
   repositoriesForCard,
@@ -93,9 +105,9 @@ export function ProjectsPage(): JSX.Element {
     submitting,
     isModalOpen,
     editingProject,
-    statusFilter,
+    filters,
     canAssignTeam,
-    setStatusFilter,
+    setFilters,
     openCreate,
     openEdit,
     closeModal,
@@ -115,11 +127,43 @@ export function ProjectsPage(): JSX.Element {
     | { repo_url?: string }[]
     | undefined;
 
-  const visibleProjects = useFilteredProjects(projects, statusFilter);
+  const visibleProjects = useFilteredProjects(projects, filters);
+  const { estimate: estimateCard, invalidate: invalidateCardEstimates, version: cardHeightVersion } = useCardHeightEstimator();
+  const estimateProjectHeight = useCallback(
+    (project: Project, columnWidth: number) => estimateCard(
+      {
+        name: project.name,
+        description: project.description,
+        repositoryRows: Math.min(PROJECT_CARD_VISIBLE_REPOSITORIES, repositoriesForCard(project).length),
+      },
+      columnWidth,
+    ),
+    [estimateCard],
+  );
+  const virtual = useVirtualGrid(visibleProjects, {
+    estimateItemHeight: estimateProjectHeight,
+    keyOf: (project) => project.id,
+    version: cardHeightVersion,
+    resetScrollKey: filters,
+  });
+
+  // Шрифт загружается позже первого расчёта: строки текста посчитаны по запасному, пересчитываем
+  useEffect(() => {
+    let alive = true;
+    document.fonts?.ready.then(() => {
+      if (alive) invalidateCardEstimates();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [invalidateCardEstimates]);
   const teamOptions = useMemo(
     () => teams.map((team) => ({ value: team.id, label: team.name })),
     [teams],
   );
+  // При одной доступной команде фильтр ничего не сужает
+  const showTeamFilter = teams.length > 1;
+  const hasActiveFilters = filters.search.trim() !== '' || filters.teamId !== null || filters.status !== 'active';
   const enabledScmProviders = useMemo(
     () => scmProviders.filter((provider) => provider.enabled === true),
     [scmProviders],
@@ -263,31 +307,54 @@ export function ProjectsPage(): JSX.Element {
   return (
     <div className="cards-page">
       <HeaderActionsPortal>
-        <div className="page-header page-header-controls">
-          <Space size={12}>
+        <div className="page-header page-header-controls project-registry-toolbar">
+          <Input
+            allowClear
+            value={filters.search}
+            onChange={(event) => setFilters((prev) => ({ ...prev, search: event.target.value }))}
+            placeholder={t('projects.searchPlaceholder')}
+            prefix={<SearchOutlined />}
+            aria-label={t('projects.searchPlaceholder')}
+            data-testid={TESTIDS.project.search}
+          />
+          {showTeamFilter && (
             <Select
-              value={statusFilter}
-              onChange={(v) => setStatusFilter(v as 'active' | 'inactive')}
-              options={[
-                { value: 'active', label: t('projects.statusActive') },
-                { value: 'inactive', label: t('projects.statusInactive') },
-              ]}
-              style={{ width: 130 }}
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              value={filters.teamId ?? undefined}
+              onChange={(value: string | undefined) =>
+                setFilters((prev) => ({ ...prev, teamId: value ?? null }))}
+              options={teamOptions}
+              placeholder={t('projects.teamFilterPlaceholder')}
+              aria-label={t('projects.team')}
+              style={{ width: 180 }}
+              data-testid={TESTIDS.project.teamFilter}
             />
-            {canCreateProject(user) ? (
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => {
-                  setPreferredProvider(undefined);
-                  openCreate();
-                }}
-                data-testid={TESTIDS.project.new}
-              >
-                {t('projects.newProject')}
-              </Button>
-            ) : null}
-          </Space>
+          )}
+          <Select
+            value={filters.status}
+            onChange={(v) => setFilters((prev) => ({ ...prev, status: v as 'active' | 'inactive' }))}
+            aria-label={t('projects.statusFilter')}
+            options={[
+              { value: 'active', label: t('projects.statusActive') },
+              { value: 'inactive', label: t('projects.statusInactive') },
+            ]}
+            style={{ width: 130 }}
+          />
+          {canCreateProject(user) ? (
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => {
+                setPreferredProvider(undefined);
+                openCreate();
+              }}
+              data-testid={TESTIDS.project.new}
+            >
+              {t('projects.newProject')}
+            </Button>
+          ) : null}
         </div>
       </HeaderActionsPortal>
       <div className="cards-fullscreen">
@@ -296,111 +363,124 @@ export function ProjectsPage(): JSX.Element {
         ) : visibleProjects.length === 0 ? (
           <div className="catalog-empty-state">
             <div className="card-muted catalog-empty-state-text">
-              {t('projects.noProjects')}
+              {hasActiveFilters && projects.length > 0
+                ? t('projects.noProjectsMatch')
+                : t('projects.noProjects')}
             </div>
+            {hasActiveFilters && projects.length > 0 && (
+              <Button onClick={() => setFilters(emptyProjectFilters())}>
+                {t('projects.resetFilters')}
+              </Button>
+            )}
           </div>
         ) : (
-          <div className="cards-grid">
-            {visibleProjects.map((project) => {
-              const repositories = repositoriesForCard(project);
-              const visibleRepositories = repositories.slice(0, PROJECT_CARD_VISIBLE_REPOSITORIES);
-              const hiddenRepositoryCount = Math.max(
-                0,
-                repositories.length - visibleRepositories.length,
-              );
-              const repositoryPopover = (
-                <div
-                  className="project-repository-popover"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <div className="project-repository-popover-title">{t('projects.checkoutRepositories')}</div>
-                  <div className="project-repository-list project-repository-list-full">
-                    {repositories.map((repository) => (
-                      <ProjectRepositoryRow
-                        key={`${repository.alias}:${repository.repo_url}:${repository.default_branch}`}
-                        repository={repository}
-                      />
-                    ))}
-                  </div>
-                </div>
-              );
+          <div ref={virtual.outerRef} data-testid={TESTIDS.project.grid} data-count={visibleProjects.length}>
+          <div style={{ height: virtual.top }} aria-hidden />
+            {virtual.rows.map((row) => (
+              <div key={row.key} data-virtual-row={row.index} style={virtual.rowStyle(row)}>
+                {row.items.map((project) => {
+                  const repositories = repositoriesForCard(project);
+                  const visibleRepositories = repositories.slice(0, PROJECT_CARD_VISIBLE_REPOSITORIES);
+                  const hiddenRepositoryCount = Math.max(
+                    0,
+                    repositories.length - visibleRepositories.length,
+                  );
+                  const repositoryPopover = (
+                    <div
+                      className="project-repository-popover"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <div className="project-repository-popover-title">{t('projects.checkoutRepositories')}</div>
+                      <div className="project-repository-list project-repository-list-full">
+                        {repositories.map((repository) => (
+                          <ProjectRepositoryRow
+                            key={`${repository.alias}:${repository.repo_url}:${repository.default_branch}`}
+                            repository={repository}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  );
 
-              return (
-                <Card
-                  key={project.id}
-                  className={`resource-card project-card status-${(project.status || 'unknown').toLowerCase()}`}
-                  {...(canOpenProjectSettings
-                    ? { hoverable: true, ...navigation(`/projects/${project.id}/settings`) }
-                    : {})}
-                  data-testid={TESTIDS.project.card}
-                >
-                  <div className="resource-card-header">
-                    <div className="resource-card-title">
-                      <span className="resource-card-name">{canOpenProjectSettings ? <Link className="hg-object-link" to={`/projects/${project.id}/settings`}>{project.name}</Link> : project.name}</span>
-                    </div>
-                    <div className="resource-card-actions" onClick={(event) => event.stopPropagation()}>
-                      <StatusTag value={project.status || ''} />
-                      <Dropdown
-                        trigger={['click']}
-                        menu={{
-                          items: projectMenuItems(project),
-                          onClick: ({ key }) => handleMenuClick(project, key),
-                        }}
-                      >
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<MoreOutlined />}
-                          className="resource-card-menu"
-                          onClick={(event) => event.stopPropagation()}
-                        />
-                      </Dropdown>
-                    </div>
-                  </div>
-                  {project.description && (
-                    <div className="resource-card-description">{project.description}</div>
-                  )}
-                  <div className="project-repository-panel">
-                    <div className="project-repository-panel-header">
-                      <span>{t('projects.checkout')}</span>
-                      {hiddenRepositoryCount > 0 ? (
-                        <Popover
-                          trigger="click"
-                          placement="topRight"
-                          content={repositoryPopover}
-                        >
-                          <Button
-                            type="text"
-                            size="small"
-                            className="project-repository-more"
-                            aria-label={t('projects.showMoreRepositories', { count: hiddenRepositoryCount })}
-                            onClick={(event) => event.stopPropagation()}
+                  return (
+                    <Card
+                      key={project.id}
+                      className={`resource-card project-card status-${(project.status || 'unknown').toLowerCase()}`}
+                      {...(canOpenProjectSettings
+                        ? { hoverable: true, ...navigation(`/projects/${project.id}/settings`) }
+                        : {})}
+                      data-testid={TESTIDS.project.card}
+                    >
+                      <div className="resource-card-header">
+                        <div className="resource-card-title">
+                          <span className="resource-card-name">{canOpenProjectSettings ? <Link className="hg-object-link" to={`/projects/${project.id}/settings`}>{project.name}</Link> : project.name}</span>
+                        </div>
+                        <div className="resource-card-actions" onClick={(event) => event.stopPropagation()}>
+                          <StatusTag value={project.status || ''} />
+                          <Dropdown
+                            trigger={['click']}
+                            menu={{
+                              items: projectMenuItems(project),
+                              onClick: ({ key }) => handleMenuClick(project, key),
+                            }}
                           >
-                            {repositoryOverflowLabel(hiddenRepositoryCount, t)}
-                          </Button>
-                        </Popover>
-                      ) : null}
-                    </div>
-                    <div className="project-repository-columns">
-                      <span>{t('projects.colRepo')}</span>
-                      <span>{t('projects.colUrl')}</span>
-                      <span>{t('projects.colBranch')}</span>
-                    </div>
-                    <div className="project-repository-list">
-                      {visibleRepositories.map((repository) => (
-                        <ProjectRepositoryRow
-                          key={`${repository.alias}:${repository.repo_url}:${repository.default_branch}`}
-                          repository={repository}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                  <div className="resource-card-footer resource-card-footer-stack project-card-footer">
-                    <span className="resource-canonical mono">{t('projects.team')}: {project.team_name || '—'}</span>
-                  </div>
-                </Card>
-              );
-            })}
+                            <Button
+                              type="text"
+                              size="small"
+                              icon={<MoreOutlined />}
+                              className="resource-card-menu"
+                              onClick={(event) => event.stopPropagation()}
+                            />
+                          </Dropdown>
+                        </div>
+                      </div>
+                      {project.description && (
+                        <div className="resource-card-description">{project.description}</div>
+                      )}
+                      <div className="project-repository-panel">
+                        <div className="project-repository-panel-header">
+                          <span>{t('projects.checkout')}</span>
+                          {hiddenRepositoryCount > 0 ? (
+                            <Popover
+                              trigger="click"
+                              placement="topRight"
+                              content={repositoryPopover}
+                            >
+                              <Button
+                                type="text"
+                                size="small"
+                                className="project-repository-more"
+                                aria-label={t('projects.showMoreRepositories', { count: hiddenRepositoryCount })}
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                {repositoryOverflowLabel(hiddenRepositoryCount, t)}
+                              </Button>
+                            </Popover>
+                          ) : null}
+                        </div>
+                        <div className="project-repository-columns">
+                          <span>{t('projects.colRepo')}</span>
+                          <span>{t('projects.colUrl')}</span>
+                          <span>{t('projects.colBranch')}</span>
+                        </div>
+                        <div className="project-repository-list">
+                          {visibleRepositories.map((repository) => (
+                            <ProjectRepositoryRow
+                              key={`${repository.alias}:${repository.repo_url}:${repository.default_branch}`}
+                              repository={repository}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <div className="resource-card-footer resource-card-footer-stack project-card-footer">
+                        <span className="resource-canonical mono">{t('projects.team')}: {project.team_name || '—'}</span>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            ))}
+          <div style={{ height: virtual.bottom }} aria-hidden />
           </div>
         )}
       </div>
