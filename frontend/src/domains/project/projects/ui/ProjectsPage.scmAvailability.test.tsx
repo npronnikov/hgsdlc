@@ -21,9 +21,9 @@ afterEach(cleanup);
 function renderNewProject(scmProviders: ScmProviderConfig[]) {
   vi.mocked(useProjects).mockReturnValue({
     projects: [], teams: [], scmProviders, loading: false, submitting: false,
-    isModalOpen: true, editingProject: null, statusFilter: 'active', canAssignTeam: false, canCreate: true,
+    isModalOpen: true, editingProject: null, filters: { search: '', teamId: null, status: 'active' }, teamsLoaded: true, canAssignTeam: false, canCreate: true,
     load: vi.fn().mockResolvedValue(undefined),
-    setStatusFilter: vi.fn(), openCreate: vi.fn(), openEdit: vi.fn(), closeModal: vi.fn(),
+    setFilters: vi.fn(), openCreate: vi.fn(), openEdit: vi.fn(), closeModal: vi.fn(),
     submit: vi.fn(), archive: vi.fn(), restore: vi.fn(),
   });
   return render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><ProjectsPage /></MemoryRouter>);

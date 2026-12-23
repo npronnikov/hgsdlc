@@ -69,6 +69,9 @@ export const TESTIDS = {
     new: 'projects-new',
     card: 'project-card', // generic-repeatable; filter по имени
     team: 'project-team', // корень AntD Select для lib/antd.js
+    search: 'project-search',
+    teamFilter: 'project-team-filter', // корень AntD Select для lib/antd.js
+    grid: 'project-grid', // data-count — длина отфильтрованного списка (в DOM только видимые карточки)
   },
 
   /** Страница отладки флоу (FlowDebugger*). */

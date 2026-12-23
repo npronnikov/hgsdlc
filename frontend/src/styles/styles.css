@@ -4047,6 +4047,32 @@ textarea.ant-input.instruction-textarea {
   gap: 20px;
 }
 
+/*
+ * Панель фильтров реестра проектов. Шапка выравнивает её вправо и прокручивает по горизонтали:
+ * без этих правил на узком экране «лишнее» уходит за левую границу прокрутки, и поиск оказывается
+ * недоступен. Отступ auto слева держит панель справа, пока она помещается, а когда перестаёт —
+ * панель начинается от поиска и прокручивается вправо. Поле поиска первым уступает место.
+ */
+.hg-header-actions .page-header.project-registry-toolbar {
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.project-registry-toolbar {
+  margin-left: auto;
+}
+
+.project-registry-toolbar .ant-input-affix-wrapper {
+  flex: 0 1 280px;
+  min-width: 180px;
+}
+
+.project-registry-toolbar > .ant-select,
+.project-registry-toolbar > .ant-btn {
+  flex: none;
+}
+
 .cards-page {
   height: 100%;
   display: flex;
