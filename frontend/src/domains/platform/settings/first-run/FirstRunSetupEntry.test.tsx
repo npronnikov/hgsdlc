@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,6 +30,7 @@ vi.mock('../api/settingsApi', () => ({
 const emptyCatalog = {
   scm_configured: true, agent_configured: true, catalog_empty: true, compatible_flow: false,
 };
+const pendingAgent = { ...emptyCatalog, catalog_empty: false, agent_configured: false };
 
 function renderEntry(setupPage = <div>Setup route</div>) {
   return render(
@@ -43,8 +44,8 @@ function renderEntry(setupPage = <div>Setup route</div>) {
   );
 }
 
-function mockCatalogSetup() {
-  vi.mocked(getFirstRunStatus).mockResolvedValue(emptyCatalog);
+function mockCatalogSetup(status = emptyCatalog) {
+  vi.mocked(getFirstRunStatus).mockResolvedValue(status);
   vi.mocked(getRuntimeSettings).mockResolvedValue({
     catalog_repo_url: 'https://git.example.com/team/catalog.git',
     catalog_default_branch: 'main',
@@ -54,6 +55,13 @@ function mockCatalogSetup() {
     { id: 'scm-1', enabled: true, name: 'Git', scm_provider: 'github' },
   ]);
   vi.mocked(updateCatalogSettings).mockResolvedValue(undefined);
+}
+
+function mockImportBeforeAgentSetup() {
+  vi.mocked(repairCatalog).mockImplementation(async () => {
+    vi.mocked(getFirstRunStatus).mockResolvedValue(pendingAgent);
+    return { status: 'completed', scanned_flows: 1 };
+  });
 }
 
 describe('first run startup', () => {
@@ -84,7 +92,7 @@ describe('first run startup', () => {
     expect(getFirstRunStatus).not.toHaveBeenCalled();
   });
 
-  it('configures SCM, catalog and agent in order and preserves drafts when going back', async () => {
+  it('keeps the catalog branch when going back to SCM without creating a second provider', async () => {
     const status = { ...emptyCatalog, scm_configured: false, agent_configured: false };
     const runtime = {
       coding_agent: 'qwen', agent_launch_command: 'qwen --acp',
@@ -96,24 +104,15 @@ describe('first run startup', () => {
     vi.mocked(getScmProviderConfigs).mockResolvedValue([]);
     vi.mocked(createScmProvider).mockResolvedValue({ id: 'scm-1', enabled: true, name: 'Git', scm_provider: 'github' });
     vi.mocked(updateCatalogSettings).mockResolvedValue(undefined);
-    vi.mocked(repairCatalog).mockImplementation(async () => {
-      vi.mocked(getFirstRunStatus).mockResolvedValue({ ...status, scm_configured: true, catalog_empty: false });
-      return { status: 'completed', scanned_flows: 1 };
-    });
-    vi.mocked(updateAgentRuntimeSettings).mockResolvedValue({ ...runtime, agent_launch_command: 'custom --acp' });
-    vi.mocked(startCodingAgentCheck).mockResolvedValue({ check_id: 'check-1', state: 'SUCCEEDED', model_count: 1 });
-    vi.mocked(getCodingAgentModels).mockResolvedValue([{ model_id: 'test-model', name: 'Test model' }]);
-    vi.mocked(saveFirstRunModel).mockResolvedValue({ ...status, scm_configured: true, agent_configured: true, catalog_empty: false, compatible_flow: true });
+    mockImportBeforeAgentSetup();
     const user = userEvent.setup();
-    const { container } = renderEntry(<FirstRunSetupPage />);
+    renderEntry(<FirstRunSetupPage />);
 
-    await user.type(await screen.findByRole('textbox', { name: 'Title' }), 'Git');
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Title' }), { target: { value: 'Git' } });
     await user.click(screen.getByRole('button', { name: 'Save and continue' }));
     expect(await screen.findByRole('heading', { name: 'Import the catalog' })).toBeVisible();
 
-    const branch = screen.getByRole('textbox', { name: 'Default branch' });
-    await user.clear(branch);
-    await user.paste('qwen');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Default branch' }), { target: { value: 'qwen' } });
     await user.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByRole('heading', { name: 'Connect Git' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Continue' }));
@@ -122,19 +121,43 @@ describe('first run startup', () => {
 
     await user.click(screen.getByRole('button', { name: 'Save and import' }));
     expect(await screen.findByText('Catalog imported')).toBeVisible();
+    expect(updateCatalogSettings).toHaveBeenCalledWith(expect.objectContaining({
+      catalog_default_branch: 'qwen', catalog_scm_provider_id: 'scm-1',
+    }));
+  });
+
+  it('keeps the launch command when going back to the catalog without importing twice', async () => {
+    mockCatalogSetup({ ...emptyCatalog, agent_configured: false });
+    mockImportBeforeAgentSetup();
+    const user = userEvent.setup();
+    renderEntry(<FirstRunSetupPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Save and import' }));
+    expect(await screen.findByText('Catalog imported')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(await screen.findByRole('heading', { name: 'Choose a coding agent' })).toBeVisible();
-    const command = screen.getByRole('textbox', { name: 'Launch command' });
-    await user.clear(command);
-    await user.paste('custom --acp');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Launch command' }), { target: { value: 'custom --acp' } });
     await user.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByRole('heading', { name: 'Import the catalog' })).toBeVisible();
+    expect(screen.getByText('Catalog imported')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(screen.getByRole('textbox', { name: 'Launch command' })).toHaveValue('custom --acp');
     expect(repairCatalog).toHaveBeenCalledTimes(1);
+  });
 
+  it('checks the edited launch command and finishes setup with the selected model', async () => {
+    mockCatalogSetup(pendingAgent);
+    vi.mocked(updateAgentRuntimeSettings).mockResolvedValue({ coding_agent: 'qwen', agent_launch_command: 'custom --acp' });
+    vi.mocked(startCodingAgentCheck).mockResolvedValue({ check_id: 'check-1', state: 'SUCCEEDED', model_count: 1 });
+    vi.mocked(getCodingAgentModels).mockResolvedValue([{ model_id: 'test-model', name: 'Test model' }]);
+    vi.mocked(saveFirstRunModel).mockResolvedValue({ ...pendingAgent, agent_configured: true, compatible_flow: true });
+    const user = userEvent.setup();
+    const { container } = renderEntry(<FirstRunSetupPage />);
+
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Launch command' }), { target: { value: 'custom --acp' } });
     await user.click(screen.getByRole('button', { name: 'Check agent availability' }));
     await user.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(updateAgentRuntimeSettings).toHaveBeenCalledWith(expect.objectContaining({ agent_launch_command: 'custom --acp' }));
     await user.click(await screen.findByRole('combobox', { name: 'Default model' }));
     await user.click(await screen.findByText('Test model'));
     await user.click(screen.getByRole('button', { name: 'Save model and continue' }));
@@ -144,8 +167,7 @@ describe('first run startup', () => {
   });
 
   it('resumes at the agent and can return through an already configured catalog', async () => {
-    mockCatalogSetup();
-    vi.mocked(getFirstRunStatus).mockResolvedValue({ ...emptyCatalog, catalog_empty: false, agent_configured: false });
+    mockCatalogSetup(pendingAgent);
     const user = userEvent.setup();
     renderEntry(<FirstRunSetupPage />);
 
