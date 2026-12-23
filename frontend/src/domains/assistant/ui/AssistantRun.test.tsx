@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useSearchParams } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunEventSessionContext } from '@shared/auth/RunEventSessionContext';
 import { TESTIDS } from '@shared/index';
 import {
@@ -49,7 +49,7 @@ function Run({ simple = false, gateId, allowed = true, onAccessDenied }: State) 
   );
 }
 
-// Exercise the real lazy window, launcher, portal and hooks together. The
+// Exercise the real lazy sidebar, launcher, portal and hooks together. The
 // surrounding route stays mounted during a view change or a failed Run read.
 function Page({ mounted = true, session = 'alice', ...state }: State) {
   return (
@@ -68,6 +68,8 @@ const write = (value: string) => fireEvent.change(input(), { target: { value } }
 const send = () => fireEvent.click(screen.getByTestId(ids.send));
 
 describe('Run assistant lifecycle', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(() => {
     sessionStorage.clear();
     localStorage.clear();
@@ -85,7 +87,65 @@ describe('Run assistant lifecycle', () => {
     });
   });
 
-  it('isolates pre-conversation drafts by Run and user, including a previously open floating window', async () => {
+  it('resizes the sidebar without replacing the page or losing the selected thread on close', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1414);
+    const popup = vi.spyOn(window, 'open');
+    vi.mocked(listConversations).mockResolvedValue({
+      items: ['Latest', 'Earlier'].map((title, i) => ({
+        id: 'c' + i, title, kind: 'ASSISTANT' as const, context_key: 'run:A', updated_at: '',
+      })),
+      nextCursor: null,
+    });
+    vi.mocked(fetchConversationMessages).mockResolvedValue({ items: [], nextCursor: null });
+    render(<Page />);
+    const pageButton = screen.getByText('switch');
+    fireEvent.click(screen.getByTestId(ids.launcher));
+    await ready();
+    const sidebar = screen.getByRole('complementary');
+    const divider = screen.getByRole('separator');
+    expect(sidebar).toHaveStyle({ width: '420px' });
+    expect(divider).toHaveAttribute('aria-valuenow', '70');
+    expect(document.getElementById(divider.getAttribute('aria-controls')!)).toContainElement(pageButton);
+    fireEvent.keyDown(divider, { key: 'ArrowLeft' });
+    expect(sidebar).toHaveStyle({ width: '444px' });
+    fireEvent.mouseDown(screen.getByTestId(ids.convoSelect).querySelector('.ant-select-selector')!);
+    fireEvent.click(await screen.findByText('Earlier'));
+    await waitFor(() => expect(fetchConversationMessages).toHaveBeenLastCalledWith('c1', expect.anything()));
+    await ready();
+    write('Keep this draft');
+    fireEvent.click(screen.getByTestId(ids.close));
+    expect(screen.queryByTestId(ids.window)).toBeNull();
+    expect(screen.queryByTestId(ids.divider)).toBeNull();
+    await waitFor(() => expect(screen.getByTestId(ids.launcher)).toHaveFocus());
+    fireEvent.click(screen.getByTestId(ids.launcher));
+    await ready();
+    expect(screen.getByTestId(ids.window)).toHaveStyle({ width: '444px' });
+    expect(input()).toHaveValue('Keep this draft');
+    expect(screen.getByTestId(ids.convoSelect)).toHaveTextContent('Earlier');
+    expect(screen.getByText('switch')).toBe(pageButton);
+    expect(listConversations).toHaveBeenCalledTimes(1);
+    expect(createConversation).not.toHaveBeenCalled();
+    expect(streamAssistantMessage).not.toHaveBeenCalled();
+    expect(popup).not.toHaveBeenCalled();
+  });
+
+  it('checks standalone Gate access again before revealing previously loaded messages', async () => {
+    vi.mocked(fetchGateChat).mockResolvedValue([{ id: 'm', role: 'user', text: 'Gate history' }]);
+    render(<MemoryRouter initialEntries={['/human-gate?runId=A&gateId=G']}><AssistantOverlay /></MemoryRouter>);
+    fireEvent.click(screen.getByTestId(ids.launcher));
+    await ready();
+    expect(screen.getByText('Gate history')).toBeVisible();
+    fireEvent.click(screen.getByTestId(ids.close));
+    vi.mocked(fetchGateChatModels).mockRejectedValueOnce({ status: 403 });
+    fireEvent.click(screen.getByTestId(ids.launcher));
+    expect(screen.queryByText('Gate history')).toBeNull();
+    await screen.findByRole('alert');
+    expect(fetchGateChatModels).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('Gate history')).toBeNull();
+    expect(input()).toBeDisabled();
+  });
+
+  it('isolates pre-conversation drafts by Run and user, including a previously open sidebar', async () => {
     const page = render(<Page />);
     fireEvent.click(screen.getByTestId(ids.launcher));
     await ready();

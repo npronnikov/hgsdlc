@@ -7,7 +7,7 @@ import { TESTIDS } from '../../../../frontend/src/shared/testids/testids';
 import { chooseAntSelectOption } from '../../lib/antd';
 import { verifyGateHistory } from '../../lib/gate-ask';
 
-test('Simple Mode — прокрутка чата в правой колонке и в общей ленте на телефоне', async ({ request, page }) => {
+test('Simple Mode — независимая прокрутка правой панели на компьютере и телефоне', async ({ request, page }) => {
   test.setTimeout(90_000);
   const world = new World(request);
   await world.withProject();
@@ -24,32 +24,34 @@ test('Simple Mode — прокрутка чата в правой колонке
   const input = page.getByTestId(TESTIDS.assistant.input);
   const reply = page.getByTestId(TESTIDS.assistant.bubble('assistant')).last();
   const composer = input.locator('..');
-  const distanceFromEnd = () => feed.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
-  await expect.poll(() => messages.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
+  const distanceFromEnd = () => messages.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const wide = width === 1280;
-    const scroller = wide ? messages : feed;
     await expect(page.getByTestId('simple-divider')).toHaveCount(wide ? 1 : 0);
-    await expect(messages).toHaveCSS('overflow-y', wide ? 'auto' : 'visible');
+    if (!wide) {
+      await expect(assistant.panel()).toBeHidden();
+      await assistant.open();
+    }
+    await expect(assistant.panel()).toHaveCount(1);
+    await expect(messages).toHaveCSS('overflow-y', 'auto');
     await input.fill('Line one\nLine two\nLine three');
     await expect(input).toBeFocused();
     // Wait for the textarea's three-row autosize transition before measuring scroll movement.
     await expect.poll(() => input.evaluate(el =>
       el.clientHeight >= 3 * parseFloat(getComputedStyle(el).lineHeight) && el.getAnimations().length === 0,
     )).toBe(true);
-    await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
-    if (!wide) expect(await messages.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
-    const other = wide ? feed : messages;
-    const initial = await other.evaluate(el => el.scrollTop);
+    await messages.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    const initial = await feed.evaluate(el => el.scrollTop);
     const box = (await composer.boundingBox())!;
     const tail = (await reply.boundingBox())!;
     expect(tail.y + tail.height).toBeLessThan(box.y);
     expect(box.y - tail.y - tail.height).toBeLessThan(48);
     await expect(reply).toBeInViewport({ ratio: 1 });
-    const position = await scroller.evaluate(el => el.scrollTop);
+    const position = await messages.evaluate(el => el.scrollTop);
     // Move the answer under the top edge of the composer and hit-test the overlapping text.
-    await scroller.evaluate((el, by) => { el.scrollTop -= by; }, box.y - tail.y + 4);
+    await messages.evaluate((el, by) => { el.scrollTop -= by; }, box.y - tail.y + 4);
     const behind = (await reply.boundingBox())!;
     expect(behind.y).toBeGreaterThan(box.y);
     expect(await messages.evaluate((el, y) => el.getBoundingClientRect().bottom > y, behind.y + 5)).toBe(true);
@@ -58,9 +60,9 @@ test('Simple Mode — прокрутка чата в правой колонке
       return el.contains(document.elementFromPoint(left + width / 2, y));
     }, behind.y + 5)).toBe(true);
     expect(await composer.boundingBox()).toEqual(box);
-    expect(await scroller.evaluate(el => el.scrollTop)).toBeLessThan(position);
-    expect(await other.evaluate(el => el.scrollTop)).toBe(initial);
-    await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    expect(await messages.evaluate(el => el.scrollTop)).toBeLessThan(position);
+    expect(await feed.evaluate(el => el.scrollTop)).toBe(initial);
+    await messages.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await expect(reply).toBeInViewport({ ratio: 1 });
     await expect(input).toHaveValue('Line one\nLine two\nLine three');
     await input.clear();
@@ -70,11 +72,11 @@ test('Simple Mode — прокрутка чата в правой колонке
   await messages.hover();
   await page.mouse.wheel(0, -250);
   await expect.poll(distanceFromEnd).toBeGreaterThan(150);
-  const reading = await feed.evaluate(el => el.scrollTop);
+  const reading = await messages.evaluate(el => el.scrollTop);
   await assistant.askGate(gate, 'Which file should I review next?');
   const jump = page.getByTestId(TESTIDS.assistant.newMessages);
   await expect(jump).toBeInViewport();
-  expect(await feed.evaluate(el => el.scrollTop)).toBe(reading);
+  expect(await messages.evaluate(el => el.scrollTop)).toBe(reading);
   await jump.click();
   await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
   await expect(reply).toBeInViewport({ ratio: 1 });
@@ -144,15 +146,17 @@ test('Direct Simple Mode entry at an AI approval Gate keeps the conversation acr
   await run.getByTestId('simple-params').click();
   await run.getByTestId('simple-toggle-chat').click();
 
-  // At narrow widths the Gate and messages share a scrollable feed.
+  // The narrow sidebar must not add its history to the Gate's scroll range.
   await page.setViewportSize({ width: 720, height: 660 });
   await expect(run.getByTestId('simple-divider')).toHaveCount(0);
-  await expect.poll(() => feed.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(30);
+  await expect(assistant.panel()).toBeHidden();
   const pinned = await heading.boundingBox();
-  await feed.evaluate(el => { el.scrollTop = 30; });
-  await expect.poll(() => feed.evaluate(el => el.scrollTop)).toBe(30);
-  expect(await heading.boundingBox()).toEqual(pinned);
+  const gateArea = await workbench.boundingBox();
+  await assistant.open();
   await expect(input).toBeInViewport();
+  expect(await workbench.boundingBox()).toEqual(gateArea);
+  expect(await heading.boundingBox()).toEqual(pinned);
+  await expect(feed.getByTestId(TESTIDS.assistant.messages)).toHaveCount(0);
 
   // Delay delivery of the actual response until the embedded view has been removed.
   let release!: () => void;
@@ -167,16 +171,19 @@ test('Direct Simple Mode entry at an AI approval Gate keeps the conversation acr
   await input.fill('What should I check first?');
   await assistant.send();
   await sent;
+  await assistant.close();
+  await expect(run.getByTestId('simple-toggle-chat')).toBeFocused();
   await new RunConsolePage(page).toggleMode();
   await expect(page.getByTestId('simple-run')).toBeHidden();
   const received = page.waitForResponse(response => response.url().endsWith(path));
   release();
   expect((await received).ok()).toBe(true);
   await new RunConsolePage(page).toggleMode();
+  await expect(run).toBeVisible();
+  await expect(assistant.panel()).toBeHidden();
+  await assistant.open();
   await expect(page.getByTestId(TESTIDS.assistant.bubble('assistant'))).toHaveCount(2);
-  // Remounting the conversation must not move the reader away from the Gate.
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  expect(await feed.evaluate(el => el.scrollTop)).toBe(30);
+  await expect.poll(() => workbench.boundingBox()).toEqual(gateArea);
   await expect(heading).toBeInViewport();
   await expect(input).toBeEnabled();
 
@@ -184,6 +191,10 @@ test('Direct Simple Mode entry at an AI approval Gate keeps the conversation acr
   const messages = page.getByTestId(TESTIDS.assistant.messages);
   await expect(messages).toBeVisible();
   await input.fill('Review draft');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(assistant.panel()).toBeHidden();
+  await assistant.open();
+  await expect(run.getByTestId('simple-divider')).toBeVisible();
   await fullscreen.click();
   await expect(messages).toBeHidden();
   await expect(input).toBeHidden();
@@ -223,7 +234,8 @@ test('Simple Mode — разделитель и скрытие чата сохр
   await input.fill('Draft for review');
   const box = (await divider.boundingBox())!;
   const area = (await run.boundingBox())!;
-  const chatWidth = (await messages.boundingBox())!.width;
+  await expect(assistant.panel()).toHaveCount(1);
+  const chatWidth = (await assistant.panel().boundingBox())!.width;
   expect(Math.abs(chatWidth - (area.width - box.width) * 0.3)).toBeLessThanOrEqual(1);
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
@@ -277,8 +289,16 @@ test('Simple Mode — разделитель и скрытие чата сохр
   await expect.poll(width).toBe(before);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(divider).toHaveCount(0);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(assistant.panel()).toBeHidden();
+  const url = page.url();
+  await assistant.open();
+  await expect(assistant.panel()).toBeInViewport({ ratio: 1 });
+  await expect(page.getByTestId(TESTIDS.assistant.close)).toBeInViewport({ ratio: 1 });
   await input.fill('Mobile draft');
-  await toggle.click();
+  await assistant.close();
+  await expect(toggle).toBeFocused();
+  await expect(page).toHaveURL(url);
   await expect(input).toBeHidden();
   await expect(messages).toBeHidden();
   await expect(run.getByTestId('simple-feed')).toHaveCSS('margin-bottom', '0px');
@@ -286,4 +306,8 @@ test('Simple Mode — разделитель и скрытие чата сохр
   await expect(input).toHaveValue('Mobile draft');
   await expect(input).toBeInViewport();
   await expect(messages).toContainText(question);
+  await assistant.close();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(width).toBe(before);
+  await expect(input).toHaveValue('Mobile draft');
 });

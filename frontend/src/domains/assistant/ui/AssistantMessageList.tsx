@@ -47,7 +47,6 @@ export function AssistantMessageList({
 }: Props): JSX.Element {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const feed = embedded?.feed;
   const atBottom = useRef(readingPosition?.current?.key !== activeThreadKey);
   const [unread, setUnread] = useState(0);
   const prevLenRef = useRef(messages.length);
@@ -64,40 +63,33 @@ export function AssistantMessageList({
     // into one frame so we don't fight the user's scroll on every token.
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
-      const list = feed ?? scrollRef.current;
-      if (list && scrollRef.current && atBottom.current && !scrollRef.current.closest('[hidden]')) {
+      const list = scrollRef.current;
+      if (list && atBottom.current && !list.closest('[hidden]')) {
         list.scrollTop = list.scrollHeight;
       }
     });
-  }, [feed]);
+  }, []);
 
   const handleScroll = useCallback(() => {
-    const el = feed ?? scrollRef.current;
-    if (!el || !scrollRef.current || scrollRef.current.closest('[hidden]')) return;
+    const el = scrollRef.current;
+    if (!el || el.closest('[hidden]')) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
     if (readingPosition) readingPosition.current = near ? undefined : { key: activeThreadKey, top: el.scrollTop };
     atBottom.current = near;
     if (near) setUnread(0);
-  }, [activeThreadKey, readingPosition, feed]);
-
-  useLayoutEffect(() => {
-    if (!feed) return;
-    feed.addEventListener('scroll', handleScroll);
-    return () => feed.removeEventListener('scroll', handleScroll);
-  }, [feed, handleScroll]);
+  }, [activeThreadKey, readingPosition]);
 
   // Keep the latest reply visible when the side pane is resized or shown again.
-  const sidePane = !!embedded && !feed;
   const empty = messages.length === 0 && !isTyping && !error && proposals.length === 0;
   useLayoutEffect(() => {
     const list = scrollRef.current;
-    if (!sidePane || !list) return;
+    if (!list) return;
     const observer = new ResizeObserver(() => {
       if (atBottom.current && list.clientHeight) scrollToBottom();
     });
     observer.observe(list);
     return () => observer.disconnect();
-  }, [sidePane, empty, scrollToBottom]);
+  }, [empty, scrollToBottom]);
 
   // A portal switch remounts this list while the conversation is still open.
   useLayoutEffect(() => {
@@ -110,16 +102,14 @@ export function AssistantMessageList({
     prevFirstIdRef.current = messages[0]?.id ?? null;
     atBottom.current = true;
     setUnread(0);
-    // The Run owns its reading position, including when a portal remounts.
-    if (feed) handleScroll();
-    else scrollToBottom();
+    scrollToBottom();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeThreadKey, feed]);
+  }, [activeThreadKey]);
 
   // Before paint: keep the viewport anchored when an older page is prepended
   // (otherwise the whole list visually jumps to a different message).
   useLayoutEffect(() => {
-    const el = feed ?? scrollRef.current;
+    const el = scrollRef.current;
     const firstId = messages[0]?.id ?? null;
     const prevFirstId = prevFirstIdRef.current;
     const isPrepend =
@@ -128,10 +118,7 @@ export function AssistantMessageList({
     if (el) {
       if (isPrepend) {
         const delta = el.scrollHeight - prevHeightRef.current;
-        // When the Run summary is in view, adding history below it must not move it.
-        const readingChat = !feed || (scrollRef.current &&
-          scrollRef.current.getBoundingClientRect().top <= feed.getBoundingClientRect().top);
-        if (readingChat && delta > 0) el.scrollTop += delta;
+        if (delta > 0) el.scrollTop += delta;
         lastMutationRef.current = 'prepend';
       } else {
         lastMutationRef.current =
@@ -140,21 +127,15 @@ export function AssistantMessageList({
       prevHeightRef.current = el.scrollHeight;
     }
     prevFirstIdRef.current = firstId;
-  }, [messages, feed]);
+  }, [messages]);
 
   // New content in the SAME thread: stick to bottom if the user was pinned,
   // otherwise bump the "↓ N new" counter instead of hijacking scroll (#19).
   // Prepended history pages are not "new" content — no counter, no jump.
   useEffect(() => {
     const delta = messages.length - prevLenRef.current;
-    const initialHistory = prevLenRef.current === 0 && !isTyping;
     prevLenRef.current = messages.length;
     if (lastMutationRef.current === 'prepend') return;
-    // Gate history also uses the typing indicator while the first page loads.
-    if (feed && (!messages.length || initialHistory || (!isTyping && delta === 0))) {
-      handleScroll();
-      return;
-    }
     if (delta > 0 && !atBottom.current) {
       setUnread((u) => u + delta);
     }
@@ -162,7 +143,7 @@ export function AssistantMessageList({
       // 'auto' not 'smooth': smooth fires intermediate scroll events that stall autoscroll mid-stream (#19).
       scrollToBottom();
     }
-  }, [messages, isTyping, feed, handleScroll, scrollToBottom]);
+  }, [messages, isTyping, scrollToBottom]);
 
   useEffect(
     () => () => {
@@ -216,14 +197,13 @@ export function AssistantMessageList({
       <div
         ref={scrollRef}
         className="assistant-messages"
-        data-has-messages={messages.length > 0 || undefined}
         data-testid={TESTIDS.assistant.messages}
-        onScroll={feed ? undefined : handleScroll}
+        onScroll={handleScroll}
         aria-live="polite"
         aria-label={t('assistant.title')}
         style={{
           flex: 1,
-          overflowY: feed ? 'visible' : 'auto',
+          overflowY: 'auto',
           padding: '12px 12px calc(12px + var(--assistant-input-overlap, 0px))',
           display: 'flex',
           flexDirection: 'column',

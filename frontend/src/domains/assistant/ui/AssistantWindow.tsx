@@ -1,9 +1,10 @@
 import { createPortal } from 'react-dom';
 import type { Targets } from '../hooks/embeddedChat';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Rnd } from 'react-rnd';
+import type { useAssistantSplit } from '../hooks/useAssistantSplit';
+import { AssistantSidebar } from './AssistantSidebar';
 import { Button, theme } from 'antd';
-import { ClearOutlined, CloseOutlined, SafetyOutlined } from '@ant-design/icons';
+import { ClearOutlined, SafetyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { AssistantMessageList } from './AssistantMessageList';
@@ -21,9 +22,6 @@ import {
 import type { AssistantMode, AssistantScope } from '../hooks';
 import { deriveContextKey } from '../model';
 
-const WIDTH = 380;
-const HEIGHT = 540;
-
 const SCOPE_STORAGE_KEY = 'hg-assistant-scope';
 
 const readStoredScope = (): AssistantScope => {
@@ -34,17 +32,22 @@ const readStoredScope = (): AssistantScope => {
   }
 };
 
-// react-rnd is uncontrolled (default geometry only); the wrapper passes page clicks through (pointer-events:none).
-export function AssistantWindow({ onClose, targets, hidden }: {
-  onClose: () => void; targets?: Targets | null; hidden?: boolean;
-}): JSX.Element | null {
+export interface AssistantWindowProps {
+  layout: ReturnType<typeof useAssistantSplit>;
+  pageId: string;
+  onClose: () => void;
+  targets?: Targets | null;
+  hidden?: boolean;
+}
+
+export function AssistantWindow({ onClose, targets, hidden, layout, pageId }: AssistantWindowProps): JSX.Element | null {
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const embedded = targets?.embedded;
-  const assistantMode = useAssistantMode(targets);
+  const assistantMode = useAssistantMode(targets, !hidden);
   const pageCtx = useAssistantPageContext();
   const contextKey = targets ? `run:${targets.runId}` : deriveContextKey(pageCtx);
-  // The scope choice outlives the window: closing/reopening keeps "All chats".
+  // The scope choice outlives the sidebar: closing/reopening keeps "All chats".
   const [scope, setScope] = useState<AssistantScope>(readStoredScope);
   useEffect(() => {
     try {
@@ -71,7 +74,9 @@ export function AssistantWindow({ onClose, targets, hidden }: {
   const chat = useAssistantChat({
     mode,
     visible: !hidden,
-    gateId,
+    // Outside the Run console, recheck Gate access before showing a cached
+    // conversation after the sidebar has been closed.
+    gateId: !targets && (hidden || assistantMode.resolving) ? null : gateId,
     runId: assistantMode.runId,
     resolving: assistantMode.resolving,
     pageCtx,
@@ -108,18 +113,6 @@ export function AssistantWindow({ onClose, targets, hidden }: {
     void chat.newChat();
   }, [gateRows, chat]);
 
-  // a11y (#23): return focus to the launcher button when the window closes, so
-  // keyboard users aren't dropped onto the body after the input unmounts.
-  const closeAndRefocus = useCallback(() => {
-    onClose();
-    requestAnimationFrame(() => {
-      const launcher = document.querySelector<HTMLElement>(
-        `[data-testid="${TESTIDS.assistant.launcher}"]`,
-      );
-      (launcher?.querySelector('button') ?? launcher)?.focus();
-    });
-  }, [onClose]);
-
   const conversations = (
     !standaloneGate && (
       <AssistantConversationBar
@@ -146,7 +139,7 @@ export function AssistantWindow({ onClose, targets, hidden }: {
   const history = (
     <AssistantMessageList
       embedded={embedded}
-      readingPosition={embedded?.feed ? undefined : readingPosition}
+      readingPosition={readingPosition}
       messages={chat.messages}
       isTyping={chat.isTyping}
       error={chat.error}
@@ -216,79 +209,14 @@ export function AssistantWindow({ onClose, targets, hidden }: {
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 1030 }}>
-      <div style={{ pointerEvents: 'auto' }}>
-        <Rnd
-          default={{
-            x: Math.max(16, window.innerWidth - WIDTH - 32),
-            y: Math.max(16, window.innerHeight - HEIGHT - 32),
-            width: WIDTH,
-            height: HEIGHT,
-          }}
-          bounds="window"
-          minWidth={320}
-          minHeight={360}
-          dragHandleClassName="assistant-drag-handle"
-        >
-          <div
-            role="dialog"
-            aria-modal="false"
-            aria-label={t('assistant.title')}
-            data-testid={TESTIDS.assistant.window}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              height: '100%',
-              background: token.colorBgElevated,
-              border: `1px solid ${token.colorBorderSecondary}`,
-              borderRadius: token.borderRadiusLG,
-              boxShadow: token.boxShadowSecondary,
-              overflow: 'hidden',
-            }}
-          >
-            <header
-              className="assistant-drag-handle"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '8px 12px',
-                borderBottom: `1px solid ${token.colorBorderSecondary}`,
-                cursor: 'move',
-                userSelect: 'none',
-                fontWeight: 600,
-              }}
-            >
-              <span>{t('assistant.title')}</span>
-              <span style={{ display: 'flex', gap: 4 }}>
-                <Button
-                  size="small"
-                  type="text"
-                  data-testid={TESTIDS.assistant.clear}
-                  icon={<ClearOutlined />}
-                  aria-label={clearLabel}
-                  onClick={chat.clear}
-                  onMouseDown={(e) => e.stopPropagation()}
-                />
-                <Button
-                  size="small"
-                  type="text"
-                  data-testid={TESTIDS.assistant.close}
-                  icon={<CloseOutlined />}
-                  aria-label={t('common.close')}
-                  onClick={closeAndRefocus}
-                  onMouseDown={(e) => e.stopPropagation()}
-                />
-              </span>
-            </header>
-
-            {conversations}
-            {history}
-            {toolbar}
-            {input}
-          </div>
-        </Rnd>
-      </div>
-    </div>
+    <AssistantSidebar layout={layout} controls={pageId} onClose={onClose} actions={
+      <Button size="small" type="text" data-testid={TESTIDS.assistant.clear} icon={<ClearOutlined />}
+        aria-label={clearLabel} title={clearLabel} onClick={chat.clear} />
+    }>
+      {conversations}
+      {history}
+      {toolbar}
+      {input}
+    </AssistantSidebar>
   );
 }

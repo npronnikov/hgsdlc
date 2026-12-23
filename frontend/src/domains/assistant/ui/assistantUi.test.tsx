@@ -11,6 +11,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { useAssistantChat, useAssistantMode, useAssistantPageContext, useConversationProposals, useRunGateRows } from '../hooks';
 import type { AssistantContext, GateRow, UseAssistantChat } from '../hooks';
 import { AssistantWindow } from './AssistantWindow';
+import { useAssistantSplit } from '../hooks/useAssistantSplit';
 import { AssistantOverlay } from './AssistantOverlay';
 
 // Канонический мок-харнесс assistant-ui: '../hooks' — importActual-spread
@@ -263,6 +264,11 @@ interface SetupOpts {
   conversations?: ConversationSummary[];
 }
 
+function TestWindow() {
+  const layout = useAssistantSplit();
+  return <AssistantWindow layout={layout} pageId="page" onClose={vi.fn()} />;
+}
+
 function setup(opts: SetupOpts = {}) {
   const selectGate = vi.fn();
   const selectConversation = vi.fn();
@@ -276,7 +282,7 @@ function setup(opts: SetupOpts = {}) {
   });
   vi.mocked(useConversationProposals).mockReturnValue({ pending: [], decidingId: null, decide: vi.fn() });
   vi.mocked(useAssistantChat).mockReturnValue(chat);
-  const view = render(<AssistantWindow onClose={vi.fn()} />);
+  const view = render(<TestWindow />);
   return { selectGate, selectConversation, chat, view };
 }
 
@@ -337,7 +343,7 @@ describe('AssistantWindow composition', () => {
     expect(vi.mocked(useAssistantChat).mock.calls.at(-1)?.[0].contextKey).toBe('run:r1');
 
     vi.mocked(useAssistantPageContext).mockReturnValue(derivePageContext('/flows/f-1', ''));
-    view.rerender(<AssistantWindow onClose={vi.fn()} />);
+    view.rerender(<TestWindow />);
     expect(vi.mocked(useAssistantChat).mock.calls.at(-1)?.[0].contextKey).toBe('flow-editor:f-1');
   });
 });
@@ -349,7 +355,7 @@ describe('AssistantOverlay launcher', () => {
     const launcher = screen.getByTestId(TESTIDS.assistant.launcher);
     // Диалоговая иконка — «облачко»-комментарий меньше робота; тряска описана в
     // CSS (зацикленные keyframes с паузой), класс — контракт, что она включена.
-    // Открытие окна по клику покрывает e2e (AssistantConsole.open).
+    // Открытие панели по клику покрывает e2e (AssistantConsole.open).
     expect(launcher.querySelector('.assistant-launcher-robot')).toBeInTheDocument();
     expect(launcher.querySelector('.assistant-launcher-chat')).toHaveClass('anticon-comment');
     expect(launcher).toHaveClass('assistant-launcher-shake');

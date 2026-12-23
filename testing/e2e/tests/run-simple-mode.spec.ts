@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { World } from '../fixtures/api-world';
+import { AssistantConsole } from '../pages/AssistantConsole';
 import { RunConsolePage } from '../pages/RunConsolePage';
 import { TESTIDS } from '../../../frontend/src/shared/testids/testids';
 
@@ -240,20 +241,36 @@ for (const [flow, requestText, reason, image] of [
     if (flow !== 'orders-count') await capture(page, image);
     if (flow === 'orders-access') {
       await page.setViewportSize({ width: 540, height: 800 });
-      await expect(page.getByTestId(TESTIDS.assistant.input)).toBeInViewport();
+      const assistant = new AssistantConsole(page);
+      await expect(assistant.panel()).toBeHidden();
       await expect(cause).toBeInViewport();
       await expect(page.getByTestId('simple-request')).toBeInViewport();
-      await expect(page.getByTestId(TESTIDS.assistant.send)).toBeInViewport();
       expect(await page.getByTestId('simple-run').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       const modes = page.getByTestId('profile-menu');
       await expect(modes).toBeInViewport({ ratio: 1 });
       await expect(page.getByRole('button', { name: 'Действия с запуском' })).toBeInViewport({ ratio: 1 });
       await expect(new RunConsolePage(page).statusBadge()).toBeInViewport({ ratio: 1 });
       await capture(page, '07-access-narrow');
+      await assistant.open();
+      await expect(page.getByTestId(TESTIDS.assistant.input)).toBeInViewport();
+      await expect(page.getByTestId(TESTIDS.assistant.send)).toBeInViewport();
+      await assistant.close();
       await new RunConsolePage(page).toggleMode();
       await expect(page.getByTestId('simple-run')).toBeHidden();
       await new RunConsolePage(page).toggleMode();
       await expect(cause).toBeVisible();
+      // Enter directly on a small phone. The sidebar must not displace a scrolled diagnosis.
+      await page.setViewportSize({ width: 390, height: 440 });
+      await page.reload();
+      await expect(cause).toContainText(reason);
+      await expect(page.getByTestId('simple-toggle-chat')).toHaveAttribute('aria-expanded', 'false');
+      const feed = page.getByTestId('simple-feed');
+      await feed.evaluate(el => { el.scrollTop = 30; });
+      await expect.poll(() => feed.evaluate(el => el.scrollTop)).toBe(30);
+      await assistant.open();
+      await expect(page.getByTestId(TESTIDS.assistant.input)).toBeInViewport();
+      await assistant.close();
+      expect(await feed.evaluate(el => el.scrollTop)).toBe(30);
     }
     if (flow === 'orders-count') {
       const events = await failureEvents(world, request, 'prepare', 'COMMAND_EXECUTION_FAILED');

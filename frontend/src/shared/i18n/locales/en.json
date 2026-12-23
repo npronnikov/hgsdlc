@@ -24,8 +24,6 @@
   "simpleRun": {
     "showChat": "Show chat",
     "hideChat": "Hide chat",
-    "resizeChat": "Resize status and chat",
-    "resizeHint": "Drag to resize. Double-click to restore the 70/30 split.",
     "openGate": "Open Gate",
     "closeGate": "Collapse Gate",
     "approval": "Approval required",
@@ -278,6 +276,9 @@
     "error": "Error"
   },
   "assistant": {
+    "loadFailed": "Could not load the assistant",
+    "resizeChat": "Resize chat",
+    "resizeHint": "Drag the divider or use the arrow keys. Double-click or press Enter to restore the 70/30 split.",
     "title": "AI Assistant",
     "launch": "AI Assistant",
     "placeholder": "Ask anything…",

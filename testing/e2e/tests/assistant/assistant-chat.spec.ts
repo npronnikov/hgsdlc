@@ -9,12 +9,10 @@ import { GateCheck, verifyGateHistory } from '../../lib/gate-ask';
 import { randomUUID } from 'node:crypto';
 
 /**
- * Единственный стабильный (стаб-агент) e2e ассистента: главный сценарий,
- * показывающий, что чат есть и работает. Гоняется в обычном CI e2e (профиль
- * `e2e` → StubAcpRuntimeAdapter), без реального coding-агента.
+ * Основной сценарий чата с агентом-заглушкой. В CI используется профиль
+ * `e2e` и StubAcpRuntimeAdapter.
  *
- * flow-editor UI-smoke: на странице редактирования flow оверлей открывается,
- * окно/input/send видны (чат присутствует на этой странице). Полный ход тут
+ * В редакторе flow панель открывается справа, доступны поле и отправка. Полный ход тут
  * не делается — regular (page-context) чат не застаблен: AssistantAcpSessionStore
  * сам спавнит реальный CLI агента (bash -lc), мимо StubAcpRuntimeAdapter. Этот
  * путь покрывают shelved real-agent specs (e2e/shelved/assistant-real-agent/).
@@ -41,10 +39,15 @@ test('assistant: чат есть и работает — flow-editor UI + gate-a
     flowId = (world.flowCanonicalName ?? '').split('@')[0];
   });
 
-  await test.step('Когда открыт редактор flow — оверлей ассистента открывается, окно/input/send видны', async () => {
+  await test.step('В редакторе flow ассистент занимает правую часть экрана', async () => {
     await page.goto(`/#/flows/${flowId}`);
     await assistant.open();
-    await expect(page.getByTestId(TESTIDS.assistant.window)).toBeVisible();
+    const panel = assistant.panel();
+    await expect(page.getByTestId(TESTIDS.assistant.divider)).toBeVisible();
+    const content = (await page.locator('.hg-content').boundingBox())!;
+    const sidebar = (await panel.boundingBox())!;
+    expect(content.x + content.width).toBeLessThan(sidebar.x);
+    expect(sidebar.x + sidebar.width).toBe(page.viewportSize()!.width);
     await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
     await expect(page.getByTestId(TESTIDS.assistant.send)).toBeVisible();
     await assistant.close();
@@ -56,6 +59,7 @@ test('assistant: чат есть и работает — flow-editor UI + gate-a
     gateId = await world.currentGateId();
     await new RunConsolePage(page).open(world.runId!);
     await assistant.open();
+    await expect(page.getByTestId(TESTIDS.assistant.divider)).toBeVisible();
     await expect(page.getByTestId(TESTIDS.assistant.convoSelect)).toBeVisible();
     const sessionSelect = page.getByTestId(TESTIDS.assistant.sessionSelect);
     await expect(sessionSelect).toBeVisible({ timeout: 15000 });

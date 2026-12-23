@@ -103,11 +103,12 @@ export const TESTIDS = {
 
   /** AI-ассистент (Assistant* components). role — 'user' | 'assistant'. */
   assistant: {
-    launcher: 'assistant-launcher', // FloatButton in AssistantOverlay (only when window closed)
-    window: 'assistant-window', // outer container of AssistantWindow
+    launcher: 'assistant-launcher',
+    window: 'assistant-window',
+    divider: 'assistant-divider',
     input: 'assistant-input', // Input.TextArea in AssistantInput
     send: 'assistant-send', // Send Button in AssistantInput
-    close: 'assistant-close', // Close Button in AssistantWindow header
+    close: 'assistant-close',
     clear: 'assistant-clear', // Clear/Delete Button in AssistantWindow header
     newChat: 'assistant-new-chat', // "New chat" Button in AssistantConversationBar
     convoSelect: 'assistant-conversation-select', // conversation Select in AssistantConversationBar

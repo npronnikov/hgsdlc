@@ -3,11 +3,10 @@ import { TESTIDS } from '../../../frontend/src/shared/testids/testids';
 import { diagnosticBody, GateCheck } from '../lib/gate-ask';
 
 /**
- * Page object for the global floating AI-assistant overlay (AssistantOverlay).
+ * Page object for the assistant sidebar, including the Simple Run view.
  *
- * Drives the chat window purely through TESTIDS.assistant.* — the frozen
- * contract consumed by the assistant e2e specs. Real model turns are slow, so
- * every read of a reply defaults to a 60s timeout (see waitForReply).
+ * Drives the chat through TESTIDS.assistant.* and the Simple Run toggle.
+ * Real model turns are slow, so waitForReply defaults to a 60s timeout.
  */
 export class AssistantConsole {
   page: Page;
@@ -16,29 +15,32 @@ export class AssistantConsole {
     this.page = page;
   }
 
-  /** Click the launcher (only present when the window is closed), wait for the window. */
-  async open(): Promise<void> {
-    if (await this.isOpen()) return;
-    await this.page.getByTestId(TESTIDS.assistant.launcher).click();
-    await this.window().waitFor({ state: 'visible' });
+  panel() {
+    return this.page.getByTestId(TESTIDS.assistant.window);
   }
 
-  /** Close the window via the header close button. */
+  async open(): Promise<void> {
+    if (await this.isOpen()) return;
+    await this.page.getByTestId(TESTIDS.assistant.launcher)
+      .or(this.page.getByTestId('simple-toggle-chat')).filter({ visible: true }).click();
+    await this.panel().waitFor({ state: 'visible' });
+  }
+
+  /** Simple Run keeps the closed chat mounted to retain the conversation. */
   async close(): Promise<void> {
     if (!(await this.isOpen())) return;
     await this.page.getByTestId(TESTIDS.assistant.close).click();
-    await this.window().waitFor({ state: 'detached' });
+    await this.panel().waitFor({ state: 'hidden' });
   }
 
-  /** True while the assistant window is attached to the DOM. */
   async isOpen(): Promise<boolean> {
-    return (await this.window().count()) > 0;
+    return this.panel().isVisible();
   }
 
   /**
    * Start a fresh conversation (stub-mode "New chat" button) and wait for it to
    * be ready: input cleared and no message bubbles. This guards the next ask()
-   * against racing the overlay's async load of the previous (newest) conversation
+   * against racing the sidebar's async load of the previous (newest) conversation
    * on open() — the root cause of cross-test conversation pollution.
    */
   async newChat(): Promise<void> {
@@ -165,7 +167,7 @@ export class AssistantConsole {
       await expect.poll(async () => {
         const texts = await bubbles.allTextContents();
         currentCount = texts.length;
-        uiError = (await this.window().getByRole('alert').allTextContents()).join(' ');
+        uiError = (await this.panel().getByRole('alert').allTextContents()).join(' ');
         return currentCount > baseline && texts.at(-1)?.trim() === answer;
       }, { timeout: check.remaining(), message: 'new assistant message matching this response' }).toBe(true);
       return answer;
@@ -278,9 +280,5 @@ export class AssistantConsole {
         return { role, text: el.textContent ?? '' };
       });
     });
-  }
-
-  private window() {
-    return this.page.getByTestId(TESTIDS.assistant.window);
   }
 }

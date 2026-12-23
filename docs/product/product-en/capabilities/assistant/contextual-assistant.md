@@ -4,7 +4,7 @@ title: Contextual chat and change proposals
 group: AI assistant
 order: 31
 status: implemented
-last_updated: 2026-09-25
+last_updated: 2026-12-23
 id: AST-001
 domain: assistant
 ---
@@ -19,12 +19,24 @@ The assistant is available to all signed-in users within their data access scope
 
 ## How it works
 
-1. Open the floating assistant panel.
+1. Select **AI Assistant** in the lower right corner. Chat opens on the right in the current tab. In the Run Console's Simple Mode, select **Show chat** next to the task parameters if the panel is hidden.
 2. Start a new conversation or return to a conversation for the current screen.
 3. Select an available model and ask a question. The assistant receives the page context with known secret fields masked.
 4. Read the response. It appears progressively and is saved in history.
 5. If a proposal to change the Flow appears, review its card and accept or reject the edits.
 6. Check the accepted changes in the Flow editor. They are not saved yet: save the draft and publish the reviewed version separately.
+
+## Adjusting the panel
+
+On wide screens, chat takes up about 30% of the available width. The page and conversation scroll independently. The message field stays at the bottom of the panel.
+
+- Drag the divider to the left to widen the chat or to the right to narrow it. You can use a mouse or a touchscreen.
+- To use the keyboard, press Tab to focus the divider and then press ← or →. Home and End move the divider to its limits.
+- Double-click the divider or press Enter to restore the 70/30 split.
+
+Your browser remembers the width you choose for your account. The Run Console in Simple Mode has its own width setting. All other screens share a setting. On narrow screens, the panel opens over the page. The divider returns when there is room for both columns.
+
+To close chat, select **×** in the panel header. Reopening chat in the same context restores the selected conversation and your draft.
 
 ## Conversation context
 
@@ -46,7 +58,7 @@ The assistant is available to all signed-in users within their data access scope
 
 ## Where to find it
 
-- In the interface: the floating assistant panel on authenticated pages.
+After signing in, look for **AI Assistant** on screens that support chat, including both modes of the launch form. In the Run Console's Simple Mode, the panel starts open on wide screens. On narrow screens, you see the Run summary first.
 
 ## Further reading
 

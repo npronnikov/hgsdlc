@@ -53,7 +53,7 @@ export function detectGateContext(pathname: string, search: string): Detected {
 }
 
 // Run-страницы: поллим текущий гейт (появление/закрытие переключает авто-выбор строки).
-export function useAssistantMode(targets?: Targets | null): AssistantContext {
+export function useAssistantMode(targets?: Targets | null, visible = true): AssistantContext {
   const location = useLocation();
   const { kind, gateId, runId } = targets
     ? { kind: 'gate-tab', gateId: null, runId: targets.runId }
@@ -70,14 +70,16 @@ export function useAssistantMode(targets?: Targets | null): AssistantContext {
       if (!runId) return;
       try {
         const current = await fetchCurrentGateId(runId, signal);
-        if (!signal.aborted) setCurrentGateId(current);
+        if (!signal.aborted) {
+          setCurrentGateId(current);
+          setResolved(true);
+        }
       } catch {
         // сбойный тик: currentGateId не трогаем
       }
-      if (!signal.aborted) setResolved(true);
     },
     [runId],
-    { enabled: gateTab && !targets, intervalMs: CURRENT_GATE_POLL_MS },
+    { enabled: visible && gateTab && !targets, intervalMs: CURRENT_GATE_POLL_MS },
   );
 
   // Смена рана не должна светить его прежний гейт до первого тика поллинга.
@@ -85,6 +87,12 @@ export function useAssistantMode(targets?: Targets | null): AssistantContext {
     setCurrentGateId(null);
     setResolved(false);
   }, [runId]);
+
+  // The debugger stops polling while closed. Keep the selection, but wait
+  // for a fresh Gate lookup before enabling a question after reopening.
+  useEffect(() => {
+    if (!visible) setResolved(false);
+  }, [visible]);
 
   if (kind === 'gate-page') {
     return {

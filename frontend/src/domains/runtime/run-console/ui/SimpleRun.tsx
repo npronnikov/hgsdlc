@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Alert, Button, theme } from 'antd';
 import { Link } from 'react-router-dom';
 import { CommentOutlined, FileTextOutlined, SafetyOutlined, StopOutlined, CodeOutlined, ReloadOutlined, CheckCircleFilled, CloseCircleFilled, DownOutlined, ExpandOutlined, CompressOutlined, UpOutlined, BranchesOutlined, LoadingOutlined } from '@ant-design/icons';
-import type { useEmbeddedChat } from '@domains/assistant';
+import { AssistantSidebar, type useEmbeddedChat } from '@domains/assistant';
 import { publication, CopyOutput, ExternalGatePanel, RunElapsed, usePrStates, type RunLike } from '@domains/runtime/run-detail';
 import { resolveRunType, formatDate, displayUserName } from '@domains/runtime/lib';
 import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
@@ -182,6 +182,7 @@ export function SimpleRun(props: Props) {
   const [large, setLarge] = useState(false);
   const layout = useSimpleSplit(props.username, props.gateVisible);
   const split = layout.wide && !!props.chat && !layout.hidden && !large;
+  const chatToggle = useRef<HTMLButtonElement>(null);
   const chatId = useId();
   const statusId = useId();
   const toggleLabel = t(layout.hidden ? 'simpleRun.showChat' : 'simpleRun.hideChat');
@@ -202,7 +203,7 @@ export function SimpleRun(props: Props) {
       void document.documentElement.requestFullscreen().catch(() => { nativeScreen.current = false; });
     }
   }
-  const { feed, column } = useSimpleFeed(active && !large, props.chat?.feed);
+  const { feed, column } = useSimpleFeed(active && !large);
   useLayoutEffect(() => {
     if (panelOpen && gate && feed.current) feed.current.scrollTop = 0;
   }, [panelOpen, gate, feed]);
@@ -280,13 +281,13 @@ export function SimpleRun(props: Props) {
     className={'simple-run' + (panelOpen ? ' is-wide' : '') + (large ? ' is-large' : '')
       + (split ? ' is-split' : '') + (layout.hidden ? ' chat-hidden' : '')}
     data-testid="simple-run"
-    style={{ gridTemplateColumns: split ? layout.columns : undefined, '--form-width': layout.centeredWidth,
+    style={{ '--form-width': layout.centeredWidth,
       '--paper': token.colorBgContainer, '--soft': token.colorFillQuaternary, '--edge': token.colorBorderSecondary,
       '--ink': token.colorText, '--dim': token.colorTextSecondary, '--good': token.colorSuccess,
       '--bad': token.colorError, '--info': token.colorInfo, '--warn': token.colorWarning } as React.CSSProperties}>
     <div hidden={large} className="simple-pin">
       <Task run={run} project={project}>
-        {props.chat && <Button type="text" size="small" data-testid="simple-toggle-chat"
+        {props.chat && <Button ref={chatToggle} type="text" size="small" data-testid="simple-toggle-chat"
           aria-label={toggleLabel} title={toggleLabel} aria-expanded={!layout.hidden}
           aria-controls={chatId} icon={<CommentOutlined />} onClick={layout.toggle}>
           <span className="simple-chat-label">{toggleLabel}</span>
@@ -336,15 +337,17 @@ export function SimpleRun(props: Props) {
           {t(code ? 'simpleRun.fold' : 'simpleRun.changes')}
         </Button> : completed && run.cleared_at && <p>{t('runConsole.clearedRunHint')}</p>)}
         <div className="simple-workbench" data-testid="simple-workbench" hidden={!panelOpen} ref={active ? attach : undefined} />
-        <div hidden={large || layout.hidden || layout.wide} ref={props.chat?.history} className="simple-history" />
       </div>
     </div>
-    {split && <div role="separator" aria-orientation="vertical" aria-controls={statusId}
-      aria-label={t('simpleRun.resizeChat')} title={t('simpleRun.resizeHint')} tabIndex={0}
-      className="simple-divider" data-testid="simple-divider" {...layout.separator} />}
-    <div id={chatId} className="simple-chat" hidden={large || layout.hidden}>
-      {layout.wide && <div ref={props.chat?.setSideHistory} className="simple-history simple-side-history" />}
-      <div ref={props.chat?.dock} className="simple-dock" />
-    </div>
+    {active && props.chat && (
+      <AssistantSidebar simple id={chatId} controls={statusId} layout={layout} hidden={large || layout.hidden}
+        onClose={() => {
+          layout.toggle();
+          chatToggle.current?.focus({ preventScroll: true });
+        }}>
+        <div ref={props.chat.history} className="simple-history" />
+        <div ref={props.chat.dock} className="simple-dock" />
+      </AssistantSidebar>
+    )}
   </div>;
 }

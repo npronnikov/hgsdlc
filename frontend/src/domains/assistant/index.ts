@@ -1,3 +1,5 @@
+export { useAssistantSplit } from './hooks/useAssistantSplit';
+export { AssistantSidebar } from './ui/AssistantSidebar';
 export { useEmbeddedChat } from './hooks/embeddedChat';
 export { AssistantOverlay } from './ui';
 // Live Flow-Editor snapshot store: the editor domain publishes its unsaved

@@ -7,6 +7,7 @@ import {
   RequireRunConsole,
   RequireRunList,
   RequireBenchmark,
+  useAuth,
 } from '@shared/index';
 import { AppShell } from '@app/shell';
 import { AssistantOverlay } from '@domains/assistant';
@@ -61,6 +62,7 @@ function LegacyProjectRulesRedirect(): JSX.Element {
 
 export function AppRoutes(): JSX.Element {
   const clarificationRoute = useMatch('/gate-clarification');
+  const { user } = useAuth();
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
@@ -70,7 +72,7 @@ export function AppRoutes(): JSX.Element {
         path="/"
         element={
           <RequireAuth>
-            <AssistantOverlay hidden={Boolean(clarificationRoute)}>
+            <AssistantOverlay username={user?.username} hidden={Boolean(clarificationRoute)}>
               <AppShell />
             </AssistantOverlay>
           </RequireAuth>

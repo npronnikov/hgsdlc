@@ -179,6 +179,22 @@ describe('useAssistantMode gate-tab polling', () => {
     pollingMock.fetcher = null;
   });
 
+  it('requires a fresh Gate lookup when the sidebar reopens after a polling pause', async () => {
+    vi.mocked(fetchCurrentGateId).mockResolvedValueOnce('first');
+    const { result, rerender } = renderHook((visible: boolean) => useAssistantMode(null, visible), { initialProps: true });
+    await tick();
+    expect(result.current.resolving).toBe(false);
+    rerender(false);
+    rerender(true);
+    expect(result.current.resolving).toBe(true);
+    vi.mocked(fetchCurrentGateId).mockRejectedValueOnce(new Error('offline'));
+    await tick();
+    expect(result.current.resolving).toBe(true);
+    vi.mocked(fetchCurrentGateId).mockResolvedValueOnce('second');
+    await tick();
+    expect(result.current).toMatchObject({ currentGateId: 'second', resolving: false });
+  });
+
   it('a failed poll tick keeps the last gate; only a confirmed close clears it', async () => {
     vi.mocked(fetchCurrentGateId).mockResolvedValueOnce('g-1');
     const { result } = renderHook(() => useAssistantMode());

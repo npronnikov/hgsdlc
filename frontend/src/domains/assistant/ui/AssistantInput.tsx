@@ -10,7 +10,7 @@ interface Props {
   onSend: (text: string) => void;
   disabled: boolean;
   /** Per-thread draft, owned by the hook so it survives thread switches and
-   *  window close (sessionStorage) — #19. */
+   *  sidebar close (sessionStorage) — #19. */
   draft: string;
   onDraftChange: (value: string) => void;
 }
@@ -46,7 +46,7 @@ export function AssistantInput({ embedded, tools, placeholder, onSend, disabled,
         placeholder={placeholder || t('assistant.placeholder')}
         variant={embedded ? 'borderless' : undefined}
         autoSize={{ minRows: 1, maxRows: 6 }}
-        // Focus the input when the window opens so the user can type at once (#23).
+        // Focus the input when the sidebar opens so the user can type at once (#23).
         autoFocus={!embedded}
         disabled={disabled}
         onKeyDown={(e) => {
