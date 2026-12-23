@@ -26,12 +26,14 @@ class ExternalGateRedactorTest {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Authorization", "Basic c3ZjOnNlY3JldA==");
         headers.put("X-HGSDLC-Callback-Token", "one-time-token");
+        headers.put("location", "https://user:pass@example.com/queue/item/2/?token=private#fragment");
         headers.put("Content-Type", "application/x-www-form-urlencoded");
 
         Map<String, String> redacted = ExternalGateRedactor.redactHeaders(headers);
 
         assertThat(redacted.get("Authorization")).isEqualTo("<redacted>");
         assertThat(redacted.get("X-HGSDLC-Callback-Token")).isEqualTo("<redacted>");
+        assertThat(redacted.get("location")).isEqualTo("https://example.com/queue/item/2/?<redacted>");
         assertThat(redacted.get("Content-Type")).isEqualTo("application/x-www-form-urlencoded");
     }
 

@@ -20,6 +20,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.Executors;
@@ -71,6 +72,7 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
 
     @Override
     public ExternalGateHttpResponse execute(ExternalGateHttpRequest request, Duration timeout) {
+        boolean redirected = false;
         try {
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(request.url()))
@@ -79,14 +81,29 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
             if (request.headers() != null) {
                 request.headers().forEach(builder::header);
             }
-            String method = request.method() == null ? "GET" : request.method().toUpperCase();
+            String method = request.method() == null ? "GET" : request.method().toUpperCase(Locale.ROOT);
             if ("GET".equals(method)) {
                 builder.GET();
             } else {
                 builder.method(method, HttpRequest.BodyPublishers.ofString(request.body() == null ? "" : request.body()));
             }
-            HttpResponse<InputStream> response =
-                    httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            HttpRequest initial = builder.build();
+            long start = System.nanoTime();
+            var response = httpClient.send(initial, HttpResponse.BodyHandlers.ofInputStream());
+            URI target = redirectTarget(response);
+            if (target != null) {
+                // Один переход в пределах исходного таймаута. Второй ответ получает провайдер как есть.
+                redirected = true;
+                response.body().close();
+                Duration remaining = timeout.minusNanos(System.nanoTime() - start);
+                if (!remaining.isPositive()) throw new HttpTimeoutException("redirect timeout");
+                boolean seeOther = response.statusCode() == 303;
+                var next = HttpRequest.newBuilder(initial, (name, value) -> !seeOther
+                        || name.equalsIgnoreCase("Authorization") || name.equalsIgnoreCase("PRIVATE-TOKEN"))
+                        .uri(target).timeout(remaining);
+                if (seeOther) next.GET();
+                response = httpClient.send(next.build(), HttpResponse.BodyHandlers.ofInputStream());
+            }
             // JDK отдаёт имена заголовков в нижнем регистре — делаем lookup
             // регистронезависимым, провайдеры читают канонические имена (Location и т.п.)
             Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
@@ -96,13 +113,14 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
                 }
             });
             return new ExternalGateHttpResponse(response.statusCode(), headers,
-                    readCapped(response.body(), properties.getMaxResponseBytes()));
+                    readCapped(response.body(), properties.getMaxResponseBytes()), target == null ? null : target.getRawPath());
         } catch (HttpTimeoutException ex) {
             throw new ExternalGateTransportException("response timeout: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (SocketTimeoutException ex) {
             throw new ExternalGateTransportException("socket timeout: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (ConnectException | UnknownHostException ex) {
-            throw new ExternalGateTransportException("connection failed: " + ExternalGateRedactor.safeUrl(request.url()), false, null);
+            // После редиректа первый запрос уже дошёл до сервера. Повторять trigger нельзя.
+            throw new ExternalGateTransportException("connection failed: " + ExternalGateRedactor.safeUrl(request.url()), redirected, null);
         } catch (BodyReadTimeoutException ex) {
             // тело зависло и наш watchdog закрыл стрим; запрос был отправлен —
             // повтор триггера небезопасен, классифицируем как «возможно ушёл»
@@ -114,8 +132,36 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
             // The provider may have accepted the request before the response wait was interrupted.
             throw new ExternalGateTransportException("interrupted: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (IllegalArgumentException ex) {
-            throw new ExternalGateTransportException("invalid url: " + ExternalGateRedactor.safeUrl(request.url()), false, null);
+            throw new ExternalGateTransportException("invalid url: " + ExternalGateRedactor.safeUrl(request.url()), redirected, null);
         }
+    }
+
+    private static URI redirectTarget(HttpResponse<?> response) {
+        int status = response.statusCode();
+        if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) return null;
+        var locations = response.headers().allValues("Location");
+        if (locations.size() != 1 || locations.getFirst().isBlank()) return null;
+        URI source = response.uri();
+        String location = locations.getFirst();
+        try {
+            // URI.resolve("?query") в JDK удаляет последний сегмент пути.
+            URI target = location.startsWith("?")
+                    ? URI.create(source.toString().split("[?#]", 2)[0] + location)
+                    : source.resolve(location);
+            if (target.getHost() == null || !target.getHost().equalsIgnoreCase(source.getHost())
+                    || target.getRawUserInfo() != null || target.getRawFragment() != null
+                    || target.equals(source)) return null;
+            boolean sameOrigin = source.getScheme().equalsIgnoreCase(target.getScheme()) && port(source) == port(target);
+            boolean upgrade = "http".equalsIgnoreCase(source.getScheme()) && port(source) == 80
+                    && "https".equalsIgnoreCase(target.getScheme()) && port(target) == 443;
+            return sameOrigin || upgrade ? target : null;
+        } catch (IllegalArgumentException invalidLocation) {
+            return null;
+        }
+    }
+
+    private static int port(URI uri) {
+        return uri.getPort() >= 0 ? uri.getPort() : ("https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80);
     }
 
     private String readCapped(InputStream body, int maxBytes) throws IOException {

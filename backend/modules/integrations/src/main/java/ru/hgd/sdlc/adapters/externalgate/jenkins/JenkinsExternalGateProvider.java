@@ -13,14 +13,13 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * Референсный провайдер Jenkins. Пользователь не описывает протокол: правила
@@ -33,6 +32,7 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
     public static final String TYPE = "jenkins";
     public static final int MAX_FAILED_TESTS = 20;
     public static final int MAX_TEST_FAILURE_DETAIL_BYTES = 4096;
+    private static final Pattern ITEM_NUMBER = Pattern.compile("[1-9][0-9]{0,18}");
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -187,10 +187,16 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
         int code = response.statusCode();
         if (code == 201 || code == 200) {
             String location = response.headers() == null ? null : response.headers().get("Location");
+            // После перехода прямо на страницу очереди Jenkins может не повторять Location.
+            if (code == 200 && location == null) location = response.redirectPath();
             if (location == null || location.isBlank()) {
                 return TriggerOutcome.error("INVALID_RESPONSE", "Trigger accepted but Location header is missing");
             }
-            return new TriggerOutcome(true, location, null, null);
+            String queue = queueUrl((JenkinsGateConfig) config, location);
+            if (queue == null) {
+                return TriggerOutcome.error("INVALID_RESPONSE", "Jenkins Location does not identify a queue item");
+            }
+            return new TriggerOutcome(true, queue + "/", null, null);
         }
         if (code == 401 || code == 403) {
             return TriggerOutcome.error("AUTH_FAILURE", "Jenkins rejected credentials (HTTP " + code + ")");
@@ -207,13 +213,13 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
     @Override
     public ExternalGateHttpRequest buildPollRequest(ProviderConfig config, ProviderExecutionState state, String secretValue) {
         JenkinsGateConfig cfg = (JenkinsGateConfig) config;
-        String locator = trimTrailing(state.locator() == null ? cfg.jobUrl() : state.locator());
-        String url;
-        if ("QUEUE".equals(state.phase())) {
-            url = locator + "/api/json";
-        } else {
-            url = locator + "/api/json?tree=number,url,building,result";
+        boolean queue = "QUEUE".equals(state.phase());
+        // Старые попытки могли сохранить исходный Location или одно число из executable.number.
+        String locator = queue ? queueUrl(cfg, state.locator()) : buildUrl(cfg, state.locator());
+        if (locator == null) {
+            throw new ProtocolException("INVALID_RESPONSE", "Invalid Jenkins poll locator", false);
         }
+        String url = locator + "/api/json" + (queue ? "" : "?tree=number,url,building,result");
         return new ExternalGateHttpRequest("GET", url, authHeaders(cfg, secretValue), null);
     }
 
@@ -240,15 +246,18 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
                 return new PollTerminal(new TerminalResult(GateOutcome.REWORK, "QUEUED_CANCELLED", null, null));
             }
             JsonNode executable = node.path("executable");
-            if (executable.isObject() && executable.has("number")) {
-                return new PollPending("BUILD", executable.path("url").asText(executable.path("number").asText()));
+            if (executable.isObject() && (executable.hasNonNull("number") || executable.hasNonNull("url"))) {
+                return pendingBuild((JenkinsGateConfig) config, executable);
             }
             return new PollPending("QUEUE", null);
         }
         boolean building = node.path("building").asBoolean(false);
         String result = node.path("result").asText(null);
         if (building || result == null) {
-            return new PollPending("BUILD", node.path("url").asText(null));
+            if (!node.hasNonNull("number") && !node.hasNonNull("url")) {
+                return new PollPending("BUILD", null);
+            }
+            return pendingBuild((JenkinsGateConfig) config, node);
         }
         return new PollTerminal(toTerminal(result,
                 node.path("number").asInt(0) == 0 ? null : node.path("number").asInt(),
@@ -397,11 +406,11 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
             String secretValue
     ) {
         JenkinsGateConfig cfg = (JenkinsGateConfig) config;
-        if (state == null || state.locator() == null || state.locator().isBlank()) {
+        if (state == null || !"BUILD".equals(state.phase())) {
             return Optional.empty();
         }
-        String locator = trimTrailing(state.locator());
-        if (!locator.startsWith(cfg.jobUrl())) {
+        String locator = buildUrl(cfg, state.locator());
+        if (locator == null) {
             return Optional.empty();
         }
         Map<String, String> headers = authHeaders(cfg, secretValue);
@@ -425,22 +434,52 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
                 false);
     }
 
-    /**
-     * URL билда из внешнего ответа (callback-тело / JSON опроса) валиден только
-     * внутри сконфигурированного Jenkins: чужой хост иначе получил бы evidence-GET
-     * с нашими Basic-кредами и ссылку в step-summary. Чужой URL отбрасываем и
-     * строим свой от номера билда. Origin сверяем строго (scheme+host+port):
-     * префиксная проверка пропускала https://ci.company.com.evil.io.
-     */
-    private static String trustedBuildUrl(JenkinsGateConfig cfg, TerminalResult terminal) {
-        String url = terminal.buildUrl();
-        if (url != null && !url.isBlank() && sameOrigin(cfg.baseUrl(), url)) {
-            return trimTrailing(url);
-        }
-        if (terminal.buildNumber() == null) {
+    // За reverse proxy Jenkins может вернуть внутренний адрес или путь без внешнего
+    // префикса. Из ответа берём только номер. Все запросы с Basic идут через baseUrl.
+    private static String itemNumber(String locator, String resourcePath) {
+        if (locator == null || locator.isBlank()) return null;
+        try {
+            URI uri = URI.create(locator.trim());
+            if (uri.isOpaque() || uri.getRawUserInfo() != null || uri.getRawFragment() != null
+                    || (uri.isAbsolute() && !"http".equalsIgnoreCase(uri.getScheme())
+                        && !"https".equalsIgnoreCase(uri.getScheme()))
+                    || ((uri.isAbsolute() || uri.getRawAuthority() != null) && uri.getHost() == null)) {
+                return null;
+            }
+            String path = "/" + uri.getRawPath();
+            if (path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            int slash = path.lastIndexOf('/');
+            if (slash < 0 || !path.substring(0, slash).endsWith(resourcePath)) return null;
+            String number = path.substring(slash + 1);
+            return ITEM_NUMBER.matcher(number).matches() ? number : null;
+        } catch (IllegalArgumentException ex) {
             return null;
         }
-        return trimTrailing(cfg.jobUrl()) + "/" + terminal.buildNumber();
+    }
+
+    private static String queueUrl(JenkinsGateConfig cfg, String locator) {
+        String number = itemNumber(locator, "/queue/item");
+        return number == null ? null : trimTrailing(cfg.baseUrl()) + "/queue/item/" + number;
+    }
+
+    private static String buildUrl(JenkinsGateConfig cfg, String locator) {
+        String number = locator != null && ITEM_NUMBER.matcher(locator).matches()
+                ? locator : itemNumber(locator, cfg.jobUrlPath());
+        return number == null ? null : cfg.jobUrl() + "/" + number;
+    }
+
+    private static PollPending pendingBuild(JenkinsGateConfig cfg, JsonNode build) {
+        String locator = buildUrl(cfg, build.path("number").asText(build.path("url").asText(null)));
+        if (locator == null) {
+            throw new ProtocolException("INVALID_RESPONSE", "Invalid Jenkins build locator", false);
+        }
+        return new PollPending("BUILD", locator);
+    }
+
+    private static String trustedBuildUrl(JenkinsGateConfig cfg, TerminalResult terminal) {
+        if (terminal.buildNumber() != null) return buildUrl(cfg, terminal.buildNumber().toString());
+        String url = terminal.buildUrl();
+        return url != null && sameOrigin(cfg.baseUrl(), url) ? buildUrl(cfg, url) : null;
     }
 
     /**
@@ -451,7 +490,7 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
     private static boolean sameOrigin(String baseUrl, String url) {
         try {
             URI base = URI.create(trimTrailing(baseUrl));
-            URI candidate = URI.create(trimTrailing(url));
+            URI candidate = base.resolve(url);
             String scheme = candidate.getScheme();
             String host = candidate.getHost();
             if (scheme == null || host == null
