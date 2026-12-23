@@ -18,6 +18,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerMcpDiagnosticsController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerModelCatalogController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerModelCatalogRequest;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerTakeoverController;
@@ -126,6 +127,7 @@ class WorkerAssistantRoleContextTest {
             assertThat(context.getBean(WorkerWorkspaceCleanupExecutor.class)).isNotNull();
             assertThat(context.getBean(WorkerDebugContinuationController.class)).isNotNull();
             assertThat(context.getBean(WorkerGateConversationController.class)).isNotNull();
+            assertThat(context.getBean(WorkerMcpDiagnosticsController.class)).isNotNull();
             assertThat(context.getBean(GateAskService.class)).isNotNull();
             var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
             assertThat(mappings.getHandlerMethods().entrySet())
@@ -144,7 +146,7 @@ class WorkerAssistantRoleContextTest {
                     .extracting(registration -> registration.job().name())
                     .containsExactlyInAnyOrder("workspace-cleanup-queue", "server-metric-sample",
                             "worker-heartbeat", "worker-run-queue",
-                            "acp-deferred-cleanup");
+                            "acp-deferred-cleanup", "mcp-diagnostic-cleanup");
             assertThat(context.getBeansOfType(WorkerRuntimeLifecycle.class)).hasSize(1);
             assertThat(context.getBeansOfType(WorkerRegistrationSession.class)).hasSize(1);
             assertThat(context.getBean(WorkerRegistrationSession.class).acceptsWork()).isTrue();

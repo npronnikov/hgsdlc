@@ -1155,6 +1155,11 @@ class ApiModuleContextTest {
                 {"canonical_name":"role-fixture-mcp",
                  "config":{"connection":{"type":"LOCAL_COMMAND","command":"echo"}}}
                 """;
+        var check = http.postForEntity(base + "/api/settings/mcp-servers/diagnose", new HttpEntity<>(config, admin),
+                String.class);
+        assertThat(check.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(check.getBody()).at("/data/stage").asText()).isEqualTo("REQUEST_FAILED");
+
         var global = http.postForEntity(base + "/api/settings/mcp-servers", new HttpEntity<>(config, admin),
                 String.class);
         assertThat(global.getStatusCode()).isEqualTo(HttpStatus.CREATED);

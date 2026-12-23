@@ -56,7 +56,7 @@ class AcpSessionResumeTest {
                 AcpRuntimeSnapshots.attempt(new NodeExecutionEntity()), "claude",
                 java.nio.file.Path.of("/tmp/ws"), java.nio.file.Path.of("/tmp/prompt.txt"),
                 java.nio.file.Path.of("/tmp/stdout.log"), java.nio.file.Path.of("/tmp/stderr.log"),
-                null, null, operation, sessionId, null, null, java.util.List.of(), java.util.Map.of(), ""
+                null, null, operation, sessionId, null, null, java.util.List.of(), java.util.List.of(), null
         );
     }
 

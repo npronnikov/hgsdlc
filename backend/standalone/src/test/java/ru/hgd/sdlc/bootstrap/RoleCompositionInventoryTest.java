@@ -224,7 +224,7 @@ class RoleCompositionInventoryTest {
             localJobs.isEmpty();
         } else {
             localJobs.containsExactlyInAnyOrder("workspace-cleanup-queue", "server-metric-sample", "worker-heartbeat",
-                    "worker-run-queue", "acp-deferred-cleanup");
+                    "worker-run-queue", "acp-deferred-cleanup", "mcp-diagnostic-cleanup");
         }
     }
 

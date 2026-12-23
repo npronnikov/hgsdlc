@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import com.fasterxml.jackson.core.io.JsonStringEncoder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -17,6 +18,9 @@ import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -49,15 +53,19 @@ public class AcpJsonRpcClient implements AutoCloseable {
     private final CompletableFuture<Throwable> failureSignal = new CompletableFuture<>();
     private final Map<String, RequestHandler> requestHandlers;
     private final Map<String, NotificationHandler> notificationHandlers;
+    private final boolean diagnostic;
     private final Thread stdoutThread;
     private final Thread stderrThread;
+    private volatile List<String> protectedValues = List.of();
 
     public AcpJsonRpcClient(
             Process process,
             ObjectMapper objectMapper,
             Map<String, RequestHandler> requestHandlers,
-            Map<String, NotificationHandler> notificationHandlers
+            Map<String, NotificationHandler> notificationHandlers,
+            boolean diagnostic
     ) {
+        this.diagnostic = diagnostic;
         this.process = process;
         this.objectMapper = objectMapper;
         this.requestHandlers = requestHandlers == null ? Map.of() : requestHandlers;
@@ -73,6 +81,31 @@ public class AcpJsonRpcClient implements AutoCloseable {
 
     public <T> CompletableFuture<T> call(String method, Object params, Class<T> resultType) {
         return call(method, params, resultType, null);
+    }
+
+    // One ACP process can emit late errors from earlier sessions. Register values before sending them.
+    synchronized void protectValues(List<String> values) {
+        var all = new ArrayList<>(protectedValues);
+        for (String value : values) {
+            if (value == null || value.isEmpty()) continue;
+            all.add(value);
+            all.add(new String(JsonStringEncoder.getInstance().quoteAsString(value)));
+            value.lines().filter(line -> !line.isEmpty()).forEach(all::add);
+        }
+        protectedValues = all.stream().distinct().sorted(Comparator.comparingInt(String::length).reversed()).toList();
+    }
+
+    String redact(String text) {
+        if (text == null) return null;
+        for (String value : protectedValues) text = text.replace(value, "[REDACTED]");
+        return text;
+    }
+
+    // Jackson and callback exceptions can carry entire frames in their message or nested causes.
+    private RuntimeException safeFailure(RuntimeException failure) {
+        if (protectedValues.isEmpty() || failure instanceof AcpClientGoneException) return failure;
+        String code = failure instanceof AcpRuntimeException acp ? acp.getErrorCode() : "ACP_CALL_FAILED";
+        return new AcpRuntimeException(code, redact(failure.getMessage()));
     }
 
     /**
@@ -98,15 +131,22 @@ public class AcpJsonRpcClient implements AutoCloseable {
         envelope.put("jsonrpc", "2.0");
         envelope.put("id", id);
         envelope.put("method", method);
-        envelope.set("params", objectMapper.valueToTree(params == null ? Map.of() : params));
         try {
+            envelope.set("params", objectMapper.valueToTree(params == null ? Map.of() : params));
             writeLine(envelope);
         } catch (RuntimeException ex) {
             // never leave an undeliverable request registered in pending
-            future.completeExceptionally(ex);
-            throw ex;
+            var failure = safeFailure(ex);
+            future.completeExceptionally(failure);
+            throw failure;
         }
-        return future.thenApply(node -> objectMapper.convertValue(node, resultType));
+        return future.thenApply(node -> {
+            try {
+                return objectMapper.convertValue(node, resultType);
+            } catch (RuntimeException ex) {
+                throw safeFailure(ex);
+            }
+        });
     }
 
     public void notify(String method, Object params) {
@@ -131,23 +171,34 @@ public class AcpJsonRpcClient implements AutoCloseable {
                 stdin.write('\n');
                 stdin.flush();
             } catch (IOException ex) {
-                throw new AcpRuntimeException("ACP_IO_FAILED", "Failed to write ACP request: " + ex.getMessage());
+                throw new AcpRuntimeException("ACP_IO_FAILED", "Failed to write ACP request: " + redact(ex.getMessage()));
             }
         }
+    }
+
+    private String readFrame(BufferedReader reader) throws IOException {
+        if (!diagnostic) return reader.readLine();
+        var line = new StringBuilder();
+        int next;
+        while ((next = reader.read()) != -1 && next != '\n') {
+            if (line.length() >= 4 * 1024 * 1024) throw new IOException("Agent response exceeded the size limit");
+            line.append((char) next);
+        }
+        return next == -1 && line.isEmpty() ? null : line.toString();
     }
 
     private void readStdout() {
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
-            while ((line = reader.readLine()) != null) {
+            while ((line = readFrame(reader)) != null) {
                 if (line.isBlank()) {
                     continue;
                 }
                 try {
                     dispatch(objectMapper.readTree(line));
                 } catch (JsonProcessingException ex) {
-                    log.warn("Failed to dispatch ACP JSON-RPC line: {}", line, ex);
+                    log.warn("Invalid ACP JSON-RPC frame ({})", ex.getClass().getSimpleName());
                 } catch (RuntimeException ex) {
                     // AcpClientGoneException = the streaming HTTP client disconnected
                     // and a chunk write failed. This is expected during teardown, so
@@ -156,13 +207,13 @@ public class AcpJsonRpcClient implements AutoCloseable {
                     if (ex instanceof AcpClientGoneException) {
                         log.debug("ACP client gone; completing pending turn");
                     } else {
-                        log.warn("ACP JSON-RPC handler failed: {}", line, ex);
+                        log.warn("ACP JSON-RPC handler failed ({})", ex.getClass().getSimpleName());
                     }
-                    completePendingExceptionally(ex);
+                    completePendingExceptionally(safeFailure(ex));
                 }
             }
         } catch (IOException ex) {
-            log.warn("ACP stdout closed: {}", ex.getMessage());
+            log.warn("ACP stdout closed: {}", redact(ex.getMessage()));
         } finally {
             streamsAtEof.set(true);
             completePendingExceptionally(transportClosed());
@@ -196,10 +247,16 @@ public class AcpJsonRpcClient implements AutoCloseable {
     private void drainStderr() {
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
+            if (diagnostic) {
+                // A diagnostic may contain unsaved credentials. Never retain or log stderr.
+                reader.transferTo(java.io.Writer.nullWriter());
+                return;
+            }
             String line;
             while ((line = reader.readLine()) != null) {
-                log.debug("[acp stderr] {}", line);
-                recordStderrLine(line);
+                String safeLine = redact(line);
+                log.debug("[acp stderr] {}", safeLine);
+                recordStderrLine(safeLine);
             }
         } catch (IOException ignored) {
         } finally {
@@ -275,7 +332,7 @@ public class AcpJsonRpcClient implements AutoCloseable {
         if (handler == null) {
             ObjectNode error = objectMapper.createObjectNode();
             error.put("code", -32601);
-            error.put("message", "Method not found: " + method);
+            error.put("message", "Method not found: " + redact(method));
             response.set("error", error);
         } else {
             try {
@@ -283,7 +340,7 @@ public class AcpJsonRpcClient implements AutoCloseable {
             } catch (Exception ex) {
                 ObjectNode error = objectMapper.createObjectNode();
                 error.put("code", -32603);
-                error.put("message", ex.getMessage());
+                error.put("message", redact(ex.getMessage()));
                 response.set("error", error);
             }
         }
@@ -298,7 +355,7 @@ public class AcpJsonRpcClient implements AutoCloseable {
         if (node.has("error")) {
             JsonNode error = node.path("error");
             int agentErrorCode = error.path("code").asInt();
-            String agentErrorMessage = error.path("message").asText("");
+            String agentErrorMessage = redact(error.path("message").asText(""));
             // Agent-originated error fields travel as structured details: safe to surface
             // to clients (assistant UI shows them under the whitelisted message), unlike
             // the exception message which for other codes may embed launch command / paths.
@@ -307,7 +364,7 @@ public class AcpJsonRpcClient implements AutoCloseable {
             details.put("agent_error_message", agentErrorMessage);
             JsonNode errorData = error.path("data");
             if (errorData != null && !errorData.isNull() && !errorData.isMissingNode()) {
-                details.put("agent_error_data", errorData.toString());
+                details.put("agent_error_data", redact(errorData.toString()));
             }
             future.completeExceptionally(new AcpRuntimeException(
                     "ACP_REQUEST_FAILED",

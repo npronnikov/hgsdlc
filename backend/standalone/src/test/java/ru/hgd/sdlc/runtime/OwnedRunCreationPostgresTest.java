@@ -933,7 +933,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 .nodeKind("ai").attemptNo(1).build();
         var root = Path.of(run.getWorkspaceRoot());
         var request = new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), AcpRuntimeSnapshots.node(node), AcpRuntimeSnapshots.attempt(next), "qwen", root, root.resolve("prompt.md"),
-                null, null, "requested", run.getAiSessionMode(), null, null, null, null, List.of(), Map.of(), "");
+                null, null, "requested", run.getAiSessionMode(), null, null, null, null, List.of(), List.of(), null);
         var acp = mock(AcpRuntimePort.class);
         var selected = new AcpModelSelection("requested", "effective", "selected");
         var discarded = new AtomicBoolean();
@@ -4209,7 +4209,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 reply -> new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(resumedRun), AcpRuntimeSnapshots.node(node), AcpRuntimeSnapshots.attempt(attempt), "qwen",
                         Path.of(run.getWorkspaceRoot()), null, null, null, null, run.getAiSessionMode(),
                         AcpSessionOperation.LOAD_SESSION, reply.sessionId(), null, "ai_clarification", List.of(),
-                        Map.of(), "", List.of(), new AcpRuntimePort.TurnContinuation(
+                        List.of(), new AcpRuntimePort.TurnContinuation(
                         reply.answer().answeredTurnNo() + 1, 0, reply.answer().reply(), ignored -> {}));
 
         doThrow(new AcpRuntimeException("ACP_STOP_UNCONFIRMED", "Previous process still owns the slot"))
@@ -4423,7 +4423,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             if ("verify".equals(work.nodeId())) {
                 var current = runRepository.findById(runId).orElseThrow();
                 var drift = assertThrows(AcpRuntimeException.class, () -> manager.ensureRunProcess(
-                        AcpRuntimeSnapshots.run(current), "qwen", List.of(), Map.of(), "different-mcp", null));
+                        AcpRuntimeSnapshots.run(current), "claude"));
                 assertEquals("ACP_SECTION_CONFIGURATION_CHANGED", drift.getErrorCode());
             }
             if ("after-shell".equals(work.nodeId())) {
@@ -4654,7 +4654,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void launchValidatesAdjacentAiNodesBeforeAcceptingAnyWork(boolean compatible) throws Exception {
+    void isolatedSessionsMayChangeMcpWhileSharedSessionsRequireCompatibleServers(boolean compatible) throws Exception {
         mcpSettings.create(projectId, new CreateMcpServerSettingCommand("local-fixture", "test tools", true,
                 objectMapper.readTree("""
                         {"connection":{"type":"LOCAL_COMMAND","command":"echo"}}
@@ -4702,14 +4702,18 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(compatible ? "[local-fixture]" : "[]"), "build").getCanonicalName();
-        if (compatible) {
-            submit().andExpect(status().isCreated());
-        } else {
-            var result = submit().andExpect(status().isBadRequest()).andReturn().getResponse();
+        if (!compatible) {
+            var result = submit(Map.of("ai_session_mode", "shared_run_session"))
+                    .andExpect(status().isBadRequest()).andReturn().getResponse();
             String message = objectMapper.readTree(result.getContentAsString()).path("error").path("message").asText();
             assertTrue(message.contains("build") && message.contains("check") && message.contains("MCP"));
             assertEmptyAdmission();
         }
+        var mode = compatible ? "shared_run_session" : "isolated_attempt_sessions";
+        UUID runId = UUID.fromString(createdData(submit(Map.of("ai_session_mode", mode))).path("run_id").asText());
+        var bindings = objectMapper.readTree(runRepository.findById(runId).orElseThrow().getMcpSnapshotJson()).path("node_bindings");
+        assertEquals("local-fixture", bindings.at("/build/resolved_refs/0").asText());
+        assertEquals(compatible ? 1 : 0, bindings.at("/check/resolved_refs").size());
     }
 
     @ParameterizedTest

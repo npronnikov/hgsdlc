@@ -51,8 +51,7 @@ class AcpAgentModelProbeTest {
     @Test
     void workerProbePreservesTheStageOfAnAcpInitializationFailure() {
         var launcher = Mockito.mock(AcpProcessLauncher.class);
-        Mockito.when(launcher.start(Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.anyList(),
-                        Mockito.anyMap(), Mockito.any(Duration.class)))
+        Mockito.when(launcher.start(Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any(Duration.class)))
                 .thenThrow(new AcpProcessLauncher.InitializationFailure(
                         new AcpRuntimeException("ACP_CALL_FAILED", "handshake rejected")));
         var processManager = Mockito.mock(AcpProcessManager.class);
@@ -89,8 +88,6 @@ class AcpAgentModelProbeTest {
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
-                Mockito.eq(List.of()),
-                Mockito.eq(Map.of()),
                 Mockito.any(Duration.class)
         )).thenReturn(started);
         AcpAgentModelProbe probe = new AcpAgentModelProbe(
@@ -138,8 +135,6 @@ class AcpAgentModelProbeTest {
                 Mockito.eq("codex"),
                 Mockito.any(Path.class),
                 Mockito.any(UUID.class),
-                Mockito.eq(List.of()),
-                Mockito.eq(Map.of()),
                 Mockito.any(Duration.class)
         );
     }
@@ -162,8 +157,6 @@ class AcpAgentModelProbeTest {
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
-                Mockito.eq(List.of()),
-                Mockito.eq(Map.of()),
                 Mockito.any(Duration.class)
         )).thenReturn(started);
         AcpAgentModelProbe probe = new AcpAgentModelProbe(
@@ -212,8 +205,6 @@ class AcpAgentModelProbeTest {
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
-                Mockito.any(),
-                Mockito.any(),
                 Mockito.any(Duration.class)
         );
         Mockito.verify(processManager, Mockito.never()).releaseTransientSlot(Mockito.any());
@@ -330,8 +321,6 @@ class AcpAgentModelProbeTest {
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
-                Mockito.eq(List.of()),
-                Mockito.eq(Map.of()),
                 Mockito.any(Duration.class)
         )).thenAnswer(invocation -> {
             Thread.sleep(20);
@@ -352,8 +341,6 @@ class AcpAgentModelProbeTest {
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
-                Mockito.eq(List.of()),
-                Mockito.eq(Map.of()),
                 initializeTimeout.capture()
         );
         Mockito.verify(connection).newSession(Mockito.any(), sessionTimeout.capture());
@@ -380,8 +367,6 @@ class AcpAgentModelProbeTest {
                 Mockito.eq("codex"),
                 Mockito.any(),
                 Mockito.any(UUID.class),
-                Mockito.eq(List.of()),
-                Mockito.eq(Map.of()),
                 Mockito.any(Duration.class)
         )).thenReturn(started);
         Mockito.doThrow(new IllegalStateException("stop failed")).when(launcher).stop(started);
@@ -429,7 +414,7 @@ class AcpAgentModelProbeTest {
                         workspace, 0, null, null, false));
                 return new AcpProcessLauncher.StartedAcpProcess("codex-acp", spawned, connection);
             }).when(fixture.launcher).start(Mockito.eq("codex"), Mockito.any(Path.class), Mockito.any(UUID.class),
-                    Mockito.eq(List.of()), Mockito.eq(Map.of()), Mockito.any(Duration.class));
+                    Mockito.any(Duration.class));
             Mockito.when(fixture.platform.stopAndConfirm(Mockito.any(), Mockito.any())).thenAnswer(call -> {
                 var ticket = call.<LaunchTicket>getArgument(0);
                 Assertions.assertEquals(1, fixture.manager.liveCount());
@@ -562,8 +547,6 @@ class AcpAgentModelProbeTest {
                 Mockito.anyString(),
                 Mockito.any(),
                 Mockito.any(UUID.class),
-                Mockito.eq(List.of()),
-                Mockito.eq(Map.of()),
                 Mockito.any(Duration.class)
         )).thenReturn(new AcpProcessLauncher.StartedAcpProcess(
                 "codex-acp",

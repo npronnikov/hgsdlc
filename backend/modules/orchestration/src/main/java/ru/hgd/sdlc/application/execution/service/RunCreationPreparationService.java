@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
@@ -324,7 +325,8 @@ public class RunCreationPreparationService implements RunCreationPreparation {
                         stringifyEnv(command.env())
                 );
         applyResolvedMcpRefs(flowModel, mcpSnapshot);
-        if (mcpSnapshot != null) {
+        if (mcpSnapshot != null && (aiSessionMode == AiSessionMode.SHARED_RUN_SESSION
+                || !AcpMcpServer.supports(flowModel.getCodingAgent()))) {
             validateAdjacentAiMcpConfiguration(flowModel, mcpSnapshot);
         }
         // M1 (tx audit): сериализация снапшота и построение repo-биндингов — до TX;
@@ -416,8 +418,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
         Map<String, NodeModel> aiNodes = new LinkedHashMap<>();
         flow.getNodes().stream().filter(this::isAiNode).forEach(node -> aiNodes.put(node.getId(), node));
 
-        // The agent command is Run-scoped. Per-node MCP bindings determine the process arguments
-        // and environment overrides, including the precedence of repeated environment variable names.
+        // Some agents reuse a live session on session/load and keep its original MCP servers.
         for (NodeModel node : aiNodes.values()) {
             var current = snapshot.nodeBindings().get(node.getId());
             if (current == null) {
@@ -428,7 +429,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
                 var nextBinding = next == null ? null : snapshot.nodeBindings().get(next.getId());
                 if (nextBinding != null && !current.resolvedRefs().equals(nextBinding.resolvedRefs())) {
                     throw new ValidationException("Adjacent AI nodes '" + node.getId() + "' and '" + next.getId()
-                            + "' require incompatible MCP process configurations");
+                            + "' require incompatible MCP server lists");
                 }
             }
         }

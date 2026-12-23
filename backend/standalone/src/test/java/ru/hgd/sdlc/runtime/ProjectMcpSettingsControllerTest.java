@@ -7,11 +7,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
+import ru.hgd.sdlc.application.settings.mcp.McpDiagnosticResult;
+import ru.hgd.sdlc.application.settings.mcp.McpDiagnosticsPort;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSecretRepository;
 import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
@@ -24,6 +27,8 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -39,6 +44,9 @@ import static org.hamcrest.Matchers.hasItem;
 @DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class ProjectMcpSettingsControllerTest extends RuntimeIntegrationTestBase {
+    @MockBean
+    private McpDiagnosticsPort diagnosticAgent;
+
     private String operatorToken;
     private String adminToken;
     private Project project;
@@ -147,6 +155,16 @@ class ProjectMcpSettingsControllerTest extends RuntimeIntegrationTestBase {
         // Simulate the credential being reset in a prior schema upgrade.
         secretStore.delete(secrets.findById(oldBearerId).orElseThrow().getSecretRef());
         jdbcTemplate.update("UPDATE mcp_server_secrets SET secret_ref = NULL WHERE id = ?", oldBearerId);
+        // A draft opened before the reset must not use a credential that is no longer available.
+        mockMvc.perform(post(path + "/diagnose")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("canonical_name", "github",
+                                "server_id", serverId, "config", created.path("config")))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stage").value("CONFIGURATION"))
+                .andExpect(jsonPath("$.data.error_code").value("SECRET_UNAVAILABLE"));
+
         String listBody = mockMvc.perform(get(path)
                         .header("Authorization", "Bearer " + operatorToken))
                 .andExpect(status().isOk())
@@ -177,6 +195,59 @@ class ProjectMcpSettingsControllerTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals("header-secret", secrets.resolve(headerId).orElseThrow());
         Assertions.assertTrue(secrets.resolve(oldBearerId).isEmpty());
         Assertions.assertFalse(updatedBody.contains("new-bearer"));
+    }
+
+    @Test
+    void diagnosticsUseManagePermissionsAndDoNotPersistDrafts() throws Exception {
+        when(diagnosticAgent.diagnose(eq("draft"),
+                any(), anyMap(), any()))
+                .thenReturn(McpDiagnosticResult.unconfirmed());
+        String body = objectMapper.writeValueAsString(Map.of("canonical_name", "draft",
+                "config", Map.of("connection", Map.of("type", "LOCAL_COMMAND", "command", "hgsdlc-mcp-command-does-not-exist"))));
+        mockMvc.perform(post("/api/settings/mcp-servers/diagnose")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/settings/mcp-servers/diagnose")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.success").value(false))
+                .andExpect(jsonPath("$.data.stage").value("AGENT_STATUS"))
+                .andExpect(jsonPath("$.data.error").doesNotExist());
+        mockMvc.perform(post("/api/projects/{projectId}/mcp-servers/diagnose", project.getId())
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+
+        // Authorized project managers get configuration feedback; access checks happen first.
+        var http = Map.of("connection", Map.of("type", "REMOTE_ENDPOINT", "url", "file:///unused"));
+        mockMvc.perform(post("/api/projects/{projectId}/mcp-servers/diagnose", project.getId())
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("canonical_name", "http", "config", http))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stage").value("CONFIGURATION"));
+        String username = "diagnose-po-" + UUID.randomUUID();
+        createTeamUser(username, "test", TeamRole.PRODUCT_OWNER, project.getTeamId());
+        mockMvc.perform(post("/api/projects/{projectId}/mcp-servers/diagnose", project.getId())
+                        .header("Authorization", "Bearer " + login(username, "test"))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        org.junit.jupiter.api.Assertions.assertEquals(0,
+                jdbcTemplate.queryForObject("SELECT COUNT(*) FROM mcp_server_settings", Integer.class));
+    }
+
+    @Test
+    void projectCheckRejectsAnInheritedGlobalServer() throws Exception {
+        JsonNode global = create("/api/settings/mcp-servers", adminToken, "local");
+        String body = objectMapper.writeValueAsString(Map.of("canonical_name", "local", "server_id", global.path("id").asText(),
+                "config", Map.of("connection", Map.of("type", "REMOTE_ENDPOINT", "url", "https://example.invalid"))));
+
+        mockMvc.perform(post("/api/projects/{projectId}/mcp-servers/diagnose", project.getId())
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNotFound());
     }
 
     private JsonNode create(String path, String token, String name) throws Exception {

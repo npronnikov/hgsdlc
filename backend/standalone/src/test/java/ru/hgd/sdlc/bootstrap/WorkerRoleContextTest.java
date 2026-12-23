@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
+import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
 import ru.hgd.sdlc.application.execution.service.GateAskService;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
@@ -72,6 +73,7 @@ class WorkerRoleContextTest {
     void workerStartsRuntimeWithoutPublicRoutesOrDataSeeders() {
         assertThat(context.containsBean("runtimeRecoveryInitializer")).isFalse();
         assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+        assertThat(context.getBeansOfType(AgentMcpConfigRenderer.class)).isEmpty();
         assertThat(context.getBeansOfType(SchedulerEngine.class)).isEmpty();
         assertThat(context.getBeansOfType(WorkerSchedulerReceiver.class)).isEmpty();
         assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).isEmpty();
@@ -81,7 +83,7 @@ class WorkerRoleContextTest {
         assertThat(context.containsBean("workerWorkspaceCleanupExecutor")).isTrue();
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
-                .containsExactlyInAnyOrder("acp-deferred-cleanup",
+                .containsExactlyInAnyOrder("acp-deferred-cleanup", "mcp-diagnostic-cleanup",
                         "server-metric-sample", "workspace-cleanup-queue",
                         "worker-heartbeat", "worker-run-queue");
         for (Class<?> service : List.of(AcpProcessLauncher.class, AcpProcessManager.class, AcpDeferredCleanup.class,

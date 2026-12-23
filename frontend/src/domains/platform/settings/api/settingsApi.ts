@@ -20,6 +20,8 @@ import type {
   McpServerPayload,
   McpServerPreview,
   McpServerPreviewPayload,
+  McpDiagnosticPayload,
+  McpDiagnosticResult,
   ServerStateSettings,
   WorkspaceCleanupStatus,
   WorkspaceCleanupQueueStatus,
@@ -285,6 +287,14 @@ export function renderMcpServerPreview(payload: McpServerPreviewPayload, project
   return apiRequest<McpServerPreview>(`${mcpPath(projectId)}/render-preview`, {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export function diagnoseMcpServer(payload: McpDiagnosticPayload, projectId?: string, signal?: AbortSignal): Promise<McpDiagnosticResult> {
+  return apiRequest<McpDiagnosticResult>(`${mcpPath(projectId)}/diagnose`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    signal,
   });
 }
 

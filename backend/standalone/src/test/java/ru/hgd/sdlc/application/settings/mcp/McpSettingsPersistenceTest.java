@@ -16,6 +16,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
@@ -150,8 +151,9 @@ class McpSettingsPersistenceTest {
         Assertions.assertTrue(unavailable.getMessage().contains("MCP secret is unavailable"));
         RunEntity newRun = RunEntity.builder().mcpSnapshotJson(
                 objectMapper.writeValueAsString(snapshots.createSnapshot(flow, "codex", Map.of()))).build();
-        Assertions.assertEquals("after-upgrade",
-                materializer.materialize(newRun, flow, node, workspace, workspace).environment().get("GITHUB_TOKEN"));
+        var server = Assertions.assertInstanceOf(AcpMcpServer.Stdio.class,
+                materializer.materialize(newRun, flow, node, workspace, workspace).getFirst());
+        Assertions.assertEquals(List.of(new AcpMcpServer.Entry("GITHUB_TOKEN", "after-upgrade")), server.env());
         service.delete(updated.id(), updated.resourceVersion());
         Assertions.assertTrue(secretRepository.findByServerId(created.id()).isEmpty());
         Assertions.assertEquals(initialCount, storedSecretCount());
@@ -270,7 +272,7 @@ class McpSettingsPersistenceTest {
     private JsonNode configWithToken(String value) throws Exception {
         return objectMapper.readTree("""
                 {
-                  "connection": { "type": "LOCAL_COMMAND", "command": "npx" },
+                  "connection": { "type": "LOCAL_COMMAND", "command": "echo" },
                   "environment": [
                     { "name": "GITHUB_TOKEN", "value": { "kind": "SECRET", "value": "%s" } }
                   ]

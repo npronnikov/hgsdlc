@@ -1,18 +1,17 @@
 package ru.hgd.sdlc.application.execution.mcp;
 
+import com.fasterxml.jackson.core.JsonPointer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import ru.hgd.sdlc.adapters.plugin.agent.mcp.CodexMcpConfigRenderer;
-import ru.hgd.sdlc.adapters.plugin.agent.mcp.QwenMcpConfigRenderer;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,329 +19,202 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class McpWorkspaceMaterializerTest {
-    private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
+    private final ObjectMapper json = new ObjectMapper().registerModule(new JavaTimeModule());
+    private final UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+    private final Map<UUID, String> secrets = Map.of(first, "first-secret", second, "second-secret");
+    private final McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(json, id -> Optional.ofNullable(secrets.get(id)));
+    @TempDir Path root;
 
-    @TempDir
-    Path tempDir;
-
-    @Test
-    void materializesOnlyCurrentNodeResolvedRefs() throws Exception {
-        McpRunSnapshot snapshot = new McpRunSnapshot(
-                1,
-                Instant.parse("2026-07-21T00:00:00Z"),
-                Map.of(
-                        "github", new McpRunSnapshot.Setting(
-                                McpTransport.STDIO,
-                                objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\"}}"),
-                                List.of()
-                        ),
-                        "docs", new McpRunSnapshot.Setting(
-                                McpTransport.STDIO,
-                                objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"docs-mcp\"}}"),
-                                List.of()
-                        )
-                ),
-                Map.of(
-                        "a", new McpRunSnapshot.NodeBinding(List.of("github"), List.of("github"), List.of()),
-                        "b", new McpRunSnapshot.NodeBinding(List.of("docs"), List.of("docs"), List.of())
-                ),
-                List.of()
-        );
-        RunEntity run = RunEntity.builder()
-                .flowSnapshotJson("{}")
-                .mcpSnapshotJson(objectMapper.writeValueAsString(snapshot))
-                .build();
-        McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
-                objectMapper,
-                List.of(new CodexMcpConfigRenderer())
-        );
-
-        RenderedMcpConfig rendered = materializer.materialize(
-                run,
-                FlowModel.builder().codingAgent("codex").build(),
-                NodeModel.builder().id("a").type("ai").build(),
-                tempDir,
-                tempDir
-        );
-
-        String toml = Files.readString(tempDir.resolve(".codex-home/config.toml"));
-        Assertions.assertTrue(toml.contains("[mcp_servers.github]"));
-        Assertions.assertFalse(toml.contains("docs"));
-        Assertions.assertTrue(rendered.additionalCliArgs().isEmpty());
+    private McpRunSnapshot.Setting local(UUID id) throws Exception {
+        return new McpRunSnapshot.Setting(McpTransport.STDIO, json.readTree("""
+                {"connection":{"type":"LOCAL_COMMAND","command":"echo","args":["a b",""]},
+                 "environment":[{"name":"TOKEN","value":{"kind":"SECRET","secret_id":"%s"}}]}
+                """.formatted(id)), List.of("TOKEN"));
     }
 
-    @Test
-    void materializesQwenSettingsIntoAgentWorkingRoot() throws Exception {
-        Path runWorkspaceRoot = tempDir.resolve("run");
-        Path projectRoot = runWorkspaceRoot.resolve("main");
-        Files.createDirectories(projectRoot);
-        McpRunSnapshot snapshot = new McpRunSnapshot(
-                1,
-                Instant.parse("2026-07-21T00:00:00Z"),
-                Map.of("meta-skill-qwen-coder", new McpRunSnapshot.Setting(
-                        McpTransport.STDIO,
-                        objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\",\"args\":[\"-y\",\"github:Pkadelante/meta_skill_qwen_coder\"]}}"),
-                        List.of()
-                )),
-                Map.of("ai-with-mcp", new McpRunSnapshot.NodeBinding(
-                        List.of("meta-skill-qwen-coder"),
-                        List.of("meta-skill-qwen-coder"),
-                        List.of()
-                )),
-                List.of()
-        );
-        RunEntity run = RunEntity.builder()
-                .flowSnapshotJson("{}")
-                .mcpSnapshotJson(objectMapper.writeValueAsString(snapshot))
-                .build();
-        McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
-                objectMapper,
-                List.of(new QwenMcpConfigRenderer())
-        );
-        Files.createDirectories(runWorkspaceRoot.resolve(".qwen"));
-        Files.writeString(runWorkspaceRoot.resolve(".qwen/settings.json"), """
-                {
-                  "model": "qwen3-coder",
-                  "permissions": { "defaultMode": "acceptEdits" }
-                }
-                """);
-
-        materializer.materialize(
-                run,
-                FlowModel.builder().codingAgent("qwen").build(),
-                NodeModel.builder().id("ai-with-mcp").type("ai").build(),
-                projectRoot,
-                runWorkspaceRoot
-        );
-
-        Assertions.assertTrue(Files.exists(runWorkspaceRoot.resolve(".qwen/settings.json")));
-        Assertions.assertFalse(Files.exists(projectRoot.resolve(".qwen/settings.json")));
-        String settingsJson = Files.readString(runWorkspaceRoot.resolve(".qwen/settings.json"));
-        Assertions.assertTrue(settingsJson.contains("\"model\":\"qwen3-coder\""));
-        Assertions.assertTrue(settingsJson.contains("\"permissions\""));
-        Assertions.assertTrue(settingsJson.contains("\"mcpServers\""));
+    private McpRunSnapshot.Setting remote(String id) throws Exception {
+        return new McpRunSnapshot.Setting(McpTransport.HTTP, json.readTree("""
+                {"connection":{"type":"REMOTE_ENDPOINT","url":"https://demo.test/mcp",
+                 "auth":{"type":"BEARER","token":{"kind":"SECRET","secret_id":"%s"}}},
+                 "headers":[{"name":"X-Label","value":{"kind":"PLAIN","value":"literal"}},
+                            {"name":"X-Api-Key","value":{"kind":"SECRET","secret_id":"%s"}}]}
+                """.formatted(id, first)), List.of());
     }
 
-    @Test
-    void materializedConfigIncludesRequiredLaunchEnvironment() throws Exception {
-        McpRunSnapshot snapshot = new McpRunSnapshot(
-                1,
-                Instant.parse("2026-07-21T00:00:00Z"),
-                Map.of("github", new McpRunSnapshot.Setting(
-                        McpTransport.STDIO,
-                        objectMapper.readTree("""
-                                {
-                                  "connection": {
-                                    "type": "LOCAL_COMMAND",
-                                    "command": "npx"
-                                  },
-                                  "environment": [
-                                    {
-                                      "name": "GITHUB_TOKEN",
-                                      "value": {
-                                        "kind": "SECRET",
-                                        "secret_id": "00000000-0000-0000-0000-000000000001"
-                                      }
-                                    }
-                                  ]
-                                }
-                                """),
-                        List.of("GITHUB_TOKEN")
-                )),
-                Map.of("ai-with-mcp", new McpRunSnapshot.NodeBinding(List.of("github"), List.of("github"), List.of())),
-                List.of()
-        );
-        RunEntity run = RunEntity.builder()
-                .mcpSnapshotJson(objectMapper.writeValueAsString(snapshot))
-                .build();
-        McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
-                objectMapper,
-                List.of(new QwenMcpConfigRenderer()),
-                secretId -> "00000000-0000-0000-0000-000000000001".equals(secretId.toString())
-                        ? java.util.Optional.of("secret")
-                        : java.util.Optional.empty()
-        );
+    private RunEntity run(Map<String, McpRunSnapshot.Setting> settings, List<String> refs) throws Exception {
+        var snapshot = new McpRunSnapshot(1, Instant.now(), settings, Map.of(
+                "build", new McpRunSnapshot.NodeBinding(refs, refs, List.of()),
+                "verify", new McpRunSnapshot.NodeBinding(List.of(), List.of(), List.of())), List.of());
+        return RunEntity.builder().mcpSnapshotJson(json.writeValueAsString(snapshot)).build();
+    }
 
-        RenderedMcpConfig rendered = materializer.materialize(
-                run,
-                FlowModel.builder().codingAgent("qwen").build(),
-                NodeModel.builder().id("ai-with-mcp").type("ai").build(),
-                tempDir,
-                tempDir
-        );
-
-        Assertions.assertEquals(Map.of("GITHUB_TOKEN", "secret"), rendered.environment());
-        Assertions.assertFalse(rendered.fingerprint().isBlank());
+    private List<AcpMcpServer> prepare(String agent, RunEntity run, String node) {
+        return materializer.materialize(run, FlowModel.builder().codingAgent(agent).build(),
+                NodeModel.builder().id(node).type("ai").build(), root.resolve("main"), root);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {
-            "",
-            "not-a-uuid",
-            "00000000-0000-0000-0000-000000000099"
-    })
-    void unavailableSnapshotSecretFailsBeforeConfigIsWritten(String secretId) throws Exception {
-        String idField = secretId.isBlank() ? "" : ", \"secret_id\": \"" + secretId + "\"";
-        McpRunSnapshot snapshot = new McpRunSnapshot(
-                1,
-                Instant.parse("2026-07-21T00:00:00Z"),
-                Map.of("foo-bar", new McpRunSnapshot.Setting(
-                        McpTransport.HTTP,
-                        objectMapper.readTree("""
-                                {
-                                  "server_name": "foo-bar",
-                                  "connection": {
-                                    "type": "REMOTE_ENDPOINT",
-                                    "url": "https://mcp.example.com",
-                                    "auth": {
-                                      "type": "BEARER",
-                                      "token": { "kind": "SECRET" %s }
-                                    }
-                                  }
-                                }
-                                """.formatted(idField)),
-                        List.of()
-                )),
-                Map.of("ai", new McpRunSnapshot.NodeBinding(
-                        List.of("foo-bar"),
-                        List.of("foo-bar"),
-                        List.of()
-                )),
-                List.of()
-        );
-        RunEntity run = RunEntity.builder()
-                .mcpSnapshotJson(objectMapper.writeValueAsString(snapshot))
-                .build();
-        McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
-                objectMapper,
-                List.of(new QwenMcpConfigRenderer()),
-                ignored -> Optional.empty()
-        );
+    @ValueSource(strings = {"qwen", "gigacode", "claude", "codex"})
+    void preparesOnlyResolvedServersAndIsolatesSameNamedVariables(String agent) throws Exception {
+        var run = run(Map.of("a", local(first), "b", local(second), "unused", local(UUID.randomUUID()),
+                "http", remote(second.toString())), List.of("b", "http", "a"));
+        var servers = prepare(agent, run, "build");
+        assertEquals(List.of("b", "http", "a"), servers.stream().map(AcpMcpServer::name).toList());
+        var b = assertInstanceOf(AcpMcpServer.Stdio.class, servers.getFirst());
+        assertTrue(Path.of(b.command()).isAbsolute());
+        assertEquals(List.of("a b", ""), b.args());
+        assertEquals(List.of(new AcpMcpServer.Entry("TOKEN", "second-secret")), b.env());
+        assertEquals("first-secret", ((AcpMcpServer.Stdio) servers.getLast()).env().getFirst().value());
+        var http = assertInstanceOf(AcpMcpServer.Http.class, servers.get(1));
+        assertEquals("https://demo.test/mcp", http.url());
+        assertEquals(List.of("Bearer second-secret", "literal", "first-secret"),
+                http.headers().stream().map(AcpMcpServer.Entry::value).toList());
+        assertFalse(servers.toString().contains("-secret"));
+        assertFalse(run.getMcpSnapshotJson().contains("-secret"));
+        assertTrue(prepare(agent, run, "verify").isEmpty());
+        assertTrue(prepare(agent, RunEntity.builder().build(), "build").isEmpty());
+        assertFalse(Files.exists(root.resolve(".hgsdlc/mcp/claude-mcp.json")));
+        assertFalse(Files.exists(root.resolve("." + agent + "/settings.json")));
+        if (agent.equals("codex")) {
+            assertEquals("[features]\nmulti_agent = true\n", Files.readString(root.resolve(".codex-home/config.toml")));
+        }
+    }
 
-        ru.hgd.sdlc.domain.shared.ValidationException ex = Assertions.assertThrows(
-                ru.hgd.sdlc.domain.shared.ValidationException.class,
-                () -> materializer.materialize(
-                        run,
-                        FlowModel.builder().codingAgent("qwen").build(),
-                        NodeModel.builder().id("ai").type("ai").build(),
-                        tempDir,
-                        tempDir
-                )
-        );
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode"})
+    void removesStaleWorkspaceServersWhilePreservingProviderAndPermissions(String agent) throws Exception {
+        var settings = Files.createDirectories(root.resolve("." + agent)).resolve("settings.json");
+        Files.writeString(settings, """
+                {"model":"configured","permissions":{"defaultMode":"acceptEdits"},
+                 "mcpServers":{"old":{"command":"obsolete"}},"mcp":{"allowed":["old"]}}
+                """);
+        prepare(agent, run(Map.of("a", local(first)), List.of("a")), "build");
+        assertEquals(json.readTree("""
+                {"model":"configured","permissions":{"defaultMode":"acceptEdits"}}
+                """), json.readTree(settings.toFile()));
+    }
 
-        Assertions.assertTrue(ex.getMessage().contains("foo-bar"));
-        Assertions.assertTrue(ex.getMessage().contains("auth:bearer"));
-        Assertions.assertFalse(Files.exists(tempDir.resolve(".qwen/settings.json")));
+    @ParameterizedTest
+    @ValueSource(strings = {"environment", "headers", "authorization"})
+    void rejectsLegacySnapshotEntriesThatCollideAfterNormalization(String field) throws Exception {
+        var setting = field.equals("environment") ? local(first) : remote(second.toString());
+        switch (field) {
+            case "headers" -> setting.config().withObject("/headers/0").put("name", " x-api-key ");
+            case "authorization" -> setting.config().withObject("/headers/0").put("name", " AUTHORIZATION ");
+            default -> {
+                setting.config().withObject("/environment/0").put("name", " PATH ");
+                setting.config().withArray(JsonPointer.compile("/environment")).addObject().put("name", "PATH")
+                        .putObject("value").put("kind", "PLAIN").put("value", "missing");
+            }
+        }
+        var run = run(Map.of("docs", setting), List.of("docs"));
+        var error = assertThrows(ValidationException.class, () -> prepare("qwen", run, "build"));
+        assertTrue(error.getMessage().contains("Conflicting"));
     }
 
     @Test
-    void normalizedServerNameCollisionKeepsHttpSecretsIsolated() throws Exception {
-        McpRunSnapshot snapshot = new McpRunSnapshot(
-                1,
-                Instant.parse("2026-07-21T00:00:00Z"),
-                Map.of(
-                        "foo-bar", httpBearerSetting("foo-bar", "00000000-0000-0000-0000-000000000001"),
-                        "foo_bar", httpBearerSetting("foo_bar", "00000000-0000-0000-0000-000000000002")
-                ),
-                Map.of("ai", new McpRunSnapshot.NodeBinding(
-                        List.of("foo-bar", "foo_bar"),
-                        List.of("foo-bar", "foo_bar"),
-                        List.of()
-                )),
-                List.of()
-        );
-        RunEntity run = RunEntity.builder()
-                .mcpSnapshotJson(objectMapper.writeValueAsString(snapshot))
-                .build();
-        McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
-                objectMapper,
-                List.of(new QwenMcpConfigRenderer()),
-                secretId -> Optional.of(switch (secretId.toString()) {
-                    case "00000000-0000-0000-0000-000000000001" -> "first-secret";
-                    case "00000000-0000-0000-0000-000000000002" -> "second-secret";
-                    default -> throw new AssertionError("Unexpected secret id: " + secretId);
-                })
-        );
-
-        RenderedMcpConfig rendered = materializer.materialize(
-                run,
-                FlowModel.builder().codingAgent("qwen").build(),
-                NodeModel.builder().id("ai").type("ai").build(),
-                tempDir,
-                tempDir
-        );
-
-        Assertions.assertEquals(Map.of(
-                "MCP_SECRET_00000000000000000000000000000001", "first-secret",
-                "MCP_SECRET_00000000000000000000000000000002", "second-secret"
-        ), rendered.environment());
-        String settingsJson = Files.readString(tempDir.resolve(".qwen/settings.json"));
-        Assertions.assertTrue(settingsJson.contains("${MCP_SECRET_00000000000000000000000000000001}"));
-        Assertions.assertTrue(settingsJson.contains("${MCP_SECRET_00000000000000000000000000000002}"));
+    void normalizesLegacyBearerAndEntryNamesInRunSnapshots() throws Exception {
+        var remote = remote(first.toString());
+        remote.config().withObject("/connection/auth").put("type", " bearer ");
+        remote.config().withObject("/headers/0").put("name", " X-Label ");
+        var local = local(first);
+        local.config().withObject("/environment/0").put("name", " TOKEN ");
+        var run = run(Map.of("docs", remote, "tools", local), List.of("docs", "tools"));
+        var servers = prepare("qwen", run, "build");
+        var headers = assertInstanceOf(AcpMcpServer.Http.class, servers.getFirst()).headers();
+        assertEquals(new AcpMcpServer.Entry("Authorization", "Bearer first-secret"), headers.getFirst());
+        assertEquals("X-Label", headers.get(1).name());
+        assertEquals("TOKEN", assertInstanceOf(AcpMcpServer.Stdio.class, servers.getLast()).env().getFirst().name());
     }
 
     @Test
-    void materializesCodexConfigIntoAgentWorkingRoot() throws Exception {
-        Path runWorkspaceRoot = tempDir.resolve("run");
-        Path projectRoot = runWorkspaceRoot.resolve("main");
-        Files.createDirectories(projectRoot);
-        McpRunSnapshot snapshot = new McpRunSnapshot(
-                1,
-                Instant.parse("2026-07-21T00:00:00Z"),
-                Map.of("github", new McpRunSnapshot.Setting(
-                        McpTransport.STDIO,
-                        objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\",\"args\":[\"-y\",\"@modelcontextprotocol/server-github\"]}}"),
-                        List.of()
-                )),
-                Map.of("ai-with-mcp", new McpRunSnapshot.NodeBinding(
-                        List.of("github"),
-                        List.of("github"),
-                        List.of()
-                )),
-                List.of()
-        );
-        RunEntity run = RunEntity.builder()
-                .flowSnapshotJson("{}")
-                .mcpSnapshotJson(objectMapper.writeValueAsString(snapshot))
-                .build();
-        McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
-                objectMapper,
-                List.of(new CodexMcpConfigRenderer())
-        );
+    void acceptsLegacyHttpUrlOnlyWhenItMatchesTheEndpoint() throws Exception {
+        var setting = remote(first.toString());
+        var connection = setting.config().withObject("/connection");
+        connection.put("httpUrl", connection.path("url").asText());
+        var valid = run(Map.of("docs", setting), List.of("docs"));
+        var server = assertInstanceOf(AcpMcpServer.Http.class, prepare("claude", valid, "build").getFirst());
+        assertEquals("https://demo.test/mcp", server.url());
 
-        RenderedMcpConfig rendered = materializer.materialize(
-                run,
-                FlowModel.builder().codingAgent("codex").build(),
-                NodeModel.builder().id("ai-with-mcp").type("ai").build(),
-                projectRoot,
-                runWorkspaceRoot
-        );
-
-        Assertions.assertTrue(Files.exists(runWorkspaceRoot.resolve(".codex-home/config.toml")));
-        Assertions.assertFalse(Files.exists(projectRoot.resolve(".codex-home/config.toml")));
-        Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".codex/config.toml")));
-        Assertions.assertTrue(rendered.additionalCliArgs().isEmpty());
+        connection.put("httpUrl", "https://other.test/mcp");
+        var invalid = run(Map.of("docs", setting), List.of("docs"));
+        var failure = assertThrows(ValidationException.class, () -> prepare("claude", invalid, "build"));
+        assertTrue(failure.getMessage().contains("connection.httpUrl"));
     }
 
-    private McpRunSnapshot.Setting httpBearerSetting(String serverName, String secretId) throws Exception {
-        return new McpRunSnapshot.Setting(
-                McpTransport.HTTP,
-                objectMapper.readTree("""
-                        {
-                          "server_name": "%s",
-                          "connection": {
-                            "type": "REMOTE_ENDPOINT",
-                            "url": "https://mcp.example.com/%s",
-                            "auth": {
-                              "type": "BEARER",
-                              "token": { "kind": "SECRET", "secret_id": "%s" }
-                            }
-                          }
-                        }
-                        """.formatted(serverName, serverName, secretId)),
-                List.of()
-        );
+    @ParameterizedTest
+    @ValueSource(strings = {"absolute", "relative", "empty"})
+    void resolvesBareCommandUsingServerPathAndChildWorkingDirectory(String entry) throws Exception {
+        Path cwd = Files.createDirectories(root.resolve("main/tools"));
+        Path bin = entry.equals("empty") ? cwd : Files.createDirectories(cwd.resolve("our bin"));
+        Path executable = Files.writeString(bin.resolve("echo"), "#!/bin/sh\npwd\n");
+        assertTrue(executable.toFile().setExecutable(true));
+        String path = "missing" + java.io.File.pathSeparator
+                + (entry.equals("absolute") ? bin.toString() : cwd.relativize(bin).toString());
+        var setting = local(first);
+        setting.config().withObject("/connection").put("cwd", "${PROJECT_ROOT}/tools");
+        var environment = setting.config().withObject("/environment/0");
+        environment.put("name", "PATH").putObject("value").put("kind", "PLAIN").put("value", path);
+        var run = run(Map.of("demo", setting), List.of("demo"));
+        var server = assertInstanceOf(AcpMcpServer.Stdio.class, prepare("qwen", run, "build").getFirst());
+        assertTrue(Path.of(server.command()).isAbsolute());
+        assertTrue(server.args().contains(executable.toString()));
+        assertEquals(path, server.env().getFirst().value());
+    }
+
+    @Test
+    void explicitServerPathNeverFallsBackToWorkerPathOrExposesInvalidInput() throws Exception {
+        var setting = local(first);
+        var environment = setting.config().withObject("/environment/0");
+        environment.put("name", " PATH ").putObject("value").put("kind", "PLAIN").put("value", "missing");
+        var missing = run(Map.of("demo", setting), List.of("demo"));
+        var failure = assertThrows(ValidationException.class, () -> prepare("qwen", missing, "build"));
+        assertTrue(failure.getMessage().contains("Executable not found"));
+
+        environment.withObject("/value").put("value", "private-path\0invalid");
+        var invalid = run(Map.of("demo", setting), List.of("demo"));
+        var rejected = assertThrows(ValidationException.class, () -> prepare("qwen", invalid, "build"));
+        assertFalse(rejected.getMessage().contains("private-path"));
+        assertNull(rejected.getCause());
+    }
+
+    @Test
+    void stdioWorkingDirectoryAppliesOnlyToTheChildAndArgsRemainLiteral() throws Exception {
+        var dir = Files.createDirectories(root.resolve("main/tools with spaces"));
+        var setting = new McpRunSnapshot.Setting(McpTransport.STDIO, json.readTree("""
+                {"connection":{"command":"pwd","cwd":"${PROJECT_ROOT}/tools with spaces","type":"LOCAL_COMMAND"}}
+                """), List.of());
+        var server = (AcpMcpServer.Stdio) prepare("codex", run(Map.of("pwd", setting), List.of("pwd")), "build").getFirst();
+        var command = new java.util.ArrayList<>(List.of(server.command()));
+        command.addAll(server.args());
+        var process = new ProcessBuilder(command).directory(root.toFile()).start();
+        assertEquals(0, process.waitFor());
+        assertEquals(dir.toRealPath().toString(), process.inputReader().readLine());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "not-a-uuid", "00000000-0000-0000-0000-000000000099"})
+    void unavailableSecretFailsBeforeWritingSettings(String id) throws Exception {
+        var run = run(Map.of("docs", remote(id)), List.of("docs"));
+        var failure = assertThrows(ValidationException.class, () -> prepare("codex", run, "build"));
+        assertTrue(failure.getMessage().contains("docs"));
+        assertTrue(failure.getMessage().contains("auth:bearer"));
+        assertFalse(Files.exists(root.resolve(".codex-home/config.toml")));
+    }
+
+    @Test
+    void failsForMissingSettingsAndUnrepresentableOptions() throws Exception {
+        var missing = run(Map.of(), List.of("absent"));
+        assertThrows(ValidationException.class, () -> prepare("claude", missing, "build"));
+        var setting = local(first);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) setting.config().get("connection")).put("timeout", 10);
+        var unsupported = run(Map.of("demo", setting), List.of("demo"));
+        var failure = assertThrows(ValidationException.class, () -> prepare("qwen", unsupported, "build"));
+        assertTrue(failure.getMessage().contains("connection.timeout"));
     }
 }

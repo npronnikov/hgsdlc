@@ -1,13 +1,19 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
 
@@ -37,6 +43,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AcpClientSideConnectionTest {
@@ -223,6 +230,96 @@ class AcpClientSideConnectionTest {
 
             process.waitFor();
             assertEquals(kept, connection.takeStderrTail());
+        }
+    }
+
+    @Test
+    void passesTypedMcpServersOnNewAndLoadWithoutChangingSessionResults() throws Exception {
+        var process = new ScriptedAcpProcess(objectMapper, List.of(
+                """
+                {"protocolVersion":1,"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true}}}
+                """,
+                """
+                {"sessionId":"s1","models":{"currentModelId":"fixture-token"}}
+                """,
+                "{}"));
+        List<AcpMcpServer> servers = List.of(
+                new AcpMcpServer.Stdio("local", "node", List.of("test server.js", ""),
+                        List.of(new AcpMcpServer.Entry("TOKEN", "fixture-token"))),
+                new AcpMcpServer.Http("remote", "https://demo.test/mcp",
+                        List.of(new AcpMcpServer.Entry("Authorization", "Bearer http-fixture"))));
+        var timeout = Duration.ofSeconds(2);
+        try (var connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            connection.initialize(timeout);
+            var session = connection.newSession(workspaceRoot, servers, timeout);
+            assertEquals("fixture-token", session.models().currentModelId());
+            connection.loadSession(workspaceRoot, session.sessionId(), servers, timeout);
+        }
+        process.assertNoFailure();
+        assertEquals("session/new", process.method(1));
+        assertEquals("session/load", process.method(2));
+        assertEquals("s1", process.param(2, "sessionId").asText());
+        var expected = objectMapper.readTree("""
+                [{"name":"local","command":"node","args":["test server.js",""],"env":[{"name":"TOKEN","value":"fixture-token"}]},
+                 {"name":"remote","type":"http","url":"https://demo.test/mcp",
+                  "headers":[{"name":"Authorization","value":"Bearer http-fixture"}]}]
+                """);
+        assertEquals(expected, process.param(1, "mcpServers"));
+        assertEquals(expected, process.param(2, "mcpServers"));
+    }
+
+    @Test
+    void checksMcpCapabilitiesBeforeSendingAndKeepsEmptySessionsCompatible() throws Exception {
+        var process = new ScriptedAcpProcess(objectMapper, List.of(
+                """
+                {"protocolVersion":1,"agentCapabilities":{"loadSession":false,"mcpCapabilities":{"http":false}}}
+                """,
+                "{\"sessionId\":\"s1\"}", "{}"));
+        var timeout = Duration.ofSeconds(2);
+        try (var connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            connection.initialize(timeout);
+            var http = new AcpMcpServer.Http("remote", "https://demo.test/mcp", List.of());
+            var stdio = new AcpMcpServer.Stdio("local", "node", List.of(), List.of());
+            assertEquals("MCP_CONFIG_MATERIALIZATION_FAILED", assertThrows(AcpRuntimeException.class,
+                    () -> connection.newSession(workspaceRoot, List.of(stdio, http), timeout)).getErrorCode());
+            assertEquals("MCP_CONFIG_MATERIALIZATION_FAILED", assertThrows(AcpRuntimeException.class,
+                    () -> connection.loadSession(workspaceRoot, "s1", List.of(stdio), timeout)).getErrorCode());
+            connection.newSession(workspaceRoot, timeout);
+            connection.loadSession(workspaceRoot, "s1", timeout);
+        }
+        process.assertNoFailure();
+        assertEquals(3, process.requests().size());
+        assertEquals(objectMapper.createArrayNode(), process.param(1, "mcpServers"));
+        assertEquals(objectMapper.createArrayNode(), process.param(2, "mcpServers"));
+    }
+
+    @Test
+    void masksReflectedMcpCredentialsInErrorsStderrAndMalformedFrameLogs() throws Exception {
+        var logger = (Logger) LoggerFactory.getLogger(AcpJsonRpcClient.class);
+        var previous = logger.getLevel();
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        logger.setLevel(Level.DEBUG);
+        var process = new ErrorAcpProcess(objectMapper);
+        try (var connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            var stdio = new AcpMcpServer.Stdio("local", "node", List.of(),
+                    List.of(new AcpMcpServer.Entry("TOKEN", "fixture-secret\"quoted")));
+            var failure = assertThrows(AcpRuntimeException.class,
+                    () -> connection.newSession(workspaceRoot, List.of(stdio), Duration.ofSeconds(2)));
+            process.assertNoFailure();
+            assertEquals("ACP_REQUEST_FAILED", failure.getErrorCode());
+            assertTrue(failure.getMessage().contains("session unavailable"));
+            assertFalse(failure.getMessage().contains("fixture-secret"));
+            assertFalse(failure.getDetails().toString().contains("fixture-secret"));
+            assertTrue(failure.getDetails().get("agent_error_data").toString().contains("[REDACTED]"));
+            assertEquals("failure: [REDACTED]", connection.takeStderrTail());
+            assertTrue(events.list.stream().noneMatch(event ->
+                    event.getFormattedMessage().contains("fixture-secret") || event.getThrowableProxy() != null));
+        } finally {
+            logger.setLevel(previous);
+            logger.detachAppender(events);
+            events.stop();
         }
     }
 
@@ -862,7 +959,8 @@ class AcpClientSideConnectionTest {
         private final PipedInputStream clientInput = new PipedInputStream(agentToClient);
         private final PipedOutputStream clientToAgent = new PipedOutputStream();
         private final PipedInputStream agentInput = new PipedInputStream(clientToAgent);
-        private final InputStream stderr = new ByteArrayInputStream(new byte[0]);
+        private final PipedInputStream stderr = new PipedInputStream();
+        private final PipedOutputStream stderrSink = new PipedOutputStream(stderr);
         private final AtomicReference<Throwable> failure = new AtomicReference<>();
         private final Thread agentThread;
         private volatile boolean alive = true;
@@ -875,12 +973,22 @@ class AcpClientSideConnectionTest {
         }
 
         private void serveError() {
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(agentInput, StandardCharsets.UTF_8));
+            try (stderrSink;
+                 BufferedReader reader = new BufferedReader(new InputStreamReader(agentInput, StandardCharsets.UTF_8));
                  BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(agentToClient, StandardCharsets.UTF_8))) {
                 String line = reader.readLine();
                 JsonNode request = objectMapper.readTree(line);
                 long id = request.path("id").asLong();
-                writeLine(writer, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"error\":{\"code\":-32000,\"message\":\"session unavailable\"}}");
+                var response = objectMapper.createObjectNode().put("jsonrpc", "2.0").put("id", id);
+                var error = response.putObject("error").put("code", -32000).put("message", "session unavailable");
+                var value = request.at("/params/mcpServers/0/env/0/value").textValue();
+                if (value != null) {
+                    stderrSink.write(("failure: " + value + "\n").getBytes(StandardCharsets.UTF_8));
+                    writeLine(writer, "not-json " + value);
+                    error.put("message", "session unavailable: " + value);
+                    error.set("data", request.get("params"));
+                }
+                writeLine(writer, response.toString());
             } catch (Throwable ex) {
                 failure.set(ex);
             } finally {

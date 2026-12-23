@@ -6,6 +6,7 @@ import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretRepositoryIm
 import ru.hgd.sdlc.adapters.rest.settings.CatalogRepairController;
 import ru.hgd.sdlc.adapters.rest.settings.CodingAgentModelsController;
 import ru.hgd.sdlc.adapters.rest.settings.FirstRunSetupController;
+import ru.hgd.sdlc.adapters.rest.settings.McpDiagnosticsController;
 import ru.hgd.sdlc.adapters.rest.settings.McpSettingsController;
 import ru.hgd.sdlc.adapters.rest.settings.ProjectMcpSettingsController;
 import ru.hgd.sdlc.adapters.rest.settings.ScmProviderSettingsController;
@@ -38,7 +39,8 @@ import ru.hgd.sdlc.application.settings.mcp.McpSettingsValidator;
         FirstRunSetupController.class, FirstRunSetupQuery.class, FirstRunDefaultModel.class, FirstRunCatalogReaderImpl.class,
         CodingAgentModelsController.class, ApiWorkerModelCatalogConfiguration.class,
         AgentWorkspaceSettings.class, AgentTemplateLoader.class, SettingsNormalizer.class, SettingsWriteOperations.class,
-        McpSettingsController.class, ProjectMcpSettingsController.class, McpRendererConfiguration.class,
+        McpSettingsController.class, ProjectMcpSettingsController.class, McpDiagnosticsController.class,
+        McpRendererConfiguration.class,
         McpSettingsService.class, McpSettingsNormalizer.class, McpSettingsValidator.class, McpSecretNameExtractor.class,
         McpServerPreviewService.class, McpServerSecretRepositoryImpl.class,
         ScmProviderSettingsController.class, ScmProviderConfigService.class, CatalogDestinationChangeGuard.class})

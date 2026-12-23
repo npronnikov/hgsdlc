@@ -138,6 +138,27 @@ class RunWorkspaceBootstrapTest {
         );
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"qwen", "gigacode"})
+    void runtimeTemplateDoesNotWriteWorkspaceMcpServers(String agent) throws Exception {
+        var settings = Mockito.mock(AgentWorkspaceSettings.class);
+        Mockito.when(settings.isRuntimeAgentSettingsJsonEnabled(agent)).thenReturn(true);
+        Mockito.when(settings.getRuntimeAgentSettingsJson(agent)).thenReturn("""
+                {"mode":"runtime","mcpServers":{"legacy":{"command":"obsolete"}},"mcp":{"allowed":["legacy"]}}
+                """);
+        var workspace = new DefaultWorkspaceAdapter();
+        var fs = new WorkspaceFs(workspace);
+        var mapper = new ObjectMapper();
+        var bootstrap = new RunWorkspaceBootstrap(Mockito.mock(WorkBranchService.class), settings, fs, workspace,
+                Mockito.mock(ProjectRepository.class), Mockito.mock(AuditTxService.class), new JsonPayloads(mapper),
+                mapper, new RunWorkspacePaths(tempDir::toString, fs), Mockito.mock(RunRepositoryWorkspaceService.class),
+                Mockito.mock(RunRepositoryRepository.class), new RepositoryRulesBootstrapSection());
+
+        var file = bootstrap.materializeAgentSettingsJson(agent, tempDir);
+
+        Assertions.assertEquals(mapper.readTree("{\"mode\":\"runtime\"}"), mapper.readTree(file.toFile()));
+    }
+
     @Test
     void checkoutBootstrapDoesNotTransitionWorkspaceIntoAgentRuntimeView() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();

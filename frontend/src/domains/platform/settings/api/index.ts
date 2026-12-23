@@ -25,6 +25,7 @@ export {
   listMcpServers,
   createMcpServer,
   renderMcpServerPreview,
+  diagnoseMcpServer,
   updateMcpServer,
   setMcpServerEnabled,
   deleteMcpServer,

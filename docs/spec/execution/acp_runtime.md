@@ -52,6 +52,28 @@ The shared model catalog is valid for 24 hours by default. Reading an expired
 or missing catalog triggers one worker probe for the agent, shared by concurrent
 readers. The worker publishes the new snapshot after a successful probe.
 
+## MCP servers for AI nodes
+
+For Claude, Codex, Qwen and GigaCode the worker sends the current node's
+`resolved_refs` from the Run snapshot as `mcpServers` in both
+[ACP session requests](https://agentclientprotocol.com/protocol/v1/session-setup).
+The list is empty for a node without servers. A retry or clarification that
+loads the session sends the node's list again. Each STDIO server receives its
+own environment and each HTTP server receives its own headers. The worker
+resolves secrets in memory. Server settings never become agent launch arguments,
+agent environment overrides or workspace configuration files.
+
+The worker resolves STDIO commands to absolute paths. For a server with its
+own working directory, it uses `/usr/bin/env -C` to change the directory for
+that child only. Unsupported connection options fail the attempt before the
+prompt. A node requiring HTTP needs an agent that advertises HTTP MCP support.
+
+A process can host separate sessions with different server lists. Adjacent
+nodes sharing one session must use the same list because a live agent may
+retain its original servers on `session/load`. Agent profiles can contribute
+additional servers independently of the Run. Use a worker profile without
+global MCP servers to keep those tools out of the session.
+
 ## AI completion (ACP v1)
 
 `session/prompt` returning `end_turn` does not by itself finish an AI node. The

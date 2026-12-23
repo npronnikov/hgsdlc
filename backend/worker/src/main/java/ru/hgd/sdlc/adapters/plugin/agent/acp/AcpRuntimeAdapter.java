@@ -154,17 +154,14 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         AcpRunProcess process = processManager.ensureRunProcess(
                 request.run(),
                 request.codingAgent(),
-                request.additionalCliArgs(),
-                request.environment(),
-                request.mcpConfigFingerprint(),
                 request.stderrPath()
         );
         AcpClientSideConnection connection = process.connection();
         try {
             Duration sessionOpTimeout = nodeTurnTimeout(request);
             AcpClientSideConnection.SessionResult session = operation == AcpSessionOperation.LOAD_SESSION
-                    ? connection.loadSession(request.runWorkspaceRoot(), sessionIdRef.get(), sessionOpTimeout)
-                    : connection.newSession(request.runWorkspaceRoot(), sessionOpTimeout);
+                    ? connection.loadSession(request.runWorkspaceRoot(), sessionIdRef.get(), request.mcpServers(), sessionOpTimeout)
+                    : connection.newSession(request.runWorkspaceRoot(), request.mcpServers(), sessionOpTimeout);
             sessionIdRef.set(session.sessionId());
             if (request.clarificationTurn() != null) {
                 if (isReplyTurn(request) && !request.sessionId().equals(session.sessionId())) {
@@ -211,7 +208,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         return new NodeTurnRequest(previous.run(), previous.node(), previous.execution(), previous.codingAgent(),
                 previous.runWorkspaceRoot(), null, previous.stdoutPath(), previous.stderrPath(), previous.requestedModel(),
                 previous.sessionMode(), AcpSessionOperation.LOAD_SESSION, sessionId, "explicit", "retry_continuation",
-                previous.additionalCliArgs(), previous.environment(), previous.mcpConfigFingerprint(),
+                previous.mcpServers(),
                 previous.readOnlyRoots(), new TurnContinuation(turn.turnNo(), turn.deadlineNanos(), turn.reply(),
                         ignored -> {}));
     }
@@ -282,9 +279,6 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         AcpRunProcess process = processManager.ensureRunProcess(
                 request.run(),
                 request.codingAgent(),
-                List.of(),
-                Map.of(),
-                "",
                 request.stderrPath()
         );
         AcpClientSideConnection connection = process.connection();

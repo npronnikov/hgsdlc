@@ -11,7 +11,6 @@ import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /** Creates the transient execution context for the Worker's isolated Final Judge ACP turn. */
@@ -33,6 +32,6 @@ public class BenchmarkJudgeAcpTurn {
         return acp.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(judgeRun, judgeNode, execution,
                 request.codingAgent(), request.root(), request.promptFile(), request.stdoutFile(), request.stderrFile(),
                 request.model(), AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, AcpSessionOperation.NEW_SESSION,
-                null, null, null, List.of(), Map.of(), "", request.readOnlyRoots()));
+                null, null, null, List.of(), request.readOnlyRoots(), null));
     }
 }

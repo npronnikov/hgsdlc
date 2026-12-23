@@ -189,6 +189,7 @@ export const systemJobCatalog: SystemJobDefinition[] = [
   scheduled('scheduler-worker-sync', 'workers', 'control-plane',
     deployment('hgsdlc.scheduler.worker-sync-interval', 'HGSDLC_SCHEDULER_WORKER_SYNC_INTERVAL', '30s', 'duration'), initial('0')),
   local('acp-deferred-cleanup', 'workers', fixed('period', '60', 'seconds'), initial('60')),
+  local('mcp-diagnostic-cleanup', 'workers', fixed('period', '1', 'hours'), initial('0')),
   local('workspace-cleanup-queue', 'data', fixed('period', '120', 'seconds'), initial('0')),
   scheduled('run-retention-purge', 'data', 'control-plane',
     ui('period', 'workspace_cleanup_cron', '0 0 3 * * *', 'cron', 'workspace'),

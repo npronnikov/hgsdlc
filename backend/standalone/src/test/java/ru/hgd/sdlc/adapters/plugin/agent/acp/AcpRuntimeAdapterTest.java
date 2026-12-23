@@ -10,6 +10,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
+import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
@@ -25,7 +27,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 class AcpRuntimeAdapterTest {
@@ -52,7 +53,7 @@ class AcpRuntimeAdapterTest {
                 Instant.parse("2026-07-16T00:00:00Z"),
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-16T00:00:01Z"))
         );
-        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", List.of(), Map.of(), "", null)).thenReturn(runProcess);
+        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", null)).thenReturn(runProcess);
         Mockito.when(connection.loadSession(Mockito.eq(tempDir), Mockito.eq("session-1"), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
@@ -94,8 +95,8 @@ class AcpRuntimeAdapterTest {
         Path stderrLog = tempDir.resolve("agent.stderr.log");
         Path promptPath = tempDir.resolve("agent.prompt.md");
         Files.writeString(promptPath, "do work");
-        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", List.of(), Map.of(), "", stderrLog)).thenReturn(runProcess);
-        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.any(Duration.class)))
+        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", stderrLog)).thenReturn(runProcess);
+        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.eq(List.of()), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("s1", null));
         Mockito.when(connection.prompt(
                         Mockito.eq("s1"),
@@ -108,10 +109,42 @@ class AcpRuntimeAdapterTest {
 
         AcpTurnResult result = adapter.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(
                 AcpRuntimeSnapshots.run(run), null, null, "claude", tempDir, promptPath, tempDir.resolve("agent.stdout.log"), stderrLog,
-                null, null, null, null, null, null, List.of(), Map.of(), ""));
+                null, null, null, null, null, null, List.of(), List.of(), null));
 
         Assertions.assertEquals("ok", result.text());
         Assertions.assertEquals("fatal: agent crashed\n", Files.readString(stderrLog));
+    }
+
+    @Test
+    void retryLoadsTheSameNodeServersInTheReplacementProcess() throws Exception {
+        var manager = Mockito.mock(AcpProcessManager.class);
+        var properties = new AcpSessionResumeProperties();
+        properties.setInitialBackoff(Duration.ZERO);
+        properties.setMaxAttempts(2);
+        var adapter = new AcpRuntimeAdapter(manager, settingsService(), new ObjectMapper(), properties);
+        var first = Mockito.mock(AcpClientSideConnection.class);
+        var second = Mockito.mock(AcpClientSideConnection.class);
+        var run = RunEntity.builder().id(UUID.randomUUID()).build();
+        var prompt = Files.writeString(tempDir.resolve("prompt.md"), "do work");
+        var servers = List.<AcpMcpServer>of(new AcpMcpServer.Http("issues", "https://example.test/mcp", List.of()));
+        var request = new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), null, null, "claude",
+                tempDir, prompt, tempDir.resolve("stdout.log"), null, null, null, AcpSessionOperation.NEW_SESSION,
+                null, null, null, servers, List.of(), null);
+        Mockito.when(manager.ensureRunProcess(request.run(), "claude", null))
+                .thenReturn(runProcess(run, first), runProcess(run, second));
+        var session = new AcpClientSideConnection.SessionResult("s1", null);
+        Mockito.when(first.newSession(tempDir, servers, Duration.ofSeconds(30))).thenReturn(session);
+        Mockito.when(first.prompt(Mockito.eq("s1"), Mockito.eq("do work"), Mockito.eq(AcpTurnPolicy.AI_NODE),
+                Mockito.any(AcpTurnListener.class), Mockito.any(Duration.class)))
+                .thenThrow(new AcpRuntimeException("ACP_REQUEST_FAILED", "interrupted"));
+        Mockito.when(second.loadSession(tempDir, "s1", servers, Duration.ofSeconds(30))).thenReturn(session);
+        Mockito.when(second.prompt(Mockito.eq("s1"), Mockito.eq("do work"), Mockito.eq(AcpTurnPolicy.AI_NODE),
+                Mockito.any(AcpTurnListener.class), Mockito.any(Duration.class)))
+                .thenReturn(new AcpClientSideConnection.PromptTurnResult("end_turn", "ok"));
+
+        Assertions.assertEquals("ok", adapter.executeNodeTurn(request).text());
+        Mockito.verify(first).newSession(tempDir, servers, Duration.ofSeconds(30));
+        Mockito.verify(second).loadSession(tempDir, "s1", servers, Duration.ofSeconds(30));
     }
 
     @Test
@@ -123,9 +156,9 @@ class AcpRuntimeAdapterTest {
         var process = runProcess(run, connection);
         Path promptPath = Files.writeString(tempDir.resolve("prompt.md"), "do work");
         var request = new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), null, null, "qwen", tempDir, promptPath,
-                tempDir.resolve("stdout.log"), null, "model-a", null, null, null, null, null, List.of(), Map.of(), "");
-        Mockito.when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", List.of(), Map.of(), "", null)).thenReturn(process);
-        Mockito.when(connection.newSession(tempDir, Duration.ofSeconds(30))).thenReturn(
+                tempDir.resolve("stdout.log"), null, "model-a", null, null, null, null, null, List.of(), List.of(), null);
+        Mockito.when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", null)).thenReturn(process);
+        Mockito.when(connection.newSession(tempDir, List.of(), Duration.ofSeconds(30))).thenReturn(
                 new AcpClientSideConnection.SessionResult("session-1",
                         new AcpClientSideConnection.SessionModelState(
                                 List.of(new AcpClientSideConnection.ModelInfo("model-a", "Model A", null)), "model-a")));
@@ -137,7 +170,7 @@ class AcpRuntimeAdapterTest {
         try (var prepared = adapter.prepareNodeTurn(request)) {
             Assertions.assertEquals("session-1", prepared.sessionId());
             Assertions.assertEquals("model-a", prepared.modelSelection().effectiveModel());
-            Mockito.verify(connection).newSession(tempDir, Duration.ofSeconds(30));
+            Mockito.verify(connection).newSession(tempDir, List.of(), Duration.ofSeconds(30));
             Mockito.verifyNoMoreInteractions(connection);
             Mockito.verify(manager, Mockito.never()).beginPreparedPrompt(process);
 
@@ -157,9 +190,9 @@ class AcpRuntimeAdapterTest {
         var process = runProcess(run, connection);
         Path promptPath = Files.writeString(tempDir.resolve("prompt.md"), "make a change");
         var request = new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), null, null, "qwen", tempDir, promptPath,
-                tempDir.resolve("stdout.log"), null, null, null, null, null, null, null, List.of(), Map.of(), "");
-        Mockito.when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", List.of(), Map.of(), "", null)).thenReturn(process);
-        Mockito.when(connection.newSession(tempDir, Duration.ofSeconds(30)))
+                tempDir.resolve("stdout.log"), null, null, null, null, null, null, null, List.of(), List.of(), null);
+        Mockito.when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", null)).thenReturn(process);
+        Mockito.when(connection.newSession(tempDir, List.of(), Duration.ofSeconds(30)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
         Mockito.when(manager.beginPreparedPrompt(process)).thenReturn(true);
         Mockito.when(connection.prompt(Mockito.eq("session-1"), Mockito.anyString(), Mockito.eq(AcpTurnPolicy.AI_NODE),
@@ -176,9 +209,9 @@ class AcpRuntimeAdapterTest {
             Assertions.assertEquals("ok", adapter.prompt(followup).text());
         }
 
-        Mockito.verify(manager).ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", List.of(), Map.of(), "", null);
-        Mockito.verify(connection).newSession(tempDir, Duration.ofSeconds(30));
-        Mockito.verify(connection, Mockito.never()).loadSession(Mockito.any(), Mockito.anyString(), Mockito.any());
+        Mockito.verify(manager).ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", null);
+        Mockito.verify(connection).newSession(tempDir, List.of(), Duration.ofSeconds(30));
+        Mockito.verify(connection, Mockito.never()).loadSession(Mockito.any(), Mockito.anyString(), Mockito.anyList(), Mockito.any());
         var prompts = org.mockito.ArgumentCaptor.forClass(String.class);
         Mockito.verify(connection, Mockito.times(2)).prompt(Mockito.eq("session-1"), prompts.capture(),
                 Mockito.eq(AcpTurnPolicy.AI_NODE), Mockito.any(AcpTurnListener.class), Mockito.any(Duration.class));
@@ -194,9 +227,9 @@ class AcpRuntimeAdapterTest {
         var process = runProcess(run, connection);
         Path promptPath = Files.writeString(tempDir.resolve("prompt.md"), "do work");
         var request = new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), null, null, "qwen", tempDir, promptPath,
-                tempDir.resolve("stdout.log"), null, "removed-model", null, null, null, null, null, List.of(), Map.of(), "");
-        Mockito.when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", List.of(), Map.of(), "", null)).thenReturn(process);
-        Mockito.when(connection.newSession(tempDir, Duration.ofSeconds(30))).thenReturn(
+                tempDir.resolve("stdout.log"), null, "removed-model", null, null, null, null, null, List.of(), List.of(), null);
+        Mockito.when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", null)).thenReturn(process);
+        Mockito.when(connection.newSession(tempDir, List.of(), Duration.ofSeconds(30))).thenReturn(
                 new AcpClientSideConnection.SessionResult("session-1",
                         new AcpClientSideConnection.SessionModelState(
                                 List.of(new AcpClientSideConnection.ModelInfo("model-a", "Model A", null)), "model-a")));
@@ -216,13 +249,13 @@ class AcpRuntimeAdapterTest {
         var process = runProcess(run, connection);
         Path promptPath = Files.writeString(tempDir.resolve("prompt.md"), "do work");
         var request = new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), null, null, "claude", tempDir, promptPath,
-                tempDir.resolve("stdout.log"), null, null, null, null, null, null, null, List.of(), Map.of(), "");
-        Mockito.when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", List.of(), Map.of(), "", null)).thenReturn(process);
-        Mockito.when(connection.newSession(tempDir, Duration.ofSeconds(30)))
+                tempDir.resolve("stdout.log"), null, null, null, null, null, null, null, List.of(), List.of(), null);
+        Mockito.when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", null)).thenReturn(process);
+        Mockito.when(connection.newSession(tempDir, List.of(), Duration.ofSeconds(30)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
 
         try (var prepared = adapter.prepareNodeTurn(request)) {
-            Mockito.verify(connection).newSession(tempDir, Duration.ofSeconds(30));
+            Mockito.verify(connection).newSession(tempDir, List.of(), Duration.ofSeconds(30));
             Assertions.assertThrows(AcpRuntimeException.class, () -> adapter.prompt(prepared));
             Mockito.verifyNoMoreInteractions(connection);
         }
@@ -238,9 +271,9 @@ class AcpRuntimeAdapterTest {
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
         Path promptPath = Files.writeString(tempDir.resolve("judge.prompt.md"), "compare");
         List<Path> inputs = List.of(tempDir.resolve("reference"), tempDir.resolve("candidate"));
-        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", List.of(), Map.of(), "", null))
+        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", null))
                 .thenReturn(runProcess(run, connection));
-        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.any(Duration.class)))
+        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.eq(List.of()), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("judge-session", null));
         Mockito.when(connection.prompt(Mockito.eq("judge-session"), Mockito.eq("compare"),
                 Mockito.eq(AcpTurnPolicy.AI_NODE), Mockito.any(AcpTurnListener.class),
@@ -249,7 +282,7 @@ class AcpRuntimeAdapterTest {
 
         var result = adapter.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(
                 AcpRuntimeSnapshots.run(run), null, null, "claude", tempDir, promptPath, tempDir.resolve("judge.stdout.log"), null,
-                null, null, null, null, null, null, List.of(), Map.of(), "", inputs));
+                null, null, null, null, null, null, List.of(), inputs, null));
 
         Assertions.assertEquals("compared", result.text());
         var ordered = Mockito.inOrder(processManager, connection, task);
@@ -274,9 +307,9 @@ class AcpRuntimeAdapterTest {
         var stopFailure = new AcpRuntimeException("ACP_TIMEOUT", "Immediate stop was not confirmed");
         var cleanupFailure = new WorkerRunProcesses.TaskCleanupException(new IllegalStateException("Exit not confirmed"));
         Mockito.when(manager.beginTask()).thenReturn(task);
-        Mockito.when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", List.of(), Map.of(), "", null))
+        Mockito.when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", null))
                 .thenReturn(runProcess(run, connection));
-        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.any(Duration.class)))
+        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.eq(List.of()), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("judge-session", null));
         Mockito.when(connection.prompt(Mockito.eq("judge-session"), Mockito.eq("compare"),
                 Mockito.eq(AcpTurnPolicy.AI_NODE), Mockito.any(AcpTurnListener.class), Mockito.any(Duration.class)))
@@ -289,7 +322,7 @@ class AcpRuntimeAdapterTest {
                 () -> adapter.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(
                         AcpRuntimeSnapshots.run(run), null, null, "claude", tempDir, promptPath,
                         tempDir.resolve("judge.stdout.log"), null,
-                        null, null, null, null, null, null, List.of(), Map.of(), "")));
+                        null, null, null, null, null, null, List.of(), List.of(), null)));
 
         Assertions.assertSame(stopFailure, failure.getCause());
         Assertions.assertArrayEquals(new Throwable[]{promptFailure, cleanupFailure}, stopFailure.getSuppressed());
@@ -306,9 +339,9 @@ class AcpRuntimeAdapterTest {
         AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).modelResolutionJson("{}").build();
         Path promptPath = Files.writeString(tempDir.resolve("qwen.prompt.md"), "do work");
-        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", List.of(), Map.of(), "", null))
+        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", null))
                 .thenReturn(runProcess(run, connection));
-        Mockito.when(connection.newSession(tempDir, Duration.ofSeconds(30)))
+        Mockito.when(connection.newSession(tempDir, List.of(), Duration.ofSeconds(30)))
                 .thenReturn(new AcpClientSideConnection.SessionResult(
                         "session-1",
                         new AcpClientSideConnection.SessionModelState(
@@ -321,7 +354,7 @@ class AcpRuntimeAdapterTest {
 
         var result = adapter.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(
                 AcpRuntimeSnapshots.run(run), null, null, "qwen", tempDir, promptPath, tempDir.resolve("qwen.stdout.log"), null,
-                "model-a", null, null, null, null, null, List.of(), Map.of(), ""));
+                "model-a", null, null, null, null, null, List.of(), List.of(), null));
 
         Assertions.assertEquals("model-a", result.modelSelection().effectiveModel());
         Assertions.assertEquals("ok", result.text());
@@ -339,8 +372,8 @@ class AcpRuntimeAdapterTest {
         Path stderrLog = tempDir.resolve("agent.stderr.log");
         Path promptPath = tempDir.resolve("agent.prompt.md");
         Files.writeString(promptPath, "do work");
-        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", List.of(), Map.of(), "", stderrLog)).thenReturn(runProcess);
-        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.any(Duration.class)))
+        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", stderrLog)).thenReturn(runProcess);
+        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.eq(List.of()), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("s1", null));
         Mockito.when(connection.prompt(
                         Mockito.eq("s1"),
@@ -353,7 +386,7 @@ class AcpRuntimeAdapterTest {
 
         adapter.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(
                 AcpRuntimeSnapshots.run(run), null, null, "claude", tempDir, promptPath, tempDir.resolve("agent.stdout.log"), stderrLog,
-                null, null, null, null, null, null, List.of(), Map.of(), ""));
+                null, null, null, null, null, null, List.of(), List.of(), null));
 
         Assertions.assertFalse(Files.exists(stderrLog));
     }
@@ -380,7 +413,7 @@ class AcpRuntimeAdapterTest {
                 Instant.parse("2026-07-16T00:00:00Z"),
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-16T00:00:01Z"))
         );
-        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", List.of(), Map.of(), "", null)).thenReturn(runProcess);
+        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", null)).thenReturn(runProcess);
         Mockito.when(connection.loadSession(Mockito.eq(tempDir), Mockito.eq("session-1"), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
@@ -405,7 +438,7 @@ class AcpRuntimeAdapterTest {
         ), Mockito.mock(AcpTurnListener.class));
 
         Assertions.assertEquals("answer", result.text());
-        Mockito.verify(processManager).ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", List.of(), Map.of(), "", null);
+        Mockito.verify(processManager).ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", null);
         Mockito.verify(connection).loadSession(tempDir, "session-1", Duration.ofSeconds(30));
     }
 
@@ -417,7 +450,7 @@ class AcpRuntimeAdapterTest {
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
         AcpRunProcess runProcess = runProcess(run, connection);
         Path stderrLog = tempDir.resolve("ask.stderr.log");
-        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", List.of(), Map.of(), "", stderrLog)).thenReturn(runProcess);
+        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", stderrLog)).thenReturn(runProcess);
         Mockito.when(connection.loadSession(Mockito.eq(tempDir), Mockito.eq("session-1"), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
         Mockito.when(connection.prompt(
@@ -466,7 +499,7 @@ class AcpRuntimeAdapterTest {
                 Instant.parse("2026-07-16T00:00:00Z"),
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-16T00:00:01Z"))
         );
-        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", List.of(), Map.of(), "", null)).thenReturn(runProcess);
+        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", null)).thenReturn(runProcess);
         Mockito.when(connection.loadSession(Mockito.eq(tempDir), Mockito.eq("session-1"), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult(
                         "session-1",
@@ -520,7 +553,7 @@ class AcpRuntimeAdapterTest {
                 Instant.parse("2026-07-16T00:00:00Z"),
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-16T00:00:01Z"))
         );
-        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", List.of(), Map.of(), "", null)).thenReturn(runProcess);
+        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "codex", null)).thenReturn(runProcess);
         Mockito.when(connection.loadSession(Mockito.eq(tempDir), Mockito.eq("session-1"), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult(
                         "session-1",

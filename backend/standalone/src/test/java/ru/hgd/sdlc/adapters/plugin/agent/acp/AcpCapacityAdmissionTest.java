@@ -43,7 +43,7 @@ class AcpCapacityAdmissionTest {
         when(settings.getAcpCapacityLimits()).thenAnswer(call -> limits.get());
         when(runs.findById(any())).thenAnswer(call -> Optional.ofNullable(records.get(call.getArgument(0))));
         when(paths.resolveRunRoot(any(), any())).thenAnswer(call -> root.resolve(call.getArgument(1, UUID.class).toString()));
-        when(launcher.start(anyString(), any(Path.class), any(UUID.class), anyList(), anyMap(), nullable(Path.class)))
+        when(launcher.start(anyString(), any(Path.class), any(UUID.class), nullable(Path.class)))
                 .thenAnswer(call -> {
                     Process process = mock(Process.class);
                     AtomicBoolean state = new AtomicBoolean(true);
@@ -136,7 +136,7 @@ class AcpCapacityAdmissionTest {
         });
         when(launcher.hasUnconfirmedProcesses(any(UUID.class)))
                 .thenAnswer(call -> activities.hasUnconfirmedProcesses(call.getArgument(0, UUID.class)));
-        when(launcher.start(anyString(), any(Path.class), eq(judge), anyList(), anyMap(), nullable(Path.class)))
+        when(launcher.start(anyString(), any(Path.class), eq(judge), nullable(Path.class)))
                 .thenAnswer(call -> {
                     activities.holdForUnconfirmedProcess(judge, ticket);
                     throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Unconfirmed launch");
@@ -176,7 +176,7 @@ class AcpCapacityAdmissionTest {
         when(launcher.hasUnconfirmedProcesses(judge)).thenAnswer(call -> activities.hasUnconfirmedProcesses(judge));
         when(launcher.tryBeginCleanupWithProcessRecovery(judge))
                 .thenAnswer(call -> activities.tryBeginCleanupWithProcessRecovery(judge));
-        when(launcher.start(anyString(), any(Path.class), eq(judge), anyList(), anyMap(), nullable(Path.class)))
+        when(launcher.start(anyString(), any(Path.class), eq(judge), nullable(Path.class)))
                 .thenAnswer(call -> {
                     activities.holdForUnconfirmedProcess(judge, ticket);
                     throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Unconfirmed launch");

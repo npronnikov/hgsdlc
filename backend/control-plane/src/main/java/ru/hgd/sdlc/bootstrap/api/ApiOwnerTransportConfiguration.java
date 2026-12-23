@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerMcpDiagnosticsClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerModelCatalogClient;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
@@ -34,7 +35,7 @@ import java.util.function.Consumer;
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
 @Import({ApiGateConversationConfiguration.class, WorkerDebugContinuationClient.class, WorkerFailureSnapshotClient.class,
         RoutedFailureSnapshots.class, RoutedRunFailureSnapshotAvailability.class, WorkerAssistantConversationClient.class,
-        WorkerModelCatalogClient.class, ApiSchedulerTransportConfiguration.class})
+        WorkerModelCatalogClient.class, WorkerMcpDiagnosticsClient.class, ApiSchedulerTransportConfiguration.class})
 public class ApiOwnerTransportConfiguration {
     @Bean
     RoutedDebugContinuation routedDebugContinuation(AuthorizationService authorization,

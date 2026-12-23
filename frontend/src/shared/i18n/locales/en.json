@@ -2710,6 +2710,38 @@
   "settingsPage": {
     "sectionRuntime": "Execution",
     "sectionRuntimeDesc": "Shared execution settings for all workers.",
+    "mcpDiagnosticCheck": "Check MCP",
+    "mcpDiagnosticTitle": "MCP diagnostics",
+    "mcpDiagnosticHint": "The default agent in Runtime settings checks the current form without saving or starting a Flow. The timeout is 20 seconds.",
+    "mcpDiagnosticStdioAdmin": "Only administrators can run STDIO diagnostics.",
+    "mcpDiagnosticWorkspace": "The command runs in a temporary directory without project files.",
+    "mcpDiagnosticFailure": "MCP diagnostics failed",
+    "mcpDiagnosticConnected": "The agent reports that the server is connected.",
+    "mcpDiagnosticStages": {
+      "AGENT_STATUS": "The agent could not confirm the MCP connection.",
+      "UNSUPPORTED": "MCP diagnostics are unavailable for this configuration.",
+      "TIMEOUT": "The agent did not respond in time. Check the server and try again.",
+      "CONFIGURATION": "Check the MCP server configuration.",
+      "BUSY": "MCP diagnostics are busy. Try again shortly.",
+      "FORBIDDEN": "You do not have permission to run this check.",
+      "NOT_FOUND": "The MCP server was not found. Refresh the server list.",
+      "REQUEST_FAILED": "Could not reach the diagnostics service. Try again."
+    },
+    "mcpDiagnosticReasons": {
+      "NEW_SECRET_REQUIRED": "Enter a new secret for this endpoint.",
+      "AMBIGUOUS_URL": "The server addresses differ. In the JSON, set url to the intended address, remove httpUrl and re-enter the secrets.",
+      "SECRET_UNAVAILABLE": "The saved secret is unavailable for this server. Enter it again.",
+      "ADMIN_REQUIRED": "Only an administrator can run this check with the selected settings.",
+      "INVALID_URL": "Enter an HTTP or HTTPS URL.",
+      "HEADER_CONFLICT": "Use each HTTP header only once. With Bearer authentication, remove the separate Authorization header.",
+      "ENV_CONFLICT": "Check the server for duplicate or conflicting environment variables.",
+      "AGENT_AUTH_REQUIRED": "The agent requires authentication to open an ACP session. Check the agent credentials on the worker.",
+      "AUTH_REQUIRED": "The MCP server requires authentication. Check your credentials.",
+      "NO_VISIBLE_TOOLS": "GigaCode reported no tools for this server in the session. A connection cannot be confirmed for a server that exposes no tools.",
+      "UNSUPPORTED_OPTIONS": "ACP diagnostics cannot pass custom connection options to the server. Remove them for this check.",
+      "UNSUPPORTED_CWD": "STDIO diagnostics do not support project subdirectories. Omit cwd or set it to ${PROJECT_ROOT} for the check. Runs can use a subdirectory.",
+      "UNSUPPORTED_VERSION": "This agent version does not support the required MCP status check."
+    },
     "sectionCatalog": "Catalog Settings",
     "sectionCatalogDesc": "Remote repository, branch and checksum settings.",
     "sectionGit": "Git Settings",
@@ -2822,6 +2854,10 @@
         "acp-deferred-cleanup": {
           "name": "ACP cleanup retry",
           "description": "Retries deferred cleanup of ACP process resources."
+        },
+        "mcp-diagnostic-cleanup": {
+          "name": "MCP diagnostic cleanup",
+          "description": "Removes temporary directories left by interrupted MCP checks."
         },
         "assistant-chat-expiry": {
           "name": "Assistant chat expiry",
@@ -3259,6 +3295,9 @@
     "unitTb": "TB",
     "auth": "Auth",
     "publicLabel": "Public",
+    "invalidMcpCustomFieldType": "Field “{{name}}” must keep its original JSON type. To change the type, edit the JSON.",
+    "reservedMcpCustomField": "The name “{{name}}” is reserved. Rename or remove the custom field.",
+    "incompatibleMcpField": "Remove “{{name}}” from the JSON. This field is incompatible with the selected connection type.",
     "previewMustBeValidJson": "Preview must be valid JSON to update the form.",
     "enterServerNameForPreview": "Enter server name to render agent preview.",
     "defaultConfigMustBeValidJson": "Default config must be valid JSON to render agent preview.",

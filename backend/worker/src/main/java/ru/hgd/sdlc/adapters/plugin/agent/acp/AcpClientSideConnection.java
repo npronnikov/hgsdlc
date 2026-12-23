@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.usage.TokenUsageParserSupport;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
@@ -22,6 +23,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
@@ -38,10 +41,12 @@ public class AcpClientSideConnection implements AutoCloseable {
     private final String codingAgent;
     private final RunActivityRegistry activities;
     private final UUID runId;
+    private final boolean diagnostic;
+    private final Map<String, CompletableFuture<JsonNode>> commandLists;
     private volatile JsonNode agentInfo;
     private volatile JsonNode agentCapabilities;
     private final Object activityLock = new Object();
-    private final Map<String, AcpCompletionBarrier> sessionActivities = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, AcpCompletionBarrier> sessionActivities = new ConcurrentHashMap<>();
     private volatile boolean replaying;
     private final java.util.concurrent.atomic.AtomicBoolean clientCancelled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -63,6 +68,17 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
             RunActivityRegistry activities, UUID runId, Runnable confirmExitBeforeClose) {
+        this(process, workspaceRoot, objectMapper, codingAgent, activities, runId, confirmExitBeforeClose, false);
+    }
+
+    public static AcpClientSideConnection forDiagnostics(Process process, Path workspaceRoot, ObjectMapper mapper) {
+        return new AcpClientSideConnection(process, workspaceRoot, mapper, null, null, null, null, true);
+    }
+
+    private AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
+            RunActivityRegistry activities, UUID runId, Runnable confirmExitBeforeClose, boolean diagnostic) {
+        this.diagnostic = diagnostic;
+        commandLists = diagnostic ? new ConcurrentHashMap<>() : Map.of();
         this.activities = activities;
         this.runId = runId;
         this.codingAgent = codingAgent;
@@ -73,14 +89,17 @@ public class AcpClientSideConnection implements AutoCloseable {
         this.client = new AcpJsonRpcClient(
                 process,
                 objectMapper,
-                Map.of(
+                diagnostic ? Map.of() : Map.of(
                         "session/request_permission", this::handlePermission,
                         "fs/read_text_file", this::handleReadTextFile,
                         "fs/write_text_file", this::handleWriteTextFile
                 ),
-                Map.of("session/update", this::handleSessionUpdate,
+                diagnostic ? Map.of("session/update", this::handleSessionUpdate,
+                        "session/requestCredentialsRefresh", params -> {
+                            throw new AcpRuntimeException("AGENT_AUTH_REQUIRED", "Agent requires authentication");
+                        }) : Map.of("session/update", this::handleSessionUpdate,
                         "_qwencode/end_turn", this::handleBackgroundEndTurn,
-                        "opencode/session/child_update", this::handleOpenCodeChildUpdate)
+                        "opencode/session/child_update", this::handleOpenCodeChildUpdate), diagnostic
         );
         client.failureSignal().thenAccept(error -> {
             TurnScope scope = activeTurn.get();
@@ -94,7 +113,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     public void initialize(Duration timeout) {
         InitializeResult result = await(client.call("initialize", new InitializeParams(
                 PROTOCOL_VERSION,
-                new ClientCapabilities(new FsCapability(true, true), false,
+                new ClientCapabilities(diagnostic ? null : new FsCapability(true, true), false,
                         "codex".equals(codingAgent) ? Map.of() : null,
                         "opencode".equals(codingAgent) ? Map.of(OPENCODE_CHILD_UPDATES, true) : null),
                 new ClientInfo("hgsdlc-backend", "0.1.0")
@@ -108,9 +127,14 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     // timeout == null -> unbounded wait; every run-path caller passes a deadline.
     public SessionResult newSession(Path cwd, Duration timeout) {
+        return newSession(cwd, List.of(), timeout);
+    }
+
+    public SessionResult newSession(Path cwd, List<AcpMcpServer> mcpServers, Duration timeout) {
+        prepareMcp(mcpServers, false);
         NewSessionResult result = await(client.call(
                 "session/new",
-                new NewSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of()),
+                new NewSessionParams(cwd.toAbsolutePath().normalize().toString(), mcpServers),
                 NewSessionResult.class,
                 timeout
         ));
@@ -120,12 +144,17 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     // timeout == null -> unbounded wait; every run-path caller passes a deadline.
     public SessionResult loadSession(Path cwd, String sessionId, Duration timeout) {
+        return loadSession(cwd, sessionId, List.of(), timeout);
+    }
+
+    public SessionResult loadSession(Path cwd, String sessionId, List<AcpMcpServer> mcpServers, Duration timeout) {
+        prepareMcp(mcpServers, true);
         if (observesChildren()) sessionActivities.computeIfAbsent(sessionId, id -> new AcpCompletionBarrier(id, null));
         replaying = true;
         try {
             LoadSessionResult result = await(client.call(
                     "session/load",
-                    new LoadSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of(), sessionId),
+                    new LoadSessionParams(cwd.toAbsolutePath().normalize().toString(), mcpServers, sessionId),
                     LoadSessionResult.class,
                     timeout
             ));
@@ -133,6 +162,33 @@ public class AcpClientSideConnection implements AutoCloseable {
         } finally {
             replaying = false;
         }
+    }
+
+    public String agentName() {
+        return agentInfo == null ? "" : agentInfo.path("name").asText();
+    }
+
+    public JsonNode request(String method, Map<String, ?> params, Duration timeout) {
+        return await(client.call(method, params, JsonNode.class, timeout));
+    }
+
+    public JsonNode availableCommands(String sessionId, Duration timeout) {
+        if (!diagnostic) throw new IllegalStateException("Command discovery requires a diagnostic connection");
+        var commands = commandLists.computeIfAbsent(sessionId, ignored -> new CompletableFuture<>());
+        client.failureSignal().thenAccept(commands::completeExceptionally);
+        return await(commands.orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS));
+    }
+
+    private void prepareMcp(List<AcpMcpServer> servers, boolean loading) {
+        if (servers.isEmpty()) return;
+        if (loading && (agentCapabilities == null || !agentCapabilities.path("loadSession").booleanValue())) {
+            throw new AcpRuntimeException("MCP_CONFIG_MATERIALIZATION_FAILED", "ACP agent does not support session/load");
+        }
+        if (servers.stream().anyMatch(AcpMcpServer::http)
+                && (agentCapabilities == null || !agentCapabilities.at("/mcpCapabilities/http").booleanValue())) {
+            throw new AcpRuntimeException("MCP_CONFIG_MATERIALIZATION_FAILED", "ACP agent does not support HTTP MCP servers");
+        }
+        client.protectValues(servers.stream().flatMap(server -> server.sensitiveValues().stream()).toList());
     }
 
     private SessionModelState modelsOf(SessionModelState models, List<ConfigOption> configOptions) {
@@ -453,6 +509,13 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     private void handleSessionUpdate(JsonNode params) {
+        // The command list can arrive before session/new returns its id.
+        if (diagnostic && "available_commands_update".equals(params.at("/update/sessionUpdate").textValue())) {
+            JsonNode list = params.at("/update/availableCommands");
+            var waiting = commandLists.put(params.path("sessionId").asText(), CompletableFuture.completedFuture(list));
+            if (waiting != null) waiting.complete(list);
+            return;
+        }
         synchronized (activityLock) {
             dispatchSessionUpdate(params);
         }
@@ -483,6 +546,12 @@ public class AcpClientSideConnection implements AutoCloseable {
         SessionUpdate update = notification.update();
         if (update instanceof SessionUpdate.AgentMessageChunk chunk && chunk.content() != null) {
             String text = chunk.content().text();
+            if (diagnostic) {
+                if (!"text".equals(chunk.content().type())) return;
+                if (text == null || scope.message().length() + text.length() > 256 * 1024) {
+                    throw new AcpRuntimeException("ACP_CALL_FAILED", "Invalid diagnostic report");
+                }
+            }
             if (scope.sessionId().equals(notification.sessionId())) scope.message().append(text == null ? "" : text);
             scope.listener().onMessage(text);
             TokenUsage usage = parseAcpUsage(chunk.usageNode());
@@ -564,12 +633,12 @@ public class AcpClientSideConnection implements AutoCloseable {
         Duration remaining = completion.remaining();
         Duration timeout = remaining == null || remaining.compareTo(Duration.ofSeconds(5)) > 0
                 ? Duration.ofSeconds(5) : remaining;
-        return await(client.call("qwen/status/session/tasks", Map.of("sessionId", sessionId), JsonNode.class, timeout));
+        return request("qwen/status/session/tasks", Map.of("sessionId", sessionId), timeout);
     }
 
     private void verifyCompletionSupport() {
         if (qwenFamily()) return; // The status RPC is probed before any model work.
-        String name = agentInfo == null ? "" : agentInfo.path("name").asText();
+        String name = agentName();
         String version = agentInfo == null ? "" : agentInfo.path("version").asText();
         if ("claude".equals(codingAgent) && name.contains("claude") && versionAtLeast(version, 0, 59, 0)) return;
         if ("codex".equals(codingAgent) && name.contains("codex") && versionAtLeast(version, 2, 6, 0)) return;
@@ -595,7 +664,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     private void requireSuccessfulStop(String stopReason) {
-        if (!"end_turn".equals(stopReason)) throw AcpCompletionBarrier.error("STOPPED", "AI turn stopped: " + stopReason);
+        if (!"end_turn".equals(stopReason)) throw AcpCompletionBarrier.error("STOPPED", "AI turn stopped: " + client.redact(stopReason));
     }
 
     private TokenUsage parseAcpUsage(JsonNode usageNode) {
@@ -665,14 +734,14 @@ public class AcpClientSideConnection implements AutoCloseable {
     record InitializeResult(int protocolVersion, JsonNode agentInfo, JsonNode agentCapabilities) {
     }
 
-    record NewSessionParams(String cwd, List<Object> mcpServers) {
+    record NewSessionParams(String cwd, List<AcpMcpServer> mcpServers) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record NewSessionResult(String sessionId, SessionModelState models, List<ConfigOption> configOptions) {
     }
 
-    record LoadSessionParams(String cwd, List<Object> mcpServers, String sessionId) {
+    record LoadSessionParams(String cwd, List<AcpMcpServer> mcpServers, String sessionId) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -705,6 +774,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     record PromptResult(String stopReason, JsonNode usage) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record ContentBlock(String type, String text) {
         static ContentBlock text(String text) {
             return new ContentBlock("text", text);

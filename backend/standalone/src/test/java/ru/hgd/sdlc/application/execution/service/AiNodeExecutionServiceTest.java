@@ -27,8 +27,8 @@ import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
+import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
 import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
-import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -105,7 +105,7 @@ class AiNodeExecutionServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
-        )).thenReturn(new RenderedMcpConfig(Map.of(), List.of(), Map.of()));
+        )).thenReturn(List.of());
 
         var checkpoints = Mockito.mock(CheckpointService.class);
         Mockito.when(checkpoints.preparePreAttemptCheckpoint(Mockito.any(), Mockito.any())).thenReturn(new PreparedCheckpoint("test-sha", "refs/checkpoint/test", Instant.now(), "checkpoint_created", List.of()));
@@ -643,6 +643,9 @@ class AiNodeExecutionServiceTest {
         Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any())).thenReturn(context);
         var queued = new RunWork(runId, "worker-1", UUID.randomUUID(), 1, node.getId(), null);
         var active = new RunWork(runId, "worker-1", queued.incarnationId(), 2, node.getId(), executionId);
+        var servers = List.<AcpMcpServer>of(new AcpMcpServer.Http("issues", "https://example.test/mcp", List.of()));
+        Mockito.when(mcpWorkspaceMaterializer.materialize(Mockito.eq(run), Mockito.any(), Mockito.eq(node),
+                Mockito.eq(runRoot.resolve("project")), Mockito.eq(runRoot))).thenReturn(servers);
         String session = switch (sessionSource) {
             case "shared" -> "run-session-1";
             case "rework" -> "previous-session";
@@ -672,6 +675,7 @@ class AiNodeExecutionServiceTest {
         Assertions.assertEquals("new".equals(sessionSource) ? AcpSessionOperation.NEW_SESSION : AcpSessionOperation.LOAD_SESSION,
                 turn.getValue().sessionOperation());
         Assertions.assertEquals("new".equals(sessionSource) ? null : session, turn.getValue().sessionId());
+        Assertions.assertEquals(servers, turn.getValue().mcpServers());
         Mockito.verify(nodeExecutionTxService).recordStart(Mockito.eq(queued), Mockito.any(),
                 Mockito.eq(new NodeExecutionTxService.SessionRef(session, node.getModel(), null, null)));
         Mockito.verify(acpRuntimePort).prompt(Mockito.any());

@@ -136,7 +136,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     public AcpRunProcess ensureRunProcess(AcpRunLaunch run, String codingAgent) {
-        return ensureRunProcess(run, codingAgent, List.of(), Map.of(), "", null);
+        return ensureRunProcess(run, codingAgent, null);
     }
 
     ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses.Task beginTask() {
@@ -153,23 +153,18 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     public AcpRunProcess ensureRunProcess(
             AcpRunLaunch run,
             String codingAgent,
-            List<String> additionalCliArgs,
-            Map<String, String> environment,
-            String mcpConfigFingerprint,
             Path stderrDumpPath
     ) {
         UUID runId = run.id();
         requireRunAdmission(runId);
-        String fingerprint = TextUtil.trimToNull(mcpConfigFingerprint) == null ? "" : mcpConfigFingerprint;
         Consumer consumer = run.launchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
                 ? Consumer.BENCHMARK : Consumer.RUN;
         try (var writer = processLauncher.enterWriter(runId)) {
-            var existing = reserveOrReuseRunProcess(runId, codingAgent, fingerprint, consumer);
+            var existing = reserveOrReuseRunProcess(runId, codingAgent, consumer);
             if (existing != null) {
                 return existing;
             }
-            return startReservedRunProcess(run, codingAgent, additionalCliArgs, environment, fingerprint,
-                    stderrDumpPath, consumer);
+            return startReservedRunProcess(run, codingAgent, stderrDumpPath, consumer);
         }
     }
 
@@ -183,26 +178,21 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         }
     }
 
-    private synchronized AcpRunProcess reserveOrReuseRunProcess(UUID runId, String codingAgent, String fingerprint,
+    private synchronized AcpRunProcess reserveOrReuseRunProcess(UUID runId, String codingAgent,
             Consumer consumer) {
         awaitRunStartup(runId);
         requireRunAdmission(runId);
         if (unconfirmedStops.containsKey(runId)) throw unconfirmedStops.get(runId);
         AcpRunProcess existing = processes.get(runId);
         if (existing != null && existing.process().isAlive()) {
-            boolean sameMcp = existing.mcpConfigFingerprint().equals(fingerprint);
             if (processLauncher.managedWorker() != null
-                    && (!sameMcp || !existing.codingAgent().equals(TextUtil.normalize(codingAgent)))) {
+                    && !existing.codingAgent().equals(TextUtil.normalize(codingAgent))) {
                 throw new AcpRuntimeException("ACP_SECTION_CONFIGURATION_CHANGED",
                         "The ACP process configuration cannot change inside an AI section");
             }
-            if (!sameMcp) {
-                removeAndDestroy(runId, AcpProcessStatus.STOPPED, "MCP configuration changed");
-            } else {
-                existing.mark(AcpProcessStatus.IDLE, Instant.now());
-                persistProcessState(runId, existing, AcpProcessStatus.IDLE, existing.process().pid());
-                return existing;
-            }
+            existing.mark(AcpProcessStatus.IDLE, Instant.now());
+            persistProcessState(runId, existing, AcpProcessStatus.IDLE, existing.process().pid());
+            return existing;
         } else if (existing != null && processLauncher.hasManagedGroup(existing.process())) {
             removeAndDestroy(runId, AcpProcessStatus.STOPPED, "previous ACP leader exited");
         }
@@ -220,16 +210,16 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         return null;
     }
 
-    private AcpRunProcess startReservedRunProcess(AcpRunLaunch run, String codingAgent, List<String> additionalCliArgs,
-            Map<String, String> environment, String fingerprint, Path stderrDumpPath, Consumer consumer) {
+    private AcpRunProcess startReservedRunProcess(AcpRunLaunch run, String codingAgent,
+            Path stderrDumpPath, Consumer consumer) {
         UUID runId = run.id();
         AcpProcessLauncher.StartedAcpProcess started = null;
         AcpRunProcess candidate = null;
         Path workspaceRoot = null;
         try {
             workspaceRoot = runWorkspacePaths.resolveRunRoot(run.workspaceRoot(), run.id()).toAbsolutePath().normalize();
-            started = processLauncher.start(codingAgent, workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath);
-            candidate = createTrackedProcess(runId, codingAgent, fingerprint, workspaceRoot, started);
+            started = processLauncher.start(codingAgent, workspaceRoot, runId, stderrDumpPath);
+            candidate = createTrackedProcess(runId, codingAgent, workspaceRoot, started);
             requireRunAdmission(runId);
             writeProcessMarker(candidate);
             persistProcessState(runId, candidate, AcpProcessStatus.IDLE, started.process().pid());
@@ -239,7 +229,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             return candidate;
         } catch (IOException | RuntimeException failure) {
             if (failure instanceof AcpProcessLauncher.ManagedStopUnconfirmed pending) {
-                var tracked = createTrackedProcess(runId, codingAgent, fingerprint, workspaceRoot, pending.started());
+                var tracked = createTrackedProcess(runId, codingAgent, workspaceRoot, pending.started());
                 retainUnconfirmedProcess(tracked, consumer, pending);
                 throw pending;
             }
@@ -270,10 +260,10 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         }
     }
 
-    private AcpRunProcess createTrackedProcess(UUID runId, String codingAgent, String fingerprint, Path workspaceRoot,
+    private AcpRunProcess createTrackedProcess(UUID runId, String codingAgent, Path workspaceRoot,
             AcpProcessLauncher.StartedAcpProcess started) {
         return new AcpRunProcess(runId, TextUtil.normalize(codingAgent), started.command(), started.process(),
-                started.connection(), workspaceRoot, started.startedAt(), fingerprint,
+                started.connection(), workspaceRoot, started.startedAt(),
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.now()));
     }
 
