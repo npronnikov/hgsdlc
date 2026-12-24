@@ -48,6 +48,7 @@ Flow, Skills, Subagents и ветка тестового каталога дол
 - [Полное руководство пользователя](docs/user-guide/README.md)
 - [Установка и первый запуск](docs/user-guide/getting-started/README.md)
 - [Учебные сценарии](docs/user-guide/tutorials/README.md)
+- [Discovery Workflow и визуальное ревью HTML](docs/user-guide/tutorials/product-design-review.md)
 - [Бенчмарки: сравнение Flow на завершённых Run](docs/user-guide/benchmarks/benchmark-runs.md)
 - [Создание Flow, Skill и Subagent](docs/user-guide/flow-authoring/README.md)
 - [Пользователи, команды и области видимости](docs/user-guide/team-setup/README.md)

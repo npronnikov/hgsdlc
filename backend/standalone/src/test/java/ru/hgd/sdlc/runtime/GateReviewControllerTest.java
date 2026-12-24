@@ -399,6 +399,38 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertEquals("GENERAL", data(accepted).path("context_type").asText());
     }
 
+    @Test void authorsCanDeleteTheirOwnMessagesOnlyAfterRepliesAreRemoved() throws Exception {
+        var sha = prepareGit();
+        var root = data(write(qaToken, "review-comments", confirmedComment(qaToken, commentBody(sha)), null));
+        String rootId = root.path("id").asText();
+        var reply = data(write(poToken, "review-comments/" + rootId + "/replies",
+                Map.of("body", "keep this reply", "client_request_id", UUID.randomUUID()), null));
+        String replyId = reply.path("id").asText();
+        assertEquals(403, deleteMessage(poToken, rootId));
+        assertEquals(403, deleteMessage(qaToken, replyId));
+        assertEquals(409, deleteMessage(qaToken, rootId));
+        var remaining = data(read(poToken, "review-comments")).get(0);
+        assertEquals(root.path("body"), remaining.path("body"));
+        assertEquals(reply, remaining.path("replies").get(0));
+        assertEquals(root.path("range"), remaining.path("range"));
+        assertEquals(204, deleteMessage(poToken, replyId));
+        assertEquals(204, deleteMessage(qaToken, rootId));
+        assertEquals(204, deleteMessage(qaToken, rootId));
+        assertTrue(data(read(poToken, "review-comments")).isEmpty());
+        var discussion = data(mockMvc.perform(get("/api/runtime/gates/{id}/review-comments", gate.getId())
+                .header("Authorization", "Bearer " + poToken).header("X-Include-Discussion-Version", "true")).andReturn());
+        assertEquals(Set.of(rootId, replyId), new HashSet<>(objectMapper.convertValue(
+                discussion.path("deleted_message_ids"), new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {})));
+        assertEquals(root.path("body").asText(), comments.findById(UUID.fromString(rootId)).orElseThrow().getBody());
+        assertEquals(404, deleteMessage(poToken, UUID.randomUUID().toString()));
+        var later = data(write(poToken, "review-comments", Map.of("body", "retained", "client_request_id", UUID.randomUUID()), null));
+        gate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        gate.setStatus(GateStatus.APPROVED);
+        gateInstanceRepository.save(gate);
+        assertEquals(409, deleteMessage(poToken, later.path("id").asText()));
+        assertEquals(204, deleteMessage(poToken, replyId));
+    }
+
     @Test void repliesAreImmutableFlatIdempotentDiscussionAndCascadeWithRoot() throws Exception {
         var sha = prepareGit();
         assertTrue(data(read(qaToken, "review")).path("permissions").path("can_comment").asBoolean());
@@ -1069,6 +1101,10 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
                 .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body));
         if (key != null) request.header("Idempotency-Key", key);
         return mockMvc.perform(request).andReturn();
+    }
+    int deleteMessage(String token, String messageId) throws Exception {
+        return mockMvc.perform(delete("/api/runtime/gates/{id}/review-comments/{messageId}", gate.getId(), messageId)
+                .header("Authorization", "Bearer " + token)).andReturn().getResponse().getStatus();
     }
     JsonNode data(MvcResult result) throws Exception { return objectMapper.readTree(result.getResponse().getContentAsByteArray()).path("data"); }
 }

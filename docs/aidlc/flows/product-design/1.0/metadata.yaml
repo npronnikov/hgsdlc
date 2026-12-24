@@ -1,0 +1,15 @@
+entity_type: flow
+id: product-design
+version: "1.0"
+canonical_name: product-design@1.0
+display_name: Спроектировать фичу
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+flow_kind: delivery
+risk_level: low
+description: PRD и визуальные макеты в репозитории с двумя продуктовыми согласованиями.
+source_path: flows/product-design/1.0
+checksum: "a96108cad4aba5a8fc71cd8dfb8e40b17f402cf75e8d92c35f0785d20157b039"

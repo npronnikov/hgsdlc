@@ -87,7 +87,8 @@ class WorkerGateContextControllerTest {
         when(cycleRepository.findByGateId(gateId)).thenReturn(Optional.empty());
         var snapshots = new GateReviewCommentContextSnapshot(new JsonPayloads(new ObjectMapper().findAndRegisterModules()));
         var local = new LocalGateReviewCommentContext(mock(RunRepositoryWorkspaceService.class),
-                mock(RunBranchSyncService.class), sources, transactions, snapshots);
+                mock(RunBranchSyncService.class), sources, transactions, snapshots, Optional.of(registration), queue,
+                new ru.hgd.sdlc.application.execution.support.RunWorkflowLockService());
         var comments = new GateReviewCommentService(gates, cycleRepository, mock(GateReviewSlotRepository.class),
                 mock(GateReviewCommentRepository.class), policy, mock(GateReviewRequestReceiptService.class),
                 Optional.of(local), snapshots);

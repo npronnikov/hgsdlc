@@ -286,10 +286,36 @@ public class GateTxService {
     public void confirmCommentContext(UUID runId, UUID gateId, String signature,
             ru.hgd.sdlc.application.execution.support.GateReviewCommentContextSnapshot.ConfirmedSelection proof,
             java.util.function.BiConsumer<RunEntity, GateInstanceEntity> requireWritable) {
+        if (proof.visualContext() != null) {
+            throw new ConflictException("Visual context requires owner confirmation");
+        }
         var run = lockRunForGateChange(runId);
         var gate = gateInstanceRepository.findByIdForUpdate(gateId).filter(current -> runId.equals(current.getRunId()))
                 .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         requireWritable.accept(run, gate);
+        persistCommentProof(gate, signature, proof);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void confirmOwnedVisualCommentContext(RunWork fence, UUID gateId, String signature,
+            ru.hgd.sdlc.application.execution.support.GateReviewCommentContextSnapshot.ConfirmedSelection proof,
+            java.util.function.BiConsumer<RunEntity, GateInstanceEntity> requireWritable) {
+        if (fence.attemptId() == null || workerQueue == null || !workerQueue.lockForTransition(fence, RunStatus.WAITING_GATE)) {
+            throw new ConflictException("The Run owner or active gate changed during visual confirmation");
+        }
+        var run = getRun(fence.runId());
+        var gate = gateInstanceRepository.findByIdForUpdate(gateId)
+                .filter(current -> fence.runId().equals(current.getRunId())
+                        && fence.attemptId().equals(current.getNodeExecutionId())
+                        && Objects.equals(fence.nodeId(), current.getNodeId())
+                        && current.getGateKind() == GateKind.HUMAN_APPROVAL)
+                .orElseThrow(() -> new ConflictException("The active visual review gate has changed"));
+        requireWritable.accept(run, gate);
+        persistCommentProof(gate, signature, proof);
+    }
+
+    private void persistCommentProof(GateInstanceEntity gate, String signature,
+            ru.hgd.sdlc.application.execution.support.GateReviewCommentContextSnapshot.ConfirmedSelection proof) {
         var payload = jsonPayloads.parse(gate.getPayloadJson(), com.fasterxml.jackson.databind.JsonNode.class);
         if (!(payload instanceof com.fasterxml.jackson.databind.node.ObjectNode object)) {
             throw new ConflictException("Gate payload is not available");

@@ -18,6 +18,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewReplyCommand;
+import ru.hgd.sdlc.application.execution.result.VisualReviewContext;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand.SelectionRange;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService;
@@ -58,6 +60,8 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired IdempotencyRepository receipts;
     @Autowired GitReviewService gitReview;
+    @Autowired RunCodeEditService codeEdits;
+    @Autowired ExecutionArtifactVersionRepository artifacts;
     private GateInstanceEntity gate;
     private RunEntity run;
     private User assignee;
@@ -89,6 +93,127 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
                 .payloadJson(marker).openedAt(Instant.now()).build());
         sha = initRepository("main", "base main");
         otherSha = initRepository("frontend", "base frontend");
+    }
+
+    @Test
+    void savesConfirmedVisualRequestAsFeedbackAndLeavesSourceIntact() throws Exception {
+        persistVisualGateAttempt();
+        Path source = Path.of(run.getWorkspaceRoot()).resolve("main/index.html");
+        String html = "<button data-design-id='send'>Submit</button>";
+        Files.writeString(source, html);
+        var base = visualCommand(html, "send", null, "Submit", null, "main", "index.html");
+        var anchor = base.visualContext();
+        var operation = new VisualReviewContext.Operation("replace_text", null, "Submit", "Apply", null);
+        var request = new CreateGateReviewCommentCommand(null, null, "main", "index.html", "HEAD", sha, sha,
+                null, null, "Apply", UUID.randomUUID(), null, null, new VisualReviewContext(null, anchor.fileSha256(),
+                "send", anchor.point(), anchor.viewport(), anchor.quote(), null, null, operation, null));
+        String signature = service.confirmContext(gate.getId(), request, assignee);
+        var saved = service.create(gate.getId(), visualWithSignature(request, signature), assignee);
+        assertEquals(operation.instruction(), saved.getBody());
+        assertEquals(operation, objectMapper.readValue(saved.getVisualContextJson(), VisualReviewContext.class).operation());
+        assertEquals(html, Files.readString(source));
+    }
+
+    @Test
+    void projectVisualCommentRejectsStaleSourceAndPreservesHistoryAndReplay() throws Exception {
+        persistVisualGateAttempt();
+        Path source = Path.of(run.getWorkspaceRoot()).resolve("main/index.html");
+        String html = "<body><main><h1 data-design-id='title'>Hello</h1></main></body>";
+        Files.writeString(source, html);
+        var first = visualCommand(html, "title", null, "Hello", null, "main", "index.html");
+        String signature = service.confirmContext(gate.getId(), first, assignee);
+        var command = visualWithSignature(first, signature);
+        Files.writeString(source, html.replace("Hello", "Changed"));
+        assertThrows(ConflictException.class, () -> service.create(gate.getId(), command, assignee));
+        Files.writeString(source, html);
+        var saved = service.create(gate.getId(), command, assignee);
+        assertEquals("VISUAL", saved.getContextType());
+        assertEquals("main", saved.getRepositoryAlias());
+        assertEquals("index.html", saved.getFilePath());
+        assertNull(saved.getArtifactPath());
+        assertNull(saved.getStartLine());
+        assertEquals("Hello", objectMapper.readTree(saved.getVisualContextJson()).path("quote").asText());
+        assertEquals(ChecksumUtil.sha256(html), objectMapper.readTree(saved.getVisualContextJson()).path("file_sha256").asText());
+        service.reply(gate.getId(), saved.getId(), new CreateGateReviewReplyCommand("reply", UUID.randomUUID()), reviewer);
+        Files.delete(source);
+        setPhase(GateStatus.APPROVED);
+        assertEquals(saved.getId(), service.create(gate.getId(), command, assignee).getId());
+        var history = service.list(gate.getId(), assignee);
+        assertEquals(1, history.size());
+        assertEquals(saved.getVisualContextJson(), history.getFirst().getVisualContextJson());
+        assertEquals("reply", history.getFirst().getReplies().getFirst().getBody());
+    }
+
+    @Test
+    void workspaceWriteAfterVisualRefreshInvalidatesProofBeforeAcceptance() throws Exception {
+        persistVisualGateAttempt();
+        Path source = Path.of(run.getWorkspaceRoot()).resolve("main/index.html");
+        String html = "<h1 data-design-id='title'>Hello</h1>";
+        String changed = html.replace("Hello", "Changed");
+        Files.writeString(source, html);
+        var first = visualCommand(html, "title", null, "Hello", null, "main", "index.html");
+        var command = visualWithSignature(first, service.confirmContext(gate.getId(), first, assignee));
+        assertThrows(ConflictException.class, () -> service.create(gate.getId(), command, assignee, () -> {
+            String signature = service.confirmContext(gate.getId(), command, assignee);
+            codeEdits.saveFile(run.getId(), "main/index.html", changed, ChecksumUtil.sha256(html));
+            return signature;
+        }));
+        assertTrue(service.list(gate.getId(), assignee).isEmpty());
+        codeEdits.saveFile(run.getId(), "main/index.html", html, ChecksumUtil.sha256(changed));
+        var current = visualWithSignature(first, service.confirmContext(gate.getId(), first, assignee));
+        assertNotNull(service.create(gate.getId(), current, assignee).getId());
+    }
+
+    @Test
+    void registeredVisualArtifactUsesRawHtmlChecksumAndSavedArtifactIdentity() throws Exception {
+        persistVisualGateAttempt();
+        var producer = persistAttemptHistory(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .nodeId("analyze").nodeKind("ai").attemptNo(1).status(NodeExecutionStatus.SUCCEEDED).startedAt(Instant.now()).build());
+        String path = ".hgsdlc/nodes/analyze/attempt-1/report.htm";
+        Path source = Path.of(run.getWorkspaceRoot()).resolve(path);
+        Files.createDirectories(source.getParent());
+        String html = "<section>Summary</section>\r\n";
+        Files.writeString(source, html);
+        artifacts.save(ArtifactVersionEntity.builder().id(UUID.randomUUID()).runId(run.getId()).nodeId("analyze")
+                .nodeExecutionId(producer.getId()).artifactKey("report").path(source.toString()).scope(ArtifactScope.RUN)
+                .kind(ArtifactKind.PRODUCED).checksum(ChecksumUtil.sha256(html)).versionNo(1).createdAt(Instant.now()).build());
+        gate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        gate.setPayloadJson("{\"human_approval_contract\":\"role_review_v1\",\"run_scope_changes\":[{\"path\":\"" + path + "\",\"status\":\"added\"}]}");
+        gateInstanceRepository.save(gate);
+        var diff = gitReview.buildGateDiff(gate.getId(), path, null, assignee);
+        var artifact = new CreateGateReviewCommentCommand.ArtifactContext(path, diff.artifactContext().contentSha256());
+        assertNotEquals(ChecksumUtil.sha256(html), artifact.contentSha256());
+        var initial = visualCommand(html, null, "0", "Summary", artifact, null, null);
+        var command = visualWithSignature(initial, service.confirmContext(gate.getId(), initial, assignee));
+        var saved = service.create(gate.getId(), command, assignee);
+        assertEquals("VISUAL", saved.getContextType());
+        assertEquals(path, saved.getArtifactPath());
+        assertEquals(artifact.contentSha256(), saved.getArtifactContentSha256());
+        assertEquals(ChecksumUtil.sha256(html), objectMapper.readTree(saved.getVisualContextJson()).path("file_sha256").asText());
+        assertEquals(producer.getId(), saved.getProducerNodeExecutionId());
+    }
+
+    private void persistVisualGateAttempt() {
+        persistAttemptHistory(NodeExecutionEntity.builder().id(gate.getNodeExecutionId()).runId(run.getId())
+                .nodeId(gate.getNodeId()).nodeKind("human_approval").attemptNo(1)
+                .status(NodeExecutionStatus.WAITING_GATE).startedAt(Instant.now()).build());
+    }
+
+    private CreateGateReviewCommentCommand visualCommand(String html, String id, String path, String quote,
+            CreateGateReviewCommentCommand.ArtifactContext artifact, String alias, String file) {
+        var context = new VisualReviewContext(null, ChecksumUtil.sha256(html), id,
+                new VisualReviewContext.Point(0.3, 0.6), new VisualReviewContext.Viewport(1440, 900), quote,
+                null, null, null, path);
+        return new CreateGateReviewCommentCommand(null, null, alias, file, alias == null ? null : "HEAD",
+                alias == null ? null : sha, alias == null ? null : sha, null, null, "visual feedback", UUID.randomUUID(),
+                artifact, null, context);
+    }
+
+    private CreateGateReviewCommentCommand visualWithSignature(CreateGateReviewCommentCommand command, String signature) {
+        return new CreateGateReviewCommentCommand(command.expectedSlotVersion(), command.reviewerRole(),
+                command.repositoryAlias(), command.filePath(), command.diffSide(), command.baseSha(), command.headSha(),
+                command.range(), command.selectedText(), command.body(), command.clientRequestId(), command.artifactContext(),
+                signature, command.visualContext());
     }
 
     @Test

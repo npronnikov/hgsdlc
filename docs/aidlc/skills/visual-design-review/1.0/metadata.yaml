@@ -1,0 +1,15 @@
+entity_type: skill
+id: visual-design-review
+version: "1.0"
+canonical_name: visual-design-review@1.0
+display_name: Проверка UX, доступности и consistency
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+name: visual-design-review
+description: Проверка UX, доступности и consistency
+skill_kind: analysis
+source_path: "skills/visual-design-review/1.0"
+checksum: "a6055d27bb77c2d05c38612d132739653b119b5667ed4256e7f7c2f5f688ccb7"

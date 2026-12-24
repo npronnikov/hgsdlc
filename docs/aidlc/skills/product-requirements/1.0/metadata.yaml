@@ -1,0 +1,15 @@
+entity_type: skill
+id: product-requirements
+version: "1.0"
+canonical_name: product-requirements@1.0
+display_name: Подготовка PRD
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+name: product-requirements
+description: Подготовка PRD
+skill_kind: analysis
+source_path: "skills/product-requirements/1.0"
+checksum: "4913a387abbc03e8c2b13ba6ba8f75eaeb86f2076822633515613ea952831492"

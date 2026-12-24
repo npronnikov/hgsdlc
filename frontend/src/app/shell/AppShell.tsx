@@ -42,6 +42,7 @@ import {
   type PermissionHaver,
 } from '@shared/index';
 import { hasCompletePermissions } from '@shared/auth/types';
+import { getGateReturnDestination } from '@shared/lib/runRoutes';
 import { routeMeta } from './routeMeta';
 import { VersionModal } from './versionModal';
 
@@ -168,6 +169,7 @@ export function AppShell(): JSX.Element {
   const runIdFromQuery = searchParams.get('runId');
   const isRunConsoleRoute = location.pathname === '/run-console';
   const gateKindFromQuery = (searchParams.get('gateKind') || '').toLowerCase();
+  const gateReturn = getGateReturnDestination(user, runIdFromQuery, searchParams.get('returnTo'));
   const humanGateTitles: Record<string, string> = {
     ai_clarification: 'clarification.title',
     human_approval: 'route.humanApprovalGate',
@@ -184,7 +186,7 @@ export function AppShell(): JSX.Element {
     || (isSubagentEditorRoute ? { title: 'route.subagents', menuKey: '/subagents' } : null)
     || (isFlowEditorRoute ? { title: 'route.flows', menuKey: '/flows' } : null)
     || { title: 'route.overview', menuKey: '/overview' };
-  const selectedKey = meta.menuKey;
+  const selectedKey = isHumanGateRoute ? gateReturn.pathname : meta.menuKey;
   const title = t(meta.title);
   const initials = user?.username ? user.username.slice(0, 2).toUpperCase() : t('brand.logoFallback');
   const showSkillIdCrumb = isSkillEditorRoute && skillIdFromPath && skillIdFromPath !== 'create';
@@ -428,9 +430,9 @@ export function AppShell(): JSX.Element {
                   </>
                 ) : isHumanGateRoute ? (
                   <>
-                    <Link to={runIdFromQuery ? `/run-console?runId=${runIdFromQuery}` : '/run-console'}
-                    >
-                      {t('route.runConsoleBreadcrumb')}
+                    <Link to={gateReturn.path}>
+                      {t(gateReturn.pathname === '/product-pipeline' ? 'route.productPipeline'
+                        : gateReturn.pathname === '/gates-inbox' ? 'route.gatesInbox' : 'route.runConsoleBreadcrumb')}
                     </Link>
                     <span>/</span>
                     <Link to={location.pathname + location.search}>

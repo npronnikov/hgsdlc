@@ -1,0 +1,16 @@
+entity_type: flow
+id: html-design
+version: "1.0"
+canonical_name: html-design@1.0
+display_name: Тест визуального HTML-ревью
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+flow_kind: analysis
+risk_level: low
+tags: [example, visual-review, html]
+description: Два связанных HTML-макета для проверки навигации, визуального ревью и Rework.
+source_path: flows/html-design/1.0
+checksum: "e2f1283c24ebd86d95cc47e28dfc3d8d432226f35b1f59005a9f5de324b20c0e"

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getCurrentLocale } from '@shared/i18n';
+import type { VisualProposal } from '@domains/runtime/code';
 import { useGateReadBarrier } from './useGateReadBarrier';
 import { idempotencyHeader, useRunSectionRefresh } from '@shared/index';
-import type { FileSelectionContext } from '@domains/runtime/code';
-import { confirmGateReviewCommentContext, createGateReviewComment, createGateReviewReply, loadGateReviewComments } from '../api/gateApi';
+import { confirmGateReviewCommentContext, createGateReviewComment, createGateReviewReply, deleteGateReviewMessage, loadGateReviewComments } from '../api/gateApi';
 import { commentSelectionRequest } from '../model/commentTypes';
-import type { CreateGateReviewCommentRequest, GateReviewComment, GateReviewCommentDraft, GateReviewReply } from '../model/commentTypes';
+import type { CreateGateReviewCommentRequest, GateReviewComment, GateReviewCommentDraft, GateReviewCommentTarget, GateReviewReply } from '../model/commentTypes';
 import { isReviewClosed } from '../model/reviewTypes';
 import type { GateReview } from '../model/reviewTypes';
 
@@ -14,6 +15,7 @@ export interface UseGateReviewCommentsArgs {
   active?: boolean;
   enabled: boolean;
   actorId?: string;
+  currentUserId?: string;
   review: GateReview | null;
   input?: { gate_id: string; phase: string; permissions: { can_comment?: boolean } } | null;
   canSend: boolean;
@@ -62,7 +64,12 @@ function orderedUnique(comments: GateReviewComment[]): GateReviewComment[] {
   return [...merged.values()]
     .sort(chronological);
 }
-export function useGateReviewComments({ gateId, runId, active = true, actorId, enabled, review, input, canSend, onSaved, onRefresh, onSourceRefresh, onConflict }: UseGateReviewCommentsArgs) {
+function withoutDeletedMessages(comments: GateReviewComment[], deleted: ReadonlySet<string>): GateReviewComment[] {
+  return comments.filter(root => !deleted.has(root.id)).map(root => ({
+    ...root, replies: root.replies?.filter(reply => !deleted.has(reply.id)),
+  }));
+}
+export function useGateReviewComments({ gateId, runId, active = true, actorId, currentUserId, enabled, review, input, canSend, onSaved, onRefresh, onSourceRefresh, onConflict }: UseGateReviewCommentsArgs) {
   const [discussion, setDiscussion] = useState<{ comments: GateReviewComment[]; version?: string; confirmedContextRequired: boolean }>(
     { comments: [], confirmedContextRequired: false });
   const comments = discussion.comments;
@@ -108,6 +115,7 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
   const actorContextRef = useRef(actorContext);
   if (actorContextRef.current !== actorContext) {
     actorContextRef.current = actorContext;
+    readTrusted.current = false;
     ++epoch.current;
     ++sequence.current;
   }
@@ -116,6 +124,9 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
   const busy = useRef(false);
   const pending = useRef<PendingComment | null>(null);
   const accepted = useRef<GateReviewComment[]>([]);
+  const deletedMessages = useRef(new Set<string>());
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteErrors, setDeleteErrors] = useState<Record<string, Error | null>>({});
   const callbacks = useRef({ onSaved, onRefresh, onSourceRefresh, onConflict });
   callbacks.current = { onSaved, onRefresh, onSourceRefresh, onConflict };
   const valid = useCallback((selection: number, id: string) => epoch.current === selection && selected.current === id, []);
@@ -127,10 +138,12 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
     const selection = epoch.current;
     const request = ++sequence.current;
     try {
-      const { comments: list, discussion_version: discussionVersion, confirmed_context_required: confirmedContextRequired } =
+      const { comments: list, discussion_version: discussionVersion, confirmed_context_required: confirmedContextRequired,
+        deleted_message_ids: deletedIds } =
         await loadGateReviewComments(gateId, signal);
       if (signal?.aborted || !valid(selection, gateId) || request !== sequence.current) return false;
       readTrusted.current = true;
+      for (const id of deletedIds ?? []) deletedMessages.current.add(id);
       const version = ++readVersion.current;
       for (const root of list) {
         fetchedAuthors.current.set(root.id, { version, name: root.author_display_name });
@@ -138,7 +151,7 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
       }
       // Fetched attribution is current; keep only missing local acknowledgments as fallback.
       const acceptedIds = new Set(accepted.current.map((comment) => comment.id));
-      const merged = orderedUnique([...accepted.current, ...list]);
+      const merged = withoutDeletedMessages(orderedUnique([...accepted.current, ...list]), deletedMessages.current);
       accepted.current = merged.filter((comment) => acceptedIds.has(comment.id));
       const messageCount = (items: GateReviewComment[]) => items.reduce(
         (count, root) => count + 1 + (root.replies?.length ?? 0), 0);
@@ -162,6 +175,7 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
     readBarrier.cancelManual();
     refreshBusy.current = false; setRefreshing(false); setRefreshFailed(false);
     busy.current = false; pending.current = null; generalPending.current = null; accepted.current = [];
+    deletedMessages.current.clear(); setDeletingId(null); setDeleteErrors({});
     readVersion.current = 0; fetchedAuthors.current.clear();
     setGeneralBody(''); setGeneralError(null); setGeneralSubmitting(false); setGeneralCanRetry(false); setGeneralSavedVersion(0);
     publishComments([], undefined, false); setDraft(null); setConfirming(false); setError(null); setLoadError(null); setConflict(false); setSourceConflict(false); setRebinding(false); setCanRetry(false); setSubmitting(false);
@@ -232,9 +246,38 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
     && ['AWAITING_INPUT', 'FAILED_VALIDATION'].includes(input.phase.toUpperCase()) : !!review && review.gate_id === gateId
     && review.permissions?.can_comment === true && !isReviewClosed(review.phase));
   const canCreateMessage = discussionAllowed && canSend && !refreshing && !submitting && !generalSubmitting
-    && !replySubmitting && !conflict;
-  const canCreate = canCreateMessage && !loading && !confirming && !canRetry && (!sourceConflict || rebinding);
+    && !replySubmitting && !deletingId && !conflict;
+  const canSelect = canCreateMessage && !loading && !canRetry && (!sourceConflict || rebinding);
+  const canCreate = canSelect && !confirming;
   const canCreateGeneral = canCreateMessage && !generalCanRetry;
+  const canDelete = (message: GateReviewComment | GateReviewReply) => !!currentUserId && discussionAllowed
+    && message.author_user_id === currentUserId && !deletedMessages.current.has(message.id);
+  const deleteMessage = async (message: GateReviewComment | GateReviewReply): Promise<boolean> => {
+    if (!gateId || !canDelete(message) || !canCreateMessage || busy.current || refreshBusy.current
+      || ('replies' in message && message.replies?.length)) return false;
+    const selection = epoch.current;
+    busy.current = true; setDeletingId(message.id); ++sequence.current;
+    setDeleteErrors(values => ({ ...values, [message.id]: null }));
+    try {
+      await deleteGateReviewMessage(gateId, message.id);
+      if (!valid(selection, gateId)) return false;
+      deletedMessages.current.add(message.id);
+      accepted.current = withoutDeletedMessages(accepted.current, deletedMessages.current);
+      publishComments(withoutDeletedMessages(currentComments.current, deletedMessages.current));
+      try {
+        await callbacks.current.onSaved?.();
+        if (valid(selection, gateId)) await load();
+      } catch {
+        // The deletion is acknowledged; subsequent polling can refresh discussion metadata.
+      }
+      return valid(selection, gateId);
+    } catch (failure) {
+      if (valid(selection, gateId)) setDeleteErrors(values => ({ ...values, [message.id]: failure as Error }));
+      return false;
+    } finally {
+      if (valid(selection, gateId)) { busy.current = false; setDeletingId(null); }
+    }
+  };
   const setReplyBody = (rootId: string, body: string) => setReplyDrafts((values) => ({ ...values, [rootId]: body }));
   const saveReply = async (rootId: string) => {
     if (!gateId || !canCreateMessage || !replyDrafts[rootId]?.trim()) return false;
@@ -251,13 +294,17 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
     const command = replyPending.current[rootId];
     return replayAvailable && replyCanRetry[rootId] && command ? execute(command) : false;
   };
-  const open = (context: FileSelectionContext) => {
-    if (context.contextType === 'RUN_ARTIFACT' && context.sourceKey !== `gate:${gateId}`) return;
-    if (!gateId || !canCreate || (draft && !rebinding) || !context.selectedText || !context.range) return;
-    const captured = { ...context, range: { ...context.range } };
+  const open = (context: GateReviewCommentTarget) => {
+    if ((context.contextType === 'RUN_ARTIFACT' || context.contextType === 'VISUAL') && context.sourceKey !== `gate:${gateId}`) return;
+    const replacingEdit = draft?.context.contextType === 'VISUAL' && draft.context.edit && context.contextType === 'VISUAL';
+    if (!gateId || !(replacingEdit ? canSelect : canCreate) || (draft && !rebinding && !replacingEdit)) return;
+    if (context.contextType !== 'VISUAL' && (!context.selectedText || !context.range)) return;
+    const captured: GateReviewCommentTarget = context.contextType === 'VISUAL'
+      ? { ...context, visualContext: { ...context.visualContext, point: { ...context.visualContext.point }, viewport: { ...context.visualContext.viewport } } }
+      : { ...context, range: { ...context.range } };
     setDraft((value) => ({ context: captured, body: rebinding ? value?.body ?? '' : '' }));
     setRebinding(false); setSourceConflict(false); setError(null);
-    if (!discussion.confirmedContextRequired) return;
+    if (!discussion.confirmedContextRequired && captured.contextType !== 'VISUAL') return;
 
     const controller = new AbortController();
     const selection = epoch.current;
@@ -278,6 +325,7 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
         if (isCurrent()) { contextConfirmation.current = null; setConfirming(false); }
       });
   };
+  const setPreview = (preview?: VisualProposal) => setDraft(value => value ? { ...value, preview } : value);
   const setBody = (body: string) => setDraft((value) => value ? { ...value, body } : value);
   const close = () => {
     if (busy.current || refreshBusy.current || pending.current) return;
@@ -330,6 +378,18 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
     try {
       let receipt: GateReviewComment | GateReviewReply;
       try {
+        // A change has its own signed selection, including the requested property and value.
+        if (command.origin === 'code' && command.draft.context.contextType === 'VISUAL'
+            && command.body.visual_context?.operation && !command.body.context_signature) {
+          const controller = new AbortController();
+          contextConfirmation.current = controller;
+          const proof = await confirmGateReviewCommentContext(command.gateId,
+            commentSelectionRequest({ ...command.draft.context,
+              visualContext: command.body.visual_context }), controller.signal);
+          if (!valid(command.epoch, command.gateId) || controller.signal.aborted) return false;
+          command.body.context_signature = proof.context_signature;
+          contextConfirmation.current = null;
+        }
         receipt = command.origin === 'reply'
           ? await createGateReviewReply(command.gateId, command.rootId, command.body)
           : await createGateReviewComment(command.gateId, command.body, command.body.client_request_id);
@@ -340,7 +400,10 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
         const sourceFailure = command.origin === 'code' && command.body.artifact_context && (
           (issue.status === 400 && /(?:^|: )(?:Selection does not match Source|Invalid selection range(?: or selected_text)?|Artifact Source is not commentable)$/.test(issue.message))
           || (issue.status === 404 && /(?:^|: )File not found: /.test(issue.message)));
-        if (sourceFailure || (issue.status === 409 && /^(?:conflict: )?STALE_ARTIFACT_SOURCE:/.test(issue.message))) {
+        const visualSourceFailure = command.origin === 'code' && command.body.visual_context && (
+          (issue.status === 409 && /(?:HTML source has changed|selected visual context has changed|selected file is no longer|selected file changed during visual confirmation|Visual quote does not match)/i.test(issue.message))
+          || (issue.status === 400 && /(?:visual element ID|visual element path|confirmed selection)/i.test(issue.message)));
+        if (sourceFailure || visualSourceFailure || (issue.status === 409 && /^(?:conflict: )?STALE_ARTIFACT_SOURCE:/.test(issue.message))) {
           setSourceConflict(true);
         } else if (issue.status === 409) {
           setConflict(true);
@@ -373,8 +436,8 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
           setDraft((value) => value?.body === command.draft.body && value.context === command.draft.context ? null : value);
         }
       }
-      accepted.current = orderedUnique([...accepted.current, ...updated.filter((root) => root.id === rootId)]);
-      if (readTrusted.current) publishComments(updated);
+      accepted.current = withoutDeletedMessages(orderedUnique([...accepted.current, ...updated.filter((root) => root.id === rootId)]), deletedMessages.current);
+      if (readTrusted.current) publishComments(withoutDeletedMessages(updated, deletedMessages.current));
       try {
         await callbacks.current.onSaved?.();
         if (!valid(command.epoch, command.gateId)) return false;
@@ -387,13 +450,20 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
       if (valid(command.epoch, command.gateId)) { busy.current = false; updateSubmitting(false); }
     }
   };
-  const save = async () => {
-    if (!canCreate || rebinding || !gateId || !draft?.body.trim()
-        || (discussion.confirmedContextRequired && !draft.contextSignature)) return false;
+  const save = async (change?: VisualProposal) => {
+    if (!canCreate || rebinding || !gateId || !draft || (!change && !draft.body.trim())
+        || ((discussion.confirmedContextRequired || draft.context.contextType === 'VISUAL') && !draft.contextSignature)) return false;
     const body: CreateGateReviewCommentRequest = {
       ...commentSelectionRequest(draft.context), context_signature: draft.contextSignature,
       body: draft.body, client_request_id: idempotencyHeader(),
     };
+    if (change) {
+      if (!body.visual_context) return false;
+      const language = getCurrentLocale();
+      body.visual_context = { ...body.visual_context, operation: { ...change, language } };
+      body.body = change.type === 'batch' ? change.changes.map(item => item.new).join('\n') : change.new;
+      delete body.context_signature;
+    }
     return execute({ gateId, epoch: epoch.current, body, draft, origin: 'code' });
   };
   const retry = async () => replayAvailable && pending.current ? execute(pending.current) : false;
@@ -403,6 +473,6 @@ export function useGateReviewComments({ gateId, runId, active = true, actorId, e
       body: { body: generalDraft.current, client_request_id: idempotencyHeader() } });
   };
   const retryGeneral = async () => replayAvailable && generalPending.current ? execute(generalPending.current) : false;
-  return { generalBody, setGeneralBody, generalError, generalSubmitting, generalCanRetry, generalSavedVersion, canCreateGeneral, saveGeneral, retryGeneral, replyCanRetry, retryReply, replyDrafts, replyErrors, replySubmitting, setReplyBody, saveReply, canCreateReply: canCreateMessage, canReply: discussionAllowed, comments, discussionVersion: discussion.version, draft, sourceConflict, rebinding, rebindSource, cancelRebind, loading, error, loadError, submitting, conflict, canRetry, canCreate, refreshing, refreshFailed, refreshReview, open, setBody, close, save, retry, refresh, reload: load };
+  return { generalBody, setGeneralBody, generalError, generalSubmitting, generalCanRetry, generalSavedVersion, canCreateGeneral, saveGeneral, retryGeneral, replyCanRetry, retryReply, replyDrafts, replyErrors, replySubmitting, setReplyBody, saveReply, canDelete, deleteMessage, deletingId, deleteErrors, canCreateReply: canCreateMessage, canReply: discussionAllowed, comments, discussionVersion: discussion.version, draft, sourceConflict, rebinding, rebindSource, cancelRebind, loading, error, loadError, submitting, conflict, canRetry, canCreate, refreshing, refreshFailed, refreshReview, open, setBody, setPreview, close, save, retry, refresh, reload: load };
 }
 export type UseGateReviewCommentsResult = ReturnType<typeof useGateReviewComments>;

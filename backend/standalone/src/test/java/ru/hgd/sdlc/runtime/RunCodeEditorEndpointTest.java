@@ -362,6 +362,56 @@ class RunCodeEditorEndpointTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void htmlPreviewResourcesCannotFollowSymlinksOrReadGitMetadata() throws Exception {
+        Path repo = repo();
+        String baseSha = initRepoWithChanges(repo);
+        Path outside = Files.createDirectories(tempDir.resolve("outside-preview"));
+        Files.writeString(outside.resolve("secret.css"), "confidential", StandardCharsets.UTF_8);
+        Files.writeString(outside.resolve("secret.html"), "<h1>confidential</h1>", StandardCharsets.UTF_8);
+        Files.createSymbolicLink(repo.resolve("escape.css"), outside.resolve("secret.css"));
+        Files.createSymbolicLink(repo.resolve("escape.html"), outside.resolve("secret.html"));
+        Files.createSymbolicLink(repo.resolve("escape-dir"), outside);
+        RunEntity run = createRun(baseSha);
+
+        for (String path : java.util.List.of("main/escape.css", "main/escape-dir/secret.css")) {
+            mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                            .param("path", path)
+                            .header("Authorization", "Bearer " + authToken))
+                    .andExpect(status().isBadRequest());
+        }
+        for (String endpoint : java.util.List.of("file", "diff")) {
+            mockMvc.perform(get("/api/runs/{runId}/" + endpoint, run.getId())
+                            .param("path", "main/escape.html")
+                            .header("Authorization", "Bearer " + authToken))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "main/.git/config")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void rawPreviewReturnsLocalStylesheetAndFontWithExpectedMediaTypes() throws Exception {
+        Path repo = repo();
+        String baseSha = initRepoWithChanges(repo);
+        Files.writeString(repo.resolve("tokens.css"), "h1 {color: red}", StandardCharsets.UTF_8);
+        Files.write(repo.resolve("font.woff2"), new byte[]{1, 2, 3, 4});
+        RunEntity run = createRun(baseSha);
+
+        mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "main/tokens.css")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "text/css"));
+        mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "main/font.woff2")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "font/woff2"));
+    }
+
+    @Test
     void rawFileUnknownExtensionFallsBackToOctetStream() throws Exception {
         Path repo = repo();
         String baseSha = initRepoWithChanges(repo);

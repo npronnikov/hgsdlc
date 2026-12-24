@@ -29,6 +29,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -50,7 +51,7 @@ import java.util.function.Function;
 @Service
 public class RunCodeViewService implements LocalRunCodeReader {
 
-    public static final long MAX_CONTENT_BYTES = 1_000_000L;
+    public static final long MAX_CONTENT_BYTES = RunGitReviewCore.MAX_FILE_PREVIEW_BYTES;
     public static final int MAX_CHANGES = 2000;
     private static final int BINARY_PROBE_BYTES = 8000;
     private static final Set<String> ALWAYS_HIDDEN = Set.of(".git");
@@ -60,7 +61,7 @@ public class RunCodeViewService implements LocalRunCodeReader {
             Map.entry("jsx", "javascript"), Map.entry("ts", "typescript"), Map.entry("tsx", "typescript"),
             Map.entry("py", "python"), Map.entry("rb", "ruby"), Map.entry("go", "go"),
             Map.entry("rs", "rust"), Map.entry("json", "json"), Map.entry("yaml", "yaml"),
-            Map.entry("yml", "yaml"), Map.entry("xml", "xml"), Map.entry("html", "html"),
+            Map.entry("yml", "yaml"), Map.entry("xml", "xml"), Map.entry("html", "html"), Map.entry("htm", "html"),
             Map.entry("css", "css"), Map.entry("scss", "scss"), Map.entry("md", "markdown"),
             Map.entry("sql", "sql"), Map.entry("sh", "shell"), Map.entry("properties", "properties"),
             Map.entry("gradle", "groovy"), Map.entry("groovy", "groovy"), Map.entry("c", "c"),
@@ -281,7 +282,7 @@ public class RunCodeViewService implements LocalRunCodeReader {
         }
         String gitPath = repositoryPath == null ? null : repositoryPath.repoRelativePath();
         if (gitPath == null) {
-            return buildWorkspaceOnlyFileDiff(runId, sanitized, selection.label(), resolved);
+            return buildWorkspaceOnlyFileDiff(run, sanitized, selection.label(), resolved);
         }
 
         // Guard the base-revision (original) side too: the working-tree check above misses deleted
@@ -322,8 +323,11 @@ public class RunCodeViewService implements LocalRunCodeReader {
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
-        long size = safeSize(resolved) == null ? 0L : safeSize(resolved);
         String language = languageFor(sanitized);
+        if (RunGitReviewCore.isHtmlPath(sanitized)) {
+            return readHtmlFile(run, sanitized, resolved, language);
+        }
+        long size = safeSize(resolved) == null ? 0L : safeSize(resolved);
         if (size > MAX_CONTENT_BYTES) {
             return new RunFileContentResult(runId, sanitized, null, size, false, true, language, null);
         }
@@ -340,13 +344,39 @@ public class RunCodeViewService implements LocalRunCodeReader {
         }
     }
 
+    private RunFileContentResult readHtmlFile(RunEntity run, String path, Path resolved, String language) {
+        try {
+            var file = workspacePort.readFileSecurely(runWorkspacePaths.resolveRunWorkspaceRoot(run),
+                    resolved, MAX_CONTENT_BYTES);
+            if (file.size() > MAX_CONTENT_BYTES) {
+                return new RunFileContentResult(run.getId(), path, null, file.size(), false, true, language, null);
+            }
+            for (int i = 0; i < Math.min(file.content().length, BINARY_PROBE_BYTES); i++) {
+                if (file.content()[i] == 0) {
+                    return new RunFileContentResult(run.getId(), path, null, file.size(), true, false, language, null);
+                }
+            }
+            String content = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(file.content())).toString();
+            return new RunFileContentResult(run.getId(), path, content, file.size(), false, false, language,
+                    ContentHashing.sha256Hex(content));
+        } catch (IOException ex) {
+            throw new ValidationException("Failed to read file content for path: " + path);
+        }
+    }
+
     private static final java.util.Map<String, String> RAW_CONTENT_TYPES = java.util.Map.ofEntries(
             java.util.Map.entry("png", "image/png"),
             java.util.Map.entry("jpg", "image/jpeg"),
             java.util.Map.entry("jpeg", "image/jpeg"),
             java.util.Map.entry("gif", "image/gif"),
             java.util.Map.entry("webp", "image/webp"),
-            java.util.Map.entry("svg", "image/svg+xml")
+            java.util.Map.entry("avif", "image/avif"),
+            java.util.Map.entry("svg", "image/svg+xml"),
+            java.util.Map.entry("css", "text/css"),
+            java.util.Map.entry("woff", "font/woff"),
+            java.util.Map.entry("woff2", "font/woff2"),
+            java.util.Map.entry("ttf", "font/ttf"),
+            java.util.Map.entry("otf", "font/otf")
     );
 
     private static String guessContentType(String path) {
@@ -363,21 +393,24 @@ public class RunCodeViewService implements LocalRunCodeReader {
     public RunRawFileResult readRawFile(UUID runId, String path) {
         RunEntity run = getRun(runId);
         String sanitized = gitReviewCore.sanitizePath(path);
-        if (RunCodePathVisibility.isHidden(sanitized)) {
+        if (RunCodePathVisibility.isHidden(sanitized)
+                || java.util.Arrays.stream(sanitized.split("/"))
+                        .map(segment -> segment.toLowerCase(Locale.ROOT)).anyMatch(ALWAYS_HIDDEN::contains)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
         Path resolved = resolveRunWorkspacePath(run, sanitized).path();
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
-        long size = safeSize(resolved) == null ? 0L : safeSize(resolved);
         String contentType = guessContentType(sanitized);
-        if (size > MAX_CONTENT_BYTES) {
-            return new RunRawFileResult(runId, sanitized, null, contentType, size, true);
-        }
         try {
-            byte[] content = workspacePort.readAllBytes(resolved);
-            return new RunRawFileResult(runId, sanitized, content, contentType, size, false);
+            // Resources are selected by untrusted HTML. Read under the trusted Run root without
+            // following symlinks, and enforce the byte limit on the read itself.
+            var file = workspacePort.readFileSecurely(runWorkspacePaths.resolveRunWorkspaceRoot(run),
+                    resolved, MAX_CONTENT_BYTES);
+            boolean tooLarge = file.size() > MAX_CONTENT_BYTES;
+            return new RunRawFileResult(runId, sanitized, tooLarge ? null : file.content(),
+                    contentType, file.size(), tooLarge);
         } catch (IOException ex) {
             throw new ValidationException("Failed to read file content for path: " + sanitized);
         }
@@ -568,13 +601,20 @@ public class RunCodeViewService implements LocalRunCodeReader {
     }
 
     private RunFileDiffResult buildWorkspaceOnlyFileDiff(
-            UUID runId,
+            RunEntity run,
             String sanitized,
             String diffBaseLabel,
             Path resolved
     ) {
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             throw new NotFoundException("File not found: " + sanitized);
+        }
+        UUID runId = run.getId();
+        if (RunGitReviewCore.isHtmlPath(sanitized)) {
+            var file = readHtmlFile(run, sanitized, resolved, languageFor(sanitized));
+            String content = file.content() == null ? "" : file.content();
+            return new RunFileDiffResult(runId, sanitized, diffBaseLabel, "", "", content,
+                    file.binary(), file.tooLarge());
         }
         long size = safeSize(resolved) == null ? 0L : safeSize(resolved);
         if (size > MAX_CONTENT_BYTES) {

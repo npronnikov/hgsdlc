@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { test, expect, type APIResponse } from '@playwright/test';
 import { World } from '../fixtures/api-world';
 import { GateConsole } from '../pages/GateConsole';
+import { GateInputPage } from '../pages/GateInputPage';
 
 interface ArtifactContext {
   workspace_path: string;
@@ -122,7 +123,11 @@ for (const kind of ['approval', 'input'] as const) {
     expect(historical.find((entry) => entry.id === selected.id)?.selected_text).toBe('original document');
     expect(historical.find((entry) => entry.id === selected.id)?.artifact_context.workspace_path).toBe(path);
     await console.open(world.runId!, gateId, `human_${kind}`);
-    if (kind === 'input') await page.getByRole('button', { name: 'Discussion history', exact: true }).click();
+    if (kind === 'input') {
+      const history = page.getByRole('button', { name: 'Discussion history', exact: true });
+      await expect(history).toBeVisible();
+      if (await history.getAttribute('aria-pressed') !== 'true') await history.click();
+    }
     await expect(page.locator(`[data-comment-id="${selected.id}"]`)).toBeVisible();
     await expect(page.locator(`[data-comment-id="${selected.id}"]`)).toContainText('INCLUDE_REPLY');
     await expect(page.getByTestId('gate-comment-reply-body')).toHaveCount(0);
@@ -193,7 +198,7 @@ for (const kind of ['approval', 'input'] as const) {
     await console.open(world.runId!, gateId, `human_${kind}`);
     await console.openArtifactSource(path);
     if (kind === 'input') {
-      await page.getByTestId('gate-submit-input').click();
+      await new GateInputPage(page).submit();
       await expect(page.getByText(/Before submitting, you must answer all required questions|Перед отправкой необходимо ответить на все обязательные вопросы/)).toBeVisible();
       const initial = (await world.getRun()).current_gate!;
       const invalid = await request.post(`/api/gates/${gateId}/submit-input`, {
@@ -215,7 +220,7 @@ for (const kind of ['approval', 'input'] as const) {
       await expect.poll(async () => (await comments(world, gateId))[0]?.replies.map((entry) => entry.body)).toContain('AFTER_VALIDATION_FAILURE');
       await console.editInputSource('.hgsdlc/nodes/review/attempt-1/report.md', 'corrected document\n');
       const submitted = page.waitForResponse((res) => res.request().method() === 'POST' && res.url().endsWith(`/gates/${gateId}/submit-input`));
-      await page.getByTestId('gate-submit-input').click();
+      await new GateInputPage(page).submit();
       expect((await submitted).status()).toBe(202);
     } else {
       await console.approve('Approved with artifact discussion');

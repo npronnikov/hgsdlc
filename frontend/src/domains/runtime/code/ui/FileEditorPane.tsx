@@ -1,11 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Alert, Button, Segmented, Space, Spin, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { detectLanguage } from '@shared/lib/detectLanguage';
 import DiffViewer from './DiffViewer';
 import type { InlineCodeThread } from './InlineCodeThreads';
 import { revisionContext, sameFile } from '../model/selectionContext';
 import FilePreview, { previewKindForPath } from './FilePreview';
 import FormArtifactEditor from './FormArtifactEditor';
+import { visualRevision } from '../model/designReview';
+import type { DesignReviewInteraction } from './designReviewInteraction';
 import type { CodeContextMenuContext, CodeDecoration, FileDiffContext, FileSelectionContext, DataSourceAdapter, DiffResult, FileData } from '../model/types';
 
 const { Text } = Typography;
@@ -19,32 +23,6 @@ interface ComputedStyleLike {
   fontSize?: string;
   lineHeight?: string;
   fontFamily?: string;
-}
-
-function languageFromPath(path?: string | null): string | undefined {
-  if (!path) return undefined;
-  const ext = path.split('.').pop()?.toLowerCase();
-  const map: Record<string, string> = {
-    java: 'java',
-    js: 'javascript',
-    jsx: 'javascript',
-    ts: 'typescript',
-    tsx: 'typescript',
-    py: 'python',
-    json: 'json',
-    yaml: 'yaml',
-    yml: 'yaml',
-    xml: 'xml',
-    html: 'html',
-    css: 'css',
-    scss: 'scss',
-    md: 'markdown',
-    sql: 'sql',
-    sh: 'shell',
-    go: 'go',
-    rs: 'rust',
-  };
-  return ext ? map[ext] : undefined;
 }
 
 function buildFontShorthand(style: ComputedStyleLike): string {
@@ -212,6 +190,10 @@ export interface FileEditorPaneProps {
   jumpTo?: FileSelectionContext | null;
   isActionFile?: boolean;
   fileEditable?: boolean;
+  designReview?: DesignReviewInteraction;
+  preferMarkdownPreview?: boolean;
+  htmlNavigationPaths?: readonly string[];
+  onHtmlNavigate?: (path: string) => void;
 }
 
 /**
@@ -249,13 +231,21 @@ export default function FileEditorPane({
   jumpTo,
   isActionFile = false,
   fileEditable = true,
+  designReview,
+  preferMarkdownPreview = false,
+  htmlNavigationPaths,
+  onHtmlNavigate,
 }: FileEditorPaneProps): JSX.Element {
   const { t } = useTranslation();
   const editable = editMode !== 'readonly' && fileEditable;
   const visibleDirty = editable && isDirty;
   const isFormRecord = forms && !!viewData?.isForm;
+  const showFormEditor = isFormRecord && !!selectedPath && !viewLoading && !viewError;
+  const detectedLanguage = detectLanguage(selectedPath);
+  const language = detectedLanguage === 'plaintext' ? viewData?.language ?? detectedLanguage : detectedLanguage;
   const previewKind = previewKindForPath(selectedPath);
-  const canPreview = !isFormRecord && !!previewKind;
+  const canPreview = !isFormRecord && !!previewKind
+    && (previewKind !== 'html' || !(viewData?.deleted || viewData?.too_large || viewData?.is_binary));
   const canDiff = !isFormRecord && !!hasChanges && !!selectedPath;
   const [reworkMenu, setReworkMenu] = useState<ReworkMenuState>({
     open: false,
@@ -269,7 +259,7 @@ export default function FileEditorPane({
   // Визуальные форматы (mermaid .mmd, .dbml, изображения svg/png/jpeg) открываем сразу в Preview —
   // их редко смотрят как исходник/дифф. Markdown исключён: его чаще читают как текст/дифф. Для
   // action-файла Preview не навязываем (нужно редактировать).
-  const previewFirst = canPreview && previewKind !== 'markdown' && !openEditable;
+  const previewFirst = canPreview && (previewKind !== 'markdown' || preferMarkdownPreview) && !openEditable;
 
   const defaultTab: ActiveTab = openEditable
     ? 'source'
@@ -279,6 +269,18 @@ export default function FileEditorPane({
         ? 'diff'
         : 'source';
   const [activeTab, setActiveTab] = useState<ActiveTab>(defaultTab);
+  const designFocus = designReview?.focus;
+  const handledDesignFocus = useRef<string>();
+  useEffect(() => {
+    if (!designFocus || !selectedPath || handledDesignFocus.current === designFocus.requestId) return;
+    const source = designFocus.target.revision;
+    const selected = visualRevision(viewData, dataSource.sourceKey);
+    if (!selected || (source.contextType === 'RUN_ARTIFACT'
+      ? selected.contextType !== 'RUN_ARTIFACT' || selected.artifactContext.workspace_path !== source.artifactContext.workspace_path
+      : selected.contextType === 'RUN_ARTIFACT' || selected.repositoryAlias !== source.repositoryAlias || selected.filePath !== source.filePath)) return;
+    handledDesignFocus.current = designFocus.requestId;
+    setActiveTab('preview');
+  }, [designFocus, selectedPath, viewData, dataSource.sourceKey]);
   const [formView, setFormView] = useState<{ path?: string | null; tab: 'form' | 'json' }>();
   const formTab = formView?.path === selectedPath ? formView?.tab ?? 'form' : 'form';
 
@@ -370,7 +372,7 @@ export default function FileEditorPane({
       observer?.disconnect();
       window.removeEventListener('resize', scheduleRecalculate);
     };
-  }, [selectedPath, activeTab, diffMode, showEditActions, canDiff]);
+  }, [selectedPath, activeTab, diffMode, showEditActions, canDiff, showFormEditor]);
 
   const metadata = useMemo(() => revisionContext(viewData), [viewData]);
   const fileDiscussionCount = inlineThreads?.filter(thread => sameFile(thread.context, metadata)).length ?? 0;
@@ -426,7 +428,7 @@ export default function FileEditorPane({
         mode="file"
         viewKey={selectedPath || undefined}
         viewVersion={viewVersion}
-        language={viewData?.language}
+        language={language}
         content={visibleDirty ? (editedContent ?? '') : (viewData?.content ?? viewData?.modified_content ?? null)}
         readOnly={!editable}
         onChange={onChange}
@@ -456,15 +458,14 @@ export default function FileEditorPane({
     </div>
   );
 
-  return (
-    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-      {visibleDirty && contextMenuLabel && <div role="note" style={{ padding: 8 }}>{t('code.commentUnsavedSource')}</div>}
+  const renderToolbar = (formViewSwitch?: ReactNode) => (
       <div
         style={{
           padding: '6px 10px',
           borderBottom: '1px solid var(--border)',
           display: 'flex',
           alignItems: 'center',
+          flexShrink: 0,
           gap: 12,
         }}
       >
@@ -492,13 +493,13 @@ export default function FileEditorPane({
             ]}
           />
         )}
-        {showEditActions && (
+        {showEditActions && (onRevert || canSave || saveError || visibleDirty) && (
           <Space size={6}>
             {saveError && <Text type="danger" style={{ fontSize: 12 }}>{saveError}</Text>}
             {!canSave && visibleDirty && (
               <Text type="secondary" style={{ fontSize: 12 }}>{t('code.editsAppliedOnSubmit')}</Text>
             )}
-            <Button size="small" onClick={onRevert} disabled={!visibleDirty || saving}>{t('code.revertBtn')}</Button>
+            {onRevert && <Button size="small" onClick={onRevert} disabled={!visibleDirty || saving}>{t('code.revertBtn')}</Button>}
             {canSave && (
               <Button size="small" type="primary" onClick={onSave} disabled={!visibleDirty} loading={saving}>
                 {t('common.save')}
@@ -506,8 +507,15 @@ export default function FileEditorPane({
             )}
           </Space>
         )}
+        {formViewSwitch}
       </div>
-      <div style={{ flex: 1, minHeight: 0, overflow: activeTab === 'preview' ? 'auto' : 'hidden' }}>
+  );
+
+  return (
+    <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      {!showFormEditor && renderToolbar()}
+      <div style={{ flex: 1, minHeight: 0, minWidth: 0, position: 'relative',
+        overflow: activeTab === 'preview' && previewKind !== 'html' && previewKind !== 'svg' && previewKind !== 'image' ? 'auto' : 'hidden' }}>
         {!selectedPath ? (
           <DiffViewer mode="file" content={null} emptyText={t('code.selectFileToViewChanges')} />
         ) : viewLoading ? (
@@ -534,8 +542,21 @@ export default function FileEditorPane({
             tab={formTab}
             onTabChange={tab => setFormView({ path: selectedPath, tab })}
             discussionCount={fileDiscussionCount}
+            renderToolbar={renderToolbar}
             renderJsonEditor={onChange => renderSourceEditor(editable ? onChange : undefined)}
           />
+        ) : activeTab === 'preview' && (previewKind === 'html' || previewKind === 'svg') ? (
+          <div style={{ position: 'absolute', inset: 0, minHeight: 0 }}>
+            <FilePreview path={selectedPath} dataSource={dataSource}
+              content={visibleDirty ? editedContent : viewData?.content ?? viewData?.modified_content}
+              repositoryAlias={viewData?.repository_alias} revision={visibleDirty || viewData?.too_large || viewData?.is_binary || viewData?.deleted ? undefined : visualRevision(viewData, dataSource.sourceKey)}
+              workingTree={viewData?.is_working_tree} interaction={designReview} navigationPaths={htmlNavigationPaths} onSelectPath={onHtmlNavigate} />
+          </div>
+        ) : activeTab === 'preview' && previewKind === 'image' ? (
+          <div style={{ position: 'absolute', inset: 0, boxSizing: 'border-box', minHeight: 0, minWidth: 0, padding: 12,
+            display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <FilePreview path={selectedPath} dataSource={dataSource} />
+          </div>
         ) : activeTab === 'preview' ? (
           <div style={{ padding: 12 }}>
             <FilePreview path={selectedPath} dataSource={dataSource}
@@ -554,7 +575,7 @@ export default function FileEditorPane({
               viewKey={selectedPath}
               viewVersion={viewVersion}
               diffMode={diffMode}
-              language={languageFromPath(selectedPath)}
+              language={language}
               // Когда есть несохранённые правки (buffered/direct-save), дифф должен считаться от
               // отредактированного буфера, а не от серверного modified_content — иначе Diff-вкладка
               // расходится с тем, что показывает Source. Серверный patch при этом устаревает, поэтому

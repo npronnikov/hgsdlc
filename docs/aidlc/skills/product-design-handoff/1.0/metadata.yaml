@@ -1,0 +1,15 @@
+entity_type: skill
+id: product-design-handoff
+version: "1.0"
+canonical_name: product-design-handoff@1.0
+display_name: Передача дизайн-материалов
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+name: product-design-handoff
+description: Передача дизайн-материалов
+skill_kind: analysis
+source_path: "skills/product-design-handoff/1.0"
+checksum: "7bb50b43665ea2c181d699436a1120131deeb748e149cd88d52e5e849843bd3b"

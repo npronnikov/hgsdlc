@@ -14,6 +14,7 @@ export interface UseGateReviewArgs {
   enabled: boolean;
   actorId?: string;
   onResolved?: () => void | Promise<void>;
+  appliedCommandId?: string | null;
   onReworkConflict?: () => void;
   onAcceptedCommand?: (receipt: GateCommandReceipt) => void;
   /** Read comments without workspace; false reports a superseded read. clearConflict is explicit refresh only. */
@@ -27,7 +28,7 @@ interface PendingCommand {
   startsReworkReview?: boolean;
   send: () => Promise<GateReviewState | GateActionReceipt>;
 }
-export function useGateReview({ gateId, runId, active = true, actorId, enabled, onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand }: UseGateReviewArgs) {
+export function useGateReview({ gateId, runId, active = true, actorId, enabled, onResolved, appliedCommandId, onRefreshComments, onReworkConflict, onAcceptedCommand }: UseGateReviewArgs) {
   const context = JSON.stringify([actorId, runId, gateId]);
   const contextRef = useRef(context);
   contextRef.current = context;
@@ -49,6 +50,7 @@ export function useGateReview({ gateId, runId, active = true, actorId, enabled, 
   const pending = useRef<PendingCommand | null>(null);
   const busy = useRef(false);
   const resolved = useRef(false);
+  const acceptedCommandId = useRef<string | null>(null);
   const callbacks = useRef({ onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand });
   callbacks.current = { onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand };
 
@@ -90,6 +92,7 @@ export function useGateReview({ gateId, runId, active = true, actorId, enabled, 
     pending.current = null;
     busy.current = false;
     resolved.current = false;
+    acceptedCommandId.current = null;
     setState(null);
     setError(null);
     setConflict(false);
@@ -194,7 +197,10 @@ export function useGateReview({ gateId, runId, active = true, actorId, enabled, 
     if (selectedRef.current !== command.gateId || command.epoch !== selectionEpoch.current) return false;
     pending.current = null;
     setCanRetry(false);
-    if (readTrusted.current && isGateCommandReceipt(receipt)) callbacks.current.onAcceptedCommand?.(receipt);
+    if (isGateCommandReceipt(receipt)) {
+      acceptedCommandId.current = receipt.command_id;
+      if (readTrusted.current) callbacks.current.onAcceptedCommand?.(receipt);
+    }
     const next = await load();
     if (command.epoch !== selectionEpoch.current) return false;
     busy.current = false;
@@ -212,6 +218,15 @@ export function useGateReview({ gateId, runId, active = true, actorId, enabled, 
   }, [handleConflict, load]);
 
   const currentState = stateContextRef.current === context ? state : null;
+  useEffect(() => {
+    // A worker admission receipt is not a decision. A tracked command can finish after the POST's
+    // immediate review GET; navigate only when this view submitted it and the review confirms closure.
+    if (!active || !enabled || !appliedCommandId || acceptedCommandId.current !== appliedCommandId
+      || resolved.current || error || loading || !currentState || currentState.gate_id !== gateId
+      || (currentState.phase !== 'APPROVED' && currentState.phase !== 'REWORK_REQUESTED')) return;
+    resolved.current = true;
+    void callbacks.current.onResolved?.();
+  }, [active, enabled, appliedCommandId, currentState, error, loading, gateId]);
   const canSend = currentState?.gate_id === gateId && !error && !loading && !isReviewClosed(state?.phase) && !conflict && !canRetry && !submitting;
   const approve = async (comment: string) => {
     if (!gateId || !state?.permissions.can_approve || !canSend) return false;

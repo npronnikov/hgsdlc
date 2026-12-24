@@ -84,17 +84,17 @@ export class GateConsole {
 
   async openArtifactSource(path: string): Promise<void> {
     const artifacts = this.page.getByRole('radio', { name: /^(Artifacts|Артефакты)$/ });
-    const showDiff = this.page.getByRole('button', { name: /^(Show diff|Показать diff)$/ });
-    await artifacts.or(showDiff).first().waitFor({ state: 'attached' });
-    if (await showDiff.isVisible()) await showDiff.click();
+    const backToGate = this.page.getByRole('button', { name: /^(Back to gate|Назад в гейт)$/ });
+    await artifacts.or(backToGate).first().waitFor({ state: 'attached' });
+    if (await backToGate.isVisible()) await backToGate.click();
     await artifacts.locator('..').click();
     await this.page.getByTitle(path, { exact: true }).and(this.page.getByRole('button')).click();
     await this.page.getByRole('radio', { name: /^(Source|Исходник)$/ }).locator('..').click();
   }
 
   async editInputSource(path: string, content: string): Promise<void> {
-    const showDiff = this.page.getByRole('button', { name: /^(Show diff|Показать diff)$/ });
-    if (await showDiff.isVisible()) await showDiff.click();
+    const backToGate = this.page.getByRole('button', { name: /^(Back to gate|Назад в гейт)$/ });
+    if (await backToGate.isVisible()) await backToGate.click();
     await this.page.getByRole('radio', { name: /^(Editable|Редактируемые) \(/ }).locator('..').click();
     await this.page.getByTitle(path, { exact: true }).and(this.page.getByRole('button')).click();
     await this.page.getByRole('radio', { name: /^(Source|Исходник)$/ }).locator('..').click();
@@ -122,7 +122,7 @@ export class GateConsole {
 
   async replyToComment(id: string, body: string): Promise<void> {
     const history = this.page.getByRole('button', { name: /^(Discussion history|История обсуждений)$/ });
-    if (await history.isVisible()) await history.click();
+    if (await history.isVisible() && await history.getAttribute('aria-pressed') !== 'true') await history.click();
     const thread = this.page.locator(`[data-comment-id="${id}"]`);
     await thread.getByTestId(TESTIDS.gate.commentReplyBody).fill(body);
     await thread.getByTestId(TESTIDS.gate.commentReplySend).click();

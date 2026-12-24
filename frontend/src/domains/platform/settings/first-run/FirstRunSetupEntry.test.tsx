@@ -113,7 +113,7 @@ describe('first run startup', () => {
 
     const branch = screen.getByRole('textbox', { name: 'Default branch' });
     await user.clear(branch);
-    await user.type(branch, 'qwen');
+    await user.paste('qwen');
     await user.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByRole('heading', { name: 'Connect Git' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Continue' }));
@@ -126,7 +126,7 @@ describe('first run startup', () => {
     expect(await screen.findByRole('heading', { name: 'Choose a coding agent' })).toBeVisible();
     const command = screen.getByRole('textbox', { name: 'Launch command' });
     await user.clear(command);
-    await user.type(command, 'custom --acp');
+    await user.paste('custom --acp');
     await user.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByRole('heading', { name: 'Import the catalog' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Continue' }));

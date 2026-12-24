@@ -1,0 +1,14 @@
+entity_type: subagent
+id: design-system-reviewer
+version: "1.0"
+canonical_name: design-system-reviewer@1.0
+display_name: Независимый reviewer дизайн-системы
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+name: design-system-reviewer
+description: Независимый reviewer дизайн-системы
+source_path: "subagents/design-system-reviewer/1.0"
+checksum: "0e80ec5148da8ffea4df938c2de54882c01c78c040012ee57af425fbc145b1fe"

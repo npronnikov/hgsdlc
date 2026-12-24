@@ -55,9 +55,12 @@ public class GateReviewCommentEntity {
     @Column(name = "producer_attempt_no", updatable = false)
     private Integer producerAttemptNo;
 
+    @Column(name = "visual_context_json", columnDefinition = "TEXT", updatable = false)
+    private String visualContextJson;
+
     /** Old receipt response JSON has no explicit context_type. */
     public String getContextType() {
-        return contextType != null ? contextType : artifactPath != null ? "RUN_ARTIFACT" : repositoryAlias != null ? "CODE" : "GENERAL";
+        return contextType != null ? contextType : visualContextJson != null ? "VISUAL" : artifactPath != null ? "RUN_ARTIFACT" : repositoryAlias != null ? "CODE" : "GENERAL";
     }
 
     public boolean hasFileContext() { return !"GENERAL".equals(getContextType()); }
@@ -103,4 +106,7 @@ public class GateReviewCommentEntity {
 
     @Column(name = "client_request_id", nullable = false, updatable = false)
     private UUID clientRequestId;
+
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
 }

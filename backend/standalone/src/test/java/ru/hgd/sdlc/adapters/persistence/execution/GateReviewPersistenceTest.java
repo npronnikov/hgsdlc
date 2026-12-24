@@ -409,6 +409,12 @@ class GateReviewPersistenceTest extends RuntimeIntegrationTestBase {
                 .body("purge this reply").createdAt(time).clientRequestId(UUID.randomUUID()).build();
         comments.saveReply(reply);
         assertEquals(1, comments.findByGateIdOrderByCreatedAtAscIdAsc(gateId).getFirst().getReplies().size());
+        var visual = comment(UUID.randomUUID(), UUID.randomUUID(), time);
+        visual.setContextType("VISUAL");
+        visual.setStartLine(null); visual.setStartColumn(null); visual.setEndLine(null); visual.setEndColumn(null);
+        visual.setSelectedText(null);
+        visual.setVisualContextJson("{\"element_id\":\"title\"}");
+        comments.save(visual);
         comments.save(comment(UUID.randomUUID(), UUID.randomUUID(), time));
         UUID retainedRunId = UUID.randomUUID();
         UUID retainedGateId = UUID.randomUUID();

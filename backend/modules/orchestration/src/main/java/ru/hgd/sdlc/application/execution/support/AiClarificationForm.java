@@ -62,12 +62,15 @@ public final class AiClarificationForm {
                 continue;
             }
             if ("checkbox".equals(type)) {
-                Set<String> selected = optionValues(value, id);
-                if ((required && !hasAnswerValue(value)) || !optionValues(field.path("options"), id).containsAll(selected)) {
+                Set<String> customOptions = optionValues(value, id);
+                customOptions.removeAll(optionValues(field.path("options"), id));
+                if ((required && !hasAnswerValue(value)) || customOptions.size() > 1
+                        || customOptions.stream().anyMatch(option -> !hasAnswerText(option))) {
                     throw invalid("Invalid selected options for " + id);
                 }
             } else if (!value.isTextual() || (required && !hasAnswerText(value.textValue()))
-                    || (CHOICE_TYPES.contains(type) && !optionValues(field.path("options"), id).contains(value.textValue()))) {
+                    || (CHOICE_TYPES.contains(type) && !hasAnswerText(value.textValue())
+                        && !optionValues(field.path("options"), id).contains(value.textValue()))) {
                 throw invalid("Invalid answer for " + id);
             }
             ((ObjectNode) field).set("value", value.deepCopy());

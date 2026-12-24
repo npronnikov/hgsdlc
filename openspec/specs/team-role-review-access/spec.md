@@ -192,3 +192,12 @@ Frontend gate/pipeline представления SHALL определять д�
 #### Scenario: Operator action remains phase constrained
 - **WHEN** actor имеет общие operator capabilities, а backend запрещает assignee action в REVIEW_IN_PROGRESS
 - **THEN** gate/pipeline UI не предоставляет это действие, а backend сохраняет существующий отказ при прямом запросе
+
+### Requirement: Fullscreen Human Approval follows contextual access
+
+Product Pipeline и Gates Inbox SHALL предоставлять переход в полноэкранный Human Approval при подтверждённом праве чтения соответствующего гейта. Доступ к файлам, визуальным комментариям, ответам и решениям SHALL определяться существующими контекстными правами. Переход обратно после решения SHALL вести на доступную участнику поверхность.
+
+#### Scenario: Product owner opens design documents from Product Pipeline
+- **WHEN** PO открывает доступный Human Approval с проектными изменениями
+- **THEN** он может пользоваться общим деревом файлов и разрешёнными действиями
+- **AND** после решения может вернуться в Product Pipeline

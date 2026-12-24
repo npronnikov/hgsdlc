@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
@@ -62,7 +61,7 @@ public class GateSubmissionValidator {
 
         Map<String, String> checksumBeforeEdit = new LinkedHashMap<>();
         for (HumanInputEditableArtifact allowed : allowedArtifacts) {
-            Path outputPath = resolveEditablePath(run, execution, allowed.path(), allowed.scope());
+            Path outputPath = resolveEditablePath(run, execution, allowed.path());
             checksumBeforeEdit.put(
                     artifactCompositeKey(allowed.artifactKey(), allowed.path(), allowed.scope()),
                     workspaceFs.fileChecksumOrNull(outputPath)
@@ -79,7 +78,7 @@ public class GateSubmissionValidator {
                         + artifact.artifactKey() + " (" + artifact.path() + ")");
             }
             byte[] content = decodeBase64(artifact.contentBase64());
-            Path path = resolveEditablePath(run, execution, expected.path(), expected.scope());
+            Path path = resolveEditablePath(run, execution, expected.path());
             workspaceFs.writeFile(path, content);
             recordArtifactVersion(
                     run,
@@ -102,7 +101,7 @@ public class GateSubmissionValidator {
             Map<String, String> checksumBeforeEdit
     ) {
         return validateHumanInputOutputs(allowedArtifacts, checksumBeforeEdit,
-                artifact -> resolveEditablePath(run, execution, artifact.path(), artifact.scope()));
+                artifact -> resolveEditablePath(run, execution, artifact.path()));
     }
 
     public List<String> validateFrozenHumanInputOutputs(List<HumanInputEditableArtifact> allowedArtifacts,
@@ -138,41 +137,8 @@ public class GateSubmissionValidator {
         return errors;
     }
 
-    public OwnedInputTarget resolveOwnedInputTarget(RunEntity run, NodeExecutionEntity execution,
-            HumanInputEditableArtifact artifact) {
-        Path selected = resolveEditablePath(run, execution, artifact.path(), artifact.scope());
-        Path runPath = artifactPathResolver.resolveProducedArtifactPath(run, execution, "run", artifact.path());
-        if (selected.equals(runPath)) {
-            return new OwnedInputTarget(selected, "run", null);
-        }
-        var repository = artifactPathResolver.resolveProjectArtifactPath(run, artifact.path());
-        if (!selected.equals(repository.absolutePath())) {
-            throw new ValidationException("Editable input does not match the repository path");
-        }
-        return new OwnedInputTarget(selected, "project", repository.repoSlug());
-    }
-
-    public record OwnedInputTarget(Path path, String scope, String repositoryAlias) {}
-
-    // Куда читать/писать правку human_input. Если нода реально создала файл в воркспейсе
-    // (project-путь существует) — правим ЕГО: правка видна в диффе гейта и downstream-ноде,
-    // работающей в воркспейсе. Если реального файла нет (артефакт только ОБЪЯВЛЕН → ArtifactMaterializer
-    // положил манифест в run-scope стейджинг) — пишем в объявленный scope, сохраняя прежнее поведение
-    // и не ломая declaration-only флоу. Declared scope у артефакта остаётся run (требование FlowValidator).
-    private Path resolveEditablePath(RunEntity run, NodeExecutionEntity execution, String artifactPath, String declaredScope) {
-        if ("project".equals(artifactPathResolver.defaultScope(declaredScope))) {
-            return artifactPathResolver.resolveProducedArtifactPath(run, execution, "project", artifactPath);
-        }
-        try {
-            Path real = artifactPathResolver.resolveProducedArtifactPath(run, execution, "project", artifactPath);
-            if (workspacePort.exists(real) && !workspacePort.isDirectory(real)) {
-                return real;
-            }
-        } catch (NodeFailureException ignored) {
-            // Run-scoped human_input artifacts may be bare paths even in multi-repo runs.
-            // A failed project probe just means there is no unambiguous project file to edit.
-        }
-        return artifactPathResolver.resolveProducedArtifactPath(run, execution, declaredScope, artifactPath);
+    private Path resolveEditablePath(RunEntity run, NodeExecutionEntity execution, String artifactPath) {
+        return artifactPathResolver.resolveProducedArtifactPath(run, execution, "run", artifactPath);
     }
 
     public void validateSubmittedArtifact(SubmittedArtifact artifact) {

@@ -16,11 +16,14 @@ import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.RepositoryChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
+import ru.hgd.sdlc.application.execution.result.RunArtifactContext;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.ActiveArtifactVersionResolver;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolution;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.RunGitReviewRefs;
+import ru.hgd.sdlc.application.execution.support.RunArtifactSourceReader;
+import ru.hgd.sdlc.application.execution.support.VisualHtmlAnchor;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
@@ -40,6 +43,7 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -373,6 +377,97 @@ public class GitReviewService implements LocalGateReviewReader {
                 .orElse(headSha);
         return repositoryDiff(gate, run, repositoryPath, baseSha, headSha, true);
     }
+
+    public VisualSource readVisualSource(GateInstanceEntity gate, RunEntity run,
+            VisualSourceRequest request, User actor) {
+        boolean artifact = request.artifactContext() != null;
+        String path = artifact ? request.artifactContext().workspacePath() : request.filePath();
+        if (path == null || path.length() > 2048 || path.isBlank() || !path.equals(path.trim()) || path.startsWith("/")
+                || path.contains("\\") || path.contains(":") || path.indexOf('\0') >= 0
+                || Arrays.stream(path.split("/", -1)).anyMatch(segment -> segment.isEmpty()
+                        || segment.equals(".") || segment.equals("..") || segment.equalsIgnoreCase(".git"))
+                || !(RunGitReviewCore.isHtmlPath(path) || path.toLowerCase(Locale.ROOT).endsWith(".svg"))) {
+            throw new ValidationException("A canonical HTML or SVG file path is required");
+        }
+        if (RunCodePathVisibility.isHidden(path.toLowerCase(Locale.ROOT))) throw new NotFoundException("Visual file not found");
+        if (artifact) {
+            if (request.repositoryAlias() != null || request.filePath() != null || request.diffSide() != null
+                    || request.baseSha() != null || request.headSha() != null || !path.startsWith(".hgsdlc/nodes/")
+                    || request.artifactContext().contentSha256() == null
+                    || !request.artifactContext().contentSha256().matches("[0-9a-f]{64}")) {
+                throw new ValidationException("A complete run artifact source is required");
+            }
+            var diff = buildGateDiff(gate.getId(), path, null, actor);
+            var saved = diff.artifactContext();
+            if (saved == null || diff.binary() || diff.tooLarge() || diff.deleted()
+                    || !path.equals(saved.workspacePath()) || saved.producerNodeExecutionId() == null
+                    || !saved.contentSha256().equals(request.artifactContext().contentSha256())) {
+                throw new ConflictException("STALE_ARTIFACT_SOURCE: Source changed or is unavailable");
+            }
+            Path root = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+            Path resolved = root.resolve(path).normalize();
+            boolean registered = artifactVersionRepository.findProducedByNodeExecutionId(saved.producerNodeExecutionId()).stream()
+                    .filter(version -> run.getId().equals(version.getRunId()) && version.getScope() == ArtifactScope.RUN
+                            && version.getKind() == ArtifactKind.PRODUCED)
+                    .anyMatch(version -> Path.of(version.getPath()).toAbsolutePath().normalize().equals(resolved));
+            if (!registered) throw new ValidationException("The visual run artifact is not registered");
+            byte[] bytes = readBoundedVisualFile(root, resolved);
+            String normalized = RunArtifactSourceReader.normalize(
+                    new String(bytes, StandardCharsets.UTF_8));
+            if (!saved.contentSha256().equals(ChecksumUtil.sha256(normalized))) {
+                throw new ConflictException("STALE_ARTIFACT_SOURCE: Source changed during visual confirmation");
+            }
+            return new VisualSource(bytes, saved);
+        }
+        String alias = request.repositoryAlias();
+        String side = request.diffSide();
+        if (alias == null || alias.isBlank() || alias.contains("/") || alias.contains("\\") || Arrays.stream(path.split("/")).anyMatch(".hgsdlc"::equalsIgnoreCase)
+                || !("BASE".equals(side) || "HEAD".equals(side)) || !isFullObjectId(request.baseSha())
+                || !isFullObjectId(request.headSha())) {
+            throw new ValidationException("A complete repository source is required");
+        }
+        var repository = runRepositoryWorkspaceService.repositoriesForRun(run).stream()
+                .filter(repo -> alias.equals(repo.alias())).findFirst()
+                .orElseThrow(() -> new ValidationException("Repository alias does not belong to this Run"));
+        var diff = buildGateDiff(gate.getId(), alias + "/" + path, request.headSha(), actor);
+        if (diff.binary() || diff.tooLarge() || diff.deleted() || !alias.equals(diff.repositoryAlias())
+                || !path.equals(diff.filePath()) || !gate.getId().equals(diff.gateId()) || !run.getId().equals(diff.runId())
+                || !request.baseSha().equals(diff.baseSha()) || !request.headSha().equals(diff.headSha())) {
+            throw new ConflictException("The selected file is no longer at the displayed diff");
+        }
+        String text = "BASE".equals(side) ? diff.originalContent() : diff.modifiedContent();
+        if (text == null) throw new ConflictException("The selected visual source is unavailable");
+        if (diff.workingTree() && "HEAD".equals(side)) {
+            byte[] bytes = readBoundedVisualFile(repository.root(), repository.root().resolve(path));
+            if (!text.equals(new String(bytes, StandardCharsets.UTF_8))) {
+                throw new ConflictException("The selected file changed during visual confirmation");
+            }
+            return new VisualSource(bytes, null);
+        }
+        String revision = "BASE".equals(side) ? request.baseSha() : request.headSha();
+        var blob = gitReviewCore.describeRevisionBlob(run, repository, revision, path);
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (!blob.exists() || blob.binary() || blob.size() != bytes.length || blob.size() > VisualHtmlAnchor.MAX_BYTES) {
+            throw new ValidationException("The selected visual revision is unavailable or exceeds preview limits");
+        }
+        return new VisualSource(bytes, null);
+    }
+
+    private byte[] readBoundedVisualFile(Path root, Path path) {
+        try {
+            var file = workspacePort.readFileSecurely(root, path, VisualHtmlAnchor.MAX_BYTES);
+            if (file.size() > VisualHtmlAnchor.MAX_BYTES
+                    || file.content().length != file.size()) throw new ValidationException("Visual source exceeds the preview limit");
+            return file.content();
+        } catch (IOException ex) {
+            throw new ValidationException("Secure visual file access is unavailable");
+        }
+    }
+
+    public record VisualSourceRequest(String repositoryAlias, String filePath, String diffSide, String baseSha,
+            String headSha, RunArtifactContext artifactContext) {}
+
+    public record VisualSource(byte[] bytes, RunArtifactContext artifact) {}
 
     private String actualHeadSha(RunEntity run, RunRepositoryWorkspace repository) {
         String sha = gitRefs.resolveHead(run, repository);

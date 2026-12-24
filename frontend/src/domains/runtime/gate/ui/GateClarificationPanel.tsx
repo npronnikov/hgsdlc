@@ -57,7 +57,7 @@ function ClarificationForm({ gateId, runId, active = true, onAnswered }: GateCla
         {gate.workspace_cleared && <Alert type="warning" showIcon message={t('clarification.workspaceCleared')} />}
         {gate.continuation_queued && <Alert type="info" showIcon message={t('clarification.queued')} />}
         {form
-          ? <HumanFormViewer formJson={form} onChange={canAnswer && !submitting ? updateDraft : undefined} readOnly={!canAnswer} />
+          ? <HumanFormViewer formJson={form} onChange={canAnswer && !submitting ? updateDraft : undefined} readOnly={!canAnswer} allowCustomAnswers />
           : <Alert type="error" showIcon message={t('clarification.formUnavailable')} />}
         {gate.answered_by && (
           <Typography.Text type="secondary">

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { act, fireEvent, render as renderComponent, screen } from '@testing-library/react';
+import { act, fireEvent, render as renderComponent, screen, within } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
 import { ThemeModeProvider } from '@shared/theme/ThemeContext';
 import { describe, expect, it, vi } from 'vitest';
@@ -93,6 +93,9 @@ describe('questionnaire JSON discussions', () => {
     ];
     render(<FileEditorPane {...props} editMode={editMode} inlineThreads={threads}
       isDirty editedContent={edited} onEdit={onEdit} onSave={onSave} />);
+    const toolbar = screen.getByTitle(path).parentElement!.parentElement!;
+    expect(within(toolbar).getByRole('radio', { name: 'Form' })).toBeChecked();
+    expect(within(toolbar).getByRole('radio', { name: 'JSON' })).toBeInTheDocument();
     expect(screen.getByText('Comments: 2')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show in JSON' }));
     expect(screen.getByRole('radio', { name: 'JSON' })).toBeChecked();
@@ -181,7 +184,7 @@ describe('questionnaire JSON discussions', () => {
     expect(screen.getByText('Saved reply')).toBeInTheDocument();
     expect(screen.getByText('Saved context is outdated')).toBeInTheDocument();
     expect(screen.getByText('{"k', { selector: 'code' })).toBeInTheDocument();
-    expect(screen.getByRole('note')).toHaveTextContent('Comments refer to the saved Source');
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
     fireEvent.contextMenu(screen.getByRole('textbox', { name: 'JSON source' }));
     expect(screen.queryByRole('button', { name: 'Add review comment' })).not.toBeInTheDocument();
     expect(onComment).not.toHaveBeenCalled();
@@ -209,16 +212,33 @@ describe('questionnaire JSON discussions', () => {
   });
 
   it('validates shared JSON edits before allowing the questionnaire view', () => {
-    render(<FileEditorPane {...props} onEdit={vi.fn()} />);
+    const onEdit = vi.fn();
+    const { rerender } = render(<FileEditorPane {...props} onEdit={onEdit} />);
     fireEvent.click(screen.getByRole('radio', { name: 'JSON' }));
     const editor = screen.getByRole('textbox', { name: 'JSON source' });
     fireEvent.change(editor, { target: { value: '{ invalid' } });
+    rerender(<FileEditorPane {...props} onEdit={onEdit} isDirty editedContent="{ invalid" />);
     fireEvent.blur(editor);
     expect(screen.getByText(/invalid json/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: 'Form' }));
     expect(screen.getByRole('radio', { name: 'JSON' })).toBeChecked();
     fireEvent.change(editor, { target: { value: content } });
+    rerender(<FileEditorPane {...props} onEdit={onEdit} isDirty editedContent={content} />);
     fireEvent.blur(editor);
+    expect(screen.queryByText(/invalid json/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'Form' }));
+    expect(screen.getByRole('radio', { name: 'Form' })).toBeChecked();
+  });
+
+  it('clears JSON validation errors when the enclosing gate reverts the draft', () => {
+    const onEdit = vi.fn();
+    const { rerender } = render(<FileEditorPane {...props} onEdit={onEdit} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'JSON' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'JSON source' }), { target: { value: '{ invalid' } });
+    rerender(<FileEditorPane {...props} onEdit={onEdit} isDirty editedContent="{ invalid" />);
+    fireEvent.blur(screen.getByRole('textbox', { name: 'JSON source' }));
+    expect(screen.getByText(/invalid json/i)).toBeInTheDocument();
+    rerender(<FileEditorPane {...props} onEdit={onEdit} />);
     expect(screen.queryByText(/invalid json/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: 'Form' }));
     expect(screen.getByRole('radio', { name: 'Form' })).toBeChecked();

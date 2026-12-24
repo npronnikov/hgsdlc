@@ -29,6 +29,7 @@
 
 - [Jenkins и GitLab CI: внешние гейты](team-setup/external-gates.md) · [English](team-setup/external-gates.en.md)
 - [Множественное ревью в Human Approval](flow-authoring/multiple-approval-review.md) · [English](flow-authoring/multiple-approval-review.en.md)
+- [Discovery Workflow и визуальное ревью HTML](tutorials/product-design-review.md)
 
 ## Новое в 2.4
 

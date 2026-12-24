@@ -1,4 +1,47 @@
 {
+  "designReview": {
+    "action": "Action",
+    "saveChange": "Suggest change",
+    "resetValue": "Reset value",
+    "invalidText": "Enter text without control characters",
+    "requestHint": "Selected changes go to the agent on Rework.",
+    "newValue": "New value",
+    "noColorToken": "No color tokens available. Pick a color or enter a HEX value such as #3366ff.",
+    "noSpacingToken": "No spacing tokens available. Enter a value from 0px to 999px.",
+    "pickColor": "Pick color",
+    "fields": {
+      "comment": "Comment",
+      "text": "Change text",
+      "color": "Text color",
+      "background-color": "Background color",
+      "padding": "Padding",
+      "margin": "Margin",
+      "gap": "Gap"
+    },
+    "previewTitle": "Design preview",
+    "desktop": "Desktop",
+    "tablet": "Tablet",
+    "mobile": "Mobile",
+    "loadFailed": "Unable to load the design preview",
+    "viewport": "Viewport",
+    "mode": "Design review mode",
+    "editMode": "Edit",
+    "selectForEdit": "Select an element on the page",
+    "previewMode": "Preview",
+    "commentMode": "Comment",
+    "addComment": "Add comment",
+    "zoom": "Zoom",
+    "zoomOut": "Zoom out",
+    "zoomIn": "Zoom in",
+    "fitWidth": "Fit width",
+    "point": "Point {{x}}, {{y}}",
+    "anchorUnavailable": "The original visual attachment is unavailable or has changed.",
+    "reselectComment": "Select the element again in Comment mode.",
+    "ambiguousAnchor": "The selected element has an invalid or ambiguous design identifier.",
+    "element": "Element",
+    "entireImage": "Entire image",
+    "imageComments": "Image comments"
+  },
   "clarification": {
     "title": "AI Clarification",
     "allow": "Allow the agent to ask questions about the task",
@@ -1391,7 +1434,7 @@
     "review": {
       "startedAt": "Started",
       "completedAt": "Completed",
-      "showDiff": "Show diff",
+      "backToGate": "Back to gate",
       "refresh": "Refresh review",
       "reloadState": "Reload current state",
       "retry": "Retry original request",
@@ -1490,6 +1533,7 @@
         "rebindSource": "Refresh Source and reselect",
         "reselectSource": "Select current Source text to reattach your saved draft. Its body is preserved.",
         "history": "Discussion history",
+        "cannotDeleteWithReplies": "A comment with replies cannot be deleted",
         "runSource": "Run",
         "projectSource": "Project"
       },
@@ -1539,7 +1583,7 @@
         "selected": "Selected: {{count}}",
         "additionalInstruction": "Additional instruction",
         "instructionPlaceholder": "Describe what else needs to be fixed",
-        "preview": "Preview"
+        "preview": "Instruction preview"
       }
     },
     "gateNotFound": "Selected gate was not found",
@@ -1549,6 +1593,7 @@
     "readyForReview": "Ready for review",
     "pullDiff": "Pull Diff",
     "submitInput": "Submit input",
+    "revertInputFile": "Revert file changes",
     "rework": "Rework",
     "humanTakeover": "Human Takeover",
     "endTakeover": "End Takeover",
@@ -1861,6 +1906,7 @@
     "showMoreRepositories_many": "Показать ещё {{count}} репозиториев"
   },
   "pipeline": {
+    "openReview": "Open review materials",
     "confirmProfile": "Launch configuration",
     "selectProfile": "Select launch configuration",
     "selectProjectAndProfile": "Select a project and launch configuration",
@@ -3470,7 +3516,6 @@
     "invalidJson": "Invalid JSON: {{message}}",
     "notHumanForm": "Content is not a valid human-form JSON.",
     "files": "Files",
-    "commentUnsavedSource": "Comments refer to the saved Source. Revert local edits before selecting text for a new comment. Replies remain available.",
     "viewTree": "Tree",
     "viewList": "List"
   },
@@ -3484,7 +3529,10 @@
     "unknownError": "Unknown Mermaid error"
   },
   "humanForm": {
-    "requiredFields": "Required: {{fields}}"
+    "requiredFields": "Required: {{fields}}",
+    "customAnswer": "Your own answer",
+    "customAnswerLabel": "Your own answer to {{field}}",
+    "cancelCustomAnswer": "Cancel"
   },
   "bench": {
     "plural": {

@@ -1,6 +1,9 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import org.junit.jupiter.api.Test;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.ReviewDisplayNames;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateReviewCommentEntity;
@@ -16,6 +19,8 @@ import static org.mockito.Mockito.*;
 
 class GateReviewCommentResultAssemblerTest {
     private final UserRepository users = mock(UserRepository.class);
+    private final GateReviewCommentResultAssembler assembler = new GateReviewCommentResultAssembler(
+            new ReviewDisplayNames(users), new JsonPayloads(new ObjectMapper()));
 
     @Test void batchResolvesRootAndReplyAuthorsByIdWithoutFilteringDisabledUsers() {
         var first = UUID.randomUUID(); var second = UUID.randomUUID();
@@ -25,7 +30,6 @@ class GateReviewCommentResultAssemblerTest {
         var root = root(first);
         root.setReplies(List.of(GateReviewReplyEntity.builder().id(UUID.randomUUID()).authorUserId(second)
                 .authorUsername("other-login").body("answer").build()));
-        var assembler = new GateReviewCommentResultAssembler(new ru.hgd.sdlc.application.execution.support.ReviewDisplayNames(users));
         var result = assembler.comments(List.of(root, root(first)));
         assertEquals("Иван Петров", result.getFirst().authorDisplayName());
         assertEquals("Иван Петров", result.getFirst().replies().getFirst().authorDisplayName());
@@ -43,7 +47,6 @@ class GateReviewCommentResultAssemblerTest {
         when(users.findAllById(any())).thenReturn(List.of(
                 User.builder().id(nullName).build(), User.builder().id(emptyName).displayName("").build(),
                 User.builder().id(blankName).displayName(" \t ").build()));
-        var assembler = new GateReviewCommentResultAssembler(new ru.hgd.sdlc.application.execution.support.ReviewDisplayNames(users));
         for (var id : List.of(missing, nullName, emptyName, blankName)) {
             assertEquals("saved-login", assembler.comment(root(id)).authorDisplayName());
             assertEquals("reply-login", assembler.reply(GateReviewReplyEntity.builder().authorUserId(id)
@@ -52,7 +55,7 @@ class GateReviewCommentResultAssemblerTest {
     }
 
     @Test void emptyDiscussionDoesNotFetchUsers() {
-        assertTrue(new GateReviewCommentResultAssembler(new ru.hgd.sdlc.application.execution.support.ReviewDisplayNames(users)).comments(List.of()).isEmpty());
+        assertTrue(assembler.comments(List.of()).isEmpty());
         verifyNoInteractions(users);
     }
 
@@ -60,10 +63,26 @@ class GateReviewCommentResultAssemblerTest {
         var id = UUID.randomUUID();
         when(users.findAllById(any())).thenReturn(List.of(User.builder().id(id).displayName("Before").build()),
                 List.of(User.builder().id(id).displayName("After").build()));
-        var assembler = new GateReviewCommentResultAssembler(new ru.hgd.sdlc.application.execution.support.ReviewDisplayNames(users));
         var message = root(id);
         assertEquals("Before", assembler.comment(message).authorDisplayName());
         assertEquals("After", assembler.comment(message).authorDisplayName());
+    }
+
+    @Test void historicalVisualContextRestoresQuoteAndChecksumFromLegacyArtifactColumns() {
+        var root = root(UUID.randomUUID());
+        root.setContextType("VISUAL");
+        root.setArtifactPath(".hgsdlc/nodes/design/attempt-1/index.html");
+        root.setArtifactContentSha256("a".repeat(64));
+        root.setSelectedText("Original heading");
+        root.setVisualContextJson("""
+                {"artifact_version_id":"00000000-0000-0000-0000-000000000001","element_id":"title",
+                 "point":{"x":0.3,"y":0.6},"viewport":{"width":1440,"height":900}}
+                """);
+        var result = assembler.comment(root);
+        assertEquals("title", result.visualContext().elementId());
+        assertEquals("Original heading", result.visualContext().quote());
+        assertEquals("a".repeat(64), result.visualContext().fileSha256());
+        assertEquals(root.getArtifactPath(), result.artifactContext().workspacePath());
     }
 
     private GateReviewCommentEntity root(UUID author) {

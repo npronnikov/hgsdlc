@@ -1787,6 +1787,31 @@ it('refreshes locally acknowledged root/reply names and retains missing acknowle
   expect(result.current.replyDrafts['server-1']).toBe('reply draft');
 });
 
+it('allows deleting only an owned message without replies and retains deletion across lagging reads', async () => {
+  const reply: GateReviewReply = { id: 'other-reply', gate_id: 'gate-1', root_comment_id: 'server-1',
+    author_user_id: 'other', author_username: 'other', author_role: 'QA', body: 'keep reply',
+    created_at: '2026-10-08T10:01:00Z', client_request_id: 'reply-key' };
+  const root = commentFixture({ replies: [reply] });
+  saved = [root];
+  const { result } = renderHook(() => useGateReviewComments({ gateId: 'gate-1', enabled: true, review, canSend: true,
+    currentUserId: root.author_user_id }));
+  await waitFor(() => expect(result.current.comments).toHaveLength(1));
+  expect(result.current.canDelete(root)).toBe(true);
+  expect(result.current.canDelete(reply)).toBe(false);
+  vi.mocked(apiRequest).mockImplementation(async (_path, opts) => opts?.method === 'DELETE' ? undefined : saved);
+  await act(async () => { expect(await result.current.deleteMessage(reply)).toBe(false); });
+  await act(async () => { expect(await result.current.deleteMessage(root)).toBe(false); });
+  expect(vi.mocked(apiRequest).mock.calls.filter(([, opts]) => opts?.method === 'DELETE')).toHaveLength(0);
+  vi.mocked(apiRequest).mockImplementation(async (_path, opts) => opts?.method === 'DELETE' ? undefined
+    : { comments: [{ ...root, replies: [] }], deleted_message_ids: [reply.id] });
+  await act(async () => { await result.current.reload(); });
+  await act(async () => { expect(await result.current.deleteMessage(result.current.comments[0]!)).toBe(true); });
+  expect(result.current.comments).toHaveLength(0);
+  expect(result.current.canDelete(root)).toBe(false);
+  await act(async () => { await result.current.reload(); });
+  expect(result.current.comments).toHaveLength(0);
+});
+
 it.each(['root', 'reply'] as const)('retains GET attribution when a delayed %s acknowledgment carries an older name', async (kind) => {
   const root = commentFixture({ author_display_name: 'Before' });
   const oldReply = { id: 'existing', gate_id: 'gate-1', root_comment_id: 'server-1', author_user_id: 'author-id',

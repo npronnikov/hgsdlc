@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Checkbox, Segmented, Space, Tag, Typography } from 'antd';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Checkbox, Segmented, Space, Tag, Typography } from 'antd';
+import { ApartmentOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
@@ -13,6 +14,7 @@ import { useCodeWorkbench } from '../hooks/useCodeWorkbench';
 import { readChangedFilesView, storeChangedFilesView, type ChangedFilesView } from '@domains/runtime/lib';
 import { diffBaseLabel, matchesAnyEditablePath } from '../model/codeReview';
 import type { CodeChange, CodeContextMenuContext, FileDiffContext, FileSelectionContext, CodeDecoration, DataSourceAdapter } from '../model/types';
+import type { DesignReviewInteraction } from './designReviewInteraction';
 
 const { Text } = Typography;
 
@@ -75,6 +77,8 @@ export interface CodeChangesWorkbenchProps {
   contextMenuLabel?: string;
   fullFileContextMenuLabel?: string;
   onSourceReloadReady?: (reload: (() => Promise<void>) | null) => void;
+  /** Expose the selected file's revert action in the enclosing gate toolbar. */
+  onRevertReady?: (revert: (() => void) | null) => void;
   onVisibleDiffContext?: (context: FileDiffContext | null) => void;
   jumpTo?: FileSelectionContext | null;
   filesVisible?: boolean;
@@ -88,6 +92,8 @@ export interface CodeChangesWorkbenchProps {
   focusPath?: string;
   resolveChangeOpenMode?: (args: { path: string; change?: CodeChange | null; panel?: Panel }) => 'file' | 'diff' | undefined;
   defaultPanel?: DefaultPanel;
+  designReview?: DesignReviewInteraction;
+  preferMarkdownPreview?: boolean;
 }
 
 /**
@@ -122,6 +128,7 @@ export function CodeChangesWorkbench({
   fullFileContextMenuLabel,
   onVisibleDiffContext,
   onSourceReloadReady,
+  onRevertReady,
   jumpTo,
   filesVisible = true,
   filesOverlay = false,
@@ -133,8 +140,11 @@ export function CodeChangesWorkbench({
   focusPath,
   resolveChangeOpenMode,
   defaultPanel = 'changes',
+  designReview,
+  preferMarkdownPreview = false,
 }: CodeChangesWorkbenchProps): JSX.Element {
   const { t } = useTranslation();
+  const headerId = useId();
   const visible = usePermissionVisibility();
   const canInteract = useRef(visible);
   canInteract.current = visible;
@@ -256,6 +266,13 @@ export function CodeChangesWorkbench({
     editPolicy === 'editable-only'
       ? selectedEditable
       : !!actionPathSet && !!wb.selectedPath && actionPathSet.has(wb.selectedPath);
+
+  const canRevert = visible && editMode === 'buffered' && selectedEditable && wb.isDirty && !wb.saving;
+  const revert = wb.revert;
+  useLayoutEffect(() => {
+    onRevertReady?.(canRevert ? revert : null);
+    return () => onRevertReady?.(null);
+  }, [onRevertReady, canRevert, revert]);
 
   // viewed-tracking: помечаем выбранный (в скоупе видимых файлов) файл просмотренным.
   useEffect(() => {
@@ -480,6 +497,39 @@ export function CodeChangesWorkbench({
     [listChanges, openSelectedPath, panel, resolveOpenMode, runChanges, visibleChanges, wb.changes, onFileOpened],
   );
 
+  const visualPreviewPaths = useMemo(() => [...visibleChanges, ...runChanges]
+    .filter(change => change.status !== 'deleted' && /\.(?:html?|svg)$/i.test(change.path))
+    .map(change => change.path), [visibleChanges, runChanges]);
+  const htmlNavigationPaths = useMemo(() => visualPreviewPaths.filter(path => /\.html?$/i.test(path)), [visualPreviewPaths]);
+  const onHtmlNavigate = useCallback((path: string) => {
+    if (!canInteract.current || !visualPreviewPaths.includes(path)) return;
+    if (path.startsWith('.hgsdlc/')) {
+      userSelectedPanelRef.current = true;
+      setPanel('run');
+      openSelectedPath(path, 'file');
+      onFileOpened?.(path);
+    } else {
+      userSelectedPanelRef.current = true;
+      setPanel('changes');
+      onSelectChange(path);
+    }
+  }, [visualPreviewPaths, onSelectChange, openSelectedPath, onFileOpened]);
+
+  const designFocus = designReview?.focus;
+  const openedDesignFocus = useRef<string>();
+  const allChanges = wb.changes;
+  const focusedSource = designFocus?.target.revision;
+  const focusedPath = focusedSource?.contextType === 'RUN_ARTIFACT' ? focusedSource.artifactContext.workspace_path
+    : focusedSource ? allChanges.find(change => change.path === `${focusedSource.repositoryAlias}/${focusedSource.filePath}`
+      || change.path === focusedSource.filePath && (change.repo_alias === focusedSource.repositoryAlias || change.repository_alias === focusedSource.repositoryAlias))?.path
+      : undefined;
+  const visualSourceAvailable = !!focusedPath && visualPreviewPaths.includes(focusedPath);
+  useEffect(() => {
+    if (!designFocus || openedDesignFocus.current === designFocus.requestId || !canInteract.current || !visualSourceAvailable || !focusedPath) return;
+    openedDesignFocus.current = designFocus.requestId;
+    onHtmlNavigate(focusedPath);
+  }, [designFocus, visualSourceAvailable, focusedPath, onHtmlNavigate]);
+
   const openedDiscussion = useRef<FileSelectionContext | null>(null);
   const openDiscussionFile = wb.openFile;
   const [acceptedJump, setAcceptedJump] = useState<FileSelectionContext | null>(null);
@@ -505,6 +555,29 @@ export function CodeChangesWorkbench({
   }, [jumpTo, guardedSelect, wb.openDiff, openDiscussionFile, handlePanelChange]);
 
   const baseLabel = diffBaseLabel(wb.summary.diffBase, t);
+  const showCommentsFilter = panel === 'changes' && commentContexts !== undefined;
+  const changedViewToggle = (
+    <Segmented
+      size="small"
+      name={`${headerId}-view`}
+      data-testid="changed-files-view-toggle"
+      style={{ flexShrink: 0 }}
+      options={[
+        {
+          value: 'tree',
+          label: runScopeTab ? <ApartmentOutlined aria-label={t('code.viewTree')} /> : t('code.viewTree'),
+          title: t('code.viewTree'),
+        },
+        {
+          value: 'list',
+          label: runScopeTab ? <UnorderedListOutlined aria-label={t('code.viewList')} /> : t('code.viewList'),
+          title: t('code.viewList'),
+        },
+      ]}
+      value={changedView}
+      onChange={(value) => handleChangedViewChange(value as ChangedFilesView)}
+    />
+  );
 
   return (
     <div ref={surfaceRef} style={{ display: 'flex', flexDirection: stackedFiles ? 'column' : 'row', height: '100%', minHeight: 0, minWidth: 0, position: 'relative', isolation: 'isolate' }}>
@@ -529,20 +602,22 @@ export function CodeChangesWorkbench({
             gap: 6,
           }}
         >
-          <Segmented size="small" options={panelOptions} value={panel} onChange={handlePanelChange} block />
-          {panel !== 'tree' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Segmented
+              size="small"
+              name={`${headerId}-panel`}
+              options={panelOptions}
+              value={panel}
+              onChange={handlePanelChange}
+              block
+              style={{ flex: 1, minWidth: 0 }}
+            />
+            {runScopeTab && panel !== 'tree' && changedViewToggle}
+          </div>
+          {panel !== 'tree' && (!runScopeTab || showCommentsFilter) && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <Segmented
-                size="small"
-                data-testid="changed-files-view-toggle"
-                options={[
-                  { value: 'tree', label: t('code.viewTree') },
-                  { value: 'list', label: t('code.viewList') },
-                ]}
-                value={changedView}
-                onChange={(value) => handleChangedViewChange(value as ChangedFilesView)}
-              />
-              {panel === 'changes' && commentContexts !== undefined && (
+              {!runScopeTab && changedViewToggle}
+              {showCommentsFilter && (
                 <Checkbox checked={commentsOnly} onChange={event => setCommentsOnly(event.target.checked)}>
                   {t('gate.review.comments.filesWithComments')}
                 </Checkbox>
@@ -590,7 +665,8 @@ export function CodeChangesWorkbench({
         style={{ display: filesVisible && !filesOverlay && !stackedFiles ? undefined : 'none', width: 5, flexShrink: 0, cursor: 'col-resize', background: 'var(--border)' }}
       />
 
-      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', position: 'relative', isolation: 'isolate', zIndex: 0 }}>
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative', isolation: 'isolate', zIndex: 0 }}>
+      {designFocus && !visualSourceAvailable && <Alert showIcon type="warning" message={t('designReview.anchorUnavailable')} description={designFocus.target.visualContext.quote} />}
       <FileEditorPane
         selectedPath={wb.selectedPath}
         viewMode={wb.viewMode}
@@ -605,7 +681,7 @@ export function CodeChangesWorkbench({
         isDirty={wb.isDirty}
         onEdit={wb.onEdit}
         onSave={wb.save}
-        onRevert={wb.revert}
+        onRevert={onRevertReady ? undefined : wb.revert}
         saving={wb.saving}
         saveError={wb.saveError}
         dataSource={dataSource}
@@ -620,6 +696,10 @@ export function CodeChangesWorkbench({
         jumpTo={acceptedJump}
         isActionFile={selectedIsActionFile}
         fileEditable={selectedEditable}
+        designReview={designReview}
+        preferMarkdownPreview={preferMarkdownPreview}
+        htmlNavigationPaths={htmlNavigationPaths}
+        onHtmlNavigate={onHtmlNavigate}
       />
       </div>
     </div>

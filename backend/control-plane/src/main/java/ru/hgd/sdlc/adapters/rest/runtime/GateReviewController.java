@@ -9,6 +9,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.execution.command.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
+import ru.hgd.sdlc.application.execution.result.VisualReviewContext;
 import ru.hgd.sdlc.domain.auth.*;
 import ru.hgd.sdlc.domain.execution.GateReviewVerdict;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -60,12 +61,16 @@ public class GateReviewController {
         var discussion = reviews.readDiscussion(gateId, actor);
         return Map.of("discussion_version", discussion.discussionVersion(),
                 "confirmed_context_required", discussion.confirmedContextRequired(),
+                "deleted_message_ids", discussion.deletedMessageIds(),
                 "comments", discussion.comments().stream().map(mapper::comment).toList());
     }
     @PostMapping("/review-comments") public Map<String,Object> comment(@PathVariable UUID gateId, @RequestBody CommentRequest body,
-            @RequestHeader(name = "Idempotency-Key", required = false) String header, @AuthenticationPrincipal User actor) {
+            @RequestHeader(name = "Idempotency-Key", required = false) String header,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @AuthenticationPrincipal User actor) {
         var request = commentCommand(body, commandKey(body.clientRequestId(), header));
-        return mapper.comment(reviews.createComment(gateId, request, actor));
+        return mapper.comment(request.visualContext() == null ? reviews.createComment(gateId, request, actor)
+                : reviews.createComment(gateId, request, actor, authorization));
     }
 
     @PostMapping("/review-comments/context")
@@ -82,7 +87,8 @@ public class GateReviewController {
                 range == null ? null : new CreateGateReviewCommentCommand.SelectionRange(range.startLine(), range.startColumn(), range.endLine(), range.endColumn()),
                 body.selectedText(), body.body(), requestId,
                 body.artifactContext() == null ? null : new CreateGateReviewCommentCommand.ArtifactContext(
-                        body.artifactContext().workspacePath(), body.artifactContext().contentSha256()), body.contextSignature());
+                        body.artifactContext().workspacePath(), body.artifactContext().contentSha256()), body.contextSignature(),
+                body.visualContext());
     }
 
     @PostMapping("/review-comments/{commentId}/replies")
@@ -90,6 +96,13 @@ public class GateReviewController {
             @RequestHeader(name = "Idempotency-Key", required = false) String header, @AuthenticationPrincipal User actor) {
         return mapper.reply(reviews.createReply(gateId, commentId,
                 new CreateGateReviewReplyCommand(body.body(), commandKey(body.clientRequestId(), header)), actor));
+    }
+
+    @DeleteMapping("/review-comments/{messageId}")
+    public ResponseEntity<Void> deleteComment(@PathVariable UUID gateId, @PathVariable UUID messageId,
+            @AuthenticationPrincipal User actor) {
+        reviews.deleteComment(gateId, messageId, actor);
+        return ResponseEntity.noContent().build();
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -128,7 +141,7 @@ public class GateReviewController {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record CommentRequest(Long expectedSlotVersion, TeamRole reviewerRole, String repositoryAlias, String filePath,
             String diffSide, String baseSha, String headSha, Range range, String selectedText, String body, String clientRequestId,
-            ArtifactContextRequest artifactContext, String contextSignature) {}
+            ArtifactContextRequest artifactContext, String contextSignature, VisualReviewContext visualContext) {}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record ArtifactContextRequest(String workspacePath, String contentSha256) {}
 }

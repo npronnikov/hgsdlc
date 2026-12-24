@@ -53,6 +53,7 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.runtime.support.ScheduledRunTestFixtures;
 import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
@@ -76,13 +77,18 @@ import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
+import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.domain.execution.ArtifactKind;
+import ru.hgd.sdlc.domain.execution.ArtifactScope;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -93,6 +99,37 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
+    private static final String ORIGINAL_FORM = "{\"kind\":\"human-form\",\"fields\":["
+            + "{\"id\":\"channel\",\"label\":\"Channel?\",\"value\":null},"
+            + "{\"id\":\"count\",\"label\":\"\",\"value\":null},"
+            + "{\"id\":\"events\",\"value\":null},"
+            + "{\"id\":\"notes\",\"value\":null},"
+            + "{\"id\":\"details\"}]}";
+
+    private static final String FILLED_FORM = """
+            {
+              "kind": "human-form",
+              "title": "Settings",
+              "fields": [
+                {"id":"channel","label":"Channel?","value":"Email"},
+                {"id":"count","label":"","value":12.5},
+                {"id":"events","value":["created","updated"]},
+                {"id":"notes","value":null},
+                {"id":"details"}
+              ]
+            }
+            """;
+
+    private static final String FORM_ANSWERS = """
+            [
+              {"question":"Channel?","answer":"Email"},
+              {"question":"count","answer":12.5},
+              {"question":"events","answer":["created","updated"]},
+              {"question":"notes","answer":null},
+              {"question":"details","answer":null}
+            ]
+            """;
+
     @MockBean
     private HookDispatchService hookDispatchService;
 
@@ -107,6 +144,8 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     @SpyBean private ExecutionRunRepository spiedRuns;
     @org.springframework.beans.factory.annotation.Autowired private ExecutionRunScheduleRepository schedules;
     @org.springframework.beans.factory.annotation.Autowired private OwnedGateInputRepository pendingInputs;
+    @org.springframework.beans.factory.annotation.Autowired private ExecutionArtifactVersionRepository artifactVersions;
+    @org.springframework.beans.factory.annotation.Autowired private ArtifactPathResolver artifactPaths;
     @org.springframework.beans.factory.annotation.Autowired private ru.hgd.sdlc.application.execution.service.RunCodeEditService codeEdits;
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private String token;
@@ -399,14 +438,24 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals("Answered", closed.path("comment").asText());
     }
 
-    @Test
-    void acceptedInputSurvivesLatePersistenceConflictWithoutDecisionHook() throws Exception {
-        var flow = createPublishedFlow("input-persistence-conflict", humanInputFlowYaml("input-persistence-conflict"), "draft-questions");
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void acceptedInputSurvivesLatePersistenceConflictWithoutDecisionHook(boolean jsonForm) throws Exception {
+        String flowName = "input-persistence-conflict-" + jsonForm;
+        var flow = createPublishedFlow(flowName, jsonForm
+                ? humanInputFormFlowYaml(flowName, Map.of("questions.json", true))
+                : humanInputFlowYaml(flowName), "draft-questions");
         UUID runId = createRunAndWake(token, project.getId(), flow.getCanonicalName(), "Collect details");
-        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        var waiting = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         var gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
         UUID scheduleId = ScheduledRunTestFixtures.attach(fixtureContext, runId, "waiting_gate");
-        var command = inputCommand(gate, "Answer");
+        String path = jsonForm ? "questions.json" : "questions.md";
+        String content = jsonForm ? FILLED_FORM : "Answer";
+        var file = inputSnapshot(gate, path);
+        Path output = Path.of(waiting.getWorkspaceRoot()).resolve(file.path("workspace_path").asText());
+        int initialVersionNo = inputArtifactVersion(gate, file.path("artifact_key").asText()).getVersionNo();
+        var command = new SubmitInputCommand(gate.getResourceVersion(),
+                List.of(submittedArtifact(file, content)), "Answer");
         var key = UUID.randomUUID().toString();
         var accepted = admission.acceptInput(gate.getId(), command, key, flowConfigurator);
         Assertions.assertEquals(202, accepted.status());
@@ -435,6 +484,12 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
             Assertions.assertEquals(attempt.getResourceVersion(), retainedAttempt.getResourceVersion());
             Assertions.assertEquals(scheduleStatus, schedules.findById(scheduleId).orElseThrow().getLastRunStatus());
             Assertions.assertEquals(auditCount, auditEventRepository.countByRunId(runId));
+            if (jsonForm) {
+                Assertions.assertEquals(objectMapper.readTree(FORM_ANSWERS), objectMapper.readTree(Files.readString(output)));
+            }
+            Assertions.assertArrayEquals(content.getBytes(StandardCharsets.UTF_8),
+                    pendingInputs.findFiles(runId, gate.getId(), accepted.body().commandId()).getFirst().content());
+            Assertions.assertEquals(initialVersionNo, inputArtifactVersion(gate, file.path("artifact_key").asText()).getVersionNo());
             verify(hookDispatchService, never()).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
             Assertions.assertEquals(accepted, admission.acceptInput(gate.getId(), command, key, flowConfigurator));
         } finally {
@@ -444,6 +499,15 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals(GateStatus.SUBMITTED, savedGate(gate.getId()).getStatus());
         Assertions.assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         Assertions.assertTrue(pendingInputs.pendingGateId(runId).isEmpty());
+        if (jsonForm) {
+            Assertions.assertEquals(objectMapper.readTree(FORM_ANSWERS), objectMapper.readTree(Files.readString(output)));
+        } else {
+            Assertions.assertEquals(content, Files.readString(output));
+        }
+        var version = inputArtifactVersion(gate, file.path("artifact_key").asText());
+        Assertions.assertEquals(initialVersionNo + 1, version.getVersionNo());
+        Assertions.assertEquals(ChecksumUtil.sha256(Files.readAllBytes(output)), version.getChecksum());
+        Assertions.assertEquals(Files.size(output), version.getSizeBytes());
         verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
     }
 
@@ -544,6 +608,26 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     private SubmitInputCommand inputCommand(GateInstanceEntity gate, String answer) {
         return new SubmitInputCommand(gate.getResourceVersion(),
                 List.of(new SubmittedArtifact("questions", "questions.md", "run", encodeBase64(answer))), answer);
+    }
+
+    private JsonNode inputSnapshot(GateInstanceEntity gate, String path) throws Exception {
+        JsonNode payload = objectMapper.readTree(gate.getPayloadJson());
+        for (JsonNode artifact : payload.path("human_input_artifacts")) {
+            if (path.equals(artifact.path("path").asText())) {
+                return artifact;
+            }
+        }
+        throw new AssertionError("Missing input artifact: " + path);
+    }
+
+    private SubmittedArtifact submittedArtifact(JsonNode artifact, String content) {
+        return new SubmittedArtifact(artifact.path("artifact_key").asText(), artifact.path("path").asText(),
+                artifact.path("scope").asText(), encodeBase64(content));
+    }
+
+    private ArtifactVersionEntity inputArtifactVersion(GateInstanceEntity gate, String artifactKey) {
+        return artifactVersions.findByRunIdAndNodeIdAndArtifactKeyAndIdentityKey(gate.getRunId(), gate.getNodeId(),
+                artifactKey, gate.getNodeExecutionId().toString()).orElseThrow();
     }
 
     private List<String> observeDecision(UUID runId, UUID gateId) {
@@ -673,6 +757,129 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         verify(hookDispatchService, never()).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
     }
 
+    @Test
+    void submitInputCompactsChangedJsonAndPreservesSourceAndOtherFormats() throws Exception {
+        String name = "compact-human-form";
+        var flow = createPublishedFlow(name, humanInputFormFlowYaml(name,
+                Map.of("questions.json", true, "notes.md", true, "optional.json", false)), "draft-questions");
+        UUID runId = createRunAndWake(token, project.getId(), flow.getCanonicalName(), "Collect details");
+        var run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        var gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+        var questions = inputSnapshot(gate, "questions.json");
+        var notes = inputSnapshot(gate, "notes.md");
+        var optional = inputSnapshot(gate, "optional.json");
+        Path root = Path.of(run.getWorkspaceRoot());
+        Path output = root.resolve(questions.path("workspace_path").asText());
+        Path source = Path.of(questions.path("source_path").asText());
+        Assertions.assertEquals(root.resolve(".hgsdlc/nodes/answer-questions/attempt-1/questions.json"), output);
+        Assertions.assertEquals(ORIGINAL_FORM, questions.path("content").asText());
+        Assertions.assertEquals(ORIGINAL_FORM, Files.readString(source));
+        Assertions.assertEquals(ORIGINAL_FORM, Files.readString(output));
+        Assertions.assertEquals(ChecksumUtil.sha256(ORIGINAL_FORM), questions.path("expected_previous_sha").asText());
+
+        var closed = submitAndApply(gate.getId(), new SubmitInputCommand(gate.getResourceVersion(), List.of(
+                submittedArtifact(questions, FILLED_FORM), submittedArtifact(notes, FILLED_FORM),
+                submittedArtifact(optional, ORIGINAL_FORM)), "Answers"), flowConfigurator);
+
+        Assertions.assertEquals(GateStatus.SUBMITTED, closed.getStatus());
+        byte[] result = Files.readAllBytes(output);
+        Assertions.assertEquals(objectMapper.readTree(FORM_ANSWERS), objectMapper.readTree(result));
+        Assertions.assertArrayEquals(ORIGINAL_FORM.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(source));
+        Assertions.assertArrayEquals("checkout copy".getBytes(StandardCharsets.UTF_8),
+                Files.readAllBytes(root.resolve("main/questions.json")));
+        Assertions.assertArrayEquals(FILLED_FORM.getBytes(StandardCharsets.UTF_8),
+                Files.readAllBytes(root.resolve(notes.path("workspace_path").asText())));
+        Assertions.assertArrayEquals(ORIGINAL_FORM.getBytes(StandardCharsets.UTF_8),
+                Files.readAllBytes(root.resolve(optional.path("workspace_path").asText())));
+
+        var version = inputArtifactVersion(gate, "questions");
+        Assertions.assertEquals(gate.getNodeExecutionId(), version.getNodeExecutionId());
+        Assertions.assertEquals(ArtifactScope.RUN, version.getScope());
+        Assertions.assertEquals(ArtifactKind.HUMAN_INPUT, version.getKind());
+        Assertions.assertEquals(output, Path.of(version.getPath()));
+        Assertions.assertEquals(ChecksumUtil.sha256(result), version.getChecksum());
+        Assertions.assertEquals((long) result.length, version.getSizeBytes());
+        var advanced = runRepository.findById(runId).orElseThrow();
+        Path referenced = artifactPaths.resolveArtifactRefPath(advanced, gate.getNodeId(), "run", "questions.json");
+        Assertions.assertEquals(output, referenced);
+        Assertions.assertArrayEquals(result, Files.readAllBytes(referenced));
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"arbitrary\":true}",
+            "{\"kind\":\"human-form\",\"fields\":[",
+            "{\"kind\":\"human-form\",\"fields\":[{\"id\":\"question\",\"value\":true}]} {}",
+            "{\"kind\":\"human-form\",\"fields\":[{\"id\":\"question\",\"value\":true,\"value\":false}]}",
+            "{\"kind\":\"human-form\",\"fields\":[{\"label\":\"\",\"value\":true}]}"
+    })
+    void submitInputPreservesUntransformableJsonBytes(String content) throws Exception {
+        String name = "untransformable-form";
+        var flow = createPublishedFlow(name, humanInputFormFlowYaml(name, Map.of("questions.json", true)), "draft-questions");
+        UUID runId = createRunAndWake(token, project.getId(), flow.getCanonicalName(), "Collect details");
+        var run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        var gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+        var artifact = inputSnapshot(gate, "questions.json");
+
+        var closed = submitAndApply(gate.getId(), new SubmitInputCommand(gate.getResourceVersion(),
+                List.of(submittedArtifact(artifact, content)), "Submitted JSON"), flowConfigurator);
+
+        Assertions.assertEquals(GateStatus.SUBMITTED, closed.getStatus());
+        Path output = Path.of(run.getWorkspaceRoot()).resolve(artifact.path("workspace_path").asText());
+        Assertions.assertArrayEquals(content.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(output));
+        Assertions.assertEquals(ChecksumUtil.sha256(content), inputArtifactVersion(gate, "questions").getChecksum());
+    }
+
+    @Test
+    void rejectedInputRestoresAllFormsBeforeNewSubmission() throws Exception {
+        String name = "restore-human-forms";
+        var flow = createPublishedFlow(name, humanInputFormFlowYaml(name,
+                Map.of("questions.json", true, "second.json", true)), "draft-questions");
+        UUID runId = createRunAndWake(token, project.getId(), flow.getCanonicalName(), "Collect details");
+        var run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        var gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+        var questions = inputSnapshot(gate, "questions.json");
+        var second = inputSnapshot(gate, "second.json");
+
+        var rejected = submitAndApply(gate.getId(), new SubmitInputCommand(gate.getResourceVersion(), List.of(
+                submittedArtifact(questions, FILLED_FORM), submittedArtifact(second, ORIGINAL_FORM)),
+                "First submission"), flowConfigurator);
+
+        Assertions.assertEquals(GateStatus.FAILED_VALIDATION, rejected.getStatus());
+        Assertions.assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
+        var commands = objectMapper.readTree(rejected.getPayloadJson()).path("worker_commands");
+        Assertions.assertEquals(1, commands.size());
+        Assertions.assertEquals("INVALID", commands.get(0).path("status").asText());
+        Assertions.assertFalse(commands.get(0).path("errors").isEmpty());
+        Assertions.assertTrue(pendingInputs.pendingGateId(runId).isEmpty());
+        for (String path : List.of("questions.json", "second.json")) {
+            JsonNode artifact = inputSnapshot(rejected, path);
+            Path output = Path.of(run.getWorkspaceRoot()).resolve(artifact.path("workspace_path").asText());
+            Assertions.assertArrayEquals(ORIGINAL_FORM.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(output));
+            Assertions.assertArrayEquals(ORIGINAL_FORM.getBytes(StandardCharsets.UTF_8),
+                    Files.readAllBytes(Path.of(artifact.path("source_path").asText())));
+            Assertions.assertEquals(ORIGINAL_FORM, artifact.path("content").asText());
+            Assertions.assertEquals(ChecksumUtil.sha256(ORIGINAL_FORM), artifact.path("expected_previous_sha").asText());
+        }
+        verify(hookDispatchService, never()).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
+
+        var closed = submitAndApply(gate.getId(), new SubmitInputCommand(rejected.getResourceVersion(), List.of(
+                submittedArtifact(inputSnapshot(rejected, "questions.json"), FILLED_FORM),
+                submittedArtifact(inputSnapshot(rejected, "second.json"), FILLED_FORM)),
+                "Corrected submission"), flowConfigurator);
+        Assertions.assertEquals(GateStatus.SUBMITTED, closed.getStatus());
+        var history = objectMapper.readTree(closed.getPayloadJson()).path("worker_commands");
+        Assertions.assertEquals(2, history.size());
+        Assertions.assertEquals("INVALID", history.get(0).path("status").asText());
+        Assertions.assertEquals("APPLIED", history.get(1).path("status").asText());
+        for (String path : List.of("questions.json", "second.json")) {
+            Path output = Path.of(run.getWorkspaceRoot()).resolve(inputSnapshot(rejected, path).path("workspace_path").asText());
+            Assertions.assertEquals(objectMapper.readTree(FORM_ANSWERS), objectMapper.readTree(Files.readString(output)));
+        }
+        verify(hookDispatchService, times(1)).deliver(ids(runId, WebhookEvent.GATE_DECIDED));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void rejectedInputResubmissionStartsFreshTick(boolean fileConflict) throws Exception {
@@ -712,7 +919,8 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 try {
                     Assertions.assertEquals(fileConflict ? "CONFLICT" : "INVALID",
                             objectMapper.readTree(reopened.getPayloadJson()).path("worker_commands").get(0).path("status").asText());
-                    String updated = Files.readString(input, StandardCharsets.UTF_8) + "\nQ2: answer\n";
+                    Assertions.assertEquals(original, Files.readString(input, StandardCharsets.UTF_8));
+                    String updated = original + "\nQ2: answer\n";
                     // Commit the new submission before the dispatcher reads the next RunWork.
                     var accepted = competing.submit(() -> admission.acceptInput(reopened.getId(),
                             inputCommand(reopened, updated), UUID.randomUUID().toString(), flowConfigurator)).get(10, TimeUnit.SECONDS);
@@ -1585,16 +1793,22 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void submitInputWritesEditToRealWorkspaceFileWhenNodeProducedIt() throws Exception {
+    void submitInputWritesEditToRunScopeEvenWhenCheckoutFileExists() throws Exception {
         var flow = createPublishedFlow("gate-real-file", humanInputRealFileFlowYaml("gate-real-file"), "draft-questions");
 
         UUID runId = createRunAndWake(token, project.getId(), flow.getCanonicalName(), "Collect details");
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
 
-        // Команда реально записала questions.md в воркспейс → правка должна уйти именно туда.
-        Path realFile = Path.of(run.getWorkspaceRoot()).resolve("main").resolve("questions.md");
-        Assertions.assertTrue(Files.exists(realFile), "command should have written the real questions.md");
+        var artifact = inputSnapshot(gate, "questions.md");
+        Path root = Path.of(run.getWorkspaceRoot());
+        Path output = root.resolve(artifact.path("workspace_path").asText());
+        Path source = Path.of(artifact.path("source_path").asText());
+        Path realFile = root.resolve("main/questions.md");
+        Assertions.assertEquals(root.resolve(".hgsdlc/nodes/answer-questions/attempt-1/questions.md"), output);
+        Assertions.assertEquals("Q1?\n", Files.readString(source));
+        Assertions.assertEquals("Q1?\n", Files.readString(output));
+        Assertions.assertEquals("Checkout questions\n", Files.readString(realFile));
 
         String edited = "Q1: my answer\n";
         SubmitInputCommand command = new SubmitInputCommand(
@@ -1605,17 +1819,51 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         submitAndApply(gate.getId(), command, flowConfigurator);
 
-        // Правка сохранена в РЕАЛЬНЫЙ файл воркспейса, а не в run-scope staged-манифест.
-        Assertions.assertEquals(edited, Files.readString(realFile, StandardCharsets.UTF_8));
+        Assertions.assertEquals(edited, Files.readString(output, StandardCharsets.UTF_8));
+        Assertions.assertEquals("Q1?\n", Files.readString(source));
+        Assertions.assertEquals("Checkout questions\n", Files.readString(realFile));
     }
 
-    // Вариант флоу, где command реально пишет questions.md в воркспейс (echo > file), а не только
-    // объявляет produced_artifact. Для проверки, что human_input submit правит РЕАЛЬНЫЙ файл.
     private String humanInputRealFileFlowYaml(String flowId) {
-        return humanInputFlowYaml(flowId).replace("echo \"prepare questions\"", "echo 'Q1?' > questions.md");
+        return humanInputFlowYaml(flowId, Map.of("questions.md", true), """
+                echo 'Q1?' > .hgsdlc/nodes/draft-questions/attempt-1/questions.md
+                echo 'Checkout questions' > main/questions.md
+                """);
+    }
+
+    private String humanInputFormFlowYaml(String flowId, Map<String, Boolean> requiredArtifacts) {
+        StringBuilder instruction = new StringBuilder();
+        for (String path : requiredArtifacts.keySet()) {
+            instruction.append("printf '%s' '").append(ORIGINAL_FORM)
+                    .append("' > .hgsdlc/nodes/draft-questions/attempt-1/").append(path).append('\n');
+            instruction.append("printf '%s' 'checkout copy' > main/").append(path).append('\n');
+        }
+        return humanInputFlowYaml(flowId, requiredArtifacts, instruction.toString());
     }
 
     private String humanInputFlowYaml(String flowId) {
+        return humanInputFlowYaml(flowId, Map.of("questions.md", true), "echo \"prepare questions\"");
+    }
+
+    private String humanInputFlowYaml(String flowId, Map<String, Boolean> requiredArtifacts, String instruction) {
+        StringBuilder produced = new StringBuilder();
+        StringBuilder context = new StringBuilder();
+        for (var artifact : requiredArtifacts.entrySet()) {
+            produced.append("""
+                    - scope: run
+                      path: %s
+                      required: true
+                    """.formatted(artifact.getKey()));
+            context.append("""
+                    - type: artifact_ref
+                      node_id: draft-questions
+                      path: %s
+                      scope: run
+                      required: %s
+                      modifiable: true
+                      transfer_mode: by_ref
+                    """.formatted(artifact.getKey(), artifact.getValue()));
+        }
         return """
                 id: %s
                 version: "1.0"
@@ -1634,11 +1882,9 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
-                      echo "prepare questions"
+                %s
                     produced_artifacts:
-                      - scope: run
-                        path: questions.md
-                        required: true
+                %s
                     expected_mutations: []
                     on_success:
                       transition: answer-questions
@@ -1649,19 +1895,11 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                     title: Human answers
                     type: human_input
                     execution_context:
-                      - type: artifact_ref
-                        node_id: draft-questions
-                        path: questions.md
-                        scope: run
-                        required: true
-                        modifiable: true
-                        transfer_mode: by_ref
+                %s
                     instruction: |
                       Fill questions and submit.
                     produced_artifacts:
-                      - scope: run
-                        path: questions.md
-                        required: true
+                %s
                     expected_mutations: []
                     on_submit:
                       transition: complete
@@ -1676,7 +1914,9 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []
-                """.formatted(flowId, flowId);
+                """.formatted(flowId, flowId, instruction.indent(6).stripTrailing(),
+                produced.toString().indent(6).stripTrailing(), context.toString().indent(6).stripTrailing(),
+                produced.toString().indent(6).stripTrailing());
     }
 
     private String humanApprovalFlowYaml(String flowId, String marker) {

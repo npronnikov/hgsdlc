@@ -1,0 +1,69 @@
+id: design-review-security
+version: '0.1'
+canonical_name: design-review-security@0.1
+title: Untrusted HTML preview security
+start_node_id: produce
+failure_node_id: failed
+fail_on_missing_declared_output: true
+nodes:
+  - id: produce
+    title: Generate malicious test HTML
+    type: command
+    checkpoint_before_run: false
+    execution_context: []
+    instruction: |
+      set -eu
+      current=$(ls -dt .hgsdlc/nodes/produce/attempt-* | head -n 1)
+      cat > "$current/index.html" <<'HTML'
+      <!doctype html><html><head><title>Security test</title>
+      <base href="https://visual-review.invalid/">
+      <meta http-equiv="refresh" content="0;url=https://visual-review.invalid/redirect">
+      <style>@import "https://visual-review.invalid/import.css";
+        @font-face { font-family: unsafe; src: url("https://visual-review.invalid/font.woff2"); }
+        h1 { font-family: unsafe; background-image: url("https://visual-review.invalid/background.png"); color: #17466d; }
+      </style>
+      </head><body>
+        <h1 data-design-id="security.heading">Untrusted preview</h1>
+        <script>fetch('https://visual-review.invalid/script');parent.postMessage({type:'navigate',channel:'forged',artifactVersionId:'forged'},'*');</script>
+        <iframe src="https://visual-review.invalid/iframe"></iframe>
+        <form action="https://visual-review.invalid/form"><button type="submit">Submit sample</button></form>
+        <img src="https://visual-review.invalid/image.png" onerror="fetch('https://visual-review.invalid/event')">
+        <a data-design-id="security.external" href="https://visual-review.invalid/link" ping="https://visual-review.invalid/ping">External link</a>
+        <a data-design-id="security.host" href="/api/security-preview-probe">Host link</a>
+        <a data-design-id="security.local" href="second.html">Second screen</a>
+        <a data-design-id="security.placeholder" href="#">Placeholder link</a>
+        <a data-design-id="security.fragment" href="#local-section">Local section</a>
+        <h2 id="local-section">Section target</h2>
+      </body></html>
+      HTML
+      cat > "$current/second.html" <<'HTML'
+      <!doctype html><html><head><title>Safe destination</title></head><body><h1 data-design-id="security.second">Safe destination</h1></body></html>
+      HTML
+    produced_artifacts:
+      - path: index.html
+        scope: run
+        required: true
+      - path: second.html
+        scope: run
+        required: true
+    expected_mutations: []
+    on_success:
+      transition: review
+  - id: review
+    title: Review untrusted HTML
+    type: human_approval
+    assignee: PRODUCT_OWNER
+    execution_context: []
+    instruction: Inspect the preview in its sandbox
+    on_approve:
+      transition: done
+    on_rework:
+      transition: produce
+  - id: done
+    title: Done
+    type: terminal
+    execution_context: []
+  - id: failed
+    title: Failed
+    type: terminal
+    execution_context: []

@@ -3,7 +3,9 @@ package ru.hgd.sdlc.application.execution.service;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewReplyCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentContext;
@@ -17,12 +19,15 @@ import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Service
 public class GateReviewCommentService {
@@ -35,6 +40,12 @@ public class GateReviewCommentService {
     private final Optional<GateReviewCommentContext> localContext;
     private final GateReviewCommentContextSnapshot contexts;
     private OwnedGateAdmission ownedAdmission;
+    private RunWorkerQueueRepository ownerQueue;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwnerQueue(RunWorkerQueueRepository ownerQueue) {
+        this.ownerQueue = ownerQueue;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setOwnedAdmission(OwnedGateAdmission ownedAdmission) {
@@ -63,6 +74,7 @@ public class GateReviewCommentService {
     public String confirmContext(UUID gateId, CreateGateReviewCommentCommand selection, User actor) {
         var gate = getGate(gateId);
         var run = requireContextAccess(gate, actor);
+        validateVisualCommand(gate, selection);
         return requireLocalContext().confirmContext(gate, run, selection, actor,
                 (currentRun, currentGate) -> policy.requireDiscussionAction(currentGate, currentRun,
                         discussionSlots(gateId), actor));
@@ -85,12 +97,31 @@ public class GateReviewCommentService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateReviewCommentEntity create(UUID gateId, CreateGateReviewCommentCommand command, User actor) {
+        return create(gateId, command, actor, () -> confirmContext(gateId, command, actor));
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateReviewCommentEntity create(UUID gateId, CreateGateReviewCommentCommand command, User actor,
+            Supplier<String> refreshProof) {
         GateInstanceEntity gate = getGate(gateId);
         policy.requireMutationAccess(gate.getRunId(), actor);
         if (command == null || command.clientRequestId() == null || actor.getId() == null) {
             throw new ValidationException("UUID client_request_id and actor id are required");
         }
         // Current run access precedes replay; discussion eligibility and phase apply only to new writes.
+        if (command.visualContext() != null) {
+            if (ownedAdmission == null || ownerQueue == null) {
+                throw new RunWorkerUnavailableException("Worker workspace is unavailable");
+            }
+            return ownedAdmission.acceptPreparedDiscussionMessage(gateId, "comment", command.clientRequestId(), actor,
+                    command.receiptPayload(), GateReviewCommentEntity.class,
+                    () -> policy.requireMutationAccess(gate.getRunId(), actor),
+                    () -> refreshVisualProof(gateId, command, actor, refreshProof), owner -> {
+                        if (!ownerQueue.lockForTransition(owner, RunStatus.WAITING_GATE)) {
+                            throw new ConflictException("The Run owner or active gate changed during visual confirmation");
+                        }
+                    }, locked -> createGuarded(locked.gate(), locked.run(), command, actor));
+        }
         if (ownedAdmission != null) {
             return ownedAdmission.acceptDiscussionMessage(gateId, "comment", command.clientRequestId(), actor,
                     command.receiptPayload(), GateReviewCommentEntity.class,
@@ -104,6 +135,26 @@ public class GateReviewCommentService {
                 });
     }
 
+    private RunWork refreshVisualProof(UUID gateId, CreateGateReviewCommentCommand command, User actor,
+            Supplier<String> refreshProof) {
+        var gate = getGate(gateId);
+        requireContextAccess(gate, actor);
+        validateVisualCommand(gate, command);
+        if (command.body() == null || command.body().isBlank()) throw new ValidationException("Nonempty body is required");
+        var proof = contexts.requireConfirmedSelection(gate, actor.getId(), command);
+        if (!command.contextSignature().equals(refreshProof.get())) {
+            throw new ConflictException("The selected visual context has changed");
+        }
+        return proof.owner();
+    }
+
+    private void validateVisualCommand(GateInstanceEntity gate, CreateGateReviewCommentCommand command) {
+        if (command == null || command.visualContext() == null) return;
+        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL || command.range() != null || command.selectedText() != null) {
+            throw new ValidationException("Visual context requires a Human Approval gate and cannot include a line selection");
+        }
+    }
+
     @Transactional(readOnly = true)
     public List<GateReviewCommentEntity> list(UUID gateId, User actor) {
         var gate = getGate(gateId);
@@ -111,12 +162,61 @@ public class GateReviewCommentService {
         return comments.findByGateIdOrderByCreatedAtAscIdAsc(gateId);
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void delete(UUID gateId, UUID messageId, User actor) {
+        var gate = getGate(gateId);
+        policy.requireMutationAccess(gate.getRunId(), actor);
+        // A message has only one possible delete operation per author. Its id also identifies a retry.
+        if (ownedAdmission != null) {
+            ownedAdmission.acceptDiscussionMessage(gateId, "delete_comment", messageId, actor, messageId,
+                    Boolean.class, () -> policy.requireMutationAccess(gate.getRunId(), actor),
+                    locked -> deleteGuarded(locked.gate(), locked.run(), messageId, actor));
+            return;
+        }
+        receipts.executeInTransaction(gateId, "delete_comment", actor.getId(), messageId, messageId,
+                Boolean.class, () -> {
+                    var current = gates.findByIdForUpdate(gateId).orElseThrow(() -> new NotFoundException("Gate not found"));
+                    return deleteGuarded(current, policy.requireMutationAccess(current.getRunId(), actor), messageId, actor);
+                });
+    }
+
+    private boolean deleteGuarded(GateInstanceEntity current, RunEntity run, UUID messageId, User actor) {
+        UUID gateId = current.getId();
+        var root = comments.findById(messageId).filter(message -> gateId.equals(message.getGateId())).orElse(null);
+        if (root != null) {
+            requireAuthor(root.getAuthorUserId(), actor);
+            if (root.getDeletedAt() != null) return true;
+            policy.requireDiscussionAction(current, run, discussionSlots(gateId), actor);
+            if (comments.hasActiveReplies(root.getId())) {
+                throw new ConflictException("A comment with replies cannot be deleted");
+            }
+            root.setDeletedAt(Instant.now());
+            comments.save(root);
+            return true;
+        }
+        var reply = comments.findReplyById(messageId).filter(message -> gateId.equals(message.getGateId()))
+                .orElseThrow(() -> new NotFoundException("Discussion message not found"));
+        requireAuthor(reply.getAuthorUserId(), actor);
+        if (reply.getDeletedAt() != null) return true;
+        policy.requireDiscussionAction(current, run, discussionSlots(gateId), actor);
+        reply.setDeletedAt(Instant.now());
+        comments.saveReply(reply);
+        return true;
+    }
+
+    private void requireAuthor(UUID authorId, User actor) {
+        if (!authorId.equals(actor.getId())) throw new ForbiddenException("Only the author can delete a discussion message");
+    }
+
     private GateReviewCommentEntity createGuarded(GateInstanceEntity gate, RunEntity run,
             CreateGateReviewCommentCommand command, User actor) {
         UUID gateId = gate.getId();
         policy.requireDiscussionAction(gate, run, discussionSlots(gateId), actor);
         if (command.body() == null || command.body().isBlank()) throw new ValidationException("Nonempty body is required");
-        var artifact = requiresConfirmedContext() ? contexts.requireConfirmed(gate, actor.getId(), command)
+        validateVisualCommand(gate, command);
+        var proof = command.visualContext() == null ? null : contexts.requireConfirmedSelection(gate, actor.getId(), command);
+        var visual = proof == null ? null : proof.visualContext();
+        var artifact = proof != null ? proof.artifact() : requiresConfirmedContext() ? contexts.requireConfirmed(gate, actor.getId(), command)
                 : requireLocalContext().validateContext(command, gate, run, actor);
         var cycle = cycles.findByGateId(gateId).orElse(null);
         var range = command.range();
@@ -124,7 +224,7 @@ public class GateReviewCommentService {
                 .reviewCycleId(cycle == null ? null : cycle.getId()).authorUserId(actor.getId())
                 .authorUsername(actor.getUsername()).authorRole(actor.getGlobalRole() == null
                         ? actor.getTeamRole().name() : actor.getGlobalRole().name())
-                .contextType(artifact == null ? command.repositoryAlias() == null ? "GENERAL" : "CODE" : "RUN_ARTIFACT")
+                .contextType(visual != null ? "VISUAL" : artifact == null ? command.repositoryAlias() == null ? "GENERAL" : "CODE" : "RUN_ARTIFACT")
                 .artifactPath(artifact == null ? null : artifact.workspacePath())
                 .artifactContentSha256(artifact == null ? null : artifact.contentSha256())
                 .producerNodeId(artifact == null ? null : artifact.producerNodeId())
@@ -133,7 +233,9 @@ public class GateReviewCommentService {
                 .repositoryAlias(command.repositoryAlias()).filePath(command.filePath()).diffSide(command.diffSide())
                 .baseSha(command.baseSha()).headSha(command.headSha())
                 .startLine(range == null ? null : range.startLine()).startColumn(range == null ? null : range.startColumn())
-                .endLine(range == null ? null : range.endLine()).endColumn(range == null ? null : range.endColumn()).selectedText(command.selectedText()).body(command.body())
+                .endLine(range == null ? null : range.endLine()).endColumn(range == null ? null : range.endColumn()).selectedText(command.selectedText())
+                .body(visual != null && visual.operation() != null ? visual.operation().instruction() : command.body())
+                .visualContextJson(visual == null ? null : contexts.serializeVisual(visual))
                 .createdAt(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS))
                 .clientRequestId(command.clientRequestId()).build());
     }
@@ -164,7 +266,9 @@ public class GateReviewCommentService {
             CreateGateReviewReplyCommand command, User actor) {
         UUID gateId = gate.getId();
         policy.requireDiscussionAction(gate, run, discussionSlots(gateId), actor);
-        requireRoot(gateId, rootId);
+        if (requireRoot(gateId, rootId).getDeletedAt() != null) {
+            throw new ConflictException("The root comment has been deleted");
+        }
         if (command.body() == null || command.body().isBlank()) throw new ValidationException("Nonempty body is required");
         return comments.saveReply(GateReviewReplyEntity.builder().id(UUID.randomUUID()).gateId(gateId)
                 .rootCommentId(rootId).authorUserId(actor.getId()).authorUsername(actor.getUsername())
@@ -179,8 +283,8 @@ public class GateReviewCommentService {
 
     private record ReplyReceipt(UUID rootCommentId, CreateGateReviewReplyCommand command) {}
 
-    private void requireRoot(UUID gateId, UUID rootId) {
-        comments.findById(rootId).filter(root -> gateId.equals(root.getGateId()))
+    private GateReviewCommentEntity requireRoot(UUID gateId, UUID rootId) {
+        return comments.findById(rootId).filter(root -> gateId.equals(root.getGateId()))
                 .orElseThrow(() -> new NotFoundException("Root comment not found"));
     }
 

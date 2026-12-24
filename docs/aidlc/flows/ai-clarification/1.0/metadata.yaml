@@ -1,0 +1,16 @@
+entity_type: flow
+id: ai-clarification
+version: "1.0"
+canonical_name: ai-clarification@1.0
+display_name: AI Clarification
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: organization
+lifecycle_status: active
+flow_kind: analysis
+risk_level: low
+tags: [example, clarification, human-approval]
+description: Демонстрация интерактивных уточнений AI и согласования полученных ответов.
+source_path: flows/ai-clarification/1.0
+checksum: "20bb01a0870d29c63dc9f98ef71c11d85155c7e6c356ba87e0b7eb683b0152c5"

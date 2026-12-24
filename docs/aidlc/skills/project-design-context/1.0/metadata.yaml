@@ -1,0 +1,15 @@
+entity_type: skill
+id: project-design-context
+version: "1.0"
+canonical_name: project-design-context@1.0
+display_name: Определение дизайн-системы проекта
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+name: project-design-context
+description: Определение дизайн-системы проекта
+skill_kind: analysis
+source_path: "skills/project-design-context/1.0"
+checksum: "d751225485d2a03fdb3549ab35af7dc35c62468b4302892d8a99ac2ecdac79d1"

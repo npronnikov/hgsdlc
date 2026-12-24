@@ -1,0 +1,77 @@
+id: ai-clarification
+version: "1.0"
+canonical_name: ai-clarification@1.0
+title: AI Clarification
+description: Демонстрация интерактивных уточнений AI и согласования полученных ответов.
+status: draft
+start_node_id: collect-answers
+failure_node_id: failed
+fail_on_missing_declared_output: true
+nodes:
+  - id: collect-answers
+    title: Собрать ответы на уточняющие вопросы
+    type: ai
+    routing_type: static
+    execution_context: []
+    clarification:
+      enabled: true
+      assignee: PRODUCT_OWNER
+    instruction: |-
+      Проведи демонстрацию AI Clarification на нейтральном примере планирования условного мероприятия.
+      Для этого не нужно изучать проект, читать его файлы или вносить изменения в репозиторий.
+
+      На первом ходе сформулируй пять вопросов на русском языке и задай их одновременно
+      через одну встроенную форму AI Clarification. Используй следующие типы полей:
+      - radio: формат мероприятия (очное, онлайн, гибридное);
+      - select: время проведения (утро, день, вечер);
+      - checkbox: каналы приглашения (почта, мессенджер, календарь);
+      - text: название мероприятия;
+      - textarea: дополнительные пожелания.
+
+      Для полей выбора укажи предложенные варианты в options. Возможность ввести свой
+      вариант для radio, select и checkbox предоставляет интерфейс AI Clarification.
+      Все пять полей должны иметь уникальные id, required: true и value: null.
+      Создай запрос needs_input с clarification.form в step-summary.json по контракту
+      системной инструкции и заверши текущий ход, чтобы дождаться ответа пользователя.
+
+      После получения ответов создай Markdown-файл clarification-answers.md по пути,
+      указанному для обязательного выходного артефакта в системной инструкции.
+      Запиши все пять вопросов и фактические ответы пользователя, включая все выбранные
+      значения и собственные варианты. Сохрани свободный текст без изменений.
+      Убедись, что итоговый файл содержит все ответы, затем заверши ноду со статусом done.
+    produced_artifacts:
+      - scope: run
+        path: clarification-answers.md
+        required: true
+    on_success:
+      transition: review-answers
+
+  - id: review-answers
+    title: Согласовать ответы
+    type: human_approval
+    assignee: PRODUCT_OWNER
+    allowed_actions: [approve, rework]
+    execution_context:
+      - type: artifact_ref
+        node_id: collect-answers
+        scope: run
+        path: clarification-answers.md
+        required: true
+        transfer_mode: by_ref
+    instruction: |-
+      Открой clarification-answers.md и проверь, что все пять вопросов и ответы сохранены корректно,
+      включая собственные варианты. Согласуй результат для завершения Run.
+    on_approve:
+      transition: done
+    on_rework:
+      transition: collect-answers
+
+  - id: done
+    title: Завершение
+    type: terminal
+    execution_context: []
+
+  - id: failed
+    title: Ошибка
+    type: terminal
+    execution_context: []

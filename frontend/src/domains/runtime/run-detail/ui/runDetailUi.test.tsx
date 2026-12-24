@@ -375,7 +375,7 @@ describe('HumanGatePanel role-aware warnings', () => {
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
 
     expect(await screen.findByText('This gate is waiting for Product Owner input')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Submit input' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Actions' })).not.toBeInTheDocument();
   });
 });
 });
@@ -1292,7 +1292,8 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     // редактируем содержимое артефакта в замоканном Monaco (editable textarea в source-режиме)
     const editor = await screen.findByTestId('monaco-editor');
     fireEvent.change(editor, { target: { value: 'hello world EDITED\n' } });
-    fireEvent.click(screen.getByRole('button', { name: /submit input/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /submit input/i }));
     await waitFor(() => expect(lastSubmit.value).toBeTruthy());
     const body = lastSubmit.value!;
     expect(body.expected_gate_version).toBe(3);
@@ -1311,7 +1312,8 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     mockInputGate({}, lastSubmit);
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     await waitFor(() => expect(getChangedFileButton('docs/spec.md')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /submit input/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /submit input/i }));
     // submit-input не вызывался
     await waitFor(() => {
       const called = vi.mocked(apiRequest).mock.calls.some(([p]) => p === '/gates/gate-1/submit-input');

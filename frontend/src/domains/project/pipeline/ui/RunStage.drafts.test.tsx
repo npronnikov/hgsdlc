@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { apiRequest, ApiRequestError } from '@shared/api/request';
 import { message } from '@shared/index';
@@ -36,9 +37,9 @@ function permission(props: ProductPipelineDerivedInput, allowed = true) {
 }
 function View({ data, onDone = () => {} }: { data: ProductPipelineDerivedInput; onDone?: () => void }) {
   const derived = useProductPipelineDerived(data);
-  return <RunStage {...derived} currentGate={derived.currentGate as React.ComponentProps<typeof RunStage>['currentGate']}
+  return <MemoryRouter><RunStage {...derived} currentGate={derived.currentGate as React.ComponentProps<typeof RunStage>['currentGate']}
     activeRunId={data.activeRun!.run_id!} activeRun={data.activeRun} progressMessageIndex={0}
-    onReloadGatePermissions={derived.reloadGatePermissions} onGateDone={onDone} />;
+    onReloadGatePermissions={derived.reloadGatePermissions} onGateDone={onDone} /></MemoryRouter>;
 }
 function version(props: ProductPipelineDerivedInput, next: number): ProductPipelineDerivedInput {
   return { ...props, activeRun: { ...props.activeRun!, current_gate: { ...props.activeRun!.current_gate!, resource_version: next } } };
@@ -172,4 +173,14 @@ it('retries approval with the same UUID and original body after polling changes 
   expect(posts).toHaveLength(2);
   expect(posts[1]).toEqual(posts[0]);
   expect(JSON.parse(posts[1]!.body)).toEqual({ expected_gate_version: 1, comment: 'original approval', reviewed_artifact_version_ids: [] });
+});
+
+it('offers the full-screen stage approval and hides it when gate code access is lost', async () => {
+  const initial = input('human_approval');
+  const denied = version(initial, 2);
+  vi.mocked(apiRequest).mockResolvedValueOnce(permission(initial)).mockResolvedValue({ ...permission(denied), permissions: {} });
+  const { rerender } = render(<View data={initial} />);
+  expect(await screen.findByRole('link', { name: /open review/i })).toHaveAttribute('href', '/gate-approval?runId=run&gateId=gate&gateKind=human_approval&returnTo=product-pipeline');
+  rerender(<View data={denied} />);
+  await waitFor(() => expect(screen.queryByRole('link', { name: /open review/i })).not.toBeInTheDocument());
 });

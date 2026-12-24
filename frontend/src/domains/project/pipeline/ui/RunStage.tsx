@@ -18,7 +18,9 @@ import {
   validateHumanForm,
   message,
   idempotencyHeader,
+  RouterButton,
 } from '@shared/index';
+import { getGateDetailPath } from '@shared/lib/runRoutes';
 import {
   useGateActions,
   type RunRecord,
@@ -145,6 +147,12 @@ export function RunStage(props: RunStageProps): JSX.Element {
       {hasHumanGate && gatePermissionsError && <Alert type="error" message={t('gate.loadGateFailed')}
         description={gatePermissionsError.message}
         action={<Button onClick={onReloadGatePermissions}>{t('common.refresh')}</Button>} />}
+      {currentGate?.gate_kind === 'human_approval' && currentGate.gate_id && showsInlineGatePanel && !gatePermissionsLoading && !gatePermissionsError && (
+        <div className="vp-inline-gate-actions">
+          <RouterButton to={getGateDetailPath({ run_id: activeRunId, gate_id: currentGate.gate_id,
+            gate_kind: 'human_approval' }, 'product-pipeline')}>{t('pipeline.openReview')}</RouterButton>
+        </div>
+      )}
       {hasHumanGate && retainedPanel.current.granted && <div
         style={{ display: showsInlineGatePanel ? 'contents' : 'none' }} aria-hidden={!showsInlineGatePanel || undefined}>
         {currentGate?.gate_kind === 'human_input' && (

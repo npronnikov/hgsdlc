@@ -66,13 +66,12 @@ public class OwnedGateInputApplier {
             var allowed = editableArtifacts.resolve(input.run(), input.node(), input.attempt());
             var prior = observeAll(root, files, false);
             if (prior.stream().anyMatch(file -> "CONFLICT".equals(file.status()))) {
-                return StepResult.confirmed(transitions.returnToGate(work, input.command(), "CONFLICT",
-                        observeAll(root, files, true), List.of()), StepResult.WAITING_FOR_GATE);
+                return restoreAndReturn(work, input, root, targets, files, "CONFLICT", List.of());
             }
             try (var replacements = new Replacements()) {
                 for (int i = 0; i < files.size(); i++) {
-                    if ("PENDING".equals(prior.get(i).status())) {
-                        var file = files.get(i);
+                    var file = files.get(i);
+                    if (!file.ref().sha256().equals(prior.get(i).sha256())) {
                         replacements.add(file, workspace.prepareAtomicWrite(file.path(), file.content()));
                     }
                 }
@@ -81,44 +80,111 @@ public class OwnedGateInputApplier {
                         return StepResult.NO_CONFIRMED_ADVANCE;
                     }
                     var file = entry.file();
-                    switch (inputFiles.status(file.ref(), inputFiles.checksum(root, file.path()))) {
-                        case "APPLIED" -> { }
-                        case "PENDING" -> {
-                            entry.write().replace();
-                            if (!file.ref().sha256().equals(inputFiles.checksum(root, file.path()))) {
-                                throw new IOException("Cannot confirm accepted input file after replacement");
-                            }
-                        }
-                        default -> {
-                            return StepResult.confirmed(transitions.returnToGate(work, input.command(), "CONFLICT",
-                                    observeAll(root, files, true), List.of()), StepResult.WAITING_FOR_GATE);
-                        }
+                    String sha = inputFiles.checksum(root, file.path());
+                    if (file.ref().sha256().equals(sha)) {
+                        continue;
                     }
+                    if ("CONFLICT".equals(inputFiles.status(file, sha))) {
+                        return restoreAndReturn(work, input, root, targets, files, "CONFLICT", List.of());
+                    }
+                    replaceAndConfirm(root, file.path(), entry.write(), file.ref().sha256());
                 }
             }
 
-            var observed = observeAll(root, files, false);
-            if (observed.stream().anyMatch(file -> !"APPLIED".equals(file.status()))) {
-                return StepResult.confirmed(transitions.returnToGate(work, input.command(), "CONFLICT",
-                        observeAll(root, files, true), List.of()), StepResult.WAITING_FOR_GATE);
+            if (!matchesFiles(root, files, false)) {
+                return restoreAndReturn(work, input, root, targets, files, "CONFLICT", List.of());
             }
             if (!transitions.isCurrent(work, gateId)) {
                 return StepResult.NO_CONFIRMED_ADVANCE;
             }
             List<String> errors = validator.validateFrozenHumanInputOutputs(allowed, previousChecksums(input), targets);
             if (!errors.isEmpty()) {
-                return StepResult.confirmed(transitions.returnToGate(work, input.command(), "INVALID",
-                        observeAll(root, files, true), errors), StepResult.WAITING_FOR_GATE);
+                return restoreAndReturn(work, input, root, targets, files, "INVALID", errors);
+            }
+            try (var replacements = new Replacements()) {
+                for (var file : files) {
+                    if (file.transformed()) {
+                        replacements.add(file, workspace.prepareAtomicWrite(file.path(), file.result()));
+                    }
+                }
+                for (var entry : replacements.entries) {
+                    if (!transitions.isCurrent(work, gateId)) {
+                        return StepResult.NO_CONFIRMED_ADVANCE;
+                    }
+                    var file = entry.file();
+                    String sha = inputFiles.checksum(root, file.path());
+                    if (file.resultSha().equals(sha)) {
+                        continue;
+                    }
+                    if (!file.ref().sha256().equals(sha)) {
+                        return restoreAndReturn(work, input, root, targets, files, "CONFLICT", List.of());
+                    }
+                    replaceAndConfirm(root, file.path(), entry.write(), file.resultSha());
+                }
+            }
+            if (!matchesFiles(root, files, true)) {
+                return restoreAndReturn(work, input, root, targets, files, "CONFLICT", List.of());
             }
             return StepResult.confirmed(transitions.finishApplied(work, input.command(), files.stream()
                     .map(file -> new AppliedFile(file.ref().artifactKey(), file.path(),
-                            file.ref().sha256(), file.content().length)).toList()), StepResult.GATE_DECISION_APPLIED);
+                            file.resultSha(), file.result().length)).toList()), StepResult.GATE_DECISION_APPLIED);
         } catch (BlockedCommand blocked) {
             transitions.reportBlocked(work, gateId, blocked);
             return StepResult.NO_CONFIRMED_ADVANCE;
         } catch (IOException failure) {
             throw new UncheckedIOException("Failed to apply pending Gate input", failure);
         }
+    }
+
+    private boolean matchesFiles(Path root, List<InputFile> files, boolean result) throws IOException {
+        for (var file : files) {
+            String expected = result ? file.resultSha() : file.ref().sha256();
+            if (!expected.equals(inputFiles.checksum(root, file.path()))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void replaceAndConfirm(Path root, Path path, PreparedAtomicWrite write, String expectedSha) throws IOException {
+        write.replace();
+        if (!expectedSha.equals(inputFiles.checksum(root, path))) {
+            throw new IOException("Cannot confirm Gate input file after replacement");
+        }
+    }
+
+    private StepResult restoreAndReturn(RunWork work, PendingInput input, Path root, Map<String, Path> targets,
+            List<InputFile> files, String outcome, List<String> errors) throws IOException {
+        UUID gateId = input.gate().getId();
+        if (!transitions.isCurrent(work, gateId)) {
+            return StepResult.NO_CONFIRMED_ADVANCE;
+        }
+        var observations = observeAll(root, files, true);
+        var originals = inputFiles.recoveryFiles(root, input, targets);
+        for (var original : originals) {
+            if (!transitions.isCurrent(work, gateId)) {
+                return StepResult.NO_CONFIRMED_ADVANCE;
+            }
+            if (original.sha256().equals(inputFiles.checksum(root, original.path()))) {
+                continue;
+            }
+            try (var write = workspace.prepareAtomicWrite(original.path(), original.content())) {
+                if (!transitions.isCurrent(work, gateId)) {
+                    return StepResult.NO_CONFIRMED_ADVANCE;
+                }
+                replaceAndConfirm(root, original.path(), write, original.sha256());
+            }
+        }
+        var restored = new ArrayList<FileObservation>();
+        for (var original : originals) {
+            var actual = observeContent(root, original.path(), true);
+            if (!original.sha256().equals(actual.sha256())) {
+                throw new IOException("Cannot confirm restored Gate input file");
+            }
+            restored.add(new FileObservation(original.workspacePath(), actual.sha256(), "PENDING", actual.preview()));
+        }
+        return StepResult.confirmed(transitions.returnToGate(work, input.command(), outcome, observations, restored, errors),
+                StepResult.WAITING_FOR_GATE);
     }
 
     private Map<String, String> previousChecksums(PendingInput input) {
@@ -134,27 +200,29 @@ public class OwnedGateInputApplier {
     private List<FileObservation> observeAll(Path root, List<InputFile> files, boolean includePreview) throws IOException {
         var result = new ArrayList<FileObservation>();
         for (var file : files) {
-            String preview = null;
-            String sha;
-            if (includePreview) {
-                try {
-                    var bytes = workspace.readFileSecurely(root, file.path(), PREVIEW_LIMIT);
-                    if (bytes.size() <= PREVIEW_LIMIT) {
-                        preview = new String(bytes.content(), StandardCharsets.UTF_8);
-                        sha = ChecksumUtil.sha256(bytes.content());
-                    } else {
-                        sha = inputFiles.checksum(root, file.path());
-                    }
-                } catch (NoSuchFileException missing) {
-                    sha = null;
-                }
-            } else {
-                sha = inputFiles.checksum(root, file.path());
-            }
-            result.add(new FileObservation(file.ref().workspacePath(), sha, inputFiles.status(file.ref(), sha), preview));
+            var observed = observeContent(root, file.path(), includePreview);
+            result.add(new FileObservation(file.ref().workspacePath(), observed.sha256(),
+                    inputFiles.status(file, observed.sha256()), observed.preview()));
         }
         return result;
     }
+
+    private FileContent observeContent(Path root, Path path, boolean includePreview) throws IOException {
+        if (includePreview) {
+            try {
+                var bytes = workspace.readFileSecurely(root, path, PREVIEW_LIMIT);
+                if (bytes.size() <= PREVIEW_LIMIT) {
+                    return new FileContent(ChecksumUtil.sha256(bytes.content()),
+                            new String(bytes.content(), StandardCharsets.UTF_8));
+                }
+            } catch (NoSuchFileException missing) {
+                return new FileContent(null, null);
+            }
+        }
+        return new FileContent(inputFiles.checksum(root, path), null);
+    }
+
+    private record FileContent(String sha256, String preview) {}
 
     private record Replacement(InputFile file, PreparedAtomicWrite write) {}
 

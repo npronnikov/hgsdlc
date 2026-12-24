@@ -1,4 +1,47 @@
 {
+  "designReview": {
+    "action": "Действие",
+    "saveChange": "Предложить правку",
+    "resetValue": "Сбросить значение",
+    "invalidText": "Введите текст без управляющих символов",
+    "requestHint": "Выбранные правки получит агент при Rework.",
+    "newValue": "Новое значение",
+    "noColorToken": "Нет доступных токенов цвета. Выберите цвет или укажите HEX, например #3366ff.",
+    "noSpacingToken": "Нет доступных токенов отступа. Укажите значение от 0px до 999px.",
+    "pickColor": "Выбрать цвет",
+    "fields": {
+      "comment": "Комментарий",
+      "text": "Изменить текст",
+      "color": "Цвет текста",
+      "background-color": "Цвет фона",
+      "padding": "Внутренний отступ",
+      "margin": "Внешний отступ",
+      "gap": "Расстояние между элементами"
+    },
+    "previewTitle": "Предпросмотр дизайна",
+    "desktop": "Компьютер",
+    "tablet": "Планшет",
+    "mobile": "Телефон",
+    "loadFailed": "Не удалось загрузить предпросмотр дизайна",
+    "viewport": "Размер экрана",
+    "mode": "Режим ревью дизайна",
+    "editMode": "Правка",
+    "selectForEdit": "Выберите элемент на макете",
+    "previewMode": "Просмотр",
+    "commentMode": "Комментарий",
+    "addComment": "Добавить комментарий",
+    "zoom": "Масштаб",
+    "zoomOut": "Уменьшить масштаб",
+    "zoomIn": "Увеличить масштаб",
+    "fitWidth": "По ширине",
+    "point": "Точка {{x}}, {{y}}",
+    "anchorUnavailable": "Исходная визуальная привязка недоступна или изменилась.",
+    "reselectComment": "Выберите элемент снова в режиме комментария.",
+    "ambiguousAnchor": "Идентификатор выбранного элемента некорректен или неоднозначен.",
+    "element": "Элемент",
+    "entireImage": "Всё изображение",
+    "imageComments": "Комментарии к изображению"
+  },
   "clarification": {
     "title": "Уточнение AI",
     "allow": "Разрешить агенту задавать вопросы по задаче",
@@ -1393,7 +1436,7 @@
     "review": {
       "startedAt": "Начато",
       "completedAt": "Завершено",
-      "showDiff": "Показать diff",
+      "backToGate": "Назад в гейт",
       "refresh": "Обновить ревью",
       "reloadState": "Загрузить актуальные данные",
       "retry": "Повторить исходный запрос",
@@ -1494,6 +1537,7 @@
         "rebindSource": "Обновить Source и выделить заново",
         "reselectSource": "Выделите актуальный текст Source для привязки сохранённого черновика. Текст замечания сохранён.",
         "history": "История обсуждений",
+        "cannotDeleteWithReplies": "Нельзя удалить комментарий, пока к нему есть ответы",
         "runSource": "Run",
         "projectSource": "Проект"
       },
@@ -1543,7 +1587,7 @@
         "selected": "Выбрано: {{count}}",
         "additionalInstruction": "Дополнительная инструкция",
         "instructionPlaceholder": "Опишите, что ещё нужно исправить",
-        "preview": "Предпросмотр"
+        "preview": "Предпросмотр инструкции"
       }
     },
     "gateNotFound": "Выбранный gate не найден",
@@ -1554,6 +1598,7 @@
     "readyForReview": "Готов к проверке",
     "pullDiff": "Загрузить diff",
     "submitInput": "Отправить ввод",
+    "revertInputFile": "Сбросить изменения файла",
     "rework": "Доработка",
     "humanTakeover": "Редактировать самостоятельно",
     "endTakeover": "Завершить редактирование",
@@ -1865,6 +1910,7 @@
     "scmProviderHostMismatch": "Хост репозитория {{host}} не соответствует хостам выбранного SCM-провайдера «{{provider}}»: {{hosts}}."
   },
   "pipeline": {
+    "openReview": "Открыть материалы на ревью",
     "confirmProfile": "Конфигурация запуска",
     "selectProfile": "Выберите конфигурацию запуска",
     "selectProjectAndProfile": "Выберите проект и конфигурацию запуска",
@@ -3476,7 +3522,6 @@
     "invalidJson": "Некорректный JSON: {{message}}",
     "notHumanForm": "Содержимое — некорректный JSON human-form.",
     "files": "Файлы",
-    "commentUnsavedSource": "Комментарии относятся к сохранённому Source. Отмените локальные изменения перед выделением текста для нового комментария. Ответы остаются доступны.",
     "viewTree": "Дерево",
     "viewList": "Список"
   },
@@ -3490,7 +3535,10 @@
     "unknownError": "Неизвестная ошибка Mermaid"
   },
   "humanForm": {
-    "requiredFields": "Обязательно: {{fields}}"
+    "requiredFields": "Обязательно: {{fields}}",
+    "customAnswer": "Свой ответ",
+    "customAnswerLabel": "Свой ответ на вопрос «{{field}}»",
+    "cancelCustomAnswer": "Отмена"
   },
   "bench": {
     "plural": {

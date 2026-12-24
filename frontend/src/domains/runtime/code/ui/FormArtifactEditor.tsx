@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { Alert, Button, Segmented, Typography } from 'antd';
@@ -20,6 +20,7 @@ interface FormArtifactEditorProps {
   tab?: 'form' | 'json';
   onTabChange?: (tab: 'form' | 'json') => void;
   discussionCount?: number;
+  renderToolbar?: (viewSwitch: ReactNode) => ReactNode;
   /** Gate Source supplies its shared editor with persisted discussions. */
   renderJsonEditor?: (onChange: (value: string | undefined) => void) => ReactNode;
 }
@@ -36,6 +37,7 @@ export default function FormArtifactEditor({
   tab: controlledTab,
   onTabChange,
   discussionCount = 0,
+  renderToolbar,
   renderJsonEditor,
 }: FormArtifactEditorProps): JSX.Element {
   const { t } = useTranslation();
@@ -51,7 +53,13 @@ export default function FormArtifactEditor({
   // проп обновляется через onChange только когда родитель прокидывает новое значение обратно,
   // а валидация на blur должна смотреть на то, что реально сейчас в редакторе.
   const jsonBufferRef = useRef(content ?? '');
-  jsonBufferRef.current = content ?? '';
+  useLayoutEffect(() => {
+    const nextContent = content ?? '';
+    if (jsonBufferRef.current !== nextContent) {
+      jsonBufferRef.current = nextContent;
+      setJsonError('');
+    }
+  }, [content]);
 
   const handleFormChange = (nextString: string) => {
     setJsonError('');
@@ -68,11 +76,13 @@ export default function FormArtifactEditor({
       const parsed = JSON.parse(jsonBufferRef.current) as { kind?: string };
       if (!parsed || parsed.kind !== 'human-form') {
         setJsonError(t('code.jsonKindRequired'));
-        return;
+        return false;
       }
       setJsonError('');
+      return true;
     } catch (err) {
       setJsonError(t('code.invalidJson', { message: (err as Error).message }));
+      return false;
     }
   };
 
@@ -80,7 +90,7 @@ export default function FormArtifactEditor({
   handleJsonBlurRef.current = handleJsonBlur;
 
   const handleTabChange = (nextTab: 'form' | 'json') => {
-    if (nextTab === 'form' && jsonError) {
+    if (nextTab === 'form' && !handleJsonBlur()) {
       // Блокируем переключение на Форма, пока JSON невалиден.
       return;
     }
@@ -88,28 +98,25 @@ export default function FormArtifactEditor({
     onTabChange?.(nextTab);
   };
 
+  const viewSwitch = <Segmented
+    size="small"
+    value={tab}
+    onChange={handleTabChange}
+    style={{ flexShrink: 0 }}
+    options={[
+      { label: t('code.formTab'), value: 'form' },
+      { label: 'JSON', value: 'json' },
+    ]}
+  />;
+
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <div
-        style={{
-          padding: '6px 10px',
-          borderBottom: '1px solid var(--border)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-        }}
-      >
-        <Segmented
-          size="small"
-          value={tab}
-          onChange={handleTabChange}
-          options={[
-            { label: t('code.formTab'), value: 'form' },
-            { label: 'JSON', value: 'json' },
-          ]}
-        />
-        {jsonError && <Text type="danger" style={{ fontSize: 12 }}>{jsonError}</Text>}
-      </div>
+      {renderToolbar ? renderToolbar(viewSwitch) : (
+        <div style={{ padding: '6px 10px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end' }}>
+          {viewSwitch}
+        </div>
+      )}
+      {jsonError && <Text type="danger" style={{ fontSize: 12, padding: '6px 10px' }}>{jsonError}</Text>}
       {tab === 'form' && discussionCount > 0 && <Alert
         type="info"
         showIcon

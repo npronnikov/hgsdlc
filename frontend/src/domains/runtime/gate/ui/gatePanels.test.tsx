@@ -14,7 +14,7 @@ import type { CodeChangesWorkbenchProps } from '../../code/ui/CodeChangesWorkben
 import { GateActionRail } from './GateActionRail';
 import userEvent from '@testing-library/user-event';
 import { GateReviewComments } from './GateReviewComments';
-import { GateReviewCommentModal } from './GateReviewCommentModal';
+import { GateReviewCommentModal, GateVisualEditor } from './GateReviewCommentModal';
 import type { CodeDiffContext } from '../../code/model/types';
 import type { UseGateReviewCommentsResult } from '../hooks/useGateReviewComments';
 import { GateReviewPanel } from './GateReviewPanel';
@@ -164,10 +164,19 @@ describe('selected gate persisted comments and10.3 integration', () => {
       repository_alias: null, file_path: null, diff_side: null, base_sha: null, head_sha: null })];
     render(<GatePanel runId="run-1" gateId="gate-1" />);
     await screen.findByText('fix this');
-    fireEvent.click(screen.getByRole('button', { name: 'Discussion history' }));
+    const history = within(screen.getByTestId('gate-summary-card')).getByRole('button', { name: 'Discussion history' });
+    expect(history).toHaveTextContent('1');
+    expect(history).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(history);
+    expect(history).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByTestId('workbench')).toBeNull();
+    fireEvent.click(history);
+    expect(history).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('workbench')).toBeInTheDocument();
+    fireEvent.click(history);
     fireEvent.click(screen.getByRole('link', { name: new RegExp(path.replaceAll('.', '\\.')) }));
     expect(screen.getByTestId('workbench')).toHaveAttribute('data-jump-path', path);
+    expect(history).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('refreshes gate changes when its kept-alive tab becomes active again', async () => {
@@ -336,7 +345,7 @@ it('keeps an uncertain reply visible and replays it exactly after the gate close
   fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
   await screen.findByRole('button', { name: 'Retry original request' });
   review = activeReviewFixture({ phase: 'APPROVED' });
-  await screen.findByRole('button', { name: 'Show diff' }, { timeout: 7000 });
+  await screen.findByRole('button', { name: 'Back to gate' }, { timeout: 7000 });
   expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('uncertain reply');
   expect(screen.getByRole('textbox', { name: 'Reply' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Send reply' })).toBeNull();
@@ -615,7 +624,7 @@ describe('GatePanel actor and phase permissions', () => {
     expect(onResolved).not.toHaveBeenCalled();
     expect(screen.queryByTestId('workbench')).toBeNull();
     expect(vi.mocked(apiRequest).mock.calls.some(([p]) => p.endsWith('/changes'))).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Show diff' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to gate' }));
     expect(screen.getByTestId('workbench')).toBeInTheDocument();
   });
   it('409 keeps approval draft and blocks fresh verdict until explicit refresh and deliberate submit', async () => {
@@ -706,29 +715,43 @@ describe('GateActionRail', () => {
     expect(screen.queryByRole('menuitem', { name: 'Human Takeover' })).toBeNull();
   });
 
-  it('input-режим показывает Submit input вместо Approve', () => {
-    render(<GateActionRail {...base} isApproval={false} isInput canSubmitInput canStartTakeover={false} />);
-    expect(screen.getByRole('button', { name: 'Submit input' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
-  });
-
-  it('input actions require explicit server submit permission', () => {
-    render(<GateActionRail {...base} isApproval={false} isInput canSubmitInput={false} />);
+  it('offers input submission and rework through the common Actions menu', async () => {
+    const onSubmitInput = vi.fn();
+    const onReworkOpen = vi.fn();
+    render(<GateActionRail {...base} isApproval={false} isInput canSubmitInput canStartTakeover={false}
+      onSubmitInput={onSubmitInput} onReworkOpen={onReworkOpen} />);
     expect(screen.queryByRole('button', { name: 'Submit input' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rework' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    expect(screen.queryByRole('menuitem', { name: 'Approve' })).toBeNull();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Submit input' }));
+    expect(onSubmitInput).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rework' }));
+    expect(onReworkOpen).toHaveBeenCalledOnce();
   });
 
-  it('offers receipt recovery while a new input submission is disabled', () => {
+  it('input actions require explicit server submit permission', async () => {
+    render(<GateActionRail {...base} isApproval={false} isInput canSubmitInput={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    await screen.findByRole('menuitem', { name: 'Rework' });
+    expect(screen.queryByRole('menuitem', { name: 'Submit input' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Revert file changes' })).toBeNull();
+  });
+
+  it('offers receipt recovery while a new input submission is disabled', async () => {
     const onSubmitInput = vi.fn();
     render(<GateActionRail {...base} isApproval={false} isInput canSubmitInput={false}
       isGateWaitingForAnotherRole canRetryInput onSubmitInput={onSubmitInput} />);
-    expect(screen.queryByRole('button', { name: 'Submit input' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry original request' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    expect(screen.queryByRole('menuitem', { name: 'Submit input' })).toBeNull();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Retry original request' }));
     expect(onSubmitInput).toHaveBeenCalledOnce();
   });
 
   it('waiting-for-another-role скрывает кнопки действий', () => {
     render(<GateActionRail {...base} isGateWaitingForAnotherRole />);
-    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Actions' })).toBeNull();
   });
 
   it('Browser Editor takeover offers Refresh in Actions', async () => {
@@ -861,6 +884,58 @@ describe('immutable review comment UI', () => {
     expect(screen.getByRole('textbox', { name: 'Review comment' })).toHaveValue('unsaved');
     expect(screen.getByRole('button', { name: 'Save comment' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Retry original request' })); expect(retry).toHaveBeenCalledTimes(1);
+  });
+  it('shows the visual element and its text with a plain comment field', () => {
+    const setBody = vi.fn();
+    const controller = { draft: { context: {
+      contextType: 'VISUAL', sourceKey: 'gate:gate-1', revision: selectionContext, elementTag: 'div',
+      visualContext: { element_id: 'summary.card', point: { x: .5, y: .5 },
+        viewport: { width: 1440, height: 900 }, file_sha256: 'a'.repeat(64), quote: 'Order summary' },
+    }, body: '' }, canCreate: true, setBody, close: vi.fn(), save: vi.fn() } as unknown as UseGateReviewCommentsResult;
+    render(<GateReviewCommentModal comments={controller} />);
+
+    const modal = within(screen.getByRole('dialog'));
+    expect(modal.getByText('Element')).toBeInTheDocument();
+    expect(modal.getByText('<div>')).toBeInTheDocument();
+    expect(modal.getByText('summary.card')).toBeInTheDocument();
+    expect(modal.getByText('Order summary')).toBeInTheDocument();
+    expect(modal.queryByText(/backend.*src\/a.ts/)).not.toBeInTheDocument();
+    expect(modal.queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.change(modal.getByRole('textbox', { name: 'Review comment' }), { target: { value: 'Adjust the summary' } });
+    expect(setBody).toHaveBeenCalledWith('Adjust the summary');
+  });
+  it('previews valid spacing and submits the selected property from the floating editor', () => {
+    const controller = { canCreate: true, setPreview: vi.fn(), save: vi.fn() } as unknown as UseGateReviewCommentsResult;
+    const target = { contextType: 'VISUAL' as const, sourceKey: 'gate:g1', revision: selectionContext, elementTag: 'div',
+      visualContext: { element_id: 'summary.card', point: { x: .5, y: .5 },
+        viewport: { width: 1440, height: 900 }, file_sha256: 'a'.repeat(64), quote: 'Order summary' } };
+    render(<GateVisualEditor comments={controller} target={target} />);
+    const modal = within(screen.getByRole('group', { name: 'Action' }).parentElement!.parentElement!);
+    fireEvent.click(screen.getByRole('button', { name: 'Padding' }));
+    const control = modal.getByRole('textbox', { name: 'New value' });
+    fireEvent.click(modal.getByRole('button', { name: '16' }));
+    expect(control).toHaveValue('16px');
+    fireEvent.click(modal.getByRole('button', { name: 'Reset value' }));
+    expect(control).toHaveValue('');
+    expect(controller.setPreview).toHaveBeenLastCalledWith(undefined);
+    fireEvent.change(control, { target: { value: '12em' } });
+    expect(modal.getByRole('button', { name: 'Suggest change' })).toBeDisabled();
+    fireEvent.change(control, { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Text color' }));
+    fireEvent.click(screen.getByRole('button', { name: '#2563eb' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Background color' }));
+    fireEvent.click(screen.getByRole('button', { name: '#ffffff' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Padding' }));
+    expect(modal.getByRole('textbox', { name: 'New value' })).toHaveValue('12');
+    fireEvent.click(modal.getByRole('button', { name: 'Suggest change (3)' }));
+    const proposal = { type: 'batch', changes: [
+      { type: 'set_style_value', property: 'padding', old: null, new: '12px' },
+      { type: 'set_style_value', property: 'color', old: null, new: '#2563eb' },
+      { type: 'set_style_value', property: 'background-color', old: null, new: '#ffffff' },
+    ] };
+    expect(controller.setPreview).toHaveBeenLastCalledWith(proposal);
+    expect(controller.save).toHaveBeenCalledTimes(1);
+    expect(controller.save).toHaveBeenCalledWith(proposal);
   });
   it('offers conflict recovery inside the masked dialog and protects draft while refreshing', () => {
     const refreshReview = vi.fn();
@@ -1314,6 +1389,8 @@ describe('GateReworkComments', () => {
     expect(screen.getByText('root context')).toBeVisible();
     expect(screen.queryByText('reply one')).toBeNull();
     expect(container.querySelectorAll('.gate-rework-comment-group')).toHaveLength(1);
+    expect(screen.queryByText('Project ·')).toBeNull();
+    expect(screen.queryByText('Original code')).toBeNull();
     fireEvent.click(screen.getByRole('link', { name: 'backend/src/a.ts' }));
     expect(onJump).toHaveBeenCalledWith(selectionContext);
     fireEvent.click(screen.getByRole('button', { name: i18n.t('gate.review.reworkComments.expand', { count: 2 }) }));
@@ -1670,7 +1747,7 @@ describe('artifact discussions on both human gate kinds', () => {
     await screen.findByText('artifact saved immediately');
     expect(screen.getByText('run artifacts enabled')).toBeInTheDocument();
     if (kind === 'human_input') expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/runtime/gates/gate-1/review')).toBe(false);
-    if (kind === 'human_approval') fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
     fireEvent.click(await screen.findByTestId('gate-rework-open'));
     const preview = await screen.findByTestId('gate-rework-preview');
     expect(preview.textContent).toContain(artifact.workspace_path);
@@ -1702,5 +1779,6 @@ it.each(['human_approval', 'human_input'] as const)('shows %s artifact history a
   await screen.findByText('fix this');
   expect(screen.getByText('old')).toBeInTheDocument();
   expect(screen.getByRole('link')).toHaveTextContent(path);
+  expect(screen.getByRole('button', { name: 'Discussion history' })).toHaveAttribute('aria-pressed', 'true');
   expect(vi.mocked(apiRequest).mock.calls.some(([value]) => value.endsWith('/changes') || value.includes('/diff'))).toBe(false);
 });

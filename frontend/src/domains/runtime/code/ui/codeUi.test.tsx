@@ -2,7 +2,7 @@
 
 import { beforeEach, vi, describe, it, expect, afterEach } from 'vitest';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import DiffViewer from './DiffViewer';
 import type { DiffViewerProps } from './DiffViewer';
 import { dbmlToMermaid } from '../model/dbmlToMermaid';
@@ -1943,12 +1943,15 @@ const PaneFormArtifactEditor = ({
   content,
   onChange,
   readOnly,
+  renderToolbar,
 }: {
   content?: string;
   onChange?: (v: string) => void;
   readOnly?: boolean;
+  renderToolbar?: (viewSwitch: ReactNode) => ReactNode;
 }) => (
   <div data-testid="form-artifact-editor" data-readonly={String(!!readOnly)}>
+    {renderToolbar?.(null)}
     <textarea
       data-testid="form-buffer"
       value={content ?? ''}
@@ -1986,7 +1989,7 @@ describe('FileEditorPane', () => {
     diffViewerMock.Component = (value) => { props.push(value); return <div>server editor with buffer</div>; };
     render(<FileEditorPane {...base} editMode="buffered" isDirty editedContent="unsaved input" contextMenu={onComment}
       contextMenuLabel="Add review comment" inlineThreads={[{ id: 'old-root', context: { ...selectionContext, diffSide: 'HEAD' }, content: 'reply draft remains' }]} />);
-    expect(screen.getByRole('note')).toHaveTextContent('Comments refer to the saved Source');
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
     expect(props.at(-1)?.content).toBe('unsaved input');
     act(() => props.at(-1)?.onContextMenu?.({ x: 0, y: 0, selectedText: 'unsaved', range: selectionContext.range, selectionContext }));
     expect(screen.queryByRole('button', { name: 'Add review comment' })).not.toBeInTheDocument();
@@ -2348,7 +2351,7 @@ describe('previewKindForPath', () => {
     expect(previewKindForPath('photo.JPG')).toBe('image');
     expect(previewKindForPath('anim.gif')).toBe('image');
     expect(previewKindForPath('pic.webp')).toBe('image');
-    expect(previewKindForPath('icon.svg')).toBe('image');
+    expect(previewKindForPath('icon.svg')).toBe('svg');
   });
 
   it('возвращает null для неподдерживаемых расширений', () => {
@@ -2436,7 +2439,7 @@ describe('FilePreview', () => {
         .mockResolvedValue(new Blob(['<svg></svg>'], { type: 'image/svg+xml' })) as DataSourceAdapter['loadRaw'],
     });
     render(<FilePreview path="diagram.svg" dataSource={ds} />);
-    await waitFor(() => expect(screen.getByRole('img')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('img', { name: 'diagram.svg' })).toBeInTheDocument());
     expect(ds.loadRaw).toHaveBeenCalledWith('diagram.svg');
   });
 
@@ -2598,13 +2601,16 @@ describe('FormArtifactEditor', () => {
   });
 
   it('исправление JSON на blur снимает ошибку и разрешает переключение', () => {
-    render(<FormArtifactEditor content={FORM_JSON} onChange={vi.fn()} />);
+    const onChange = vi.fn();
+    const { rerender } = render(<FormArtifactEditor content={FORM_JSON} onChange={onChange} />);
     fireEvent.click(screen.getByRole('radio', { name: /json/i }));
     const editor = screen.getByTestId('json-editor');
     fireEvent.change(editor, { target: { value: '{ bad' } });
+    rerender(<FormArtifactEditor content="{ bad" onChange={onChange} />);
     fireEvent.blur(editor);
     expect(screen.getByText(/invalid json/i)).toBeInTheDocument();
     fireEvent.change(editor, { target: { value: FORM_JSON } });
+    rerender(<FormArtifactEditor content={FORM_JSON} onChange={onChange} />);
     fireEvent.blur(editor);
     expect(screen.queryByText(/invalid json/i)).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: /форма|form/i }));
@@ -2817,14 +2823,28 @@ describe('CodeChangesWorkbench.viewToggle.test', () => {
         { path: 'backend/src/a.ts', status: 'modified' },
         { path: 'frontend/src/b.ts', status: 'modified' },
       ]);
-      render(<CodeChangesWorkbench dataSource={ds} commentContexts={[context]} />);
+      render(<CodeChangesWorkbench dataSource={ds} showFullTree={false} runScopeTab commentContexts={[context]} />);
       await screen.findByText('backend/src/a.ts');
+      const toggle = screen.getByTestId('changed-files-view-toggle');
+      const headerRow = toggle.parentElement!;
+      expect(within(headerRow).getByRole('radio', { name: 'Changes' })).toBeChecked();
+      expect(within(headerRow).getByRole('radio', { name: 'Artifacts' })).toBeInTheDocument();
+      expect(within(toggle).queryByText('Tree')).not.toBeInTheDocument();
+      expect(within(toggle).queryByText('List')).not.toBeInTheDocument();
+      const tree = within(toggle).getByRole('radio', { name: 'Tree' });
+      const list = within(toggle).getByRole('radio', { name: 'List' });
+      expect(list).toBeChecked();
       fireEvent.click(screen.getByRole('checkbox', { name: filterName }));
       expect(screen.queryByText('frontend/src/b.ts')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByText('Tree'));
+      fireEvent.click(tree);
       await waitFor(() => expect(screen.getByTitle('backend/src/a.ts')).toBeInTheDocument());
       expect(screen.queryByText('frontend/src/b.ts')).not.toBeInTheDocument();
       expect(screen.getByRole('checkbox', { name: filterName })).toBeChecked();
+      expect(tree).toBeChecked();
+      fireEvent.click(list);
+      expect(list).toBeChecked();
+      expect(await screen.findByText('backend/src/a.ts')).toBeInTheDocument();
+      expect(screen.queryByText('frontend/src/b.ts')).not.toBeInTheDocument();
     });
   });
 

@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.UUID;
 import java.util.List;
+import ru.hgd.sdlc.application.execution.support.VisualGateProofInvalidation;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeWriter;
@@ -34,6 +35,7 @@ public class RunCodeEditService implements LocalRunCodeWriter {
     private final RunWorkflowLockService workflowLocks;
     private final ExecutionGateInstanceRepository gates;
     private final DebugContinuationGuard continuationGuard;
+    private final VisualGateProofInvalidation visualProofs;
 
     public RunCodeEditService(
             ExecutionRunRepository runRepository,
@@ -42,7 +44,7 @@ public class RunCodeEditService implements LocalRunCodeWriter {
             RunGitReviewCore gitReviewCore,
             RunWorkflowLockService workflowLocks,
             ExecutionGateInstanceRepository gates, HumanApprovalContract approvalContract,
-            DebugContinuationGuard continuationGuard
+            DebugContinuationGuard continuationGuard, VisualGateProofInvalidation visualProofs
     ) {
         this.approvalContract = approvalContract;
         this.runRepository = runRepository;
@@ -52,6 +54,7 @@ public class RunCodeEditService implements LocalRunCodeWriter {
         this.workflowLocks = workflowLocks;
         this.gates = gates;
         this.continuationGuard = continuationGuard;
+        this.visualProofs = visualProofs;
     }
 
     // Serialize application workspace writes with finalization; repository reads use short transactions.
@@ -92,6 +95,16 @@ public class RunCodeEditService implements LocalRunCodeWriter {
         }
         if (baseHash == null || !baseHash.equals(current)) {
             throw new ConflictException("stale: file changed on disk since it was read");
+        }
+        if (!current.equals(ContentHashing.sha256Hex(content))
+                && (sanitized.toLowerCase(java.util.Locale.ROOT).endsWith(".html")
+                    || sanitized.toLowerCase(java.util.Locale.ROOT).endsWith(".htm"))) {
+            Path root = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+            String workspacePath = root.relativize(resolved.toAbsolutePath().normalize()).toString().replace('\\', '/');
+            gates.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, List.of(GateStatus.AWAITING_ASSIGNEE_DECISION,
+                            GateStatus.REVIEW_IN_PROGRESS, GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION, GateStatus.TAKEOVER_IN_PROGRESS))
+                    .filter(gate -> gate.getGateKind() == GateKind.HUMAN_APPROVAL)
+                    .ifPresent(gate -> visualProofs.invalidateVisualCommentProofs(runId, gate.getId(), workspacePath));
         }
         try {
             workspacePort.writeString(resolved, content, StandardCharsets.UTF_8,

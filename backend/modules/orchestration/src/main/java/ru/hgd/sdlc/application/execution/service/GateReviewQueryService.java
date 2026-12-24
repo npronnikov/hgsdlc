@@ -180,10 +180,19 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     }
 
     @Override public GateReviewCommentResult createComment(UUID id, CreateGateReviewCommentCommand command, User actor) {
+        if (command != null && command.visualContext() != null) return createComment(id, command, actor, null);
         return commentResults.comment(commentService.create(id, command, actor));
+    }
+    @Override public GateReviewCommentResult createComment(UUID id, CreateGateReviewCommentCommand command, User actor,
+            String authorization) {
+        return commentResults.comment(commentService.create(id, command, actor,
+                () -> confirmCommentContext(id, command, actor, authorization)));
     }
     @Override public GateReviewReplyResult createReply(UUID id, UUID rootId, CreateGateReviewReplyCommand command, User actor) {
         return commentResults.reply(commentService.reply(id, rootId, command, actor));
+    }
+    @Override public void deleteComment(UUID gateId, UUID messageId, User actor) {
+        commentService.delete(gateId, messageId, actor);
     }
     @Override public List<GateReviewCommentResult> listComments(UUID id, User actor) {
         return commentResults.comments(commentService.list(id, actor));
@@ -194,7 +203,7 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     public GateReviewDiscussionResult readDiscussion(UUID gateId, User actor) {
         var messages = commentService.list(gateId, actor);
         return new GateReviewDiscussionResult(discussionSnapshot.version(gateId, messages),
-                commentResults.comments(messages), commentService.requiresConfirmedContext());
+                commentResults.comments(messages), commentService.requiresConfirmedContext(), comments.deletedMessageIds(gateId));
     }
 
     @Override public boolean requireDecisionAccess(UUID gateId, User actor) {

@@ -337,7 +337,15 @@ class WorkerOwnerReadRoutingTest {
                     exchange.getResponseBody().write(response);
                 } else if ("confirm-gate-context".equals(operation)) {
                     assertEquals(gateId.toString(), request.path("gate_id").asText());
-                    assertEquals("review", request.path("selection").path("selectedText").asText());
+                    var selection = request.path("selection");
+                    if (selection.has("visualContext")) {
+                        assertEquals("index.html", selection.path("filePath").asText());
+                        assertEquals("heading", selection.path("visualContext").path("element_id").asText());
+                        assertEquals("a".repeat(64), selection.path("visualContext").path("file_sha256").asText());
+                        assertTrue(selection.path("range").isNull());
+                    } else {
+                        assertEquals("review", selection.path("selectedText").asText());
+                    }
                     byte[] response = "{\"context_signature\":\"confirmed-on-worker\"}".getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(200, response.length);
@@ -428,7 +436,14 @@ class WorkerOwnerReadRoutingTest {
                              "range":{"start_line":1,"start_column":1,"end_line":1,"end_column":7}}
                             """))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.context_signature").value("confirmed-on-worker"));
-            assertEquals(10, calls.get());
+            mvc.perform(post("/api/runtime/gates/{gateId}/review-comments/context", gateId)
+                            .header("Authorization", "Bearer client-test-token").contentType("application/json").content("""
+                            {"repository_alias":"main","file_path":"index.html","diff_side":"HEAD",
+                             "base_sha":"base","head_sha":"head","visual_context":{"file_sha256":"%s","element_id":"heading",
+                             "point":{"x":0.5,"y":0.5},"viewport":{"width":1440,"height":900},"quote":"Review"}}
+                            """.formatted("a".repeat(64))))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.context_signature").value("confirmed-on-worker"));
+            assertEquals(11, calls.get());
             verify(authorization, times(6)).requireRunView(runId, actor);
             verify(authorization, times(2)).requireRunOperate(runId, actor);
             verify(registry, times(3)).findRoutes();

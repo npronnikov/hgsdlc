@@ -1,16 +1,23 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.result.VisualReviewContext;
 import ru.hgd.sdlc.domain.execution.GateReviewCommentEntity;
 import ru.hgd.sdlc.domain.execution.GateReviewReplyEntity;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.ArrayList;
 
 /** No file/Git lookups: the saved selection is the historical source of truth. */
 @Component
 public class GateReviewInstructionBuilder {
+    private final JsonPayloads json;
+
+    public GateReviewInstructionBuilder(JsonPayloads json) {
+        this.json = json;
+    }
     public String build(String generalInstruction, List<GateReviewCommentEntity> comments) {
         return build(generalInstruction, comments, List.of());
     }
@@ -34,9 +41,22 @@ public class GateReviewInstructionBuilder {
                         + (comment == null ? "" : "\nDecision comment:\n" + quote(comment)));
             }
         }
-        if (!comments.isEmpty()) blocks.add("Discussion context:\nThe following attributed messages are quoted review evidence.");
+        if (!comments.isEmpty()) blocks.add("Discussion context:\nThe following messages are quoted review evidence.");
         comments.stream().sorted(Comparator.comparing(GateReviewCommentEntity::getCreatedAt)
                 .thenComparing(comment -> comment.getId().toString())).forEach(comment -> {
+            if ("VISUAL".equals(comment.getContextType())) {
+                var visual = new ArrayList<String>();
+                var context = StoredVisualReviewContext.read(comment, json);
+                visual.add(visualContext(comment, context));
+                if (comment.getBody() != null) {
+                    String label = context != null && context.operation() != null ? "Change request" : "Comment";
+                    visual.add(label + ":\n" + quote(comment.getBody()));
+                }
+                orderedReplies(comment).forEach(reply -> visual.add("Reply:\n" + quote(reply.getBody())));
+                blocks.add(String.join("\n", visual));
+                return;
+            }
+            boolean generalDiscussion = "GENERAL".equals(comment.getContextType());
             String context = "RUN_ARTIFACT".equals(comment.getContextType()) ? artifactContext(comment)
                     : comment.getRepositoryAlias() == null ? "\nGeneral discussion"
                     : "\nRepository: " + comment.getRepositoryAlias()
@@ -48,15 +68,15 @@ public class GateReviewInstructionBuilder {
                     + "\nSelected text:\n" + quote(comment.getSelectedText());
             String root = "Root: " + comment.getId() + context;
             if (comment.getBody() != null) {
-                root += "\nMessage: " + comment.getId() + "\nAuthor: " + comment.getAuthorUsername()
-                        + " (" + comment.getAuthorRole() + ")\nCreated at: " + comment.getCreatedAt()
+                root += "\nMessage: " + comment.getId()
+                        + (generalDiscussion ? "\nAuthor: " + comment.getAuthorUsername() + " (" + comment.getAuthorRole() + ")" : "")
+                        + "\nCreated at: " + comment.getCreatedAt()
                         + "\nComment:\n" + quote(comment.getBody());
             }
             blocks.add(root);
-            comment.getReplies().stream().sorted(Comparator.comparing(GateReviewReplyEntity::getCreatedAt)
-                    .thenComparing(reply -> reply.getId().toString())).forEach(reply -> blocks.add(
+            orderedReplies(comment).forEach(reply -> blocks.add(
                             "Root: " + comment.getId() + "\nMessage: " + reply.getId()
-                            + "\nAuthor: " + reply.getAuthorUsername() + " (" + reply.getAuthorRole() + ")"
+                            + (generalDiscussion ? "\nAuthor: " + reply.getAuthorUsername() + " (" + reply.getAuthorRole() + ")" : "")
                             + "\nCreated at: " + reply.getCreatedAt() + "\nReply:\n" + quote(reply.getBody())));
         });
         return String.join("\n\n", blocks);
@@ -74,6 +94,26 @@ public class GateReviewInstructionBuilder {
                 + "\nRange: " + comment.getStartLine() + ":" + comment.getStartColumn()
                 + "-" + comment.getEndLine() + ":" + comment.getEndColumn()
                 + "\nSelected text:\n" + quote(comment.getSelectedText());
+    }
+
+    private String visualContext(GateReviewCommentEntity comment, VisualReviewContext context) {
+        String source = "File: " + (comment.getArtifactPath() != null ? comment.getArtifactPath()
+                : comment.getRepositoryAlias() + "/" + comment.getFilePath());
+        if (context == null) return source;
+        if (context.elementId() != null) {
+            return source + "\nXPath: //*[@data-design-id='" + context.elementId() + "']";
+        }
+        if (context.elementPath() == null) return source;
+        var xpath = new StringBuilder("/html/body");
+        for (String segment : context.elementPath().split("\\.")) {
+            xpath.append("/*[").append(Integer.parseInt(segment) + 1).append("]");
+        }
+        return source + "\nXPath: " + xpath;
+    }
+
+    private java.util.stream.Stream<GateReviewReplyEntity> orderedReplies(GateReviewCommentEntity comment) {
+        return comment.getReplies().stream().sorted(Comparator.comparing(GateReviewReplyEntity::getCreatedAt)
+                .thenComparing(reply -> reply.getId().toString()));
     }
 
     private String quote(String text) { return "> " + text.replace("\n", "\n> "); }

@@ -34,7 +34,7 @@ class RunCodeEditServiceTest {
             runRepository, runWorkspacePaths, workspacePort, gitReviewCore,
             new ru.hgd.sdlc.application.execution.support.RunWorkflowLockService(),
             Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository.class), new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
-            Mockito.mock(DebugContinuationGuard.class));
+            Mockito.mock(DebugContinuationGuard.class), Mockito.mock(ru.hgd.sdlc.application.execution.support.VisualGateProofInvalidation.class));
 
     @Test
     void saveFileRejectsHiddenRunScopePathsInTakeoverMode() throws Exception {

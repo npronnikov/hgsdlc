@@ -55,3 +55,9 @@ databaseChangeLog:
       file: db/changelog/163-mcp-secret-reference.sql
   - include:
       file: db/changelog/164-webhook-secret-store.sql
+  - include:
+      file: db/changelog/165-visual-gate-review-comments.sql
+  - include:
+      file: db/changelog/166-visual-gate-review-sources.sql
+  - include:
+      file: db/changelog/167-gate-review-comment-deletion.sql

@@ -35,7 +35,7 @@ class GateSubmissionValidatorTest {
     Path tempDir;
 
     @Test
-    void runScopeHumanInputSubmissionFallsBackWhenMultirepoProjectProbeNeedsAlias() throws Exception {
+    void runScopeHumanInputSubmissionResolvesAttemptDirectlyInMultirepoRun() throws Exception {
         ObjectMapper objectMapper = new ObjectMapper();
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
@@ -75,11 +75,11 @@ class GateSubmissionValidatorTest {
         Path runRoot = tempDir.resolve("run-1");
         Files.createDirectories(runRoot.resolve("main/.git"));
         Files.createDirectories(runRoot.resolve("api/.git"));
+        Files.writeString(runRoot.resolve("main/questions.md"), "main checkout\n");
+        Files.writeString(runRoot.resolve("api/questions.md"), "api checkout\n");
         Files.createDirectories(runRoot.resolve(".hgsdlc/nodes/ai-clarifying-questions/attempt-1"));
-        Files.writeString(
-                runRoot.resolve(".hgsdlc/nodes/ai-clarifying-questions/attempt-1/questions.md"),
-                "questions\n"
-        );
+        Path sourceFile = runRoot.resolve(".hgsdlc/nodes/ai-clarifying-questions/attempt-1/questions.md");
+        Files.writeString(sourceFile, "questions\n");
         Files.createDirectories(runRoot.resolve(".hgsdlc/nodes/human-answer-questions/attempt-1"));
         Path gateOutput = runRoot.resolve(".hgsdlc/nodes/human-answer-questions/attempt-1/questions.md");
         Files.writeString(gateOutput, "questions\n");
@@ -156,6 +156,10 @@ class GateSubmissionValidatorTest {
 
         Assertions.assertTrue(validationErrors.isEmpty());
         Assertions.assertEquals("answered\n", Files.readString(gateOutput));
+        Assertions.assertEquals("questions\n", Files.readString(sourceFile));
+        Assertions.assertEquals("main checkout\n", Files.readString(runRoot.resolve("main/questions.md")));
+        Assertions.assertEquals("api checkout\n", Files.readString(runRoot.resolve("api/questions.md")));
+        Mockito.verify(runRepositoryWorkspaceService, Mockito.never()).repositoriesForRun(run);
     }
 
     private NodeExecutionEntity nodeExecution(

@@ -1,0 +1,61 @@
+id: project-design-system
+version: "1.0"
+canonical_name: project-design-system@1.0
+title: Создать или обновить дизайн-систему
+description: Создание системы в репозитории и визуальное согласование.
+status: draft
+start_node_id: build_design_system
+failure_node_id: failed
+multirepository: false
+nodes:
+  - id: build_design_system
+    title: Создать или обновить систему
+    type: ai
+    routing_type: static
+    execution_context: []
+    skill_refs:
+      - project-design-context@1.0
+      - design-system-authoring@1.0
+      - visual-design-review@1.0
+    subagent_refs:
+      - design-system-reviewer@1.0
+    instruction: |-
+      Запрос PO: ${run.feature_request!""}
+      <#assign review = step["review_design_system"]!{} />
+      <#if review.rework_instruction?has_content>
+      Доработай проектные файлы по замечаниям: ${review.rework_instruction}
+      </#if>
+      Изучи выбранный репозиторий и Project Rules. Создай или обнови дизайн-систему непосредственно
+      в её существующей директории проекта, либо создай design-system/ в корне репозитория.
+      Уточни существенные вопросы через clarification. Сохрани DESIGN.md, tokens.css,
+      components.html, manifest.json, нужные ресурсы и quality-report.md в этой директории.
+      Проверь пакет, вызови design-system-reviewer для одного независимого ревью, исправь дефекты
+      и обнови отчёт. Если вызов Subagent недоступен до старта, выполни проверку самостоятельно и укажи это в отчёте.
+      При Rework продолжай работу в той же проектной директории, сохраняя согласованные решения.
+      Публикацию файлов выполняет платформа после завершения Run.
+    clarification:
+      enabled: true
+      assignee: PRODUCT_OWNER
+    on_success:
+      transition: review_design_system
+  - id: review_design_system
+    title: Согласовать дизайн-систему
+    type: human_approval
+    assignee: PRODUCT_OWNER
+    allowed_actions:
+      - approve
+      - rework
+    execution_context: []
+    instruction: Согласуйте результат в гейте или отправьте замечания на доработку.
+    on_approve:
+      transition: done
+    on_rework:
+      transition: build_design_system
+  - id: done
+    title: Завершение
+    type: terminal
+    execution_context: []
+  - id: failed
+    title: Ошибка
+    type: terminal
+    execution_context: []

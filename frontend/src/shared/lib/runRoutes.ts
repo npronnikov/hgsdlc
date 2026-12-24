@@ -6,8 +6,9 @@ import { canUseRunConsole, canUseProductLaunch, type PermissionHaver } from '@sh
  */
 
 type Params = Record<string, string | number | null | undefined>;
+type GateReturnTo = 'product-pipeline' | 'gates-inbox';
 
-export function getGateDetailPath(gate: { run_id: string; gate_id: string; gate_kind: string }): string {
+export function getGateDetailPath(gate: { run_id: string; gate_id: string; gate_kind: string }, returnTo?: GateReturnTo): string {
   const gatePaths: Record<string, string> = {
     human_input: '/gate-input',
     human_approval: '/gate-approval',
@@ -17,7 +18,18 @@ export function getGateDetailPath(gate: { run_id: string; gate_id: string; gate_
     runId: gate.run_id,
     gateId: gate.gate_id,
     gateKind: gate.gate_kind,
+    returnTo,
   });
+}
+
+export function getGateReturnDestination(user: PermissionHaver, runId: string | null, returnTo: string | null) {
+  if (returnTo === 'gates-inbox') {
+    return { pathname: '/gates-inbox', path: '/gates-inbox' };
+  }
+  const pathname = returnTo === 'product-pipeline' && runId && canUseProductLaunch(user)
+    ? '/product-pipeline' : canUseRunConsole(user) ? '/run-console'
+      : canUseProductLaunch(user) ? '/product-pipeline' : '/gates-inbox';
+  return { pathname, path: buildPath(pathname, { runId: pathname === '/gates-inbox' ? null : runId }) };
 }
 
 function buildPath(pathname: string, params: Params = {}): string {

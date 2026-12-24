@@ -31,7 +31,7 @@ describe('role review inbox', () => {
     const values = Array.from(container.querySelectorAll('.gates-inbox-summary-value')).map(n => n.textContent);
     expect(values).toEqual(['4', '3', '1', '3', '1']);
     fireEvent.click(screen.getByText('review'));
-    expect(screen.getByTestId('location').textContent).toBe('/gate-approval?runId=r1&gateId=g2&gateKind=human_approval');
+    expect(screen.getByTestId('location').textContent).toBe('/gate-approval?runId=r1&gateId=g2&gateKind=human_approval&returnTo=gates-inbox');
   });
 });
 

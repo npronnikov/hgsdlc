@@ -42,6 +42,7 @@ export class GateInputPage {
   }
 
   async submit(): Promise<this> {
+    await this.page.getByTestId(TESTIDS.gate.summaryCard).getByRole('button', { name: /^(Actions|Действия)$/ }).click();
     await this.page.getByTestId(TESTIDS.gate.submitInput).click();
     return this;
   }

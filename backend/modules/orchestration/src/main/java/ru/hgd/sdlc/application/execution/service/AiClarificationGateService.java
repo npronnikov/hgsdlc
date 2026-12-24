@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.authz.port.in.RunAccess;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -63,6 +64,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
     private final ClockPort clock;
     private final ObjectMapper mapper;
     private final RunWorkerQueueRepository workerQueue;
+    private final RunWakeUseCase wakeup;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<GateInstanceEntity> openOwned(RunWork work, int turnNo, JsonNode summary) {
@@ -190,6 +192,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         saveGateRunState(run, gate, AuditEvent.GATE_INPUT_SUBMITTED, ActorType.HUMAN,
                 user.getId().toString(), Map.of("gate_kind", "ai_clarification",
                         "decision_id", decisionId, "queued_reason", QUEUE_REASON));
+        wakeup.wakeAfterCommit(runId);
         return new Decision(gateId, decisionId, run.getStatus());
     }
 

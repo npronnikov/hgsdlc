@@ -45,7 +45,7 @@ public class GateReviewRestMapper {
         var range = comment.startLine() == null ? null : new Range(comment.startLine(), comment.startColumn(),
                 comment.endLine(), comment.endColumn());
         return responses.convertValue(new CommentResponse(comment,
-                comment.artifactContext() != null ? "RUN_ARTIFACT" : range == null ? "GENERAL" : "CODE", range), RESPONSE_MAP);
+                comment.visualContext() != null ? "VISUAL" : comment.artifactContext() != null ? "RUN_ARTIFACT" : range == null ? "GENERAL" : "CODE", range), RESPONSE_MAP);
     }
 
     public Map<String, Object> reply(GateReviewReplyResult reply) {

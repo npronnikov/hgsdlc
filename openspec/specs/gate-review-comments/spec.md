@@ -8,7 +8,7 @@
 
 ### Requirement: Immediate immutable comment persistence
 
-Система SHALL сохранять каждый успешно отправленный inline-комментарий на backend сразу, независимо от последующего Approve/Rework. Клиент SHALL считать комментарий сохранённым только после подтверждения сервера и SHALL загружать сохранённые комментарии при открытии gate. Комментарии SHALL быть неизменяемыми; edit/delete/resolve SHALL NOT входить в контракт. Система SHALL поддерживать обсуждения из исходного inline-комментария и неизменяемых ответов к нему. Существующие комментарии SHALL отображаться как корни обсуждений без потери id, текста или контекста.
+Система SHALL сохранять каждый успешно отправленный inline-комментарий на backend сразу, независимо от последующего Approve/Rework. Клиент SHALL считать комментарий сохранённым только после подтверждения сервера и SHALL загружать сохранённые комментарии при открытии gate. Содержимое сообщений SHALL быть неизменяемым; edit/resolve SHALL NOT входить в контракт. Автор SHALL иметь возможность удалить своё сообщение в открытом gate согласно правам обсуждения. Система SHALL поддерживать обсуждения из исходного inline-комментария и неизменяемых ответов к нему. Существующие неудалённые комментарии SHALL отображаться как корни обсуждений без потери id, текста или контекста.
 
 #### Scenario: Comment survives reload before any verdict
 - **WHEN** участник успешно сохранил комментарий и перезагрузил страницу до принятия решения
@@ -21,7 +21,7 @@
 
 #### Scenario: Attempt to edit a stored comment
 - **WHEN** пользователь открывает сохранённый комментарий
-- **THEN** UI и API не предоставляют операции изменения, удаления или resolve
+- **THEN** UI и API не предоставляют операции изменения текста или resolve
 
 #### Scenario: Existing comment becomes a discussion root
 - **WHEN** пользователь открывает gate с комментариями, сохранёнными до поддержки обсуждений
@@ -194,7 +194,7 @@ Approval UI SHALL составлять одну instruction из дополни�
 
 ### Requirement: Persisted replies use discussion permissions
 
-Система SHALL сохранять плоские ответы к корневому комментарию выбранного gate с серверными id, автором, ролью и временем сразу после отправки. Активные пользователи с доступом к run и настроенной ролью assignee/reviewer, operator либо владельцы существующего reviewer-слота SHALL обсуждать открытый gate независимо от собственного вердикта и ownership слотов других пользователей. Ни корень, ни ответ SHALL NOT занимать reviewer-слот или менять решение. Закрытые gate и начавшаяся финализация SHALL запрещать новые сообщения. Редактирование, удаление и resolve SHALL отсутствовать.
+Система SHALL сохранять плоские ответы к корневому комментарию выбранного gate с серверными id, автором, ролью и временем сразу после отправки. Активные пользователи с доступом к run и настроенной ролью assignee/reviewer, operator либо владельцы существующего reviewer-слота SHALL обсуждать открытый gate независимо от собственного вердикта и ownership слотов других пользователей. Ни корень, ни ответ SHALL NOT занимать reviewer-слот или менять решение. Закрытые gate и начавшаяся финализация SHALL запрещать новые сообщения и новые удаления. Редактирование и resolve SHALL отсутствовать.
 
 #### Scenario: SA replies without claiming a slot
 - **WHEN** SA отвечает на замечание DEV в открытом gate
@@ -233,14 +233,25 @@ Approval UI SHALL составлять одну instruction из дополни�
 - **WHEN** выполняется ручной или автоматический полный purge Run
 - **THEN** его ответы удаляются согласованно с корнями без orphan records
 
-### Requirement: Discussion text remains attributed evidence
+### Requirement: Discussion text and file context are included in Rework
 
-Клиентская Rework instruction SHALL отделять дополнительную инструкцию assignee от выбранных сообщений и причин reviewer с указанием автора и роли. CODE-ветка SHALL включать repository/path/side/range и связывать выбранные ответы с корнем. Legacy серверная сборка SHALL дополнительно сохранять id корня/сообщения, время, snippet и явное обозначение цитируемого контекста. Backend SHALL NOT переформатировать явно составленную instruction с `review_comments_included: true`.
+Клиентская Rework instruction SHALL отделять дополнительную инструкцию assignee от выбранных сообщений и причин reviewer. Авторство и роль файловых комментариев и ответов SHALL сохраняться для отображения в обсуждении и SHALL NOT включаться в instruction. Причины reviewer сохраняют атрибуцию. CODE-ветка SHALL включать repository/path/side/range и связывать выбранные ответы с корнем. Legacy серверная сборка CODE SHALL дополнительно сохранять id корня/сообщения, время, snippet и явное обозначение цитируемого контекста. Backend SHALL NOT переформатировать явно составленную instruction с `review_comments_included: true`.
 
-#### Scenario: Selected reply has attribution and context
+#### Scenario: Selected reply has file context
 - **WHEN** assignee включает ответ в клиентскую Rework instruction
-- **THEN** ответ передаётся с автором и ролью под атрибутированным корневым замечанием с repository/path/side/range
+- **THEN** ответ передаётся с контекстом repository/path/side/range без имени и роли автора файлового сообщения
 - **AND** дополнительная инструкция assignee остаётся отдельной частью текста
+
+### Requirement: Authors can delete their own discussion messages
+
+DELETE `/api/runtime/gates/{gateId}/review-comments/{messageId}` SHALL разрешать автору удалить свой корень без активных ответов или свой ответ при действующих правах обсуждения открытого gate. Корень с ответами SHALL отклоняться с 409, чужое сообщение с 403. Удаление SHALL быть логическим, повторяемым и согласованным с границей финализации. Удалённое сообщение SHALL исчезать из обсуждения, маркеров и новых инструкций Rework. Версионированное чтение SHALL сообщать идентификаторы удалённых сообщений для исключения их из локальных подтверждённых записей. Существующие сохранённые тексты, авторство и уже зафиксированные инструкции SHALL сохраняться.
+
+Кнопка удаления SHALL находиться рядом с сообщением в обсуждении и в карточке визуального маркера. UI SHALL отправлять запрос по нажатию без дополнительного подтверждения, показывать процесс удаления и сохранять сообщение с ошибкой при неуспехе. Карточка визуального маркера SHALL оставаться открытой при переходе указателя с маркера на карточку и во время наведения на неё. Строки замечаний в диалоге Rework SHALL предоставлять выбор сообщения без кнопки удаления.
+
+#### Scenario: A comment has replies
+- **WHEN** автор пытается удалить корневой комментарий с активными ответами
+- **THEN** удаление запрещено, а корень и ответы сохраняются
+- **AND** после удаления всех ответов их авторами автор корня может удалить корень
 
 ### Requirement: General comments are persisted discussion roots
 
@@ -362,3 +373,27 @@ An exact successful root or reply replay SHALL return the same saved message id 
 - **WHEN** a role is unclaimed with eligible role_candidates or its saved actor has a missing/blank profile name
 - **THEN** the popover shows eligible candidate names without claiming the slot, and a saved actor falls back to its saved username
 - **AND** a role with no owner or candidates shows an explicit unassigned state without an invented name
+
+### Requirement: Visual comments bind to an authorized HTML source
+
+Human Approval SHALL поддерживать корни обсуждений типа `VISUAL` для HTML из Git review и зарегистрированных Run-артефактов. Система SHALL использовать существующие поля контекста источника и одно дополнительное поле `visual_context_json` для подтверждённого якоря, одной относительной точки, viewport, SHA-256 исходного HTML и цитаты. Назначенный Worker SHALL подтверждать доступный для гейта источник, его версию, уникальный `data-design-id` либо ограниченный путь к элементу, допустимость точки и цитату через существующий контур подтверждения контекста. Контекст SHALL NOT подменять кодовую привязку или права участника.
+
+#### Scenario: An ordinary Git HTML file receives a visual comment
+- **WHEN** участник выбирает элемент изменённого HTML из репозитория и отправляет замечание с подтверждённым контекстом
+- **THEN** замечание сохраняется в обычном обсуждении со связанным репозиторием, путём, ревизией и визуальным якорем
+- **AND** повтор запроса с прежним `client_request_id` возвращает исходную запись
+
+#### Scenario: A visual anchor is ambiguous or stale
+- **WHEN** подтверждение относится к другой версии HTML, отсутствующему или неоднозначному элементу либо недопустимой точке
+- **THEN** новый визуальный комментарий не сохраняется
+- **AND** участник может открыть источник и повторно выбрать элемент
+
+#### Scenario: Visual comments and replies are selected for Rework
+- **WHEN** участник выбирает часть визуальных обсуждений и ответов в штатном диалоге Rework
+- **THEN** существующие `selected_message_ids` и версия обсуждения фиксируют выбор
+- **AND** в `rework_instruction` передаются путь файла, XPath элемента HTML и текст выбранных замечаний без имени автора; для целого SVG передаются путь файла и текст замечания
+
+#### Scenario: HTML source no longer matches the saved context
+- **WHEN** исходная версия HTML недоступна или её содержимое изменилось
+- **THEN** историческая цитата, точка, авторство и ответы остаются доступны
+- **AND** точка не привязывается к текущему элементу автоматически без совпадения источника

@@ -82,11 +82,17 @@ function openHistory() {
   expect(screen.queryByRole('textbox', { name: 'artifact-editor' })).toBeNull();
 }
 
-it.each(['Show diff', 'file link'])('restores input drafts after leaving history via %s', async navigation => {
+async function openActions() {
+  const actions = await screen.findByRole('button', { name: 'Actions' });
+  fireEvent.click(actions);
+  return actions;
+}
+
+it.each(['Back to gate', 'Discussion history', 'file link'])('restores input drafts after leaving history via %s', async navigation => {
   render(<GatePanel runId="run-1" gateId="gate-1" />);
   await editReport();
   openHistory();
-  fireEvent.click(navigation === 'Show diff' ? screen.getByRole('button', { name: navigation }) : screen.getByRole('link'));
+  fireEvent.click(navigation === 'file link' ? screen.getByRole('link') : screen.getByRole('button', { name: navigation }));
   expect(await screen.findByRole('textbox', { name: 'artifact-editor' })).toHaveValue('unsaved user text');
 });
 
@@ -97,9 +103,10 @@ it('submits all restored file drafts including empty content', async () => {
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'artifact-editor' })).toHaveValue('server notes'));
   fireEvent.change(screen.getByRole('textbox', { name: 'artifact-editor' }), { target: { value: '' } });
   openHistory();
-  fireEvent.click(screen.getByRole('button', { name: 'Show diff' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back to gate' }));
   await screen.findByRole('textbox', { name: 'artifact-editor' });
-  fireEvent.click(screen.getByRole('button', { name: 'Submit input' }));
+  await openActions();
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Submit input' }));
   await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path.endsWith('/submit-input'))).toBe(true));
   const submission = vi.mocked(apiRequest).mock.calls.find(([path]) => path.endsWith('/submit-input'))!;
   expect(JSON.parse(String(submission[1]?.body)).artifacts).toEqual([
@@ -108,16 +115,28 @@ it('submits all restored file drafts including empty content', async () => {
   ]);
 });
 
-it('keeps Revert effective after another history round trip', async () => {
+it('reverts only the selected file through Actions after a history round trip', async () => {
   render(<GatePanel runId="run-1" gateId="gate-1" />);
   await editReport();
+  fireEvent.click(screen.getByTitle(notesPath));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'artifact-editor' })).toHaveValue('server notes'));
+  fireEvent.change(screen.getByRole('textbox', { name: 'artifact-editor' }), { target: { value: 'draft notes' } });
+  fireEvent.click(screen.getByTitle(reportPath));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'artifact-editor' })).toHaveValue('unsaved user text'));
   openHistory();
-  fireEvent.click(screen.getByRole('button', { name: 'Show diff' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back to gate' }));
   await screen.findByRole('textbox', { name: 'artifact-editor' });
-  fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
+  expect(screen.queryByRole('button', { name: 'Revert' })).not.toBeInTheDocument();
+  await openActions();
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Revert file changes' }));
   openHistory();
-  fireEvent.click(screen.getByRole('button', { name: 'Show diff' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back to gate' }));
   expect(await screen.findByRole('textbox', { name: 'artifact-editor' })).toHaveValue('server text');
+  await openActions();
+  expect(await screen.findByRole('menuitem', { name: 'Revert file changes' })).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+  fireEvent.click(screen.getByTitle(notesPath));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'artifact-editor' })).toHaveValue('draft notes'));
 });
 
 it.each(['gate', 'actor'])('does not transfer drafts to another %s', async context => {
@@ -158,8 +177,8 @@ it('replays the original input rework after reopening the gate and shows the acc
   });
   const onResolved = vi.fn();
   const original = render(<GatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
-  const submit = await screen.findByRole('button', { name: 'Submit input' });
-  fireEvent.click(await screen.findByRole('button', { name: 'Rework' }, { timeout: 1000 }));
+  const actions = await openActions();
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Rework' }));
   const instruction = await screen.findByTestId('gate-rework-instruction');
   const keepChanges = within(screen.getByRole('dialog')).getByRole('switch');
   fireEvent.click(keepChanges);
@@ -169,23 +188,25 @@ it('replays the original input rework after reopening the gate and shows the acc
   expect(rework).toHaveBeenCalledTimes(1);
   expect(instruction).toBeVisible();
   expect(instruction).toBeEnabled();
-  expect(submit).toBeDisabled();
+  expect(actions).toBeDisabled();
   await act(async () => failRequest(new TypeError('Connection lost')));
-  expect(await screen.findByRole('button', { name: 'Retry rework request' }, { timeout: 1000 }))
-    .toBe(screen.getByTestId('gate-rework-open'));
   await waitFor(() => expect(instruction).not.toBeVisible(), { timeout: 1000 });
+  await openActions();
+  expect(await screen.findByRole('menuitem', { name: 'Retry rework request' })).toContainElement(screen.getByTestId('gate-rework-open'));
   original.unmount();
 
   auth.user = { id: 'another-actor', roles: ['ADMIN'] };
   const otherActor = render(<GatePanel runId="run-1" gateId="gate-1" />);
-  await screen.findByRole('button', { name: 'Rework' }, { timeout: 1000 });
-  expect(screen.queryByRole('button', { name: 'Retry rework request' })).not.toBeInTheDocument();
+  await openActions();
+  await screen.findByRole('menuitem', { name: 'Rework' });
+  expect(screen.queryByRole('menuitem', { name: 'Retry rework request' })).not.toBeInTheDocument();
   otherActor.unmount();
 
   auth.user = { id: 'actor', roles: ['ADMIN'] };
   closed = true;
   render(<GatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry rework request' }, { timeout: 1000 }));
+  await openActions();
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Retry rework request' }));
 
   expect(await screen.findByText('Decision accepted. Waiting to apply.')).toBeInTheDocument();
   expect(rework).toHaveBeenCalledTimes(2);
@@ -206,7 +227,7 @@ it('shows saved Source after input closure without losing the recoverable draft'
   closed = true;
   rerender(<GatePanel runId="run-1" gateId="gate-1" active={false} />);
   rerender(<GatePanel runId="run-1" gateId="gate-1" active />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Show diff' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Back to gate' }));
   expect(await screen.findByRole('textbox', { name: 'artifact-editor' })).toHaveValue('server text');
   closed = false;
   rerender(<GatePanel runId="run-1" gateId="gate-1" active={false} />);

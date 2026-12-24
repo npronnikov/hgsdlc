@@ -1,0 +1,44 @@
+id: project-html-review
+version: "0.1"
+canonical_name: project-html-review@0.1
+title: Review HTML in the project
+start_node_id: build
+failure_node_id: failed
+nodes:
+  - id: build
+    title: Write project files
+    type: command
+    execution_context: []
+    instruction: |
+      set -eu
+      mkdir -p docs/product/feature/review/screens docs/product/feature/review/design-system docs/product/feature/review/assets
+      printf '# PRD\n' > docs/product/feature/prd.md
+      cat > docs/product/feature/review/screens/index.html <<'HTML'
+      <!doctype html><html><head><link rel="stylesheet" href="../design-system/tokens.css"></head>
+      <body><h1 data-design-id="project.heading">Project mockup</h1><img src="../assets/logo.svg" alt="Logo"><a href="detail.htm">Details</a></body></html>
+      HTML
+      printf '<h1>Detail mockup</h1><p data-design-id="duplicated">A</p><p data-design-id="duplicated">B</p>\n' > docs/product/feature/review/screens/detail.htm
+      printf 'h1 {color: rgb(17, 34, 51)}\n' > docs/product/feature/review/design-system/tokens.css
+      printf '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="8"/></svg>\n' > docs/product/feature/review/assets/logo.svg
+    on_success:
+      transition: review
+  - id: review
+    title: Review project mockups
+    type: human_approval
+    assignee: PRODUCT_OWNER
+    allowed_actions:
+      - approve
+      - rework
+    execution_context: []
+    on_approve:
+      transition: done
+    on_rework:
+      transition: build
+  - id: done
+    title: Done
+    type: terminal
+    execution_context: []
+  - id: failed
+    title: Failed
+    type: terminal
+    execution_context: []

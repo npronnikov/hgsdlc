@@ -60,3 +60,8 @@ export { matchesSelection, selectionPath, selectionLabel, sameFile } from './mod
 
 export type { InlineCodeThread } from './ui/InlineCodeThreads';
 export { useInlineCodeThreadNavigation } from './ui/InlineCodeThreadContent';
+
+export { styleProperties } from './model/designReview';
+export type { VisualChange, VisualProposal, StyleTokens, StyleProperty, VisualReviewAnchor, VisualReviewTarget, DesignReviewFocus } from './model/designReview';
+export type { DesignReviewInteraction, DesignReviewMarker } from './ui/designReviewInteraction';
+export { visualTargetPath } from './model/designReview';

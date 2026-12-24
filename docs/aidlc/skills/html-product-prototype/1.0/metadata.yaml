@@ -1,0 +1,15 @@
+entity_type: skill
+id: html-product-prototype
+version: "1.0"
+canonical_name: html-product-prototype@1.0
+display_name: HTML-макеты в дизайн-системе проекта
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+name: html-product-prototype
+description: HTML-макеты в дизайн-системе проекта
+skill_kind: analysis
+source_path: "skills/html-product-prototype/1.0"
+checksum: "1dc6ab0e2b4b2ce9040019b970e48b1c0f07262ba37e71a7c190dc2fe58ed5b3"

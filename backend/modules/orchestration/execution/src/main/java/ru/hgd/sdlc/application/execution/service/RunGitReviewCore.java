@@ -17,12 +17,14 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -45,6 +47,7 @@ import java.util.Set;
 @Component
 public class RunGitReviewCore {
 
+    static final long MAX_FILE_PREVIEW_BYTES = 1_000_000L;
     private static final int BINARY_PROBE_BYTES = 8000;
 
     private final GitOperationProperties gitOperationProperties;
@@ -193,6 +196,8 @@ public class RunGitReviewCore {
         }
 
         String ref = ((WorkingTreeBase) base).ref();
+        // Validate an HTML source before asking Git for the working-tree patch.
+        String htmlContent = isHtmlPath(sanitizedPath) ? readCurrentFileContent(run, repository, sanitizedPath) : null;
         CommandResult diffResult = runGitQuery(
                 run,
                 repository.root(),
@@ -220,7 +225,7 @@ public class RunGitReviewCore {
                 sanitizedPath,
                 patch == null ? "" : patch,
                 readRevisionFileContent(run, repository, ref, sanitizedPath),
-                readCurrentFileContent(run, repository, sanitizedPath)
+                htmlContent != null ? htmlContent : readCurrentFileContent(run, repository, sanitizedPath)
         );
     }
 
@@ -571,10 +576,23 @@ public class RunGitReviewCore {
             return "";
         }
         try {
+            if (isHtmlPath(path)) {
+                var file = workspacePort.readFileSecurely(runWorkspacePaths.resolveRunWorkspaceRoot(run),
+                        resolved, MAX_FILE_PREVIEW_BYTES);
+                if (file.size() > MAX_FILE_PREVIEW_BYTES) {
+                    throw new ValidationException("HTML file is too large for review: " + path);
+                }
+                return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(file.content())).toString();
+            }
             return workspacePort.readString(resolved, StandardCharsets.UTF_8);
         } catch (IOException ex) {
             throw new ValidationException("Failed to read current file content for path: " + path);
         }
+    }
+
+    static boolean isHtmlPath(String path) {
+        String lowerPath = path.toLowerCase(Locale.ROOT);
+        return lowerPath.endsWith(".html") || lowerPath.endsWith(".htm");
     }
 
     public String sanitizePath(String path) {

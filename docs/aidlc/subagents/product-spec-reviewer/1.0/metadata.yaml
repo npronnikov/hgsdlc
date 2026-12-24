@@ -1,0 +1,14 @@
+entity_type: subagent
+id: product-spec-reviewer
+version: "1.0"
+canonical_name: product-spec-reviewer@1.0
+display_name: Независимый reviewer спецификации
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+name: product-spec-reviewer
+description: Независимый reviewer спецификации
+source_path: "subagents/product-spec-reviewer/1.0"
+checksum: "6b6a2dbdbcc319d083836a14a72fa7b1a0cef13d06370bdf581f2a0af653c6d3"

@@ -867,6 +867,120 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void visualCommentUsesRealOwnerAndRejectsStaleOrForeignWorker() throws Exception {
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        Path apiWorkspace = tempDir.resolve("visual-api-workspace");
+        configureRuntime(apiWorkspace, remote);
+        setting("runtime.worker.queue-poll-interval", "1h");
+        var team = createTeam("split visual team");
+        var project = createProject(remote, team.getId());
+        var owner = createTeamUser("split-visual-po", "split-test-password", TeamRole.PRODUCT_OWNER, team.getId());
+        var outsider = createTeamUser("split-visual-outsider", "split-test-password", TeamRole.PRODUCT_OWNER,
+                createTeam("split visual outsider team").getId());
+        String adminToken = loginOverHttp("admin", "admin");
+        String ownerToken = loginOverHttp(owner.getUsername(), "split-test-password");
+        String outsiderToken = loginOverHttp(outsider.getUsername(), "split-test-password");
+        var flow = createPublishedFlow("split-visual", """
+                id: split-visual
+                version: "1.0"
+                canonical_name: split-visual@1.0
+                title: Split visual review
+                start_node_id: design
+                failure_node_id: done
+                nodes:
+                  - id: design
+                    title: Build visual source
+                    type: command
+                    instruction: |
+                      set -eu
+                      current=$(ls -dt .hgsdlc/nodes/design/attempt-* | head -n 1)
+                      mkdir -p "$current/review"
+                      printf '%s\\n' '<h1 data-design-id="title">Review me</h1>' > "$current/review/screen.html"
+                    execution_context: []
+                    produced_artifacts:
+                      - {scope: run, path: review/screen.html, required: true}
+                    expected_mutations: []
+                    on_success: {transition: review}
+                  - id: review
+                    title: Visual Review
+                    type: human_approval
+                    instruction: Review visual source
+                    assignee: PRODUCT_OWNER
+                    execution_context:
+                      - {type: artifact_ref, node_id: design, path: review/screen.html, scope: run,
+                         required: true, transfer_mode: by_ref}
+                    on_approve: {transition: done}
+                    on_rework: {transition: design}
+                  - id: done
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                """, "design");
+
+        String commentsPath;
+        Map<String, Object> selection;
+        UUID runId;
+        try (var worker = startWorker("split-visual-owner", true)) {
+            runId = launch(adminToken, project.getId(), flow.getCanonicalName());
+            var waiting = waitForRunStatus(runId, Duration.ofSeconds(30), RunStatus.WAITING_GATE);
+            var gate = waitForGateStatus(runId, Duration.ofSeconds(15),
+                    ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_ASSIGNEE_DECISION);
+            Path root = worker.root().resolve("runs").resolve(runId.toString());
+            assertThat(Path.of(waiting.getWorkspaceRoot())).isEqualTo(root);
+            String path = ".hgsdlc/nodes/design/attempt-1/review/screen.html";
+            Path screen = root.resolve(path);
+            byte[] original = Files.readAllBytes(screen);
+            assertThat(new String(original, StandardCharsets.UTF_8)).isEqualTo("<h1 data-design-id=\"title\">Review me</h1>\n");
+            assertThat(Files.exists(apiWorkspace.resolve("runs").resolve(runId.toString()))).isFalse();
+
+            String diffPath = "/api/gates/" + gate.getId() + "/diff?path=" + path;
+            var diff = data(request("GET", diffPath, ownerToken, null, null), 200);
+            assertThat(diff.path("modified_content").asText()).isEqualTo(new String(original, StandardCharsets.UTF_8));
+            String normalizedSha = diff.path("artifact_context").path("content_sha256").asText();
+            String sha = ru.hgd.sdlc.domain.shared.util.ChecksumUtil.sha256(original);
+            Map<String, Object> artifact = Map.of("workspace_path", path, "content_sha256", normalizedSha);
+            Map<String, Object> visual = Map.of("file_sha256", sha, "element_id", "title",
+                    "point", Map.of("x", 0.5, "y", 0.5), "viewport", Map.of("width", 1440, "height", 900), "quote", "Review me");
+            commentsPath = "/api/runtime/gates/" + gate.getId() + "/review-comments";
+            selection = Map.of("visual_context", visual, "artifact_context", artifact);
+            String signature = data(request("POST", commentsPath + "/context", ownerToken, selection, null), 200)
+                    .path("context_signature").asText();
+            assertThat(signature).matches("[0-9a-f]{64}");
+            assertThat(request("POST", commentsPath + "/context", outsiderToken, selection, null).statusCode()).isIn(403, 404);
+            String message = UUID.randomUUID().toString();
+            Map<String, Object> comment = Map.of("visual_context", visual, "artifact_context", artifact,
+                    "context_signature", signature, "body", "A split-worker visual comment", "client_request_id", message);
+            Files.writeString(screen, "<h1 data-design-id=\"title\">Changed</h1>");
+            assertThat(request("POST", commentsPath, ownerToken, comment, message).statusCode()).isEqualTo(409);
+            Files.write(screen, original);
+            var saved = data(request("POST", commentsPath, ownerToken, comment, message), 200);
+            assertThat(saved.path("context_type").asText()).isEqualTo("VISUAL");
+            assertThat(saved.path("visual_context").path("element_id").asText()).isEqualTo("title");
+            Files.delete(screen);
+            assertThat(data(request("POST", commentsPath, ownerToken, comment, message), 200)).isEqualTo(saved);
+            assertThat(data(request("GET", commentsPath, ownerToken, null, null), 200).size()).isEqualTo(1);
+
+            String privateRoot = "/internal/worker/runs/" + runId;
+            Map<String, Object> internal = Map.of("visualContext", visual, "artifactContext",
+                    Map.of("workspacePath", path, "contentSha256", normalizedSha));
+            var staleProof = request(port(worker.context()), "POST", privateRoot + "/confirm-gate-context", ownerToken,
+                    Map.of("worker_id", worker.identity().workerId(), "incarnation_id", UUID.randomUUID(),
+                            "gate_id", gate.getId(), "selection", internal), null);
+            assertThat(staleProof.statusCode()).isEqualTo(503);
+            assertThat(staleProof.headers().firstValue("X-HGSDLC-Worker-Route")).contains("stale");
+            try (var other = startWorker("split-visual-other", false)) {
+                var foreignProof = request(port(other.context()), "POST", privateRoot + "/confirm-gate-context", ownerToken,
+                        Map.of("worker_id", other.identity().workerId(), "incarnation_id", other.identity().incarnationId(),
+                                "gate_id", gate.getId(), "selection", internal), null);
+                assertThat(foreignProof.statusCode()).isEqualTo(503);
+                assertThat(Files.exists(other.root().resolve("runs").resolve(runId.toString()))).isFalse();
+            }
+        }
+        assertThat(request("POST", commentsPath + "/context", ownerToken, selection, null).statusCode()).isEqualTo(503);
+        assertThat(data(request("GET", commentsPath, ownerToken, null, null), 200).size()).isEqualTo(1);
+    }
+
+    @Test
     void workspaceReadsAndWritesTheSameRunThroughSplitAndStandalone() throws Exception {
         String remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(tempDir.resolve("api-workspace"), remote);

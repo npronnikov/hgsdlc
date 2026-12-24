@@ -38,8 +38,9 @@ export default async function globalSetup(): Promise<void> {
       || (expectedRoot && settings.workspace_root !== expectedRoot)) {
       throw new Error(`unsafe e2e workspace_root: ${settings.workspace_root ?? '<missing>'}`);
     }
-    if (settings.coding_agent !== 'claude') {
-      throw new Error(`expected e2e stub coding_agent=claude, got ${settings.coding_agent ?? '<missing>'}`);
+    const expectedAgent = process.env.HGSDLC_E2E_CODING_AGENT || 'claude';
+    if (settings.coding_agent !== expectedAgent) {
+      throw new Error(`expected e2e stub coding_agent=${expectedAgent}, got ${settings.coding_agent ?? '<missing>'}`);
     }
     const runEvents = process.env.HGSDLC_E2E_RUN_EVENTS;
     if (runEvents !== undefined) {
