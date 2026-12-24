@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { FormInstance } from 'antd';
 import { preflightRunModels } from '../api';
 import type { RunModelPreflightResponse } from '../model';
@@ -19,52 +19,45 @@ export function useRunModelPreflight(args: {
   flowRevision?: number;
 }): UseRunModelPreflightResult {
   const { form, projectId, flowCanonicalName, debugMode = false, flowRevision } = args;
-  const [data, setData] = useState<RunModelPreflightResponse | null>(null);
-  const [resolvedRevision, setResolvedRevision] = useState<number | undefined>();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const [result, setResult] = useState<{
+    key: string;
+    data: RunModelPreflightResponse | null;
+    error: unknown;
+  }>();
   const [reloadKey, setReloadKey] = useState(0);
-  const requestSequence = useRef(0);
-
-  const retry = useCallback(() => setReloadKey((value) => value + 1), []);
+  const retry = useCallback(() => setReloadKey(value => value + 1), []);
+  const key = JSON.stringify([projectId, flowCanonicalName, debugMode, flowRevision, reloadKey]);
 
   useEffect(() => {
-    const sequence = ++requestSequence.current;
-    const abortController = new AbortController();
+    setResult(undefined);
     if (!projectId || !flowCanonicalName) {
-      setData(null);
-      setResolvedRevision(undefined);
-      setError(null);
-      setLoading(false);
       form.setFieldValue('run_model', undefined);
-      return () => abortController.abort();
+      return;
     }
-    setLoading(true);
-    setError(null);
-    void preflightRunModels(projectId, flowCanonicalName, undefined, abortController.signal, debugMode)
-      .then((response) => {
-        if (abortController.signal.aborted || sequence !== requestSequence.current) return;
+    const controller = new AbortController();
+    void preflightRunModels(projectId, flowCanonicalName, undefined, controller.signal, debugMode)
+      .then(response => {
+        if (controller.signal.aborted) return;
         const availableIds = new Set(response.available_models.map((model) => model.model_id));
         const current = form.getFieldValue('run_model') as string | undefined;
         form.setFieldValue(
           'run_model',
           current && availableIds.has(current) ? current : response.selected_model,
         );
-        setData(response);
-        setResolvedRevision(flowRevision);
+        setResult({ key, data: response, error: null });
       })
-      .catch((reason: unknown) => {
-        if (abortController.signal.aborted || sequence !== requestSequence.current) return;
-        setData(null);
-        setResolvedRevision(undefined);
-        setError(reason);
-      })
-      .finally(() => {
-        if (!abortController.signal.aborted && sequence === requestSequence.current) setLoading(false);
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setResult({ key, data: null, error });
       });
-    return () => abortController.abort();
-  }, [flowCanonicalName, form, projectId, reloadKey, debugMode, flowRevision]);
+    return () => controller.abort();
+  }, [flowCanonicalName, form, projectId, key, debugMode]);
 
-  return { data, loading, error, ready: Boolean(data) && !loading && !error
-    && resolvedRevision === flowRevision, retry };
+  const current = result?.key === key ? result : undefined;
+  return {
+    data: current?.data ?? null,
+    error: current?.error ?? null,
+    loading: Boolean(projectId && flowCanonicalName && !current),
+    ready: Boolean(current?.data),
+    retry,
+  };
 }

@@ -8,7 +8,6 @@ import type { ConversationKind, ConversationSummary } from '../model';
 import type { AssistantScope, GateRow } from '../hooks';
 
 interface Props {
-  compact?: boolean;
   conversations: ConversationSummary[];
   /** null, когда выбрана гейт-строка (rename/new действуют только на чаты). */
   activeId: string | null;
@@ -46,7 +45,6 @@ const GATE_ROW_PREFIX = 'gate:';
 // is prefixed with a kind icon (ASSISTANT: robot, GATE: shield); rename/new act
 // only on ASSISTANT rows — гейт-строки read-only.
 export function AssistantConversationBar({
-  compact,
   conversations,
   activeId,
   loading,
@@ -126,8 +124,7 @@ export function AssistantConversationBar({
 
   return (
     <div
-      className={compact ? 'simple-chats' : undefined}
-      style={compact ? undefined : {
+      style={{
         padding: '8px 12px',
         borderBottom: `1px solid ${token.colorBorderSecondary}`,
       }}
@@ -135,7 +132,6 @@ export function AssistantConversationBar({
       <div style={{ display: 'flex', gap: 8 }}>
         <Select
           showSearch
-          variant={compact ? 'borderless' : undefined}
           aria-label={t('assistant.select_conversation')}
           data-testid={TESTIDS.assistant.convoSelect}
           value={activeValue}
@@ -217,7 +213,6 @@ export function AssistantConversationBar({
         />
         {canRename && (
           <Button
-            type={compact ? 'text' : 'default'}
             data-testid={TESTIDS.assistant.rename}
             icon={<EditOutlined />}
             onClick={openRename}
@@ -227,8 +222,6 @@ export function AssistantConversationBar({
           />
         )}
         <Button
-          type={compact ? 'text' : 'default'}
-          shape={compact ? 'circle' : 'default'}
           title={t('assistant.new_chat')}
           data-testid={TESTIDS.assistant.newChat}
           icon={<PlusOutlined />}
@@ -236,7 +229,7 @@ export function AssistantConversationBar({
           disabled={disabled}
           aria-label={t('assistant.new_chat')}
         >
-          {!compact && t('assistant.new_chat')}
+          {t('assistant.new_chat')}
         </Button>
       </div>
 

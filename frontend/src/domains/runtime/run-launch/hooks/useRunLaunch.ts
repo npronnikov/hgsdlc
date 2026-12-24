@@ -19,7 +19,7 @@
 
 import { useState } from 'react';
 import type { FormInstance } from 'antd';
-import type { toPublishModeSelectOptions } from '@shared/index';
+import type { toPublishModeSelectOptions, usePublishModesQuery } from '@shared/index';
 import type { PipelineProject, PipelineFlow } from '@domains/project/pipeline';
 import { buildRepositoryLaunchPayload } from '@domains/project/pipeline';
 import type { RepositoryMappingState } from '@domains/runtime/lib';
@@ -52,6 +52,9 @@ export interface UseRunLaunchResult {
   selectedFlowId: string | null;
   selectedFlowCanonical: string | null;
   selectedProject: PipelineProject | null;
+  publishModes: ReturnType<typeof usePublishModesQuery>;
+  requestedProjectUnavailable: boolean;
+  cancelPrefill: () => void;
   publishModeSelectOptions: ReturnType<typeof toPublishModeSelectOptions>;
   repositoryAliasMapping: RepositoryAliasMapping;
   branchOverridesOpen: boolean;
@@ -150,6 +153,9 @@ export function useRunLaunch(): UseRunLaunchResult {
     selectedFlowId,
     selectedFlowCanonical,
     selectedProject: form.selectedProject,
+    publishModes: form.publishModes,
+    requestedProjectUnavailable: form.requestedProjectUnavailable,
+    cancelPrefill: form.cancelPrefill,
     publishModeSelectOptions: form.publishModeSelectOptions,
     repositoryAliasMapping: form.repositoryAliasMapping,
     branchOverridesOpen: form.branchOverridesOpen,

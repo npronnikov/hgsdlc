@@ -62,8 +62,6 @@
   overflow-wrap: anywhere;
 }
 
-.assistant-sidebar[hidden] { display: none; }
-
 .assistant-sidebar.is-overlay {
   position: fixed;
   inset: 0 0 auto auto;
@@ -86,8 +84,8 @@
 }
 
 .assistant-heading strong { margin-right: auto; font-size: 15px; }
-.assistant-sidebar > .ant-spin, .simple-history > .ant-spin { margin: auto; }
-.assistant-sidebar > .ant-alert, .simple-history > .ant-alert { margin: 12px; align-self: flex-start; }
+.assistant-sidebar > .ant-spin { margin: auto; }
+.assistant-sidebar > .ant-alert { margin: 12px; align-self: flex-start; }
 .assistant-messages { overscroll-behavior: contain; }
 .assistant-sidebar .assistant-empty { min-height: 0; overflow: auto; }
 

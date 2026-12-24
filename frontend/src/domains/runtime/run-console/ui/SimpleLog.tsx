@@ -24,7 +24,7 @@ export function SimpleLog({ run, attempt, ai, active, view, onViewChange, onDeni
   const { t } = useTranslation();
   const expanded = view === 'full';
   const [source, setSource] = useState('stdout');
-  const { data, full, error } = useLogSnapshot(run, attempt, source, expanded, active, onDenied, view !== 'hidden');
+  const { data, full, error } = useLogSnapshot(run, attempt, source, expanded, active, onDenied);
   const rows = view === 'tail' ? logRows(data?.content ?? '') : [];
   const lines = data?.lines ?? 0;
   const showEditor = expanded && lines > 0 && !error;

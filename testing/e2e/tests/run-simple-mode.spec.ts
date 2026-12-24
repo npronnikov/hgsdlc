@@ -60,10 +60,13 @@ test('Simple Mode — выполнение, лог, согласование, в
   await world.publishFlow('orders-csv');
   await world.launchRun({ debugMode: false, featureRequest: 'Добавить экспорт заказов в CSV с фильтром по статусу. Кириллица должна корректно открываться в Excel.' });
   await page.goto('/#/run-console?runId=' + world.runId + '&view=simple');
+  const assistant = new AssistantConsole(page);
   const input = page.getByTestId(TESTIDS.assistant.input);
   const simple = page.getByTestId('simple-run');
   const lines = page.getByTestId('simple-line');
   await expect(simple).toBeVisible();
+  await expect(assistant.panel()).toBeHidden();
+  await assistant.open();
   await expect(lines).toHaveCount(8, { timeout: 14_000 });
   await expect(lines.first()).toContainText('orders=493');
   const summary = simple.getByTestId('simple-summary');
@@ -74,15 +77,15 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(log.locator('.simple-lines')).toHaveCSS('background-color', lightCodeBackground);
   const statusBox = (await status.boundingBox())!;
   expect((await log.boundingBox())!.y).toBeGreaterThanOrEqual(statusBox.y + statusBox.height);
-  await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
-  const divider = simple.getByTestId('simple-divider');
+  await expect(input).toBeVisible();
+  const divider = page.getByTestId(TESTIDS.assistant.divider);
   await expect(divider).toHaveAttribute('aria-valuenow', '70');
   const middle = (await divider.boundingBox())!;
   const taskBox = (await simple.getByTestId('simple-task').boundingBox())!;
-  const inputBox = (await input.locator('..').boundingBox())!;
+  const inputBox = (await input.boundingBox())!;
   expect(taskBox.x + taskBox.width).toBeLessThan(middle.x);
   expect(inputBox.x).toBeGreaterThan(middle.x + middle.width);
-  expect(inputBox.width).toBeLessThanOrEqual(788);
+  expect(inputBox.x + inputBox.width).toBeLessThan((await page.getByTestId(TESTIDS.assistant.send).boundingBox())!.x);
   const requestHeading = simple.getByTestId('simple-request');
   const clipped = await requestHeading.evaluate(el => el.scrollHeight > el.clientHeight + 1);
   await expect(page.getByTestId('simple-expand-request')).toHaveCount(clipped ? 1 : 0);
@@ -130,9 +133,13 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(lines.first()).toContainText('orders=493');
   await expect(lines.last()).toContainText('orders=500');
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(divider).toHaveCount(0);
+  await expect(input).toBeInViewport();
+  await assistant.close();
   await expect(log.getByTestId('simple-expand')).toBeInViewport();
   expect(await log.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.setViewportSize({ width: 1536, height: 1050 });
+  await assistant.open();
   await input.fill('Черновик запуска');
   await world.waitForGate('human_approval', 45_000);
   const openGate = page.getByTestId('simple-toggle-gate');
@@ -161,8 +168,8 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(selectedFile).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(selectedFile).not.toHaveCSS('background-color', paper);
   await expect(simple.getByText('Лог команды')).toHaveCount(0);
-  await expect(input).toBeHidden();
-  await expect(divider).toHaveCount(0);
+  await expect(input).toBeVisible();
+  await expect(divider).toHaveAttribute('aria-valuenow', '70');
   await expect(input).toHaveValue('');
   await capture(page, '02-gate');
   await openGate.click();
@@ -172,7 +179,6 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(divider).toHaveAttribute('aria-valuenow', '70');
   await openGate.click();
   await new RunConsolePage(page).waitForGate();
-  await simple.getByTestId('simple-toggle-chat').click();
   await input.fill('Черновик согласования');
   await page.getByTestId('simple-fullscreen').click();
   await expect(simple).toHaveClass(/is-large/);
@@ -180,6 +186,8 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(filePane).toHaveCSS('background-color', paper);
   await expect(selectedFile).toBeVisible();
   await expect(page.getByTestId('simple-task')).toBeHidden();
+  await expect(page.getByTestId(TESTIDS.assistant.launcher)).toBeHidden();
+  await expect(divider).toHaveCount(0);
   await expect(input).toBeHidden();
   await expect(page.getByTestId(TESTIDS.assistant.send)).toBeHidden();
   await capture(page, '03-gate-full');
@@ -189,6 +197,8 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(input).toHaveValue('Черновик согласования');
   await new RunConsolePage(page).toggleMode();
   await expect(simple).toBeHidden();
+  await expect(input).toHaveValue('Черновик согласования');
+  await expect(divider).toHaveAttribute('aria-valuenow', '70');
   await new RunConsolePage(page).toggleMode();
   await expect(simple).toBeVisible();
   await expect(input).toHaveValue('Черновик согласования');
@@ -237,12 +247,16 @@ for (const [flow, requestText, reason, image] of [
     await expect(cause).toContainText(reason, { timeout: 10000 });
     await expect(cause.locator('pre')).toHaveCSS('background-color', lightCodeBackground);
     await expect(cause.getByText('stderr', { exact: true })).toBeVisible();
+    const assistant = new AssistantConsole(page);
+    await assistant.open();
     await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
     if (flow !== 'orders-count') await capture(page, image);
     if (flow === 'orders-access') {
       await page.setViewportSize({ width: 540, height: 800 });
-      const assistant = new AssistantConsole(page);
-      await expect(assistant.panel()).toBeHidden();
+      await expect(page.getByTestId(TESTIDS.assistant.divider)).toHaveCount(0);
+      await expect(page.getByTestId(TESTIDS.assistant.input)).toBeInViewport();
+      await expect(page.getByTestId(TESTIDS.assistant.send)).toBeInViewport();
+      await assistant.close();
       await expect(cause).toBeInViewport();
       await expect(page.getByTestId('simple-request')).toBeInViewport();
       expect(await page.getByTestId('simple-run').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -251,19 +265,18 @@ for (const [flow, requestText, reason, image] of [
       await expect(page.getByRole('button', { name: 'Действия с запуском' })).toBeInViewport({ ratio: 1 });
       await expect(new RunConsolePage(page).statusBadge()).toBeInViewport({ ratio: 1 });
       await capture(page, '07-access-narrow');
-      await assistant.open();
-      await expect(page.getByTestId(TESTIDS.assistant.input)).toBeInViewport();
-      await expect(page.getByTestId(TESTIDS.assistant.send)).toBeInViewport();
-      await assistant.close();
       await new RunConsolePage(page).toggleMode();
       await expect(page.getByTestId('simple-run')).toBeHidden();
+      await expect(page.getByTestId(TESTIDS.assistant.launcher)).toBeVisible();
       await new RunConsolePage(page).toggleMode();
       await expect(cause).toBeVisible();
+      await expect(page.getByTestId(TESTIDS.assistant.launcher)).toBeVisible();
       // Enter directly on a small phone. The sidebar must not displace a scrolled diagnosis.
       await page.setViewportSize({ width: 390, height: 440 });
       await page.reload();
       await expect(cause).toContainText(reason);
-      await expect(page.getByTestId('simple-toggle-chat')).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.getByTestId(TESTIDS.assistant.launcher)).toBeVisible();
+      await expect(assistant.panel()).toBeHidden();
       const feed = page.getByTestId('simple-feed');
       await feed.evaluate(el => { el.scrollTop = 30; });
       await expect.poll(() => feed.evaluate(el => el.scrollTop)).toBe(30);
@@ -312,6 +325,7 @@ test('Simple Mode — ошибка подготовки до первой поп
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expectPlainStatus(page, 'simple-error');
   await expect(error.locator('pre')).toHaveCSS('background-color', 'rgb(32, 39, 53)');
+  await new AssistantConsole(page).open();
   await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
   await capture(page, '08-checkout');
 });
@@ -385,78 +399,89 @@ exit 1
 `, { mode: 0o755 });
   await world.withProject({ repo });
   await world.publishFlow('run-scroll');
-  await world.launchRun({ debugMode: false, publishMode: 'branch' });
-  await page.goto('/#/run-console?runId=' + world.runId + '&view=simple');
-  const feed = page.getByTestId('simple-feed');
-  const log = page.getByTestId('simple-log');
-  const offset = () => feed.evaluate(el => el.scrollTop);
-  await expect(log).toContainText('first-8', { timeout: 12_000 });
-  const positions = await feed.evaluateHandle(el => {
-    const seen: number[] = [];
-    el.addEventListener('scroll', () => seen.push(el.scrollTop));
-    el.scrollTop = 42;
-    return seen;
-  });
-  await expect.poll(offset).toBe(42);
+  // The flow only advances after the browser has checked the current step.
+  const advance = (stage: 'first' | 'second') => writeFileSync(join(hooks, 'allow-' + stage), '');
+  await world.launchRun({ debugMode: false, publishMode: 'branch', env: { SCROLL_SYNC: hooks } });
+  try {
+    await page.goto('/#/run-console?runId=' + world.runId + '&view=simple');
+    await new AssistantConsole(page).open();
+    await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
+    const feed = page.getByTestId('simple-feed');
+    const log = page.getByTestId('simple-log');
+    const offset = () => feed.evaluate(el => el.scrollTop);
+    await expect(log).toContainText('first-8', { timeout: 12_000 });
+    const positions = await feed.evaluateHandle(el => {
+      const seen: number[] = [];
+      el.addEventListener('scroll', () => seen.push(el.scrollTop));
+      el.scrollTop = 42;
+      return seen;
+    });
+    await expect.poll(offset).toBe(42);
 
-  // Delay only the new attempt's real response to expose the intermediate layout.
-  const first = await request.get('/api/runs/' + world.runId + '/nodes', { headers: world.authHeaders() });
-  expect(first.ok()).toBe(true);
-  const firstId = (await first.json()).data.find((row: { node_id: string }) => row.node_id === 'first').node_execution_id;
-  let release!: () => void;
-  const ready = new Promise<void>(resolve => { release = resolve; });
-  await page.route('**/nodes/*/log-snapshot?*', async route => {
-    if (!route.request().url().includes(firstId)) await ready;
-    await route.continue();
-  });
-  try {
-    await expect(feed.getByRole('heading', { name: 'Второй шаг' })).toBeVisible({ timeout: 18_000 });
-    await expect(log).toContainText('Загрузка');
-    await expect(log).not.toContainText('first-8');
+    // Delay only the new attempt's real response to expose the intermediate layout.
+    const first = await request.get('/api/runs/' + world.runId + '/nodes', { headers: world.authHeaders() });
+    expect(first.ok()).toBe(true);
+    const firstId = (await first.json()).data.find((row: { node_id: string }) => row.node_id === 'first').node_execution_id;
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/nodes/*/log-snapshot?*', async route => {
+      if (!route.request().url().includes(firstId)) await ready;
+      await route.continue();
+    });
+    try {
+      advance('first');
+      await expect(feed.getByRole('heading', { name: 'Второй шаг' })).toBeVisible({ timeout: 18_000 });
+      await expect(log).toContainText('Загрузка');
+      await expect(log).not.toContainText('first-8');
+      expect(await offset()).toBe(42);
+    } finally {
+      release();
+    }
+    await expect(log).toContainText('second-8');
     expect(await offset()).toBe(42);
-  } finally {
-    release();
-  }
-  await expect(log).toContainText('second-8');
-  expect(await offset()).toBe(42);
-  await feed.evaluate(el => { el.scrollTop = 24; });
-  await expect.poll(offset).toBe(24);
-  // Opening the Gate briefly renders the chat loading indicator without any messages.
-  // Keep that intermediate state visible long enough to check the scroll range.
-  let showHistory!: () => void;
-  const historyReady = new Promise<void>(resolve => { showHistory = resolve; });
-  await page.route('**/api/gates/*/chat', async route => {
-    await historyReady;
-    await route.continue();
-  });
-  try {
-    await expect(page.getByTestId('simple-toggle-gate')).toBeVisible({ timeout: 17_000 });
-    await expect(page.getByTestId(TESTIDS.assistant.typing)).toBeVisible();
+    await feed.evaluate(el => { el.scrollTop = 24; });
+    await expect.poll(offset).toBe(24);
+    // Opening the Gate briefly renders the chat loading indicator without any messages.
+    // Keep that intermediate state visible long enough to check the scroll range.
+    let showHistory!: () => void;
+    const historyReady = new Promise<void>(resolve => { showHistory = resolve; });
+    await page.route('**/api/gates/*/chat', async route => {
+      await historyReady;
+      await route.continue();
+    });
+    try {
+      advance('second');
+      await expect(page.getByTestId('simple-toggle-gate')).toBeVisible({ timeout: 17_000 });
+      await expect(page.getByTestId(TESTIDS.assistant.typing)).toBeVisible();
+      expect(await offset()).toBe(24);
+    } finally {
+      showHistory();
+    }
+    await expect(page.getByTestId(TESTIDS.assistant.typing)).toBeHidden();
     expect(await offset()).toBe(24);
+    expect(await positions.jsonValue()).toEqual([42, 24]);
+    await world.approve('Проверено');
+    const summary = page.getByTestId('simple-summary');
+    const checkStage = async (name: string) => {
+      const heading = summary.getByRole('heading', { name });
+      await expect(heading).toBeVisible({ timeout: 12_000 });
+      const lastStep = summary.getByRole('listitem').filter({ hasText: 'Проверить результат' });
+      await expect(lastStep).toBeVisible();
+      expect((await lastStep.boundingBox())!.y).toBeLessThan((await heading.boundingBox())!.y);
+      expect(await offset()).toBe(24);
+    };
+    try {
+      await checkStage('Публикация изменений');
+      expect((await world.getRun()).status).toBe('waiting_publish');
+    } finally {
+      writeFileSync(join(hooks, 'allow-push'), '');
+    }
+    await world.waitForStatus('completed');
+    await checkStage('Задача выполнена');
+    await expect(page.getByTestId('simple-publication')).toContainText('Изменения отправлены в Git');
+    expect(await positions.jsonValue()).toEqual([42, 24]);
   } finally {
-    showHistory();
+    advance('first');
+    advance('second');
   }
-  await expect(page.getByTestId(TESTIDS.assistant.typing)).toBeHidden();
-  expect(await offset()).toBe(24);
-  expect(await positions.jsonValue()).toEqual([42, 24]);
-  await world.approve('Проверено');
-  const summary = page.getByTestId('simple-summary');
-  const checkStage = async (name: string) => {
-    const heading = summary.getByRole('heading', { name });
-    await expect(heading).toBeVisible({ timeout: 12_000 });
-    const lastStep = summary.getByRole('listitem').filter({ hasText: 'Проверить результат' });
-    await expect(lastStep).toBeVisible();
-    expect((await lastStep.boundingBox())!.y).toBeLessThan((await heading.boundingBox())!.y);
-    expect(await offset()).toBe(24);
-  };
-  try {
-    await checkStage('Публикация изменений');
-    expect((await world.getRun()).status).toBe('waiting_publish');
-  } finally {
-    writeFileSync(join(hooks, 'allow-push'), '');
-  }
-  await world.waitForStatus('completed');
-  await checkStage('Задача выполнена');
-  await expect(page.getByTestId('simple-publication')).toContainText('Изменения отправлены в Git');
-  expect(await positions.jsonValue()).toEqual([42, 24]);
 });

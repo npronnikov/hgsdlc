@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { useEmbeddedChat } from '@domains/assistant';
+import { useRunAssistant } from '@domains/assistant';
 import { availableRunActions } from '../model/simpleRun';
 import { SimpleRun } from './SimpleRun';
 import { useDiagnosis } from '../hooks/useSimpleRun';
@@ -99,7 +99,6 @@ export interface RunDetailViewProps {
   runId: string;
   navigate?: NavigateFunction;
   simple?: boolean;
-  username?: string;
   canOperate?: boolean;
 }
 
@@ -143,7 +142,7 @@ function ClosedGateDraft({ gateId, runId, draft, save }: {
       aria-label={t('simpleRun.closedDraft')} style={{ width: '100%' }} />} />;
 }
 
-export function RunDetailView({ runId, username, simple = false, canOperate = true }: RunDetailViewProps): JSX.Element {
+export function RunDetailView({ runId, simple = false, canOperate = true }: RunDetailViewProps): JSX.Element {
   const { t } = useTranslation();
   const { run, nodes, nodesStale, auditEventsCount, loading, reload, staleSince, denied, revoke, onReadError } = useRunDetail({ runId });
   const diagnosis = useDiagnosis(runId, ['failed', 'crashed', 'publish_failed'].includes(run?.status)
@@ -467,8 +466,10 @@ export function RunDetailView({ runId, username, simple = false, canOperate = tr
     });
   }, []);
   useLayoutEffect(() => { if (!run) setGateDrafts({}); }, [run]);
-  const chat = useEmbeddedChat(runId, !!run, simple,
-    run?.current_gate?.gate_kind === 'ai_clarification' ? null : run?.current_gate?.gate_id ?? null, revoke);
+  const [gateFullscreen, setGateFullscreen] = useState(false);
+  useRunAssistant(runId, !!run,
+    run?.current_gate?.gate_kind === 'ai_clarification' ? null : run?.current_gate?.gate_id ?? null,
+    revoke, simple && gateFullscreen);
   if (!run) {
     return <Card loading={loading}>{!loading && <Alert showIcon type="error"
       message={t(denied ? 'simpleRun.denied' : 'runConsole.loadRunFailed')}
@@ -611,7 +612,7 @@ export function RunDetailView({ runId, username, simple = false, canOperate = tr
       {Object.entries(gateDrafts).map(([id, draft]) => id !== displayedGateId && (
         <ClosedGateDraft key={id} runId={runId} gateId={id} draft={draft} save={saveDraft} />
       ))}
-      {(simple || visited) && <SimpleRun username={username} chat={chat} active={simple} run={run} nodes={nodes} project={projectName} onDenied={onReadError}
+      {(simple || visited) && <SimpleRun canOperate={canOperate} onFullscreenChange={setGateFullscreen} active={simple} run={run} nodes={nodes} project={projectName} onDenied={onReadError}
         diagnosis={diagnosis} nodesStale={nodesStale} staleSince={staleSince} gate={gateOpen} attach={attach} code={simplePanel === 'code' && !isRunCleared}
         gateVisible={gateOpen && simplePanel === 'gate'} toggleGate={() => setSimplePanel(showGate ? null : 'gate')}
         toggleCode={() => setSimplePanel(showCode ? null : 'code')} primary={primary} editorAvailable={editorVisited && !isRunCleared} onAction={performAction} />}
@@ -831,6 +832,7 @@ export function RunDetailView({ runId, username, simple = false, canOperate = tr
               )}
             >
               <NodeDetailPanel
+                canOperate={canOperate}
                 onReadError={onReadError}
                 nodeModel={infoScope === 'node' ? selectedNodeModel : null}
                 nodeExecution={infoScope === 'node' ? selectedNodeExecution : null}

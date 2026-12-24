@@ -48,7 +48,7 @@ export interface UseRunLaunchPrefillArgs {
   setRepositoryAliasMapping: (mapping: RepositoryAliasMapping) => void;
 }
 
-export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
+export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): () => void {
   const {
     form,
     projects,
@@ -69,12 +69,13 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
   const retryRunId = searchParams.get('retryRunId');
   const [phase, setPhase] = useState<PrefillPhase>('idle');
   const [params, setParams] = useState<RunLaunchParams | null>(null);
+  const edited = useRef(false);
   const appliedRunIdRef = useRef<string | null>(null);
   const prefillFlowIdRef = useRef<string | null>(null);
 
   const applyFormValues = (prefill: RunLaunchParams, flowSelected: boolean): void => {
     form.setFieldsValue({
-      feature_request: prefill.feature_request,
+      ...(!form.isFieldTouched('feature_request') ? { feature_request: prefill.feature_request } : {}),
       // Приложенные файлы исходника — только имена-подсказка: File-объекты
       // восстановить нельзя, пользователь выбирает файлы заново (§8)
       prev_user_files: prefill.user_files || [],
@@ -147,12 +148,12 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
     setPhase('pending');
     fetchRunLaunchParams(retryRunId)
       .then((result) => {
-        if (!cancelled) {
+        if (!cancelled && !edited.current) {
           setParams(result);
         }
       })
       .catch((err) => {
-        if (cancelled) {
+        if (cancelled || edited.current) {
           return;
         }
         setPhase('failed');
@@ -166,7 +167,7 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
 
   // ───────── pending → flow-selected | pending-project: выбор project/flow ─────────
   useEffect(() => {
-    if (phase !== 'pending' || !params || projects.length === 0) {
+    if (edited.current || phase !== 'pending' || !params || projects.length === 0) {
       return;
     }
     if (!projects.some((item) => item.id === params.project_id)) {
@@ -195,7 +196,7 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
 
   // ───────── pending-project → applied: env «прилипает» после смены project ─────────
   useEffect(() => {
-    if (phase !== 'pending-project' || !params) {
+    if (edited.current || phase !== 'pending-project' || !params) {
       return;
     }
     if (projectIdValue !== params.project_id) {
@@ -213,7 +214,7 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
   // ───────── flow-selected → applied: значения после готовности launchConfig ─────────
   // (к этому моменту flow-эффект формы уже сбросил env/aliases — применение идёт поверх)
   useEffect(() => {
-    if (phase !== 'flow-selected' || !params) {
+    if (edited.current || phase !== 'flow-selected' || !params) {
       return;
     }
     const prefillFlowId = prefillFlowIdRef.current;
@@ -242,4 +243,6 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
     setPhase('applied');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, params, launchConfig, selectedFlowId]);
+
+  return () => { edited.current = true; };
 }

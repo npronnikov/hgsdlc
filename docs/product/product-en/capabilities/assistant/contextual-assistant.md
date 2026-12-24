@@ -4,7 +4,7 @@ title: Contextual chat and change proposals
 group: AI assistant
 order: 31
 status: implemented
-last_updated: 2026-12-23
+last_updated: 2026-12-24
 id: AST-001
 domain: assistant
 ---
@@ -19,7 +19,7 @@ The assistant is available to all signed-in users within their data access scope
 
 ## How it works
 
-1. Select **AI Assistant** in the lower right corner. Chat opens on the right in the current tab. In the Run Console's Simple Mode, select **Show chat** next to the task parameters if the panel is hidden.
+1. Select **AI Assistant** in the lower right corner. Chat opens on the right in the current tab.
 2. Start a new conversation or return to a conversation for the current screen.
 3. Select an available model and ask a question. The assistant receives the page context with known secret fields masked.
 4. Read the response. It appears progressively and is saved in history.
@@ -34,7 +34,7 @@ On wide screens, chat takes up about 30% of the available width. The page and co
 - To use the keyboard, press Tab to focus the divider and then press ← or →. Home and End move the divider to its limits.
 - Double-click the divider or press Enter to restore the 70/30 split.
 
-Your browser remembers the width you choose for your account. The Run Console in Simple Mode has its own width setting. All other screens share a setting. On narrow screens, the panel opens over the page. The divider returns when there is room for both columns.
+Your browser remembers the width you choose for your account and applies it across all screens. On narrow screens, the panel opens over the page. The divider returns when there is room for both columns.
 
 To close chat, select **×** in the panel header. Reopening chat in the same context restores the selected conversation and your draft.
 
@@ -58,7 +58,9 @@ To close chat, select **×** in the panel header. Reopening chat in the same con
 
 ## Where to find it
 
-After signing in, look for **AI Assistant** on screens that support chat, including both modes of the launch form. In the Run Console's Simple Mode, the panel starts open on wide screens. On narrow screens, you see the Run summary first.
+After signing in, look for **AI Assistant** on any screen that supports chat. The launch form and Run Console use the same panel in Simple Mode and Classic Mode. The panel starts closed.
+
+Within a Run, you can switch modes, resize the window, or open and collapse the Gate form. The panel stays open or closed as you left it, and you keep your selected conversation and draft. Opening a Gate in full screen temporarily hides the panel and the assistant button. Leaving full screen restores the previous state.
 
 ## Further reading
 

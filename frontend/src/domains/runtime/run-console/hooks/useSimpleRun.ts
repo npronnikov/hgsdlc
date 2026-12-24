@@ -64,7 +64,7 @@ export function useDiagnosis(id: string, failure: string, withLogs = true, onDen
 }
 
 export function useLogSnapshot(run: string, attempt: string, stream: string, expanded: boolean, visible: boolean,
-  onDenied?: (error: unknown) => void, follow = true) {
+  onDenied?: (error: unknown) => void) {
   const [data, setData] = useState<LogSnapshot>();
   const [error, setError] = useState(false);
   const last = useRef<LogSnapshot>();
@@ -88,7 +88,7 @@ export function useLogSnapshot(run: string, attempt: string, stream: string, exp
       last.current = undefined;
       setError(true);
     }
-  }, [run, attempt, stream, expanded], { enabled: visible, intervalMs: 2500, repeat: follow && data?.running !== false });
+  }, [run, attempt, stream, expanded], { enabled: visible, intervalMs: 2500, repeat: data?.running !== false });
   useLayoutEffect(() => { if (!visible) copy.current?.abort(); }, [visible]);
   const full = useCallback(async () => {
     copy.current?.abort();

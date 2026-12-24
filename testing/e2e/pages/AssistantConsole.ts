@@ -5,7 +5,7 @@ import { diagnosticBody, GateCheck } from '../lib/gate-ask';
 /**
  * Page object for the assistant sidebar, including the Simple Run view.
  *
- * Drives the chat through TESTIDS.assistant.* and the Simple Run toggle.
+ * Drives the chat through the same TESTIDS.assistant.* on every page.
  * Real model turns are slow, so waitForReply defaults to a 60s timeout.
  */
 export class AssistantConsole {
@@ -21,12 +21,10 @@ export class AssistantConsole {
 
   async open(): Promise<void> {
     if (await this.isOpen()) return;
-    await this.page.getByTestId(TESTIDS.assistant.launcher)
-      .or(this.page.getByTestId('simple-toggle-chat')).filter({ visible: true }).click();
+    await this.page.getByTestId(TESTIDS.assistant.launcher).click();
     await this.panel().waitFor({ state: 'visible' });
   }
 
-  /** Simple Run keeps the closed chat mounted to retain the conversation. */
   async close(): Promise<void> {
     if (!(await this.isOpen())) return;
     await this.page.getByTestId(TESTIDS.assistant.close).click();

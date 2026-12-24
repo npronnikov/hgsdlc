@@ -11,7 +11,11 @@ nodes:
     execution_context: []
     instruction: |
       printf 'first-%s\n' 1 2 3 4 5 6 7 8
-      sleep 9
+      for ((i=0; i<30; i++)); do
+        test -f '${env.SCROLL_SYNC}/allow-first' && exit 0
+        sleep 1
+      done
+      exit 1
     on_success:
       transition: second
   - id: second
@@ -21,7 +25,11 @@ nodes:
     instruction: |
       echo 'Result' > result.txt
       printf 'second-%s\n' 1 2 3 4 5 6 7 8
-      sleep 8
+      for ((i=0; i<30; i++)); do
+        test -f '${env.SCROLL_SYNC}/allow-second' && exit 0
+        sleep 1
+      done
+      exit 1
     on_success:
       transition: review
   - id: review

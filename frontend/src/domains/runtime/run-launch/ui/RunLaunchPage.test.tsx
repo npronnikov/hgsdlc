@@ -138,6 +138,10 @@ function PageHarness({
     launching: false,
     retryAvailable,
     canLaunch: !mcpUnavailable,
+    publishModes: { error: false, loading: false },
+    cancelPrefill: vi.fn(),
+    publishModeSelectOptions: [{ value: 'branch', disabled: false }],
+    publishModeValue: 'branch',
     mcpPreflight: {
       issues: mcpUnavailable
         ? [{ node_id: 'implement', mcp_ref: 'demo-ticket', code: 'MCP_REF_NOT_FOUND' }]

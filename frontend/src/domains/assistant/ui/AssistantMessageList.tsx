@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import type { Targets } from '../hooks/embeddedChat';
 import { Alert, Button, Empty, Spin, theme } from 'antd';
 import { ArrowDownOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -12,7 +10,6 @@ import { FLOW_EDIT_TYPE } from '../model';
 const STICK_THRESHOLD_PX = 80;
 
 interface Props {
-  embedded?: Targets['embedded'];
   messages: ChatMessage[];
   isTyping: boolean;
   error: string | null;
@@ -32,7 +29,6 @@ interface Props {
 }
 
 export function AssistantMessageList({
-  embedded,
   messages,
   isTyping,
   error,
@@ -173,7 +169,7 @@ export function AssistantMessageList({
     <div
       style={{
         position: 'absolute',
-        bottom: embedded ? '100%' : 8,
+        bottom: 8,
         left: '50%',
         transform: 'translateX(-50%)',
       }}
@@ -204,7 +200,7 @@ export function AssistantMessageList({
         style={{
           flex: 1,
           overflowY: 'auto',
-          padding: '12px 12px calc(12px + var(--assistant-input-overlap, 0px))',
+          padding: 12,
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
@@ -246,7 +242,7 @@ export function AssistantMessageList({
           />
         )}
       </div>
-      {embedded && jump ? createPortal(jump, embedded.input) : jump}
+      {jump}
     </div>
   );
 }

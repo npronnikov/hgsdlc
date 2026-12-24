@@ -14,6 +14,23 @@ class SecretTextTest {
     }
 
     @Test
+    void masksDoubledApostrophesInSingleQuotedYaml() {
+        var text = "password: 'fake''tail' done";
+        assertThat(SecretText.redact(text)).isEqualTo("[REDACTED:password] done");
+        assertThat(SecretText.redactOutput(text)).isEqualTo("[REDACTED:password] done");
+    }
+
+    @Test
+    void masksPlainYamlAndUrlUserInfoWithoutDroppingTheHost() {
+        var mask = new SecretText.OutputMask();
+        mask.text("password:\n");
+        assertThat(mask.copy().text("  fake phrase tail\ndone")).isEqualTo("[REDACTED:password]\ndone");
+        var text = "password: fake phrase tail\r\n  continued\nclone https://demo:fake@example.invalid/path";
+        assertThat(SecretText.redactOutput(text))
+                .isEqualTo("[REDACTED:password]\r\n[REDACTED:password]\nclone https://[REDACTED]@example.invalid/path");
+    }
+
+    @Test
     void masksLiteralAndFoldedYamlToTheNextUnindentedLine() {
         var text = "password: |-\n  test string\n  second line\napi_token: >\r\n  quoted\r\ndone";
         assertThat(SecretText.redactOutput(text)).doesNotContain("test", "second", "quoted").endsWith("\r\ndone");

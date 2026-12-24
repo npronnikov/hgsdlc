@@ -193,6 +193,7 @@ export interface NormalizedStepSummary {
 
 /** Props NodeDetailPanel. */
 export interface NodeDetailPanelProps {
+  canOperate?: boolean;
   onReadError?: (error: unknown) => void;
   nodeModel?: NodeModelLike | null;
   nodeExecution?: NodeExecutionLike | null;

@@ -6,7 +6,6 @@ import { normalizeModelOptions, normalizeSessionOptions } from '@domains/runtime
 import type { AssistantMode } from '../hooks/useAssistantMode';
 
 interface Props {
-  compact?: boolean;
   mode: AssistantMode;
   model: string;
   modelOptions: ChatModelOption[];
@@ -23,7 +22,6 @@ interface Props {
 // Selector row: model always shown (gate: run session models; chat: conversation agent
 // session models); session only in gate mode. Switching retargets the next question only.
 export function AssistantToolbar({
-  compact,
   mode,
   model,
   modelOptions,
@@ -42,13 +40,12 @@ export function AssistantToolbar({
   const selectDisabled = disabled || !selectorsReady;
 
   return (
-    <div className={compact ? 'simple-models' : undefined} style={compact ? undefined : { padding: '8px 12px', borderTop: `1px solid ${token.colorBorderSecondary}` }}>
+    <div style={{ padding: '8px 12px', borderTop: `1px solid ${token.colorBorderSecondary}` }}>
       <div style={{ display: 'flex', gap: 8 }}>
         {isGate && (
           <Select
             allowClear={dedicatedSession}
             showSearch
-            variant={compact ? 'borderless' : undefined}
             aria-label={t('assistant.session_placeholder')}
             data-testid={TESTIDS.assistant.sessionSelect}
             value={session || undefined}
@@ -64,7 +61,6 @@ export function AssistantToolbar({
         <Select
           allowClear={isGate}
           showSearch
-          variant={compact ? 'borderless' : undefined}
           aria-label={t('assistant.default_model')}
           data-testid={TESTIDS.assistant.modelSelect}
           value={model || undefined}

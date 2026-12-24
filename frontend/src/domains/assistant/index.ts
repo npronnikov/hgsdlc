@@ -1,6 +1,4 @@
-export { useAssistantSplit } from './hooks/useAssistantSplit';
-export { AssistantSidebar } from './ui/AssistantSidebar';
-export { useEmbeddedChat } from './hooks/embeddedChat';
+export { useRunAssistant } from './hooks/useRunAssistant';
 export { AssistantOverlay } from './ui';
 // Live Flow-Editor snapshot store: the editor domain publishes its unsaved
 // state here so the assistant can inline it (P1-4). Re-exported from the barrel

@@ -66,6 +66,15 @@ class LogSnapshotTest {
     }
 
     @Test
+    void masksUrlUserInfoAndPlainYamlInTailAndFullLog() throws IOException {
+        chunks("https://demo:fake@example.invalid/path\r\npassword: 'fake''tail'\npassword: fake phrase tail", 1);
+        for (boolean tail : List.of(true, false)) {
+            var result = new LogSnapshot.Cache().read(workspace, file, true, tail, 0, UnaryOperator.identity());
+            assertThat(result.content()).isEqualTo("https://[REDACTED]@example.invalid/path\r\n[REDACTED:password]\n[REDACTED:password]");
+        }
+    }
+
+    @Test
     void masksSplitHeaderAndUnfinishedEscapedFieldInTailAndFullLog() throws IOException {
         chunks("header: Authorization:\n  Basic\nEXAMPLE\nOk\n{\\\"token\\\":\\\"EXAMPLE", 1);
         for (boolean tail : List.of(true, false)) {

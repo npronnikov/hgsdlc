@@ -2,8 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Button, theme } from 'antd';
 import { Link } from 'react-router-dom';
-import { CommentOutlined, FileTextOutlined, SafetyOutlined, StopOutlined, CodeOutlined, ReloadOutlined, CheckCircleFilled, CloseCircleFilled, DownOutlined, ExpandOutlined, CompressOutlined, UpOutlined, BranchesOutlined, LoadingOutlined } from '@ant-design/icons';
-import { AssistantSidebar, type useEmbeddedChat } from '@domains/assistant';
+import { FileTextOutlined, SafetyOutlined, StopOutlined, CodeOutlined, ReloadOutlined, CheckCircleFilled, CloseCircleFilled, DownOutlined, ExpandOutlined, CompressOutlined, UpOutlined, BranchesOutlined, LoadingOutlined } from '@ant-design/icons';
 import { publication, CopyOutput, ExternalGatePanel, RunElapsed, usePrStates, type RunLike } from '@domains/runtime/run-detail';
 import { resolveRunType, formatDate, displayUserName } from '@domains/runtime/lib';
 import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
@@ -12,14 +11,12 @@ import type { useDiagnosis } from '../hooks/useSimpleRun';
 import { cause, confirmedCause, doneSteps, failureLine, lengthFailure, nodeTitle, type Attempt, type RunAction } from '../model/simpleRun';
 import { SimpleLog, type LogView } from './SimpleLog';
 import { useSimpleFeed } from '../hooks/useSimpleFeed';
-import { useSimpleSplit } from '../hooks/useSimpleSplit';
 import './simpleRun.css';
 
 const RECENT_STEPS = 5;
 
 interface Props {
-  username?: string;
-  chat?: ReturnType<typeof useEmbeddedChat>;
+  onFullscreenChange?: (fullscreen: boolean) => void;
   active: boolean;
   run: RunLike;
   project: string;
@@ -36,10 +33,11 @@ interface Props {
   primary?: RunAction;
   editorAvailable?: boolean;
   onAction: (key: string) => void;
+  canOperate?: boolean;
   onDenied?: (error: unknown) => void;
 }
 
-function Task({ run, project, children }: React.PropsWithChildren<Pick<Props, 'run' | 'project'>>) {
+function Task({ run, project }: Pick<Props, 'run' | 'project'>) {
   const { t } = useTranslation();
   const [more, setMore] = useState(false);
   const [full, setFull] = useState(false);
@@ -61,7 +59,6 @@ function Task({ run, project, children }: React.PropsWithChildren<Pick<Props, 'r
       <FileTextOutlined /><strong>{t('runInfo.userRequest')}</strong>{run.feature_request_preview && ' · ' + t('simpleRun.preview')}
       <CopyOutput text={task} disabled={run.feature_request_preview} label={t('runInfo.copyFullUserRequest')} compact />
       <div className="simple-spacer" />
-      {children}
       <Button type="text" size="small" data-testid="simple-params" aria-expanded={more} onClick={() => setMore(!more)}>
         {t('simpleRun.parameters')}{more ? <UpOutlined /> : <DownOutlined />}
       </Button>
@@ -176,16 +173,10 @@ function Failure({ run, diagnosis, nodes, primary, onAction }: Props) {
 }
 
 export function SimpleRun(props: Props) {
-  const { run, nodes, project, active, gate, code, attach, toggleCode, staleSince } = props;
+  const { run, nodes, project, active, gate, code, attach, toggleCode, staleSince, onFullscreenChange } = props;
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const [large, setLarge] = useState(false);
-  const layout = useSimpleSplit(props.username, props.gateVisible);
-  const split = layout.wide && !!props.chat && !layout.hidden && !large;
-  const chatToggle = useRef<HTMLButtonElement>(null);
-  const chatId = useId();
-  const statusId = useId();
-  const toggleLabel = t(layout.hidden ? 'simpleRun.showChat' : 'simpleRun.hideChat');
   const [logView, setLogView] = useState<LogView>('tail');
   const [showAllSteps, setShowAllSteps] = useState(false);
   const stepsId = useId();
@@ -212,6 +203,7 @@ export function SimpleRun(props: Props) {
   useLayoutEffect(() => {
     if (!large) return;
     if (!active || !gate || !panelOpen) { setLarge(false); return; }
+    onFullscreenChange?.(true);
     const exit = () => setLarge(false);
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) exit(); };
     const nativeExit = () => { if (!document.fullscreenElement && nativeScreen.current) exit(); };
@@ -221,6 +213,7 @@ export function SimpleRun(props: Props) {
     if (panel) panel.scrollTop = 0;
     const trigger = expand.current;
     return () => {
+      onFullscreenChange?.(false);
       window.removeEventListener('keydown', key);
       document.removeEventListener('fullscreenchange', nativeExit);
       if (nativeScreen.current && document.fullscreenElement === document.documentElement) {
@@ -230,7 +223,7 @@ export function SimpleRun(props: Props) {
       if (panel) panel.scrollTop = position.current;
       trigger?.focus({ preventScroll: true });
     };
-  }, [large, active, gate, panelOpen, feed]);
+  }, [large, active, gate, panelOpen, feed, onFullscreenChange]);
   const status = run.status || '';
   const current = props.nodesStale ? undefined : nodes.filter(n => n.current_line !== false && n.node_id === run.current_node_id)
     .sort((a, b) => (b.attempt_no ?? 0) - (a.attempt_no ?? 0))[0];
@@ -277,24 +270,17 @@ export function SimpleRun(props: Props) {
       {t(large ? 'simpleRun.exit' : 'simpleRun.full')}
     </Button>}
   </div>;
-  return <div hidden={!active} ref={layout.root}
-    className={'simple-run' + (panelOpen ? ' is-wide' : '') + (large ? ' is-large' : '')
-      + (split ? ' is-split' : '') + (layout.hidden ? ' chat-hidden' : '')}
+  return <div hidden={!active}
+    className={'simple-run' + (panelOpen ? ' is-wide' : '') + (large ? ' is-large' : '')}
     data-testid="simple-run"
-    style={{ '--form-width': layout.centeredWidth,
+    style={{
       '--paper': token.colorBgContainer, '--soft': token.colorFillQuaternary, '--edge': token.colorBorderSecondary,
       '--ink': token.colorText, '--dim': token.colorTextSecondary, '--good': token.colorSuccess,
       '--bad': token.colorError, '--info': token.colorInfo, '--warn': token.colorWarning } as React.CSSProperties}>
     <div hidden={large} className="simple-pin">
-      <Task run={run} project={project}>
-        {props.chat && <Button ref={chatToggle} type="text" size="small" data-testid="simple-toggle-chat"
-          aria-label={toggleLabel} title={toggleLabel} aria-expanded={!layout.hidden}
-          aria-controls={chatId} icon={<CommentOutlined />} onClick={layout.toggle}>
-          <span className="simple-chat-label">{toggleLabel}</span>
-        </Button>}
-      </Task>
+      <Task run={run} project={project} />
     </div>
-    <div className="simple-feed" id={statusId} ref={feed} data-testid="simple-feed">
+    <div className="simple-feed" ref={feed} data-testid="simple-feed">
       <div className="simple-column" ref={column}>
         {staleSince != null && <Alert type="warning" message={t('simpleRun.stale', { time: new Date(staleSince).toLocaleTimeString() })} />}
         {gate && panelOpen ? <div className="simple-row simple-gate-head">
@@ -330,7 +316,7 @@ export function SimpleRun(props: Props) {
                 ai={current.node_kind?.toLowerCase() === 'ai'} active={active} view={logView} onViewChange={setLogView} />}
           </section>
           {status === 'waiting_external_gate' && current?.node_execution_id &&
-            <ExternalGatePanel onReadError={props.onDenied} visible={active} copyLog runId={run.run_id} nodeExecutionId={current.node_execution_id} active={active} />}
+            <ExternalGatePanel canOperate={props.canOperate} onReadError={props.onDenied} visible={active} copyLog runId={run.run_id} nodeExecutionId={current.node_execution_id} active={active} />}
         </>}
         {showPublication && <Publication run={run} active={active} onDenied={props.onDenied} />}
         {!gate && (canShowCode ? <Button icon={<CodeOutlined />} onClick={toggleCode} aria-expanded={code}>
@@ -339,15 +325,5 @@ export function SimpleRun(props: Props) {
         <div className="simple-workbench" data-testid="simple-workbench" hidden={!panelOpen} ref={active ? attach : undefined} />
       </div>
     </div>
-    {active && props.chat && (
-      <AssistantSidebar simple id={chatId} controls={statusId} layout={layout} hidden={large || layout.hidden}
-        onClose={() => {
-          layout.toggle();
-          chatToggle.current?.focus({ preventScroll: true });
-        }}>
-        <div ref={props.chat.history} className="simple-history" />
-        <div ref={props.chat.dock} className="simple-dock" />
-      </AssistantSidebar>
-    )}
   </div>;
 }

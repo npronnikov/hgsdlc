@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { RunLike } from '@domains/runtime/run-detail';
 import { ThemeModeProvider } from '@shared/index';
@@ -82,6 +82,40 @@ describe('Simple run summary', () => {
     fireEvent.click(screen.getByTestId('simple-tail'));
     expect(screen.getByTestId('simple-line')).toHaveTextContent('output-next');
     expect(summary).not.toHaveTextContent('output-first');
+  });
+
+  it('updates the count and copies a late log while collapsed on a new attempt', async () => {
+    const step = (id: string) => <ThemeModeProvider>
+      {view('running', { current_node_id: id }, undefined, false, [
+        { node_execution_id: id, node_id: id, node_kind: 'command', status: 'running', attempt_no: 1 },
+      ])}
+    </ThemeModeProvider>;
+    const writeText = vi.fn();
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    vi.useFakeTimers();
+    try {
+      let lines = 0;
+      vi.mocked(readSnapshot).mockImplementation(async (_, attempt) => ({
+        content: attempt === 'first' ? 'old' : 'latest\n'.repeat(lines),
+        offset: 10, lines: attempt === 'first' ? 1 : lines, running: true,
+      }));
+      const { rerender } = render(step('first'));
+      fireEvent.click(screen.getByTestId('simple-collapse'));
+      rerender(step('next'));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      const copy = screen.getByRole('button', { name: 'Copy all stdout' });
+      expect(copy).toBeDisabled();
+      for (lines of [1, 2]) {
+        await act(() => vi.advanceTimersByTimeAsync(2500));
+        expect(screen.getByTestId('simple-log')).toHaveTextContent('Log lines · ' + lines);
+        expect(screen.queryByTestId('simple-line')).toBeNull();
+      }
+      await act(async () => { fireEvent.click(copy); });
+      expect(writeText).toHaveBeenCalledWith('latest\nlatest\n');
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each(['running', 'waiting_gate'])('places the current node below completed results in %s', status => {

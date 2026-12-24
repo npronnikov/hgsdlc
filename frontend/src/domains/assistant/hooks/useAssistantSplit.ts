@@ -1,34 +1,26 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 
 const DIVIDER = 14;
-// The app frame also includes the navigation menu. Simple Run only splits its content.
-const limits = {
-  app: { splitAt: 960, minPage: 600, minChat: 320 },
-  simple: { splitAt: 820, minPage: 360, minChat: 240 },
-};
-const defaults = { ratio: 0.7, hidden: false };
+const SPLIT_AT = 960;
+const MIN_PAGE = 600;
+const MIN_CHAT = 320;
+const DEFAULT_RATIO = 0.7;
 
-function readLayout(key: string): typeof defaults {
+function readRatio(key: string): number {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
-    if (typeof saved?.hidden === 'boolean' && typeof saved.ratio === 'number' && Number.isFinite(saved.ratio)
-      && saved.ratio > 0 && saved.ratio < 1) {
-      return { ratio: saved.ratio, hidden: saved.hidden };
-    }
+    const ratio = JSON.parse(localStorage.getItem(key) ?? 'null')?.ratio;
+    if (typeof ratio === 'number' && ratio > 0 && ratio < 1) return ratio;
   } catch { /* Storage may be disabled. */ }
-  return defaults;
+  return DEFAULT_RATIO;
 }
 
-export function useAssistantSplit(username?: string, mode: keyof typeof limits = 'app') {
-  const { splitAt, minPage, minChat } = limits[mode];
-  const prefix = mode === 'simple' ? 'hgsdlc.simple-run.layout.' : 'hgsdlc.assistant.layout.';
-  const key = prefix + (username ?? '');
-  const [stored, setStored] = useState(() => ({ key, layout: readLayout(key) }));
-  if (key !== stored.key) setStored({ key, layout: readLayout(key) });
-  const { layout } = stored;
+export function useAssistantSplit(username?: string) {
+  const key = 'hgsdlc.assistant.layout.' + (username ?? '');
+  const [stored, setStored] = useState(() => ({ key, ratio: readRatio(key) }));
+  if (key !== stored.key) setStored({ key, ratio: readRatio(key) });
   const root = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const wide = !width || width >= splitAt;
+  const wide = !width || width >= SPLIT_AT;
   const drag = useRef<{ id: number; x: number; start: number }>();
   const [preview, setPreview] = useState<number>();
 
@@ -44,17 +36,17 @@ export function useAssistantSplit(username?: string, mode: keyof typeof limits =
     return () => observer.disconnect();
   }, []);
 
-  const available = Math.max(minPage + minChat, width - DIVIDER);
-  const limit = (px: number) => Math.max(minPage, Math.min(available - minChat, px));
-  const left = limit(preview ?? Math.round(available * layout.ratio));
-  const save = (next: typeof layout) => {
-    setStored({ key, layout: next });
+  const available = Math.max(MIN_PAGE + MIN_CHAT, width - DIVIDER);
+  const limit = (px: number) => Math.max(MIN_PAGE, Math.min(available - MIN_CHAT, px));
+  const left = limit(preview ?? Math.round(available * stored.ratio));
+  const save = (ratio: number) => {
+    setStored({ key, ratio });
     try {
-      localStorage.setItem(key, JSON.stringify(next));
+      localStorage.setItem(key, JSON.stringify({ ratio }));
     } catch { /* Keep the choice in memory. */ }
   };
-  const resize = (px: number) => save({ ...layout, ratio: limit(px) / available });
-  const reset = () => save({ ...layout, ratio: defaults.ratio });
+  const resize = (px: number) => save(limit(px) / available);
+  const reset = () => save(DEFAULT_RATIO);
   const cancel = () => {
     drag.current = undefined;
     setPreview(undefined);
@@ -62,8 +54,8 @@ export function useAssistantSplit(username?: string, mode: keyof typeof limits =
   useLayoutEffect(cancel, [width, key]);
 
   const separator = {
-    'aria-valuemin': Math.round(100 * minPage / available),
-    'aria-valuemax': Math.round(100 * (available - minChat) / available),
+    'aria-valuemin': Math.round(100 * MIN_PAGE / available),
+    'aria-valuemax': Math.round(100 * (available - MIN_CHAT) / available),
     'aria-valuenow': Math.round(100 * left / available),
     onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
       if (event.button !== 0 || !event.isPrimary) return;
@@ -87,8 +79,8 @@ export function useAssistantSplit(username?: string, mode: keyof typeof limits =
       switch (event.key) {
         case 'ArrowLeft': resize(left - 24); break;
         case 'ArrowRight': resize(left + 24); break;
-        case 'Home': resize(minPage); break;
-        case 'End': resize(available - minChat); break;
+        case 'Home': resize(MIN_PAGE); break;
+        case 'End': resize(available - MIN_CHAT); break;
         case 'Enter': reset(); break;
         default: return;
       }
@@ -99,8 +91,5 @@ export function useAssistantSplit(username?: string, mode: keyof typeof limits =
     root, wide, separator,
     dividerWidth: DIVIDER,
     chatWidth: available - left,
-    centeredWidth: Math.round(width * defaults.ratio) + 'px',
-    hidden: layout.hidden,
-    toggle: () => save({ ...layout, hidden: !layout.hidden }),
   };
 }

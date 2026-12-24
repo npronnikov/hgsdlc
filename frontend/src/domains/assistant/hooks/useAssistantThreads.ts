@@ -226,6 +226,8 @@ export function useAssistantThreads({
   contextKeyRef.current = contextKey;
   const activeConversationIdRef = useRef(activeConversationId);
   activeConversationIdRef.current = activeConversationId;
+  const conversationsRef = useRef(conversations);
+  conversationsRef.current = conversations;
   const listFilterRef = useRef('');
   listFilterRef.current = scope === 'context' && contextKey ? contextKey : '';
   // ───────── CHAT mode: load the conversation list (context-filtered in scope 'context') ─────────
@@ -572,6 +574,7 @@ export function useAssistantThreads({
     setIsTyping(false);
     setError(null);
     const targetId = activeConversationId;
+    const filter = listFilterRef.current;
     const signal = lifetime.current?.signal;
     try {
       await deleteConversation(targetId, signal);
@@ -579,7 +582,9 @@ export function useAssistantThreads({
     } catch (e) {
       if (signal?.aborted) return false;
       if (!isAbort(e)) {
-        setError(t('assistant.failedToDeleteConversation'));
+        if (activeConversationIdRef.current === targetId && filter === listFilterRef.current) {
+          setError(t('assistant.failedToDeleteConversation'));
+        }
         // Delete failed: conversation still exists server-side and in the list.
         return false;
       }
@@ -587,12 +592,14 @@ export function useAssistantThreads({
     }
     threadsRef.current.delete(targetId);
     messageCursorsRef.current.delete(targetId);
-    const remaining = conversations.filter((c) => c.id !== targetId);
-    setConversations(remaining);
-    const next = remaining[0];
-    setActiveConversationId(next ? next.id : null);
+    modelPickRef.current.delete(targetId);
+    setConversations(current => current.filter(c => c.id !== targetId));
+    if (activeConversationIdRef.current === targetId) {
+      const next = filter === listFilterRef.current ? conversationsRef.current.find(c => c.id !== targetId) : null;
+      setActiveConversationId(next?.id ?? null);
+    }
     return true;
-  }, [mode, activeConversationId, conversations, abortRef, threadsRef, setActiveConversationId, setIsTyping, setError, t]);
+  }, [mode, activeConversationId, abortRef, threadsRef, setActiveConversationId, setIsTyping, setError, t]);
 
   // Owner-checked rename; updates the local list in place. Returns true on success.
   const renameConversation = useCallback(

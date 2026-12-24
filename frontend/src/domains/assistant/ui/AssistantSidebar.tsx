@@ -9,32 +9,29 @@ import './assistantOverlay.css';
 type Props = PropsWithChildren<{
   layout: Pick<ReturnType<typeof useAssistantSplit>, 'wide' | 'chatWidth' | 'dividerWidth' | 'separator'>;
   controls: string;
-  id?: string;
-  simple?: boolean;
-  hidden?: boolean;
   actions?: ReactNode;
   onClose: () => void;
 }>;
 
-export function AssistantSidebar({ layout, controls, id, simple, hidden, actions, children, onClose }: Props) {
+export function AssistantSidebar({ layout, controls, actions, children, onClose }: Props) {
   const { t } = useTranslation();
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const el = panel.current;
-    if (!hidden && !layout.wide && el && !el.contains(document.activeElement)) {
+    if (!layout.wide && el && !el.contains(document.activeElement)) {
       el.focus({ preventScroll: true });
     }
-  }, [hidden, layout.wide]);
+  }, [layout.wide]);
 
   return <>
-    {!hidden && layout.wide && (
+    {layout.wide && (
       <div role="separator" aria-orientation="vertical" aria-controls={controls} tabIndex={0}
         aria-label={t('assistant.resizeChat')} title={t('assistant.resizeHint')}
         className="assistant-divider" style={{ width: layout.dividerWidth }}
-        data-testid={simple ? 'simple-divider' : TESTIDS.assistant.divider} {...layout.separator} />
+        data-testid={TESTIDS.assistant.divider} {...layout.separator} />
     )}
-    <aside ref={panel} id={id} hidden={hidden} tabIndex={-1}
-      className={'assistant-sidebar' + (simple ? ' simple-chat' : '') + (layout.wide ? '' : ' is-overlay')}
+    <aside ref={panel} tabIndex={-1}
+      className={'assistant-sidebar' + (layout.wide ? '' : ' is-overlay')}
       aria-label={t('assistant.title')} data-testid={TESTIDS.assistant.window}
       style={{ width: layout.wide ? layout.chatWidth : undefined }}>
       <header className="assistant-heading">

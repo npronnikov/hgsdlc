@@ -93,6 +93,22 @@ describe('useLaunchProfileSearch', () => {
     vi.useRealTimers();
   });
 
+  it('retries a failed project list on new input and then filters locally', async () => {
+    const fetch = vi.mocked(fetchProjectLaunchProfiles).mockReset()
+      .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([profile()]);
+    const { result } = renderHook(() => useLaunchProfileSearch('proj-1'));
+    act(() => result.current.setOpen(true));
+    await flushMicrotasks();
+    expect(result.current.status).toBe('error');
+    act(() => result.current.setSearchText('ночн'));
+    await flushMicrotasks();
+    expect(result.current.results).toEqual([profile()]);
+    act(() => result.current.setSearchText('other'));
+    expect(result.current.results).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenLastCalledWith('proj-1');
+  });
+
   it('starts idle without any request', () => {
     const { result } = renderHook(() => useLaunchProfileSearch());
 
@@ -348,7 +364,7 @@ describe('useLaunchProfileSearch', () => {
 });
 
 it('filters all project configurations locally and rejects stale scopes', async () => {
-  const projectList = vi.mocked(fetchProjectLaunchProfiles);
+  const projectList = vi.mocked(fetchProjectLaunchProfiles).mockReset();
   const profiles = Array.from({ length: 25 }, (_, i) => profile({ id: String(i), name: 'Profile ' + i }));
   projectList.mockResolvedValueOnce(profiles);
   const { result, rerender } = renderHook((project: string) => useLaunchProfileSearch(project), { initialProps: 'a' });

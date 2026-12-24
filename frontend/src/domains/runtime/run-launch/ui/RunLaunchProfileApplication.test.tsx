@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   projects: vi.fn(), flows: vi.fn(), details: vi.fn(), list: vi.fn(),
   launch: vi.fn(), shortcut: vi.fn(), save: vi.fn(), listProject: vi.fn(),
   vm: null as unknown as UseRunLaunchResult,
+  loadModes: vi.fn(), prefill: vi.fn(),
   modes: [
     { value: 'branch', label: 'Branch', enabled: true },
     { value: 'pr', label: 'PR', enabled: true },
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../api', async () => ({
   ...(await vi.importActual('../api')),
+  fetchRunLaunchParams: mocks.prefill,
   fetchProjects: mocks.projects, fetchFlows: mocks.flows, fetchFlowDetails: mocks.details,
   fetchRuntimeSettings: vi.fn(async () => ({ coding_agent: 'claude' })),
 }));
@@ -29,8 +31,8 @@ vi.mock('../api/launchProfilesApi', async () => ({
   fetchProjectLaunchProfiles: mocks.listProject, saveProjectLaunchProfile: mocks.save,
 }));
 vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: ReactNode }) => <>{children}</> }));
-vi.mock('@shared/index', async () => ({
-  ...(await vi.importActual('@shared/index')), usePublishModes: () => mocks.modes,
+vi.mock('@shared/api/request', async () => ({
+  ...(await vi.importActual('@shared/api/request')), apiRequest: mocks.loadModes,
 }));
 vi.mock('../hooks/useRunModelPreflight', () => ({ useRunModelPreflight: () => ({ ready: true, data: null, retry: vi.fn() }) }));
 vi.mock('../hooks/useMcpPreflight', () => ({ useMcpPreflight: () => ({
@@ -47,7 +49,7 @@ vi.mock('../hooks', async () => ({
   }),
 }));
 vi.mock('./TaskSection', () => ({ TaskSection: () => <Form.Item name="feature_request"><Input aria-label="Task" /></Form.Item> }));
-vi.mock('./ParamsSection', () => ({ AttachmentField: () => null, ParamsSection: () => <><Form.Item name="publish_mode"><Input /></Form.Item><Form.Item name="gate_mode"><Input /></Form.Item><Form.Item name="ai_session_mode"><Input /></Form.Item></> }));
+vi.mock('./ParamsSection', async () => ({ ...(await vi.importActual('./ParamsSection')), ParamsSection: () => <><Form.Item name="publish_mode"><Input /></Form.Item><Form.Item name="gate_mode"><Input /></Form.Item><Form.Item name="ai_session_mode"><Input /></Form.Item></> }));
 vi.mock('./RunModelSection', () => ({ RunModelSection: () => null }));
 vi.mock('./ExternalGateSection', async () => ({ ...(await vi.importActual('./ExternalGateSection')), ExternalGateSection: () => null }));
 vi.mock('./ReviewSection', () => ({ ReviewSection: ({ vm }: { vm: UseRunLaunchResult }) => { mocks.vm = vm; return null; } }));
@@ -77,8 +79,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function mount(mode: 'simple' | 'classic' = 'classic') {
-  render(<MemoryRouter><RunViewContext.Provider value={mode}><RunLaunchPage /></RunViewContext.Provider></MemoryRouter>);
+async function mount(mode: 'simple' | 'classic' = 'classic', path = '/run-launch') {
+  render(<MemoryRouter initialEntries={[path]}><RunViewContext.Provider value={mode}><RunLaunchPage /></RunViewContext.Provider></MemoryRouter>);
   await waitFor(() => expect(mocks.vm.projects).toHaveLength(2));
   fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'Keep this draft' } });
 }
@@ -96,6 +98,8 @@ async function loadInitialFlow() {
 
 describe('launch profile application with the real form state', () => {
   beforeEach(() => {
+    mocks.prefill.mockReset();
+    mocks.loadModes.mockReset().mockResolvedValue({ options: mocks.modes });
     mocks.launch.mockReset();
     mocks.shortcut.mockReset();
     mocks.save.mockReset().mockResolvedValue(profile('saved'));
@@ -107,6 +111,58 @@ describe('launch profile application with the real form state', () => {
     mocks.flows.mockResolvedValue([flow]);
     mocks.details.mockReset().mockResolvedValue(flow);
     mocks.list.mockReset().mockResolvedValue([profile('first'), profile('other-project', PROJECT_B), profile('missing-flow', PROJECT_B, 'removed@1.0')]);
+  });
+
+  it.each(['simple', 'classic'] as const)('leaves an inaccessible linked project unset in %s mode', async mode => {
+    await mount(mode, '/run-launch?projectId=unavailable');
+    expect(mocks.vm.selectedProjectId).toBeNull();
+    expect(mocks.vm.form.getFieldValue('project_id')).toBeUndefined();
+    expect(screen.getByText('The linked project is unavailable. Select another project.')).toBeVisible();
+    expect(screen.getByTestId('launch-run')).toBeDisabled();
+  });
+
+  it.each([true, false])('keeps new files and preloads retry settings while flow details load (edited task: %s)', async edited => {
+    const pending = deferred<typeof flow>();
+    mocks.prefill.mockResolvedValue({
+      run_id: 'previous', project_id: PROJECT_A, flow_canonical_name: flow.canonical_name,
+      flow_id: flow.flow_id, feature_request: 'Original task', publish_mode: 'pr', env: { TEAM: 'core' },
+      repository_aliases: ['main'], repository_branch_overrides: { main: 'develop' },
+      repository_alias_mapping: { src: 'main' }, user_files: ['prior.txt'],
+    });
+    mocks.details.mockReturnValue(pending.promise);
+    render(<MemoryRouter initialEntries={['/run-launch?retryRunId=previous']}>
+      <RunViewContext.Provider value="simple"><RunLaunchPage /></RunViewContext.Provider>
+    </MemoryRouter>);
+    await waitFor(() => expect(mocks.vm.launchConfig.loading).toBe(true));
+    if (edited) fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'New task' } });
+    fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [new File(['ok'], 'new.txt')] } });
+    await waitFor(() => expect(mocks.vm.form.getFieldValue('user_files')).toHaveLength(1));
+    await act(async () => pending.resolve(flow));
+    await waitFor(() => expect(mocks.vm.form.getFieldsValue(true)).toMatchObject({
+      feature_request: edited ? 'New task' : 'Original task',
+      user_files: [{ name: 'new.txt' }], prev_user_files: ['prior.txt'], env: { TEAM: 'core' },
+      repository_branch_overrides: { main: 'develop' }, publish_mode: 'pr',
+    }));
+    expect(mocks.vm.repositoryAliasMapping).toEqual({ src: 'main' });
+  });
+
+  it('ignores a delayed retry response after editing the task and choosing a different profile', async () => {
+    const source = { ...flow, flow_id: 'old', canonical_name: 'old@1.0' };
+    mocks.flows.mockResolvedValue([flow, source]);
+    const pending = deferred<unknown>();
+    mocks.prefill.mockReturnValue(pending.promise);
+    await mount('classic', '/run-launch?retryRunId=previous');
+    expect(mocks.prefill).toHaveBeenCalledWith('previous');
+    await choose('other-project');
+    await waitFor(() => expect(mocks.vm.form.getFieldValue('publish_mode')).toBe('pr'));
+    await act(async () => pending.resolve({
+      run_id: 'previous', project_id: PROJECT_A, flow_canonical_name: source.canonical_name,
+      flow_id: source.flow_id, feature_request: 'Old draft', publish_mode: 'branch',
+    }));
+    expect(mocks.vm.selectedProjectId).toBe(PROJECT_B);
+    expect(mocks.vm.selectedFlowId).toBe(flow.flow_id);
+    expect(screen.getByLabelText('Task')).toHaveValue('Keep this draft');
+    expect(document.querySelector('.run-launch-profile-search .ant-select-selection-item')).toHaveTextContent('other-project');
   });
 
   it('retains the task, selected profile and registered overrides across compact and full layouts', async () => {
@@ -128,7 +184,33 @@ describe('launch profile application with the real form state', () => {
     expect(screen.getByLabelText('Task')).toHaveValue('Keep this draft');
     expect(document.querySelector('.launch-summary')).toHaveTextContent('release');
     expect(document.querySelector('.launch-summary strong')).toBeTruthy();
+    toggle();
+    act(() => mocks.vm.setBranchOverridesOpen(() => true));
+    fireEvent.change(document.querySelector('#repository_branch_overrides_main')!, { target: { value: '' } });
+    toggle();
+    expect(document.querySelector('.launch-summary strong')).toBeNull();
     expect(document.querySelectorAll('form')).toHaveLength(1);
+  });
+
+  it('focuses an editable mapping field when the compact form requires alias mapping', async () => {
+    const multi = { ...flow, multirepository: true,
+      flow_yaml: 'multirepository: true\nnodes: [{id: work, execution_context: [{scope: project, path: "src:file"}, {scope: project, path: "docs:file"}]}]' };
+    mocks.flows.mockResolvedValue([multi]);
+    mocks.details.mockResolvedValue(multi);
+    mocks.listProject.mockResolvedValue([profile('compact')]);
+    await mount('simple');
+    await choose('compact');
+    await waitFor(() => expect(mocks.vm.repositoryMappingState?.launchable).toBe(true));
+    const alias = mocks.vm.repositoryMappingState!.effectiveMapping.src;
+    expect(alias).toBeTruthy();
+    act(() => mocks.vm.handleFlowAliasMappingChange(alias!, ''));
+    await waitFor(() => expect(mocks.vm.repositoryMappingState?.launchable).toBe(false));
+    expect(document.querySelector('.launch-summary strong')).toBeTruthy();
+    fireEvent.click(document.querySelector('.launch-issue button')!);
+    await waitFor(() => expect(document.querySelector('.run-launch-alias-mapping-fields input:enabled')).toHaveFocus());
+    act(() => mocks.vm.handleFlowAliasMappingChange(alias!, 'src'));
+    fireEvent.click(screen.getByTestId('launch-parameters'));
+    expect(document.querySelector('.launch-summary strong')).toBeNull();
   });
 
   it('waits for initial flow loading before applying and labelling the profile', async () => {
@@ -194,6 +276,32 @@ describe('launch profile application with the real form state', () => {
     expect(mocks.vm.launchConfig.projectId).toBe(PROJECT_B);
     expect(mocks.vm.form.getFieldValue('flow_repository_alias')).toBe('main');
     expect(document.querySelector('.run-launch-profile-search .ant-select-selection-item')).toHaveTextContent('other-project');
+  });
+
+  it.each(['classic', 'simple'] as const)('retries failed publication modes without losing the %s draft', async mode => {
+    const pending = deferred<{ options: typeof mocks.modes }>();
+    mocks.loadModes.mockImplementation(async (path: string) =>
+      path.includes(PROJECT_A) ? pending.promise : { options: mocks.modes });
+    mocks.listProject.mockResolvedValue([profile('first')]);
+    await mount(mode);
+    await choose('first');
+    await waitFor(() => expect(mocks.vm.form.getFieldValue('publish_mode')).toBe('pr'));
+    const launch = screen.getByTestId('launch-run');
+    const expectBlocked = () => {
+      expect(launch).toBeDisabled();
+      fireEvent.keyDown(screen.getByLabelText('Task'), { key: 'Enter', ctrlKey: true });
+      expect(mocks.shortcut).not.toHaveBeenCalled();
+    };
+    expectBlocked();
+    expect(screen.getByText('Loading publication modes…')).toBeVisible();
+    await act(async () => { pending.reject(new Error('offline')); });
+    expectBlocked();
+    expect(screen.getByText('Could not load publication modes.')).toBeVisible();
+    mocks.loadModes.mockResolvedValue({ options: mocks.modes });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(launch).toBeEnabled());
+    expect(screen.getByLabelText('Task')).toHaveValue('Keep this draft');
+    expect(mocks.vm.form.getFieldValue('publish_mode')).toBe('pr');
   });
 
   it('blocks launch, shortcuts and saving until the profile is applied', async () => {

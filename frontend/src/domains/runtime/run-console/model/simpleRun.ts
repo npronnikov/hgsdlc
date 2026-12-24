@@ -66,7 +66,7 @@ export function confirmedCause(code: string | null | undefined, text: string) {
   if (code === 'NODE_VALIDATION_FAILED') {
     return /Required produced artifact missing\b/i.test(text) ? 'missingOutput' : 'validation';
   }
-  if (code === 'MISSING_EXECUTION_CONTEXT') return /glob matched multiple/i.test(text) ? 'ambiguous' : 'missing';
+  if (code === 'MISSING_EXECUTION_CONTEXT') return /glob (?:matched multiple|is ambiguous)/i.test(text) ? 'ambiguous' : 'missing';
   if (code === 'RUNTIME_CRASHED' && /^(?:reason\s*=\s*)?(?:worker|backend)_restart_reconciliation$/m.test(text)) return 'restart';
   if (code === 'WORKSPACE_PREPARATION_FAILED' && /no space left on device/i.test(text)) return 'disk';
   const known: Record<string, string> = {

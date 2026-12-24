@@ -3,7 +3,7 @@
  */
 
 import type { FormInstance } from 'antd';
-import type { toPublishModeSelectOptions } from '@shared/index';
+import type { toPublishModeSelectOptions, usePublishModesQuery } from '@shared/index';
 import type { PipelineProject, PipelineFlow } from '@domains/project/pipeline';
 import type { RepositoryMappingState } from '@domains/runtime/lib';
 import type {
@@ -46,6 +46,9 @@ export interface UseRunLaunchFormResult {
   setBranchOverridesOpen: (updater: (value: boolean) => boolean) => void;
   repositoryMappingOpen: boolean;
   setRepositoryMappingOpen: (updater: (value: boolean) => boolean) => void;
+  publishModes: ReturnType<typeof usePublishModesQuery>;
+  requestedProjectUnavailable: boolean;
+  cancelPrefill: () => void;
   publishModeSelectOptions: ReturnType<typeof toPublishModeSelectOptions>;
   // form watches
   projectIdValue: string | null | undefined;

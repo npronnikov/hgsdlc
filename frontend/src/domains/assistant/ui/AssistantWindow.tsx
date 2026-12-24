@@ -1,5 +1,4 @@
-import { createPortal } from 'react-dom';
-import type { Targets } from '../hooks/embeddedChat';
+import type { RunAssistant } from '../hooks/useRunAssistant';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { useAssistantSplit } from '../hooks/useAssistantSplit';
 import { AssistantSidebar } from './AssistantSidebar';
@@ -36,17 +35,16 @@ export interface AssistantWindowProps {
   layout: ReturnType<typeof useAssistantSplit>;
   pageId: string;
   onClose: () => void;
-  targets?: Targets | null;
+  run?: RunAssistant | null;
   hidden?: boolean;
 }
 
-export function AssistantWindow({ onClose, targets, hidden, layout, pageId }: AssistantWindowProps): JSX.Element | null {
+export function AssistantWindow({ onClose, run, hidden, layout, pageId }: AssistantWindowProps): JSX.Element | null {
   const { t } = useTranslation();
   const { token } = theme.useToken();
-  const embedded = targets?.embedded;
-  const assistantMode = useAssistantMode(targets, !hidden);
+  const assistantMode = useAssistantMode(run, !hidden);
   const pageCtx = useAssistantPageContext();
-  const contextKey = targets ? `run:${targets.runId}` : deriveContextKey(pageCtx);
+  const contextKey = run ? `run:${run.runId}` : deriveContextKey(pageCtx);
   // The scope choice outlives the sidebar: closing/reopening keeps "All chats".
   const [scope, setScope] = useState<AssistantScope>(readStoredScope);
   useEffect(() => {
@@ -63,7 +61,7 @@ export function AssistantWindow({ onClose, targets, hidden, layout, pageId }: As
   const gateRows = useRunGateRows({
     visible: !hidden,
     enabled: assistantMode.gateTab,
-    onAccessDenied: targets?.onAccessDenied,
+    onAccessDenied: run?.onAccessDenied,
     runId: assistantMode.runId,
     currentGateId: assistantMode.currentGateId,
   });
@@ -76,7 +74,7 @@ export function AssistantWindow({ onClose, targets, hidden, layout, pageId }: As
     visible: !hidden,
     // Outside the Run console, recheck Gate access before showing a cached
     // conversation after the sidebar has been closed.
-    gateId: !targets && (hidden || assistantMode.resolving) ? null : gateId,
+    gateId: !run && (hidden || assistantMode.resolving) ? null : gateId,
     runId: assistantMode.runId,
     resolving: assistantMode.resolving,
     pageCtx,
@@ -116,7 +114,6 @@ export function AssistantWindow({ onClose, targets, hidden, layout, pageId }: As
   const conversations = (
     !standaloneGate && (
       <AssistantConversationBar
-        compact={!!embedded}
         conversations={chat.conversations}
         activeId={gateRowSelected ? null : chat.activeConversationId}
         loading={chat.conversationsLoading}
@@ -138,7 +135,6 @@ export function AssistantWindow({ onClose, targets, hidden, layout, pageId }: As
   const readingPosition = useRef<{ key: string; top: number }>();
   const history = (
     <AssistantMessageList
-      embedded={embedded}
       readingPosition={readingPosition}
       messages={chat.messages}
       isTyping={chat.isTyping}
@@ -157,7 +153,6 @@ export function AssistantWindow({ onClose, targets, hidden, layout, pageId }: As
   const toolbar = (
     <>
       <AssistantToolbar
-        compact={!!embedded}
         mode={mode}
         model={chat.model}
         modelOptions={chat.modelOptions}
@@ -167,7 +162,7 @@ export function AssistantWindow({ onClose, targets, hidden, layout, pageId }: As
         dedicatedSession={chat.dedicatedSession}
         onSessionChange={chat.setSession}
         selectorsReady={chat.selectorsReady}
-        contextHint={embedded ? '' : chat.contextHint}
+        contextHint={chat.contextHint}
         disabled={sendDisabled}
       />
 
@@ -190,9 +185,7 @@ export function AssistantWindow({ onClose, targets, hidden, layout, pageId }: As
     </>
   );
   const input = (
-    <AssistantInput embedded={!!embedded}
-      tools={embedded ? <div className="simple-tools">{conversations}{toolbar}</div> : undefined}
-      placeholder={embedded ? t(isChat ? 'simpleRun.askRun' : 'simpleRun.askGate') : undefined}
+    <AssistantInput
       onSend={chat.send}
       disabled={sendDisabled}
       draft={chat.draft}
@@ -201,12 +194,6 @@ export function AssistantWindow({ onClose, targets, hidden, layout, pageId }: As
   );
 
   if (hidden) return null;
-  if (embedded) {
-    return <>
-      {createPortal(history, embedded.history)}
-      {createPortal(input, embedded.input)}
-    </>;
-  }
 
   return (
     <AssistantSidebar layout={layout} controls={pageId} onClose={onClose} actions={

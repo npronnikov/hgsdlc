@@ -13,6 +13,9 @@
     "update": "Update",
     "exists": "A configuration with this name exists. Update it?",
     "unshare": "Updating will revoke product owner access.",
+    "projectUnavailable": "The linked project is unavailable. Select another project.",
+    "publishLoading": "Loading publication modes…",
+    "publishError": "Could not load publication modes.",
     "gateError": "Could not check external gates.",
     "chooseGate": "Select an external gate adapter.",
     "checkGate": "Check external gate adapter availability.",
@@ -22,8 +25,6 @@
     "modelHint": "Select a configuration or flow to load models"
   },
   "simpleRun": {
-    "showChat": "Show chat",
-    "hideChat": "Hide chat",
     "openGate": "Open Gate",
     "closeGate": "Collapse Gate",
     "approval": "Approval required",
@@ -34,8 +35,6 @@
     "collapseRequest": "Collapse request",
     "earlierSteps": "Show earlier steps ({{number}})",
     "collapseSteps": "Collapse list",
-    "askRun": "Ask about this run…",
-    "askGate": "Ask about this Gate…",
     "draftOutdated": "This file changed in the workspace. The editor still shows your unsaved draft.",
     "readOnlyDraft": "Unsaved draft. You can read and copy this text while editing is unavailable.",
     "closedDraft": "Gate closed. You can copy your unsaved text.",

@@ -16,7 +16,7 @@ import { Form } from 'antd';
 import {
   message,
   getFirstEnabledPublishMode,
-  usePublishModes,
+  usePublishModesQuery,
   toPublishModeSelectOptions,
 } from '@shared/index';
 import {
@@ -77,6 +77,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
   const [searchParams] = useSearchParams();
   const { t } = useTranslation();
   const [form] = Form.useForm();
+  const [requestedProjectUnavailable, setRequestedProjectUnavailable] = useState(false);
   const [projects, setProjects] = useState<PipelineProject[]>([]);
   const [flows, setFlows] = useState<PipelineFlow[]>([]);
   const [launchConfig, setLaunchConfig] = useState<LaunchConfig>(EMPTY_LAUNCH_CONFIG);
@@ -99,7 +100,8 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     | Record<string, string>
     | undefined;
 
-  const publishModeOptions = usePublishModes('run_launch', projectIdValue);
+  const publishModes = usePublishModesQuery('run_launch', projectIdValue);
+  const publishModeOptions = publishModes.options;
   const publishModeSelectOptions = useMemo(
     () => toPublishModeSelectOptions(publishModeOptions),
     [publishModeOptions],
@@ -135,9 +137,9 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
 
         const paramProjectId = searchParams.get('projectId');
         const paramProjectIsActive = activeProjects.some((project) => project.id === paramProjectId);
-        const initialProjectId = paramProjectIsActive
-          ? paramProjectId
-          : activeProjects?.[0]?.id || null;
+        const unavailable = paramProjectId !== null && !paramProjectIsActive;
+        setRequestedProjectUnavailable(unavailable);
+        const initialProjectId = unavailable ? null : (paramProjectId ?? activeProjects[0]?.id ?? null);
         setSelectedProjectId(initialProjectId);
         setSelectedFlowId(null);
         setSelectedFlowCanonical(null);
@@ -437,7 +439,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
 
   // Префилл из ?retryRunId= — последним хуком: его эффекты обязаны выполняться
   // после сбрасывающих эффектов формы выше (порядок вызова = порядок эффектов).
-  useRunLaunchPrefill({
+  const cancelPrefill = useRunLaunchPrefill({
     form,
     projects,
     flows,
@@ -465,6 +467,9 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
     setBranchOverridesOpen,
     repositoryMappingOpen,
     setRepositoryMappingOpen,
+    publishModes,
+    requestedProjectUnavailable,
+    cancelPrefill,
     publishModeSelectOptions,
     projectIdValue,
     featureRequestValue,

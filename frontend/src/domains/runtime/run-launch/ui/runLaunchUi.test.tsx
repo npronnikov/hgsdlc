@@ -7,7 +7,7 @@ import { ExternalGateSection, availableExternalGateBindings, externalGateLaunchR
 import userEvent from '@testing-library/user-event';
 import i18next from 'i18next';
 import type { UseRunLaunchResult } from '../hooks';
-import { FeatureRequestComposer, ParamsSection, userFilesValidator } from './ParamsSection';
+import { AttachmentField, FeatureRequestComposer, ParamsSection, userFilesValidator } from './ParamsSection';
 import { ApiRequestError } from '@shared/index';
 import type { RunModelPreflightResponse } from '../model';
 import { RunModelSection } from './RunModelSection';
@@ -408,6 +408,25 @@ describe('ParamsSection user_files', () => {
     ]);
   });
 
+  it('keeps invalid attachments and their errors across both layout transitions', async () => {
+    function Probe({ compact }: { compact: boolean }) {
+      const [form] = Form.useForm();
+      return <Form form={form}>
+        <FeatureRequestComposer vm={{ form } as UseRunLaunchResult} compact={compact} />
+        {compact && <AttachmentField compact />}
+      </Form>;
+    }
+    const { container, rerender } = render(<Probe compact />);
+    fireEvent.change(container.querySelector('input[type=file]')!, {
+      target: { files: [new File([new Uint8Array([0xef, 0xf2])], 'notes.txt')] },
+    });
+    for (const compact of [true, false, true]) {
+      rerender(<Probe compact={compact} />);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Attached files' })).toHaveAttribute('aria-invalid', 'true'));
+      await waitFor(() => expect(container.querySelector('.ant-form-item-explain-error')).toHaveTextContent('notes.txt is not valid UTF-8'));
+    }
+  });
+
   it('links required feature request validation to the textarea', async () => {
     const { container, form } = renderSection();
 
@@ -491,6 +510,9 @@ describe('RunModelSection', () => {
     expect(selected()).toHaveTextContent('Model B (model-b)');
     rerender(section(true));
     expect(selected()).toHaveTextContent('model-b');
+    rerender(section(false, true));
+    expect(screen.getByRole('combobox')).toBeDisabled();
+    expect(selected()).toBeNull();
     rerender(section(true, true));
     expect(screen.getByRole('combobox')).toBeDisabled();
     expect(selected()).toBeNull();

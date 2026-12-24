@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { fetchCurrentGateId } from '../api';
-import type { Targets } from './embeddedChat';
+import type { RunAssistant } from './useRunAssistant';
 import { useRunPolling } from '@shared/lib/useRunPolling';
 import { derivePageContext, type DerivedPageContext } from '../model';
 
@@ -53,10 +53,10 @@ export function detectGateContext(pathname: string, search: string): Detected {
 }
 
 // Run-страницы: поллим текущий гейт (появление/закрытие переключает авто-выбор строки).
-export function useAssistantMode(targets?: Targets | null, visible = true): AssistantContext {
+export function useAssistantMode(run?: RunAssistant | null, visible = true): AssistantContext {
   const location = useLocation();
-  const { kind, gateId, runId } = targets
-    ? { kind: 'gate-tab', gateId: null, runId: targets.runId }
+  const { kind, gateId, runId } = run
+    ? { kind: 'gate-tab', gateId: null, runId: run.runId }
     : detectGateContext(location.pathname, location.search);
 
   const [currentGateId, setCurrentGateId] = useState<string | null>(null);
@@ -79,7 +79,7 @@ export function useAssistantMode(targets?: Targets | null, visible = true): Assi
       }
     },
     [runId],
-    { enabled: visible && gateTab && !targets, intervalMs: CURRENT_GATE_POLL_MS },
+    { enabled: visible && gateTab && !run, intervalMs: CURRENT_GATE_POLL_MS },
   );
 
   // Смена рана не должна светить его прежний гейт до первого тика поллинга.
@@ -109,9 +109,9 @@ export function useAssistantMode(targets?: Targets | null, visible = true): Assi
       mode: 'chat',
       gateId: null,
       runId,
-      resolving: !targets && !resolved,
+      resolving: !run && !resolved,
       gateTab: true,
-      currentGateId: targets ? targets.gateId : currentGateId,
+      currentGateId: run ? run.gateId : currentGateId,
     };
   }
   return { mode: 'chat', gateId: null, runId: null, resolving: false, gateTab: false, currentGateId: null };

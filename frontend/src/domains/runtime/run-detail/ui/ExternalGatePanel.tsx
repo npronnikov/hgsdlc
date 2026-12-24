@@ -87,6 +87,7 @@ interface ExternalGatePanelProps {
   nodeExecutionId: string;
   active: boolean;
   visible?: boolean;
+  canOperate?: boolean;
   copyLog?: boolean;
   onReadError?: (error: unknown) => void;
 }
@@ -99,7 +100,7 @@ function formatExchangeBody(body: string): string {
   }
 }
 
-export function ExternalGatePanel({ runId, nodeExecutionId, active, visible = true, copyLog = false, onReadError }: ExternalGatePanelProps): JSX.Element | null {
+export function ExternalGatePanel({ runId, nodeExecutionId, active, visible = true, canOperate, copyLog = false, onReadError }: ExternalGatePanelProps): JSX.Element | null {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [execution, setExecution] = useState<ExternalGateExecutionView | null>(null);
@@ -187,7 +188,7 @@ export function ExternalGatePanel({ runId, nodeExecutionId, active, visible = tr
   const tests = execution.step_summary?.reason?.tests;
   return (
     <div data-testid={TESTIDS.runDetail.externalGatePanel}>
-      {execution.status === 'delivery_unknown' && (
+      {canOperate && execution.status === 'delivery_unknown' && (
         <div style={{ marginBottom: 8 }}>
           <Button
             size="small"

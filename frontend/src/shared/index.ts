@@ -127,6 +127,7 @@ export { type MonacoLogFollowingOptions, useMonacoLogFollowing } from '@shared/l
 export { useFullscreen } from '@shared/lib/useFullscreen';
 export {
   usePublishModes,
+  usePublishModesQuery,
   toPublishModeSelectOptions,
   getFirstEnabledPublishMode,
   type PublishModeOption,

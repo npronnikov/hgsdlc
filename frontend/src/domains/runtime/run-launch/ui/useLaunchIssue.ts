@@ -7,9 +7,12 @@ export function useLaunchIssue(vm: UseRunLaunchResult, values: RunLaunchFormValu
   const { t } = useTranslation();
   const issue = (message: string, field: string, retry?: () => void) => ({ message, field, retry });
   const pending = () => issue(t('runView.gateLoading'), '');
+  if (!vm.selectedProjectId && vm.requestedProjectUnavailable) return issue(t('runView.projectUnavailable'), 'project_id');
   if (!vm.selectedProjectId) return issue(t('runLaunch.validationSelectProject'), 'project_id');
   if (vm.selectedProjectMissingProvider) return issue(t('runLaunch.missingProviderWarning'), 'project_id');
   if (applying || vm.launchConfig.loading) return pending();
+  if (vm.publishModes.error) return issue(t('runView.publishError'), 'publish_mode', vm.publishModes.retry);
+  if (vm.publishModes.loading) return issue(t('runView.publishLoading'), 'publish_mode');
   if (!vm.selectedFlowId) return issue(t('runView.select'), 'flow_id');
   if (vm.launchConfig.error) return issue(t('runLaunch.errorLoadConfig'), 'flow_id');
   if (vm.selectedFlowRequiresMultirepoProject || vm.selectedFlowHasTooManyAliases) {
@@ -37,6 +40,8 @@ export function useLaunchIssue(vm: UseRunLaunchResult, values: RunLaunchFormValu
   }
   const missing = vm.requiredEnvVars?.find(key => !values.env?.[key]?.trim());
   if (missing) return issue(t('runLaunch.validationEnterEnvValue', { key: missing }), 'env_' + missing);
-  if (vm.publishModeSelectOptions && !vm.publishModeValue) return issue(t('runLaunch.validationSelectPublishMode'), 'publish_mode');
+  if (!vm.publishModeSelectOptions.some(option => !option.disabled && option.value === vm.publishModeValue)) {
+    return issue(t('runLaunch.validationSelectPublishMode'), 'publish_mode');
+  }
   return null;
 }

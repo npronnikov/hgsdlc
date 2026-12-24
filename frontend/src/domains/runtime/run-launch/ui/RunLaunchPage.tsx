@@ -28,6 +28,10 @@ import './launchSimple.css';
 
 const PROFILE_NAME_MAX = 128;
 
+function sortedEntries(values?: Record<string, unknown>) {
+  return Object.entries(values ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+}
+
 export function RunLaunchPage(): JSX.Element {
   const { t } = useTranslation();
   const mode = useContext(RunViewContext);
@@ -65,9 +69,10 @@ export function RunLaunchPage(): JSX.Element {
   const [existingProfile, setExistingProfile] = useState<ProjectLaunchProfile>();
   const [baseline, setBaseline] = useState('');
   const settingsKey = (values: RunLaunchFormValues) => JSON.stringify([
-    values.repository_aliases, values.repository_branch_overrides, vm.repositoryAliasMapping,
+    values.repository_aliases?.map(alias => [alias, values.repository_branch_overrides?.[alias]?.trim() || '']),
+    sortedEntries(vm.repositoryAliasMapping),
     values.flow_repository_alias, values.publish_mode, values.gate_mode, values.work_branch || '',
-    values.external_gate_bindings || {}, values.env || {},
+    sortedEntries(values.external_gate_bindings), sortedEntries(values.env),
     // The automatic model may arrive after the profile.
     values.run_model === vm.modelPreflight?.data?.selected_model ? undefined : values.run_model,
   ]);
@@ -123,6 +128,7 @@ export function RunLaunchPage(): JSX.Element {
       messageApi.error(t('runLaunch.launchProfileFlowMissing', { flow: profile.flow_canonical_name }));
       return;
     }
+    vm.cancelPrefill();
     search.setOpen(false);
     setPendingProfile(null);
     if (vm.selectedProjectId === profile.project_id
@@ -169,6 +175,7 @@ export function RunLaunchPage(): JSX.Element {
   }, [launchConfig, vm.selectedProjectId, vm.selectedFlowId, vm.selectedFlowCanonical]);
 
   const resetSelection = () => {
+    vm.cancelPrefill();
     setSelectedProfile(undefined);
     setPendingProfile(null);
     search.setOpen(false);
@@ -210,7 +217,7 @@ export function RunLaunchPage(): JSX.Element {
     if (field === 'mapping') vm.setRepositoryMappingOpen(() => true);
     requestAnimationFrame(() => {
       const input = field === 'mapping'
-        ? page.current?.querySelector<HTMLElement>('.run-launch-alias-mapping-fields input')
+        ? page.current?.querySelector<HTMLElement>('.run-launch-alias-mapping-fields input:enabled')
         : document.getElementById(field);
       input?.focus();
       input?.scrollIntoView?.({ block: 'center' });
@@ -296,7 +303,7 @@ export function RunLaunchPage(): JSX.Element {
       {retryAvailable && (
         <Button
           disabled={launching || !newReady}
-          onClick={() => { if (canUseForm() && canLaunch && externalGateReady) void handleNewLaunch(); }}
+          onClick={() => { if (canUseForm() && newReady) void handleNewLaunch(); }}
         >
           {t('runLaunch.separateLaunchButton')}
         </Button>
@@ -362,7 +369,11 @@ export function RunLaunchPage(): JSX.Element {
         <Col xs={24} lg={compact ? 24 : 12} className="run-launch-left">
           <div className="run-launch-left-column">
             <Card className="run-launch-form-card">
-              <Form layout="vertical" form={form} onKeyDown={launchShortcutFromForm}>
+              <Form layout="vertical" form={form} onKeyDown={launchShortcutFromForm}
+                onValuesChange={changes => {
+                  // Only a new launch configuration supersedes the pending retry.
+                  if (Object.keys(changes).some(key => key !== 'feature_request' && key !== 'user_files')) vm.cancelPrefill();
+                }}>
                 <div className="run-launch-section run-launch-section-task">
                   {compact ? <h1><label htmlFor="run-launch-feature-request">{t('runView.heading')}</label></h1> : (
                     <div className="run-launch-section-title launch-task-title">
@@ -410,9 +421,10 @@ export function RunLaunchPage(): JSX.Element {
                   {values.publish_mode === 'direct_push' && <Alert type="warning" showIcon message={t('runLaunch.warningDirectPush')} />}
                 </>}
                 {issue && (compact || externalGatePreflight.error || launchConfig.error ||
+                  issue.field === 'publish_mode' || (vm.requestedProjectUnavailable && !vm.selectedProjectId) ||
                   issue.field === 'mapping' || issue.field.startsWith('env_')) ? (
                   <div className="launch-issue" role="status">
-                    {search.emptyProject && !vm.selectedFlowId ? t('runLaunch.launchProfileNoneFound') : issue.message}
+                    {search.emptyProject && !vm.selectedFlowId && issue.field === 'flow_id' ? t('runLaunch.launchProfileNoneFound') : issue.message}
                     {(compact || issue.field === 'mapping') && issue.field && <Button type="link" onClick={() => showParameters(issue.field)}>
                       {t(vm.selectedFlowId ? 'runView.open' : 'runView.setup')}
                     </Button>}

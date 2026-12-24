@@ -80,36 +80,36 @@ export function getFirstEnabledPublishMode(options: PublishModeOption[]): string
   return list.find((item) => item.enabled !== false)?.value ?? null;
 }
 
-export function usePublishModes(context: string, projectId?: string | null): PublishModeOption[] {
-  const [publishModeOptions, setPublishModeOptions] = useState<PublishModeOption[]>([]);
+const EMPTY_MODES: PublishModeOption[] = [];
+
+export function usePublishModesQuery(context: string, projectId?: string | null) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ key: string; options: PublishModeOption[]; error: boolean }>();
+  const query = 'context=' + encodeURIComponent(context || '') + (projectId ? '&project_id=' + encodeURIComponent(projectId) : '');
+  const key = query + ':' + attempt;
 
   useEffect(() => {
-    let active = true;
-    setPublishModeOptions([]);
+    const controller = new AbortController();
+    setResult(undefined);
+    void apiRequest<{ options?: unknown }>('/settings/publish-modes?' + query, { signal: controller.signal })
+      .then(response => {
+        if (!controller.signal.aborted) setResult({ key, options: normalizePublishModeOptions(response?.options), error: false });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setResult({ key, options: EMPTY_MODES, error: true });
+      });
+    return () => controller.abort();
+  }, [key, query]);
 
-    const loadPublishModes = async (): Promise<void> => {
-      try {
-        const query = `context=${encodeURIComponent(context || '')}`;
-        const scopedQuery = projectId ? `${query}&project_id=${encodeURIComponent(projectId)}` : query;
-        const response = await apiRequest<{ options?: unknown }>(`/settings/publish-modes?${scopedQuery}`);
-        if (!active) {
-          return;
-        }
-        setPublishModeOptions(normalizePublishModeOptions(response?.options));
-      } catch {
-        if (!active) {
-          return;
-        }
-        setPublishModeOptions([]);
-      }
-    };
+  const current = result?.key === key ? result : undefined;
+  return {
+    options: current?.options ?? EMPTY_MODES,
+    loading: !current,
+    error: current?.error ?? false,
+    retry: () => setAttempt(n => n + 1),
+  };
+}
 
-    loadPublishModes();
-
-    return () => {
-      active = false;
-    };
-  }, [context, projectId]);
-
-  return publishModeOptions;
+export function usePublishModes(context: string, projectId?: string | null): PublishModeOption[] {
+  return usePublishModesQuery(context, projectId).options;
 }

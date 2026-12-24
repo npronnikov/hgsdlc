@@ -24,6 +24,7 @@ describe('Simple Mode', () => {
     ['COMMAND_EXECUTION_FAILED', 'Expected length: 2\nReceived length: 12', 'length'],
     ['COMMAND_EXECUTION_FAILED', 'Expected length: 2  ·  Received length: 12', 'length'],
     ['MISSING_EXECUTION_CONTEXT', '', 'missing'],
+    ['MISSING_EXECUTION_CONTEXT', 'artifact_ref glob is ambiguous', 'ambiguous'],
     ['MISSING_EXECUTION_CONTEXT', 'artifact_ref glob matched multiple DB records', 'ambiguous'],
     ['COMMAND_EXECUTION_FAILED', 'Expected length: 1 Received length: 3\nExpected length: 2 Received length: 12', 'unknown'],
     ['NODE_VALIDATION_FAILED', 'Required produced artifact missing: main/report.md', 'missingOutput'],

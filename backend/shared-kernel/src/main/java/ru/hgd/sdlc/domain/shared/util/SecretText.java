@@ -20,7 +20,7 @@ public final class SecretText {
 
     // Free-text assignments can span lines. Possessive repetition avoids recursive
     // backtracking on long values and lets an unterminated quote run to the end.
-    private static final String VALUE = "(?:\"(?:[^\"\\\\]++|\\\\[\\s\\S])*+\"?|'(?:[^'\\\\]++|\\\\[\\s\\S])*+'?|\\S+)";
+    private static final String VALUE = "(?:\"(?:[^\"\\\\]++|\\\\[\\s\\S])*+\"?|'(?:''|[^'\\\\]++|\\\\[\\s\\S])*+'?|\\S+)";
     // 4. HTTP Authorization/Bearer: consume scheme word too, else "Authorization: Bearer <tok>" leaks the token.
     private static final Pattern AUTH_HEADER = Pattern.compile(
             "(?i)(?:Bearer\\s+|(?:Authorization|header)\\s*:\\s*(?:[A-Za-z]+\\s+)?)" + VALUE);
@@ -77,6 +77,7 @@ public final class SecretText {
             + SENSITIVE_NAME + FIELD_SEPARATOR + "(?:(?:Bearer|Basic)\\h+)?)");
     private static final Pattern INCOMPLETE_HEADER = Pattern.compile(
             "(?i)\\h*+(?:(?:authorization|cookie)" + FIELD_SEPARATOR + ")?(?:Bearer|Basic)?\\h*+");
+    private static final Pattern URL_USERINFO = Pattern.compile("://[^\\s/?#]+@");
     private static final Pattern BLOCK_SCALAR = Pattern.compile("[|>][+-]?[1-9]?\\h*(?:#.*)?");
     private static final Pattern BEGIN_KEY = Pattern.compile("-----BEGIN [^\\r\\n]*PRIVATE KEY-----");
     private static final Pattern END_KEY = Pattern.compile("-----END [^\\r\\n]*PRIVATE KEY-----");
@@ -89,6 +90,7 @@ public final class SecretText {
         private boolean pem;
         private char quote;
         private boolean awaitingValue;
+        private int yamlIndent = -1;
         private boolean foldedHeader;
         private int blockIndent = -1;
 
@@ -98,6 +100,7 @@ public final class SecretText {
             next.quote = quote;
             next.foldedHeader = foldedHeader;
             next.awaitingValue = awaitingValue;
+            next.yamlIndent = yamlIndent;
             next.blockIndent = blockIndent;
             return next;
         }
@@ -120,6 +123,7 @@ public final class SecretText {
                 }
                 foldedHeader = false;
             }
+            input = URL_USERINFO.matcher(input).replaceAll("://[REDACTED]@");
             var field = OUTPUT_FIELD.matcher(input);
             var result = new StringBuilder();
             int pos = 0;
@@ -128,6 +132,7 @@ public final class SecretText {
                     if (!field.find(pos)) break;
                     result.append(input, pos, field.start());
                     pos = field.end();
+                    yamlIndent = field.group().indexOf(':') >= 0 ? indentation(input) : -1;
                     // A header may contain several credentials and quoted delimiters.
                     if (field.group(1) != null) {
                         header(input, pos);
@@ -153,6 +158,10 @@ public final class SecretText {
                             && (input.charAt(pos + 1) == '"' || input.charAt(pos + 1) == '\'')) {
                         // Nested quoted text from a command trace. Do not expose the suffix.
                         pos = input.length();
+                    } else if (yamlIndent >= 0) {
+                        // A plain YAML scalar includes spaces and may continue on indented lines.
+                        blockIndent = yamlIndent;
+                        pos = input.length();
                     } else {
                         while (pos < input.length() && !Character.isWhitespace(input.charAt(pos))) pos++;
                         continue;
@@ -161,6 +170,7 @@ public final class SecretText {
                 while (pos < input.length()) {
                     char c = input.charAt(pos++);
                     if (c == '\\' && pos < input.length()) pos++;
+                    else if (quote == '\'' && c == quote && pos < input.length() && input.charAt(pos) == quote) pos++;
                     else if (c == quote) {
                         quote = 0;
                         break;

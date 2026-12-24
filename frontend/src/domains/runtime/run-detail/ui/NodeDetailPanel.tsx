@@ -124,6 +124,7 @@ function NodeDetailPanelImpl({
   canRetryPublish = true,
   onTabChange = null,
   showPublicationTab = true,
+  canOperate,
   onReadError,
   onRunUpdated,
 }: NodeDetailPanelProps): JSX.Element {
@@ -394,6 +395,7 @@ function NodeDetailPanelImpl({
         {isExternalGateNode && (
           <Descriptions.Item label={t('runDetail.externalGateTitle')}>
             <ExternalGatePanel
+              canOperate={canOperate}
               onReadError={onReadError}
               key={nodeExecution.node_execution_id}
               runId={runId}

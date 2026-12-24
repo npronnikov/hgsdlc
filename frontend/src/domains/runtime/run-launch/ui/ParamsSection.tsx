@@ -246,6 +246,11 @@ export function UserFilesUploadControl({
 
 export function AttachmentField({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation();
+  const form = Form.useFormInstance();
+  // Switching layouts remounts this item. Ant preserves its value but drops its validation state.
+  useEffect(() => {
+    if (form.getFieldValue('user_files')?.length) void form.validateFields(['user_files']).catch(() => {});
+  }, [form]);
   return (
     <Form.Item
       className={compact ? 'launch-attachments' : undefined}

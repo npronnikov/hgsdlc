@@ -1,4 +1,4 @@
-import { Alert, Button, Form, Select, Spin } from 'antd';
+import { Alert, Button, Form, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { formatErrorMessage } from '@shared/index';
 import type { UseRunLaunchResult } from '../hooks';
@@ -8,13 +8,13 @@ export function RunModelSection({ vm, compact = false }: { vm: UseRunLaunchResul
   const { t } = useTranslation();
   const preflight = vm.modelPreflight;
   const hasContext = vm.selectedProjectId && vm.selectedFlowCanonical;
-  if (compact && (!hasContext || !preflight?.ready)) {
+  if (preflight?.loading || (compact && (!hasContext || !preflight?.ready))) {
     return (
       <div className="run-launch-model-section">
         <Select
           disabled
           loading={preflight?.loading}
-          variant="borderless"
+          variant={compact ? 'borderless' : 'outlined'}
           aria-label={t('runLaunch.fieldRunModel')}
           placeholder={t('runView.model')}
           title={!hasContext ? t('runView.modelHint') : undefined}
@@ -24,9 +24,6 @@ export function RunModelSection({ vm, compact = false }: { vm: UseRunLaunchResul
   }
   if (!hasContext) return <></>;
 
-  if (preflight.loading && !preflight.data) {
-    return <Spin size="small" tip={t('runLaunch.modelsLoading')} />;
-  }
   if (preflight.error) {
     // ApiRequestError.message уже несёт «код: сообщение» бэкенда — показываем его
     // целиком, а не статичную generic-фразу

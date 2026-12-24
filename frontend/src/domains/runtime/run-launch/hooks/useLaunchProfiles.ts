@@ -66,6 +66,7 @@ export function useLaunchProfileSearch(projectId?: string | null): LaunchProfile
   const sequenceRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const [retry, setRetry] = useState(0);
   const query = projectId ? '' : searchText.trim();
   useEffect(() => {
     setScope(null);
@@ -114,7 +115,7 @@ export function useLaunchProfileSearch(projectId?: string | null): LaunchProfile
       }
       sequenceRef.current += 1;
     };
-  }, [open, query, projectId]);
+  }, [open, query, projectId, retry]);
 
   const filter = searchText.trim().toLowerCase();
   const matches = projectId && filter ? results.filter(item =>
@@ -125,7 +126,10 @@ export function useLaunchProfileSearch(projectId?: string | null): LaunchProfile
     open,
     setOpen,
     searchText,
-    setSearchText,
+    setSearchText(value) {
+      setSearchText(value);
+      if (projectId && status === 'error' && value !== searchText) setRetry(attempt => attempt + 1);
+    },
     results: matches,
     status,
     emptyProject: Boolean(projectId && status === 'success' && !results.length),

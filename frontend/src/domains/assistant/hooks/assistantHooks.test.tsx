@@ -696,6 +696,22 @@ describe('useAssistantThreads scope/context list contract', () => {
     expect(vi.mocked(createConversation)).not.toHaveBeenCalled();
   });
 
+  it('a delayed deletion preserves the new list and user selection', async () => {
+    const deletion = deferred<void>();
+    vi.mocked(deleteConversation).mockReturnValueOnce(deletion.promise);
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.activeConversationId).toBe('c1'));
+    let done!: Promise<boolean>;
+    act(() => { done = out.hook.clear(); });
+    vi.mocked(listConversations).mockResolvedValueOnce({ items: [conv('c1'), conv('c3')], nextCursor: null });
+    out.rerender({ contextKey: 'run:r-1', scope: 'all' });
+    await waitFor(() => expect(out.hook.conversations[1]?.id).toBe('c3'));
+    act(() => out.hook.selectConversation('c3'));
+    await act(async () => { deletion.resolve(); await done; });
+    expect(out.activeConversationId).toBe('c3');
+    expect(out.hook.conversations.map(c => c.id)).toEqual(['c3']);
+  });
+
   it('clear() on the last conversation leaves an empty selection (live input panel)', async () => {
     vi.mocked(listConversations).mockResolvedValue({ items: [conv('c1')], nextCursor: null });
     const out = renderThreads({ contextKey: 'run:r-1' });

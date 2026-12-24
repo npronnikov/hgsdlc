@@ -400,6 +400,11 @@ describe('useRunModelPreflight', () => {
     expect(signals).toHaveLength(2);
     expect(signals[0]!.aborted).toBe(true);
     expect(signals[1]!.aborted).toBe(false);
+
+    rerender({ flowCanonicalName: 'flow-a@1.0' });
+    expect(result.current.preflight.loading).toBe(true);
+    expect(result.current.preflight.ready).toBe(false);
+    expect(result.current.preflight.data).toBeNull();
   });
 });
 });

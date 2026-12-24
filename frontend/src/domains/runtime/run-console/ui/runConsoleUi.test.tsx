@@ -13,6 +13,7 @@ import { formatStatusLabel, useAuth, useFullscreen } from '@shared/index';
 import type { LiveGraphProps } from '@domains/runtime/flow-graph';
 import { NOTIFIED_GATES_STORAGE_KEY } from '@domains/runtime/lib/notifiedGates';
 import { fetchRunCreators, fetchRunListCounts, fetchProjects, fetchRuns } from '../api';
+import { RunConsolePage } from './RunConsolePage';
 import { RunDetailView } from './RunDetailView';
 import { RunListView } from './RunListView';
 
@@ -627,6 +628,24 @@ describe('RunDetailView takeover navigation', () => {
       expect(screen.queryByDisplayValue('code edit')).toBeNull();
       expect(screen.queryByTestId('simple-run')).toBeNull();
     } finally { vi.useRealTimers(); }
+  });
+
+  it('allows run_list viewers to see an uncertain delivery but reserves retry for run_console', async () => {
+    vi.mocked(apiRequest).mockImplementation(async path => {
+      if (path === '/runs/run-1') return { ...buildRunResponse(), current_node_id: 'check', status: 'waiting_external_gate' };
+      if (path === '/runs/run-1/nodes') return [{ node_id: 'check', node_execution_id: 'attempt', node_kind: 'external_gate' }];
+      if (path.includes('/external-gates?')) return [{ id: 'check-id', status: 'delivery_unknown' }];
+      return [];
+    });
+    const page = (run_console: boolean) => {
+      vi.mocked(useAuth).mockReturnValue({ user: { permissions: { run_list: true, run_console } } } as ReturnType<typeof useAuth>);
+      return <MemoryRouter initialEntries={['/run-console?runId=run-1&view=simple']}><RunConsolePage /></MemoryRouter>;
+    };
+    const { rerender } = render(page(false));
+    await screen.findByText('delivery_unknown');
+    expect(screen.queryByTestId('external-gate-retry-dispatch')).toBeNull();
+    rerender(page(true));
+    expect(screen.getByTestId('external-gate-retry-dispatch')).toBeEnabled();
   });
 
   it('does not request the external check or journal while Simple is hidden', async () => {
