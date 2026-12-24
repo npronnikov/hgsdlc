@@ -2,6 +2,8 @@ package ru.hgd.sdlc.application.externalgate.service;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
@@ -22,6 +24,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -57,6 +62,28 @@ class OwnedExternalGateWorkerTest {
         when(provider.parseAndValidate("fixture")).thenReturn(config);
         when(access.read(gate.getAdapterId(), gate.getCompletionMode())).thenReturn(
                 new ExternalAdapterRuntimeAccess.Access(ExternalAdapterConfigEntity.builder().build(), "fixture"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"303, UNKNOWN, DELIVERY_UNKNOWN", "307, REJECTED, JOB_NOT_FOUND", "0, REJECTED, JOB_NOT_FOUND"})
+    void onlyPost404ConfirmsTriggerRejection(int redirect, OwnedExternalGateWork.Delivery delivery, String code) {
+        var trigger = new OwnedExternalGateWork.Candidate(candidate.run(), gate, OwnedExternalGateWork.Action.TRIGGER);
+        var claim = new OwnedExternalGateWork.TriggerClaim(gate.getId(), UUID.randomUUID(), 1);
+        var request = new ExternalGateHttpRequest("POST", "https://ci.example.test/trigger", Map.of(), "");
+        var response = new ExternalGateHttpResponse(404, Map.of(), null, redirect == 0 ? null : "/next", redirect == 303);
+        when(gates.findDue(work)).thenReturn(Optional.of(trigger));
+        when(provider.buildTriggerRequest(eq(config), eq("fixture"), any())).thenReturn(request);
+        when(gates.claimTrigger(work, trigger, request)).thenReturn(Optional.of(claim));
+        when(gates.canDeliver(work, claim)).thenReturn(true);
+        when(transport.execute(request, properties.getHttpTimeout())).thenReturn(response);
+        when(provider.parseTriggerResponse(config, response))
+                .thenReturn(ExternalGateProviderPort.TriggerOutcome.error("JOB_NOT_FOUND", "Job not found"));
+
+        worker.process(work);
+
+        verify(gates).finishTrigger(eq(work), eq(claim), argThat(observed -> observed.delivery() == delivery
+                && observed.response() == response && code.equals(observed.code())));
+        verify(transport).execute(request, properties.getHttpTimeout());
     }
 
     @Test

@@ -56,9 +56,9 @@ class ExternalAdapterConfigCompletionTest {
         var adapter = service.create(command(ExternalGateCompletionMode.POLLING));
         when(transport.execute(any(), eq(properties.getHttpTimeout())))
                 .thenReturn(new ExternalGateProviderPort.ExternalGateHttpResponse(
-                        200, Map.of(), "<html>Sign in</html>", "/login"))
+                        200, Map.of(), "<html>Sign in</html>", "/login", false))
                 .thenReturn(new ExternalGateProviderPort.ExternalGateHttpResponse(
-                        200, Map.of(), "{\"name\":\"catalog\"}", "/job/catalog/api/json"));
+                        200, Map.of(), "{\"name\":\"catalog\"}", "/job/catalog/api/json", false));
         var login = service.testConnection(adapter.getId());
         assertThat(login.ok()).isFalse();
         assertThat(login.code()).isEqualTo("UNEXPECTED_RESPONSE");

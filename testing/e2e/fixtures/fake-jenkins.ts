@@ -15,8 +15,7 @@ interface FakeJenkinsScript {
 export class FakeJenkins {
   readonly server: http.Server;
   url: string;
-  private queueCounter = 0;
-  private attemptCounter = 0;
+  private readonly builds: { number: number; url: string }[] = [];
   private readonly script: FakeJenkinsScript;
   private readonly requests: { method: string; url: string; auth?: string; body?: string; headers: http.IncomingHttpHeaders }[] = [];
 
@@ -64,41 +63,32 @@ export class FakeJenkins {
 
       // 1. Trigger
       if (req.method === 'POST' && pathname.endsWith('/buildWithParameters')) {
-        this.queueCounter += 1;
-        this.attemptCounter += 1;
-        send(201, '', { Location: `${this.url}/queue/item/${this.queueCounter}/` });
+        const id = this.builds.length + 1;
+        const number = 1000 + id;
+        const job = pathname.slice(0, -'/buildWithParameters'.length);
+        this.builds.push({ number, url: `${this.url}${job}/${number}/` });
+        send(201, '', { Location: `${this.url}/queue/item/${id}/` });
         return;
       }
       // 2. Queue poll → сразу executable (без реального ожидания очереди)
       const queueMatch = /^\/queue\/item\/(\d+)\/api\/json$/.exec(pathname);
       if (req.method === 'GET' && queueMatch) {
-        const build = 1000 + this.queueCounter;
-        send(200, {
-          id: Number(queueMatch[1]),
-          cancelled: false,
-          why: null,
-          executable: { number: build, url: `${this.url}/job/e2e/job/gate-job/${build}/` },
-        });
+        const id = Number(queueMatch[1]);
+        const executable = this.builds[id - 1];
+        if (!executable) return send(404, '');
+        send(200, { id, cancelled: false, why: null, executable });
         return;
       }
       // 3. Build poll → терминальный результат по сценарию
-      const buildMatch = /\/job\/e2e\/job\/gate-job\/(\d+)\/api\/json/.exec(pathname);
-      if (req.method === 'GET' && buildMatch) {
-        const result = this.script.resultForAttempt(this.attemptCounter);
-        send(200, {
-          number: Number(buildMatch[1]),
-          building: false,
-          result,
-          url: `${this.url}/job/e2e/job/gate-job/${buildMatch[1]}/`,
-        });
+      const target = this.url + pathname;
+      const index = this.builds.findIndex(build => target === build.url + 'api/json');
+      if (req.method === 'GET' && index >= 0) {
+        const result = this.script.resultForAttempt(index + 1);
+        send(200, { ...this.builds[index], building: false, result });
         return;
       }
       // 4. Evidence: контрактный artifact и test report отсутствуют, console есть
-      if (url.includes('hgsdlc-gate-result.json') || url.includes('testReport')) {
-        send(404, '');
-        return;
-      }
-      if (url.includes('logText/progressiveText')) {
+      if (req.method === 'GET' && this.builds.some(build => target === build.url + 'logText/progressiveText')) {
         send(200, '[ERROR] 3 tests failed\n[INFO] build finished\n', {});
         return;
       }

@@ -12,8 +12,10 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameter
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.net.URI;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -436,7 +438,7 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
 
     // За reverse proxy Jenkins может вернуть внутренний адрес или путь без внешнего
     // префикса. Из ответа берём только номер. Все запросы с Basic идут через baseUrl.
-    private static String itemNumber(String locator, String resourcePath) {
+    private static String itemNumber(String locator, String resourcePath, String baseUrl) {
         if (locator == null || locator.isBlank()) return null;
         try {
             URI uri = URI.create(locator.trim());
@@ -446,25 +448,39 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
                     || ((uri.isAbsolute() || uri.getRawAuthority() != null) && uri.getHost() == null)) {
                 return null;
             }
-            String path = "/" + uri.getRawPath();
-            if (path.endsWith("/")) path = path.substring(0, path.length() - 1);
-            int slash = path.lastIndexOf('/');
-            if (slash < 0 || !path.substring(0, slash).endsWith(resourcePath)) return null;
-            String number = path.substring(slash + 1);
+            var path = pathSegments(uri.getRawPath());
+            var resource = pathSegments(resourcePath);
+            int start = path.size() - resource.size() - 1;
+            if (start < 0 || !path.subList(start, path.size() - 1).equals(resource)) return null;
+            // Сегмент /job/ в префиксе допустим только внутри явно настроенного пути прокси.
+            var prefix = path.subList(0, start);
+            if (prefix.contains("job") && !prefix.equals(pathSegments(URI.create(trimTrailing(baseUrl)).getRawPath()))) {
+                return null;
+            }
+            String number = path.getLast();
             return ITEM_NUMBER.matcher(number).matches() ? number : null;
         } catch (IllegalArgumentException ex) {
             return null;
         }
     }
 
+    // Сначала разделяем путь, чтобы %2F оставался частью имени. В пути '+' обозначает сам плюс.
+    private static List<String> pathSegments(String path) {
+        if (path.startsWith("/")) path = path.substring(1);
+        if (path.endsWith("/")) path = path.substring(0, path.length() - 1);
+        return Arrays.stream(path.split("/", -1))
+                .map(segment -> URLDecoder.decode(segment.replace("+", "%2B"), StandardCharsets.UTF_8))
+                .toList();
+    }
+
     private static String queueUrl(JenkinsGateConfig cfg, String locator) {
-        String number = itemNumber(locator, "/queue/item");
+        String number = itemNumber(locator, "/queue/item", cfg.baseUrl());
         return number == null ? null : trimTrailing(cfg.baseUrl()) + "/queue/item/" + number;
     }
 
     private static String buildUrl(JenkinsGateConfig cfg, String locator) {
         String number = locator != null && ITEM_NUMBER.matcher(locator).matches()
-                ? locator : itemNumber(locator, cfg.jobUrlPath());
+                ? locator : itemNumber(locator, cfg.jobUrlPath(), cfg.baseUrl());
         return number == null ? null : cfg.jobUrl() + "/" + number;
     }
 

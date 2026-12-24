@@ -204,6 +204,35 @@ class JenkinsExternalGateProviderTest {
     }
 
     @Test
+    void acceptsJobNamedJobBehindConfiguredJobPrefix() {
+        var config = provider.parseAndValidate("""
+                connection: {baseUrl: https://ci.example.test/proxy/job/ci/, username: svc}
+                job: {path: job}
+                """);
+        var pending = (ExternalGateProviderPort.PollPending) provider.parsePollResponse(config,
+                response(200, "{\"executable\":{\"number\":42}}"));
+        var state = new ProviderExecutionState(pending.phase(), pending.locator());
+        assertThat(provider.buildPollRequest(config, state, "token").url())
+                .isEqualTo("https://ci.example.test/proxy/job/ci/job/job/42/api/json?tree=number,url,building,result");
+    }
+
+    @Test
+    void escapedUnicodeJobMatchesStoredLocatorAndUrlOnlyCallback() {
+        var config = provider.parseAndValidate("""
+                connection: {baseUrl: https://ci.example.test, username: svc}
+                job: {path: тест}
+                """);
+        String locator = "/job/%D1%82%D0%B5%D1%81%D1%82/42/";
+        var state = new ProviderExecutionState("BUILD", locator);
+        assertThat(provider.buildPollRequest(config, state, "token").url())
+                .isEqualTo("https://ci.example.test/job/тест/42/api/json?tree=number,url,building,result");
+        var callback = (ExternalGateProviderPort.CallbackTerminal) provider.parseCallback(config,
+                "{\"result\":\"FAILURE\",\"build_url\":\"" + locator + "\"}", null);
+        assertThat(provider.buildEvidenceRequests(config, callback.terminal(), "token")).hasSize(3)
+                .allSatisfy(request -> assertThat(request.url()).startsWith("https://ci.example.test/job/тест/42/"));
+    }
+
+    @Test
     void callbackWithOnlyRelativeBuildUrlUsesConfiguredJobForEvidence() {
         var config = provider.parseAndValidate(PROXY_YAML);
         var terminal = new ExternalGateProviderPort.TerminalResult(
@@ -212,16 +241,21 @@ class JenkinsExternalGateProviderTest {
                 .allSatisfy(request -> assertThat(request.url()).startsWith(JOB + "/42/"));
     }
 
-    @Test
-    void rejectsAnotherJobLocatorWithoutABuildNumber() {
+    @ParameterizedTest
+    @ValueSource(strings = {JOB + "-other/42/", BASE + "/job/other/job/payments/job/preview-e2e/42/",
+            BASE + "/job/payments%2Fjob%2Fpreview-e2e/42/"})
+    void rejectsAnotherJobLocatorWithoutABuildNumber(String locator) {
         var config = provider.parseAndValidate(PROXY_YAML);
-        var state = new ProviderExecutionState("BUILD", JOB + "-other/42/");
+        var state = new ProviderExecutionState("BUILD", locator);
         assertThatThrownBy(() -> provider.buildPollRequest(config, state, "token"))
                 .isInstanceOfSatisfying(ExternalGateProviderPort.ProtocolException.class, failure -> {
                     assertThat(failure.code()).isEqualTo("INVALID_RESPONSE");
                     assertThat(failure.isRetryable()).isFalse();
                 });
         assertThat(provider.buildCancelRequest(config, state, "token")).isEmpty();
+        var terminal = new ExternalGateProviderPort.TerminalResult(
+                ExternalGateProviderPort.GateOutcome.REWORK, "FAILURE", null, locator);
+        assertThat(provider.buildEvidenceRequests(config, terminal, "token")).isEmpty();
     }
 
     @Test
