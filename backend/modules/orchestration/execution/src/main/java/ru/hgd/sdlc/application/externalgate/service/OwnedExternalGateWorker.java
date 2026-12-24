@@ -118,6 +118,11 @@ public class OwnedExternalGateWorker implements OwnedExternalGateAction {
         ExternalGateHttpResponse response = null;
         try {
             response = transport.execute(request, properties.getHttpTimeout());
+            // A failed GET after 303 says nothing about whether the server accepted the POST.
+            if (response.followedSeeOther() && response.statusCode() >= 300) {
+                return new TriggerObservation(Delivery.UNKNOWN, response, null, "DELIVERY_UNKNOWN",
+                        "GET after trigger redirect returned HTTP " + response.statusCode(), elapsedMs(start));
+            }
             var outcome = prepared.provider().parseTriggerResponse(prepared.config(), response);
             boolean accepted = outcome.accepted() && outcome.queueUrl() != null && !outcome.queueUrl().isBlank();
             if (accepted) {

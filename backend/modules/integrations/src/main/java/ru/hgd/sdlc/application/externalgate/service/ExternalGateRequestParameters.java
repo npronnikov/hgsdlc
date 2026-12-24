@@ -13,6 +13,7 @@ import java.util.Set;
 
 /** Schema, collision and HTTP value checks shared by saving, launching and dispatch. */
 public final class ExternalGateRequestParameters {
+    public static final int MAX_URL_BYTES = 8 * 1024;
     private static final Set<String> MANAGED_HEADERS = Set.of("authorization", "proxy-authorization", "private-token", "host",
             "content-type", "content-length", "transfer-encoding", "connection", "cookie", "expect",
             "upgrade", "trailer", "te", "jenkins-crumb", "x-hgsdlc-callback-token");
@@ -81,7 +82,7 @@ public final class ExternalGateRequestParameters {
     public static void validateRequestSize(String url, String body, List<RequestParameter> resolved) {
         int headers = resolved.stream().filter(p -> p.in() == RequestParameter.Location.HEADER)
                 .mapToInt(p -> p.name().length() + p.value().length() + 4).sum();
-        if (url.getBytes(StandardCharsets.UTF_8).length > 8 * 1024
+        if (url.getBytes(StandardCharsets.UTF_8).length > MAX_URL_BYTES
                 || body.getBytes(StandardCharsets.UTF_8).length > 256 * 1024 || headers > 16 * 1024) {
             throw new RequestParameterException("REQUEST_PARAMETER_LIMIT_EXCEEDED", "rendered request");
         }
