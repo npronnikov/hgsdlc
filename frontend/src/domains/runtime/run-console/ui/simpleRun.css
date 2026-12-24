@@ -9,7 +9,7 @@
   background: var(--paper);
   color: var(--ink);
   overflow-wrap: anywhere;
-  border-radius: 14px;
+  border-radius: var(--radius-sm);
   font-size: 14px;
   line-height: 1.48;
 }
@@ -35,7 +35,11 @@
 .simple-row > * { min-width: 0; }
 .simple-spacer { flex: 1; }
 .simple-muted, .simple-task dt { color: var(--dim); font-size: 13px; }
-.simple-task { border: 1px solid var(--edge); border-radius: 12px; padding: 8px 14px 10px; background: var(--soft); }
+.simple-task, .simple-card, .simple-publish, .simple-error .simple-log {
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+}
+.simple-task { padding: 8px 14px 10px; background: var(--soft); }
 .simple-task h1 {
   font-size: 18px;
   line-height: 1.36;
@@ -64,9 +68,7 @@
 .simple-task code, .simple-publish code { padding: 1px 5px; background: var(--soft); border-radius: 5px; font-size: 12px; }
 .simple-card {
   --tone: var(--info);
-  border: 1px solid var(--edge);
   padding: 11px 14px;
-  border-radius: 12px;
   margin-bottom: 10px;
 }
 .simple-run .status-chip.ant-tag,
@@ -93,7 +95,7 @@
 .simple-good { color: var(--good); font-size: 13px; }
 .simple-bad { color: var(--bad); }
 .simple-log { font-size: 13px; }
-.simple-error .simple-log { border: 1px solid var(--edge); border-radius: 12px; margin: 10px 0; background: var(--soft); }
+.simple-error .simple-log { margin: 10px 0; background: var(--soft); overflow: hidden; }
 .simple-error .simple-log > .simple-row { padding: 6px 11px; }
 .simple-log .ant-btn, .simple-task .ant-btn { font-size: 12px; color: var(--dim); }
 .simple-output { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--edge); }
@@ -137,14 +139,14 @@
 .simple-lines, .simple-log-editor {
   margin-top: 8px;
   border: 1px solid var(--code-border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
-.simple-log pre { border-top: 1px solid var(--code-border); border-radius: 0 0 11px 11px; max-height: min(420px, 44dvh); overflow: auto; overscroll-behavior: contain; }
+.simple-log pre { border-top: 1px solid var(--code-border); max-height: min(420px, 44dvh); overflow: auto; overscroll-behavior: contain; }
 .simple-lines > div { display: flex; gap: 12px; }
 .simple-lines span { color: var(--text-secondary); user-select: none; text-align: right; min-width: 3ch; }
 .simple-lines code { font: inherit; }
-.simple-publish { border: 1px solid var(--edge); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; }
+.simple-publish { padding: 10px 14px; margin-bottom: 10px; }
 .simple-publish > div + div { margin-top: 6px; font-size: 13px; color: var(--dim); }
 .simple-publish .simple-row:empty { display: none; }
 .simple-run .simple-action {

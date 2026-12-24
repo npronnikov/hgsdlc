@@ -35,9 +35,8 @@ export function AssistantSidebar({ layout, controls, actions, children, onClose 
       aria-label={t('assistant.title')} data-testid={TESTIDS.assistant.window}
       style={{ width: layout.wide ? layout.chatWidth : undefined }}>
       <header className="assistant-heading">
-        <strong>{t('assistant.title')}</strong>
-        {actions}
-        <Button type="text" size="small" icon={<CloseOutlined />} aria-label={t('common.close')}
+        {actions ?? <strong>{t('assistant.title')}</strong>}
+        <Button type="text" icon={<CloseOutlined />} aria-label={t('common.close')}
           title={t('common.close')} data-testid={TESTIDS.assistant.close} onClick={onClose} />
       </header>
       {children}

@@ -24,7 +24,9 @@ test('compact launch sends the draft and visible model directly and shares the v
   await task.fill('Check compact launch');
   await chooseAntSelectOption(page, page.locator('.run-launch-profile-search'), name);
   await expect(page.getByTestId('launch-run')).toBeEnabled();
-  await expect(page.getByTestId('launch-run')).toHaveCSS('border-radius', '50%');
+  await expect(page.getByTestId('launch-run')).toHaveCSS('border-radius', '6px');
+  await expect(page.locator('.run-launch-request-composer')).toHaveCSS('border-radius', '6px 6px 0px 0px');
+  await expect(page.locator('.launch-picks')).toHaveCSS('border-radius', '0px 0px 6px 6px');
   const model = page.locator('.run-launch-model-section .ant-select-selection-item');
   await expect(model).toHaveText('e2e-default');
   await page.locator('.launch-attachments input[type="file"]').setInputFiles({

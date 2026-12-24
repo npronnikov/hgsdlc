@@ -49,11 +49,16 @@ test('Simple Mode — независимая прокрутка правой п�
     const box = (await input.boundingBox())!;
     const history = (await messages.boundingBox())!;
     const selector = (await session.boundingBox())!;
+    const model = (await page.getByTestId(TESTIDS.assistant.modelSelect).boundingBox())!;
+    const submit = (await send.boundingBox())!;
     const tail = (await reply.boundingBox())!;
     expect(tail.y + tail.height).toBeLessThanOrEqual(history.y + history.height);
-    expect(history.y + history.height).toBeLessThanOrEqual(selector.y);
-    expect(selector.y + selector.height).toBeLessThanOrEqual(box.y);
-    expect(box.x + box.width).toBeLessThan((await send.boundingBox())!.x);
+    expect(history.y + history.height).toBeLessThanOrEqual(box.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(Math.min(model.y, submit.y));
+    expect(model.x + model.width).toBeLessThanOrEqual(submit.x);
+    expect(Math.max(model.y + model.height, submit.y + submit.height))
+      .toBeLessThanOrEqual(selector.y);
+    await expect(session).toBeInViewport({ ratio: 1 });
     await expect(input).toBeInViewport({ ratio: 1 });
     await expect(reply).toBeInViewport({ ratio: 1 });
     const position = await messages.evaluate(el => el.scrollTop);
@@ -61,6 +66,7 @@ test('Simple Mode — независимая прокрутка правой п�
     await expect(reply).not.toBeInViewport();
     expect(await input.boundingBox()).toEqual(box);
     expect(await session.boundingBox()).toEqual(selector);
+    expect(await send.boundingBox()).toEqual(submit);
     expect(await messages.evaluate(el => el.scrollTop)).toBeLessThan(position);
     expect(await feed.evaluate(el => el.scrollTop)).toBe(initial);
     await messages.evaluate(el => { el.scrollTop = el.scrollHeight; });
@@ -259,9 +265,19 @@ test('Simple Mode — разделитель и скрытие чата сохр
   await expect(assistant.panel()).toHaveCount(0);
   await expect(run.getByTestId('simple-toggle-chat')).toHaveCount(0);
   const area = (await run.boundingBox())!;
+  const header = page.locator('.hg-header');
+  const navbar = (await header.boundingBox())!;
+  const aligned = async () => {
+    const panel = (await assistant.panel().boundingBox())!;
+    expect(await header.boundingBox()).toEqual(navbar);
+    expect(panel).toMatchObject({ y: area.y, height: area.height });
+    expect(await run.boundingBox()).toMatchObject({ y: area.y, height: area.height });
+    expect(panel.x + panel.width).toBe(area.x + area.width);
+  };
   await assistant.open();
   await expect(run.getByTestId(TESTIDS.assistant.input)).toHaveCount(0);
   await expect(assistant.panel().getByTestId(TESTIDS.assistant.clear)).toBeVisible();
+  await aligned();
   await chooseAntSelectOption(page, page.getByTestId(TESTIDS.assistant.sessionSelect), 'ai-refine');
   const question = 'Which changes are ready for review?';
   await assistant.askGate(gate, question);
@@ -284,6 +300,7 @@ test('Simple Mode — разделитель и скрытие чата сохр
   await divider.press('ArrowLeft');
   const resized = before - 71;
   await expect.poll(width).toBe(resized);
+  await aligned();
   const summary = (await status.boundingBox())!;
   expect(summary.x + summary.width).toBeLessThan((await messages.boundingBox())!.x);
   await assistant.close();

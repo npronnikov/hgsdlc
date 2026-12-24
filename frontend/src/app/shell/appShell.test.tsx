@@ -1,5 +1,6 @@
 // Слитный сьют: 2 исходных файлов (рецепт merge-suites v2 + канонический мок-харнесс).
 
+import type { PropsWithChildren } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -13,6 +14,8 @@ import i18n from '@shared/i18n/index';
 // слияния. Spread реала + точечные override с семантикой исходного version-сьюта.
 const userPermissions = vi.hoisted(() => ({ benchmark: true, run_console: true, product_launch: false }));
 const apiRequestMock = vi.hoisted(() => vi.fn());
+
+vi.mock('@domains/assistant', () => ({ AssistantOverlay: ({ children }: PropsWithChildren) => children }));
 
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');

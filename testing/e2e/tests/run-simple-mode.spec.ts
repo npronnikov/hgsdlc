@@ -85,7 +85,9 @@ test('Simple Mode — выполнение, лог, согласование, в
   const inputBox = (await input.boundingBox())!;
   expect(taskBox.x + taskBox.width).toBeLessThan(middle.x);
   expect(inputBox.x).toBeGreaterThan(middle.x + middle.width);
-  expect(inputBox.x + inputBox.width).toBeLessThan((await page.getByTestId(TESTIDS.assistant.send).boundingBox())!.x);
+  const sendBox = (await page.getByTestId(TESTIDS.assistant.send).boundingBox())!;
+  expect(inputBox.y + inputBox.height).toBeLessThanOrEqual(sendBox.y);
+  expect(sendBox.x).toBeGreaterThan(inputBox.x);
   const requestHeading = simple.getByTestId('simple-request');
   const clipped = await requestHeading.evaluate(el => el.scrollHeight > el.clientHeight + 1);
   await expect(page.getByTestId('simple-expand-request')).toHaveCount(clipped ? 1 : 0);

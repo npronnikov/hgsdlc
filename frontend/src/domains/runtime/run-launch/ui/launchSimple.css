@@ -48,7 +48,7 @@
   padding: 0;
 }
 .launch-compact .run-launch-request-composer {
-  border-radius: 20px 20px 0 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
   border-bottom: none;
   padding: 10px 10px 0;
 }
@@ -68,7 +68,7 @@
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  border-radius: 0 0 20px 20px;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
   border-top: 0;
   padding: 8px 12px 12px;
   box-shadow: 0 12px 20px -15px rgb(16 24 40 / 22%);
@@ -95,7 +95,6 @@
 .launch-compact .launch-picks .ant-select .ant-select-selector {
   border: none;
   background: transparent;
-  border-radius: 9px !important;
   padding-inline: 7px;
   box-shadow: none;
 }
@@ -114,7 +113,6 @@
   width: 36px;
   height: 36px;
   padding: 0;
-  border-radius: 50% !important;
   color: var(--surface);
   background: var(--text);
   font-size: 18px;

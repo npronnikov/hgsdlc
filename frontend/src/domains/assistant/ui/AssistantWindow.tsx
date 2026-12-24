@@ -2,13 +2,13 @@ import type { RunAssistant } from '../hooks/useRunAssistant';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { useAssistantSplit } from '../hooks/useAssistantSplit';
 import { AssistantSidebar } from './AssistantSidebar';
-import { Button, theme } from 'antd';
-import { ClearOutlined, SafetyOutlined } from '@ant-design/icons';
+import { Button } from 'antd';
+import { ClearOutlined, DeleteOutlined, LockOutlined, SafetyOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { AssistantMessageList } from './AssistantMessageList';
 import { AssistantInput } from './AssistantInput';
-import { AssistantToolbar } from './AssistantToolbar';
+import { AssistantModelSelect, AssistantSessionSelect } from './AssistantToolbar';
 import { AssistantConversationBar } from './AssistantConversationBar';
 import {
   useAssistantChat,
@@ -41,7 +41,6 @@ export interface AssistantWindowProps {
 
 export function AssistantWindow({ onClose, run, hidden, layout, pageId }: AssistantWindowProps): JSX.Element | null {
   const { t } = useTranslation();
-  const { token } = theme.useToken();
   const assistantMode = useAssistantMode(run, !hidden);
   const pageCtx = useAssistantPageContext();
   const contextKey = run ? `run:${run.runId}` : deriveContextKey(pageCtx);
@@ -150,60 +149,41 @@ export function AssistantWindow({ onClose, run, hidden, layout, pageId }: Assist
       }}
     />
   );
-  const toolbar = (
-    <>
-      <AssistantToolbar
-        mode={mode}
-        model={chat.model}
-        modelOptions={chat.modelOptions}
-        onModelChange={chat.setModel}
-        session={chat.session}
-        sessionOptions={chat.sessionOptions}
-        dedicatedSession={chat.dedicatedSession}
-        onSessionChange={chat.setSession}
-        selectorsReady={chat.selectorsReady}
-        contextHint={chat.contextHint}
-        disabled={sendDisabled}
-      />
-
-      {gateReadOnly && (
-        <div
-          data-testid={TESTIDS.assistant.readOnly}
-          style={{
-            padding: '6px 12px',
-            fontSize: token.fontSizeSM,
-            color: token.colorTextTertiary,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-          }}
-        >
-          <SafetyOutlined />
-          {t('assistant.read_only')}
-        </div>
-      )}
-    </>
-  );
-  const input = (
-    <AssistantInput
-      onSend={chat.send}
-      disabled={sendDisabled}
-      draft={chat.draft}
-      onDraftChange={chat.setDraft}
-    />
-  );
 
   if (hidden) return null;
 
   return (
     <AssistantSidebar layout={layout} controls={pageId} onClose={onClose} actions={
-      <Button size="small" type="text" data-testid={TESTIDS.assistant.clear} icon={<ClearOutlined />}
-        aria-label={clearLabel} title={clearLabel} onClick={chat.clear} />
+      <>
+        {conversations || <strong>{t('assistant.title')}</strong>}
+        <Button type="text" data-testid={TESTIDS.assistant.clear} icon={isChat ? <DeleteOutlined /> : <ClearOutlined />}
+          aria-label={clearLabel} title={clearLabel} onClick={chat.clear} />
+      </>
     }>
-      {conversations}
       {history}
-      {toolbar}
-      {input}
+      <footer className="assistant-dock">
+        <AssistantInput
+          onSend={chat.send}
+          disabled={sendDisabled}
+          draft={chat.draft}
+          onDraftChange={chat.setDraft}
+          modelSelect={<AssistantModelSelect chat={chat} disabled={sendDisabled} isGate={!isChat} />}
+        />
+        {!isChat && (
+          <div className="assistant-context">
+            <span className="assistant-recipient" title={chat.contextHint}>
+              <SafetyOutlined />
+              <span>{chat.contextHint}</span>
+            </span>
+            <AssistantSessionSelect chat={chat} disabled={sendDisabled} />
+          </div>
+        )}
+        {gateReadOnly && (
+          <div className="assistant-context" data-testid={TESTIDS.assistant.readOnly}>
+            <LockOutlined /> {t('assistant.read_only')}
+          </div>
+        )}
+      </footer>
     </AssistantSidebar>
   );
 }

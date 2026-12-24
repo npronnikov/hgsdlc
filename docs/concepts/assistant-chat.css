@@ -1,0 +1,204 @@
+/* Общая панель для всех состояний макета. */
+.hg-chat {
+  --paper: light-dark(#fff, #202020);
+  --surface: light-dark(#fff, #292929);
+  --ink: light-dark(#202022, #f3f3f3);
+  --muted: light-dark(#6b6b70, #b3b3b6);
+  --edge: light-dark(#e6e6e7, #3c3c3e);
+  --frame: light-dark(#dcdcdf, #505052);
+  --hover: light-dark(#f5f5f5, #343436);
+  --bubble: light-dark(#f1f1f2, #323234);
+  --green: light-dark(#126b44, #8de4b5);
+  --red: light-dark(#a33a32, #ffafa9);
+  --insert: light-dark(#e7f7ed, #173629);
+  --remove: light-dark(#fff0ee, #422726);
+  --soft-shadow: light-dark(#1212180d, #0003);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --gutter: clamp(14px, 4.8cqi, 30px);
+  --measure: 704px;
+  --chat-size: 14.5px;
+  --round: 21px;
+  --rhythm: 22px;
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; isolation: isolate;
+  container: hg / inline-size; position: relative; overflow: hidden;
+  color: var(--ink); background: var(--paper); text-align: left;
+  font: 400 var(--chat-size)/1.52 -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+  letter-spacing: -.007em; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased;
+}
+.hg-chat *, .hg-chat *::before, .hg-chat *::after { box-sizing: border-box }
+.hg-chat [hidden] { display: none !important }
+.hg-chat :is(p,h2,details,summary) { padding: 0; margin: 0; font: inherit; color: inherit }
+.hg-chat :is(strong,b) { font-weight: 600 }
+.hg-chat :is(input,textarea,button) {
+  border: none; padding: 0; margin: 0; background: none; min-width: 0;
+  color: inherit; font: inherit; line-height: 1.4; letter-spacing: inherit; box-shadow: none;
+}
+.hg-chat :is(button,summary) {
+  display: flex; align-items: center; gap: 7px; border-radius: 8px; text-align: left;
+  transition: background .12s, color .12s; cursor: var(--hg-action, pointer);
+}
+.hg-chat button:disabled { cursor: default }
+.hg-chat button:is(:hover:enabled,[aria-expanded=true]) { color: var(--ink); background: var(--hover) }
+.hg-chat summary { list-style: none }
+.hg-chat summary::-webkit-details-marker { display: none }
+.hg-chat svg { width: 17px; height: 17px; display: block; flex: none }
+.hg-chat .icon { width: 32px; height: 32px; justify-content: center; color: var(--muted); flex: none }
+.hg-chat header { flex: none; display: flex; align-items: center; gap: 3px; padding: 12px 12px 12px calc(var(--gutter) - 7px) }
+.hg-chat header svg { width: 18px; height: 18px }
+.hg-chat .heading { padding: 5px 7px; min-height: 32px; font-size: 14px; letter-spacing: -.018em; margin-right: auto }
+.hg-chat .heading b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.hg-chat .heading svg { width: 14px; height: 14px; stroke-width: 2; color: var(--muted) }
+.hg-chat .heading:disabled svg { display: none }
+.hg-chat .scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }
+.hg-chat .column {
+  padding: 14px var(--gutter) 18px; max-width: var(--measure); min-height: 100%; margin: 0 auto;
+}
+.hg-chat .question {
+  margin: 0 0 var(--rhythm) auto; padding: 10px 15px; background: var(--bubble); color: var(--ink);
+  width: fit-content; max-width: min(87%, 490px); white-space: pre-wrap; text-wrap: pretty; border-radius: 19px; line-height: 1.45;
+}
+.hg-chat .question:not(:first-child) { margin-top: var(--rhythm) }
+.hg-chat .trace { color: var(--muted); font-size: 12.5px; margin: 0 0 13px }
+.hg-chat .trace summary { gap: 5px; line-height: 24px }
+.hg-chat .trace summary::after { content: ""; height: 1px; background: var(--edge); flex: 1; margin-left: 6px }
+.hg-chat .trace summary:hover { color: var(--ink) }
+.hg-chat summary svg { color: var(--muted); width: 14px; height: 14px; stroke-width: 2 }
+.hg-chat details[open] > summary svg { transform: rotate(90deg) }
+.hg-chat .steps { display: grid; gap: 14px; margin: 18px 0; color: var(--muted); font-size: 13px }
+.hg-chat .steps div { display: flex; gap: 10px; align-items: flex-start; position: relative }
+.hg-chat .steps svg { width: 16px; height: 16px; margin-top: 2px }
+.hg-chat .steps div:not(:last-child)::after {
+  content: ""; position: absolute; width: 1px; background: var(--edge); top: 21px; bottom: -11px; left: 7.5px;
+}
+.hg-chat .answer p + p { margin-top: 10px }
+.hg-chat code { color: inherit; padding: 0; background: none; font: .9em/1.5 var(--mono); letter-spacing: -.02em; white-space: normal }
+.hg-chat :is(p,.steps,.answer) > code, .hg-chat .steps code { background: var(--hover); border-radius: 5px; padding: 2px 4px }
+.hg-chat .actions { display: flex; gap: 1px; margin: 9px 0 0 -7px }
+.hg-chat .actions .icon { height: 29px; width: 29px }
+.hg-chat .actions svg, .hg-chat .patch .icon svg { width: 15px; height: 15px }
+.hg-chat :is(.patch,.proposal) { border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; margin: 14px 0 }
+.hg-chat .patch { position: relative }
+.hg-chat .patch summary { padding: 0 46px 0 12px; min-height: 39px; font-size: 12.5px; border-radius: 0; gap: 6px }
+.hg-chat .patch summary:hover { background: var(--hover) }
+.hg-chat .patch b { margin-right: auto; font-weight: 500; letter-spacing: 0 }
+.hg-chat .patch .icon { position: absolute; right: 6px; top: 4px }
+.hg-chat .lines { background: var(--hover); border-top: 1px solid var(--edge); font: 12.25px/1.7 var(--mono) }
+.hg-chat .lines div { display: flex; gap: 9px; padding: 4px 11px }
+.hg-chat .lines code { font: inherit; white-space: pre-wrap; word-break: normal; letter-spacing: -.025em }
+.hg-chat .plus { color: var(--green) }
+.hg-chat .minus { color: var(--red) }
+.hg-chat .lines .plus { background: var(--insert) }
+.hg-chat .lines .minus { background: var(--remove) }
+.hg-chat .files .patch { margin: 6px 0 }
+.hg-chat .files { margin: 14px 0 }
+.hg-chat .proposal { padding: 15px; box-shadow: 0 2px 4px var(--soft-shadow); font-size: 13.5px }
+.hg-chat .proposal b, .hg-chat .route div, .hg-chat .resolved { display: flex; align-items: center; gap: 9px }
+.hg-chat .route { margin: 18px 0; display: grid; gap: 16px }
+.hg-chat .route div { position: relative; padding: 2px 10px; gap: 12px; color: var(--muted) }
+.hg-chat .route div + div::before {
+  content: ""; height: 16px; width: 1px; position: absolute; left: 18px; bottom: 100%; background: var(--frame);
+}
+.hg-chat .route .added { background: var(--insert); color: var(--green); padding-block: 9px; border-radius: 10px; font-weight: 550 }
+.hg-chat .route .added svg:last-child { margin-left: auto }
+.hg-chat .route code { display: block; margin-top: 1px }
+.hg-chat .resolved { font-size: 13px; padding-top: 11px; border-top: 1px solid var(--edge) }
+.hg-chat .choose { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap }
+.hg-chat .choose button { border: 1px solid var(--edge); border-radius: 20px; font-weight: 500; font-size: 13px; padding: 7px 15px }
+.hg-chat .choose .solid, .hg-chat .submit { background: var(--ink); color: var(--paper); border-color: transparent }
+.hg-chat :is(.choose .solid,.submit):enabled:hover { background: color-mix(in srgb,var(--ink) 82%,var(--paper)); color: var(--paper) }
+.hg-chat .progress-label, .hg-chat .quiet { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px }
+.hg-chat .progress-label i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink) }
+@media (prefers-reduced-motion: no-preference) {
+  .hg-chat .column:not([data-thread="working"]) .progress-label i { animation: hg-breathe .8s ease-in-out infinite alternate }
+  @keyframes hg-breathe { to { opacity: .25 } }
+}
+.hg-chat .column:has(.welcome) { display: grid; place-items: center }
+.hg-chat .welcome { width: min(100%, 334px); text-align: center; padding-bottom: 4% }
+.hg-chat .welcome > svg { width: 47px; height: 39px; margin: 0 auto 15px }
+.hg-chat h2 { font-size: 24px; font-weight: 550; line-height: 1.2; letter-spacing: -.04em }
+.hg-chat .welcome p { color: var(--muted); margin: 7px 0 25px; font-size: 13px }
+.hg-chat .prompts { display: grid; gap: 2px }
+.hg-chat .prompts button { border-radius: 12px; padding: 11px 9px; gap: 12px; font-size: 13.5px }
+.hg-chat .prompts svg, .hg-chat .menu.prompts svg { color: var(--muted) }
+.hg-chat .prompts button svg:last-child { width: 14px; margin-left: auto }
+.hg-chat footer { width: 100%; max-width: var(--measure); position: relative; margin-inline: auto; padding: 8px calc(var(--gutter) - 4px) 12px }
+.hg-chat .composer {
+  padding: 12px 10px 9px; border: 1px solid var(--frame); background: var(--surface);
+  border-radius: var(--round); box-shadow: 0 2px 6px var(--soft-shadow), 0 6px 20px var(--soft-shadow);
+}
+.hg-chat .composer:focus-within { border-color: color-mix(in srgb,var(--muted) 55%,var(--frame)) }
+.hg-chat .composer textarea {
+  display: block; width: 100%; padding: 0 5px; font-size: 14.5px; line-height: 23px;
+  resize: none; overflow-y: auto; scrollbar-width: thin; border-radius: 6px;
+}
+.hg-chat .composer textarea:focus { outline-offset: 3px }
+.hg-chat textarea::placeholder { opacity: 1; color: var(--muted) }
+.hg-chat .tools { margin-top: 15px; display: flex; align-items: center; gap: 8px }
+.hg-chat .tools .icon { margin-right: auto; color: var(--ink); border-radius: 50% }
+.hg-chat .tools .icon svg { width: 20px; height: 20px }
+.hg-chat .tools button[data-act="models"], .hg-chat .status button {
+  padding: 5px 7px; color: var(--muted); font-size: 12.5px; font-weight: 500; gap: 5px;
+}
+.hg-chat :is(.status button, .tools button[data-act="models"]) svg:last-child { width: 13px; height: 13px; stroke-width: 2 }
+.hg-chat .submit { width: 32px; height: 32px; flex: none; border-radius: 50%; display: grid; place-items: center }
+.hg-chat .submit:disabled { background: light-dark(#c1c1c4, #69696c); color: var(--paper) }
+.hg-chat .submit svg { width: 19px; height: 19px; stroke-width: 2.4 }
+.hg-chat .submit span { width: 11px; height: 11px; border-radius: 2px; background: currentColor }
+.hg-chat footer > .icon {
+  position: absolute; left: 50%; top: -34px; transform: translateX(-50%); background: var(--surface);
+  border-radius: 50%; border: 1px solid var(--edge); box-shadow: 0 2px 6px var(--soft-shadow); color: var(--ink);
+}
+.hg-chat :is(.status,.foot-context,.context) {
+  display: flex; align-items: center; color: var(--muted); font-size: 12px; line-height: 18px; gap: 6px;
+}
+.hg-chat :is(.foot-context,.context) svg { width: 14px; height: 14px }
+.hg-chat :is(.foot-context,.context) svg + svg { width: 12px; height: 12px }
+.hg-chat .foot-context { padding: 11px 6px 0 }
+.hg-chat .status:not(:empty) { padding: 7px 0 0 }
+.hg-chat .status:has(> svg) { padding: 14px 10px; background: var(--hover); border-radius: 12px }
+.hg-chat .context { margin: -4px var(--gutter) 8px; padding-bottom: 10px; border-bottom: 1px solid var(--edge) }
+.hg-chat:not([data-top]) .context, .hg-chat[data-top] .foot-context { display: none }
+.hg-chat .menu {
+  position: absolute; z-index: 4; left: 12px; top: 50px; border: 1px solid var(--edge);
+  background: var(--surface); width: min(292px,100% - 24px); padding: 5px; border-radius: 15px;
+  box-shadow: 0 3px 6px var(--soft-shadow), 0 10px 40px light-dark(#1515241b, #0004);
+  font-size: 13px; max-height: calc(100% - 84px); overflow: auto;
+}
+.hg-chat .menu:is(.history,.models) { right: 12px; left: auto }
+.hg-chat .menu:is(.models,.sessions,.prompts) { top: auto; max-height: calc(100% - 152px) }
+.hg-chat .menu:is(.models,.options) { width: min(212px,100% - 24px) }
+.hg-chat .menu small { display: block; margin: 8px 10px 4px; font-size: 12px; color: var(--muted) }
+.hg-chat .menu hr { margin: 5px 0; border: 0; border-top: 1px solid var(--edge) }
+.hg-chat .menu > button { border-radius: 9px; padding: 9px 10px; width: 100%; gap: 10px; font-size: 13px }
+.hg-chat .menu button span { flex: 1 }
+.hg-chat .menu button svg { width: 15px; height: 15px; color: var(--muted) }
+.hg-chat .menu button[data-act="remove"], .hg-chat .menu button[data-act="remove"] svg { color: var(--red) }
+.hg-chat .menu:is(.remove,.rename,.copy-text) { padding: 14px }
+.hg-chat .menu .choose { margin-top: 12px; gap: 5px }
+.hg-chat .menu .choose button { padding: 6px 11px }
+.hg-chat .menu input, .hg-chat .menu textarea {
+  display: block; width: 100%; padding: 7px; border-radius: 8px; background: var(--hover); margin-top: 6px;
+}
+.hg-chat .menu textarea { height: 150px; resize: none }
+.hg-chat .notice {
+  position: absolute; bottom: 20%; background: var(--ink); color: var(--paper); font-size: 12px; padding: 7px 12px;
+  border-radius: 12px; z-index: 5; align-self: center;
+}
+@container hg (max-width: 380px) {
+  .hg-chat header { padding-right: 7px; gap: 0 }
+  .hg-chat .lines div { padding: 4px 8px; gap: 7px }
+  .hg-chat .lines { font-size: 11.5px }
+  .hg-chat .question { max-width: 94% }
+  .hg-chat .proposal { padding: 12px }
+  .hg-chat .prompts button { gap: 9px; padding-inline: 5px }
+}
+@media (pointer: coarse) {
+  .hg-chat button, .hg-chat summary { min-height: 44px }
+  .hg-chat .icon, .hg-chat .submit { min-width: 44px }
+  .hg-chat .composer textarea, .hg-chat .menu input { font-size: 16px }
+  .hg-chat .patch .icon { top: 0; right: 0 }
+  .hg-chat .actions { gap: 0 }
+  .hg-chat footer > .icon { top: -48px }
+  .hg-chat header { padding-block: 6px }
+  .hg-chat .heading { padding-right: 0 }
+}

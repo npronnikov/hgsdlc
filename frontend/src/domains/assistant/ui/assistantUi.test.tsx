@@ -350,14 +350,14 @@ describe('AssistantWindow composition', () => {
 });
 
 describe('AssistantOverlay launcher', () => {
-  it('composes a big robot with a smaller chat bubble badge and the periodic shake', () => {
+  it('provides a labelled chat launcher without opening the panel', () => {
     render(<MemoryRouter><AssistantOverlay /></MemoryRouter>);
     const launcher = screen.getByTestId(TESTIDS.assistant.launcher);
-    // Диалоговая иконка — «облачко»-комментарий меньше робота; тряска описана в
-    // CSS (зацикленные keyframes с паузой), класс — контракт, что она включена.
-    // Открытие панели по клику покрывает e2e (AssistantConsole.open).
-    expect(launcher.querySelector('.assistant-launcher-robot')).toBeInTheDocument();
+    expect(launcher.querySelector('.assistant-launcher-robot')).toHaveClass('anticon-robot');
     expect(launcher.querySelector('.assistant-launcher-chat')).toHaveClass('anticon-comment');
     expect(launcher).toHaveClass('assistant-launcher-shake');
+    expect(launcher).toHaveAccessibleName('AI Assistant');
+    expect(launcher).toBeEnabled();
+    expect(screen.queryByTestId(TESTIDS.assistant.window)).toBeNull();
   });
 });

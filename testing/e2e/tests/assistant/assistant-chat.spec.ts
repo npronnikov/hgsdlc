@@ -44,11 +44,12 @@ test('assistant: чат есть и работает — flow-editor UI + gate-a
     await assistant.open();
     const panel = assistant.panel();
     await expect(page.getByTestId(TESTIDS.assistant.divider)).toBeVisible();
+    await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
     const content = (await page.locator('.hg-content').boundingBox())!;
     const sidebar = (await panel.boundingBox())!;
     expect(content.x + content.width).toBeLessThan(sidebar.x);
-    expect(sidebar.x + sidebar.width).toBe(page.viewportSize()!.width);
-    await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
+    const inset = await page.locator('.hg-content').evaluate(el => parseFloat(getComputedStyle(el).paddingLeft));
+    expect(sidebar.x + sidebar.width + inset).toBe(page.viewportSize()!.width);
     await expect(page.getByTestId(TESTIDS.assistant.send)).toBeVisible();
     await assistant.close();
   });

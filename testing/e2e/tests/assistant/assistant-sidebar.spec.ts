@@ -39,6 +39,10 @@ test('Ассистент в обоих режимах запуска остаё�
   const divider = page.getByTestId(TESTIDS.assistant.divider);
   const input = panel.getByTestId(TESTIDS.assistant.input);
   const content = page.locator('.hg-content');
+  const header = page.locator('.hg-header');
+  const navbar = (await header.boundingBox())!;
+  const inset = await content.evaluate(el => parseFloat(getComputedStyle(el).paddingTop));
+  expect(inset).toBeGreaterThan(0);
   const contentWidth = () => content.evaluate(el => el.getBoundingClientRect().width);
   const width = () => panel.evaluate(el => el.getBoundingClientRect().width);
   const before = await contentWidth();
@@ -56,6 +60,7 @@ test('Ассистент в обоих режимах запуска остаё�
 
   await assistant.open();
   await expect(panel).toHaveCount(1);
+  await expect(input).toBeVisible();
   await expect(divider).toHaveRole('separator');
   await expect(divider).toHaveAccessibleName(/\S/);
   await expect(divider).toHaveAttribute('aria-orientation', 'vertical');
@@ -63,15 +68,20 @@ test('Ассистент в обоих режимах запуска остаё�
   const handle = (await divider.boundingBox())!;
   const initial = await width();
   expect(Math.abs(initial - (desktop.width - handle.width) * 0.3)).toBeLessThanOrEqual(1);
-  const docked = { x: desktop.width - initial, y: 0, width: initial, height: desktop.height };
+  const docked = {
+    x: desktop.width - inset - initial, y: navbar.y + navbar.height + inset,
+    width: initial, height: desktop.height - navbar.y - navbar.height - 2 * inset,
+  };
+  expect(await header.boundingBox()).toEqual(navbar);
   expect(await panel.boundingBox()).toEqual(docked);
+  expect(handle).toMatchObject({ y: docked.y, height: docked.height });
   // Dragging the header must not move the sidebar.
-  await page.mouse.move(docked.x + initial / 2, 20);
+  await page.mouse.move(docked.x + initial / 2, docked.y + 20);
   await page.mouse.down();
-  await page.mouse.move(docked.x + 30, 95, { steps: 4 });
+  await page.mouse.move(docked.x + 30, docked.y + 95, { steps: 4 });
   await page.mouse.up();
   expect(await panel.boundingBox()).toEqual(docked);
-  await expect.poll(contentWidth).toBe(before - handle.width - initial);
+  await expect.poll(contentWidth).toBe(before - handle.width - initial - inset);
   await assistant.fill('Keep this draft');
   const x = handle.x + handle.width / 2;
   const y = handle.y + handle.height / 2;
@@ -83,10 +93,12 @@ test('Ассистент в обоих режимах запуска остаё�
   await divider.press('ArrowRight');
   const saved = initial + 56;
   await expect.poll(width).toBe(saved);
+  expect(await header.boundingBox()).toEqual(navbar);
   await expect(input).toHaveValue('Keep this draft');
   await assistant.close();
   await expect(divider).toHaveCount(0);
   await expect.poll(contentWidth).toBe(before);
+  expect(await header.boundingBox()).toEqual(navbar);
   await expect(page.getByTestId(TESTIDS.assistant.launcher)).toBeFocused();
   await expect(task).toHaveValue('Keep this task');
   await expect(page).toHaveURL(url);
@@ -101,6 +113,8 @@ test('Ассистент в обоих режимах запуска остаё�
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(divider).toHaveCount(0);
   await expect(panel).toBeInViewport({ ratio: 1 });
+  const mobileHeader = (await header.boundingBox())!;
+  expect((await panel.boundingBox())!.y).toBe(mobileHeader.y + mobileHeader.height);
   await expect(input).toBeInViewport({ ratio: 1 });
   await expect(panel.getByTestId(TESTIDS.assistant.close)).toBeInViewport({ ratio: 1 });
   await assistant.close();

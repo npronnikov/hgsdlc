@@ -18,15 +18,14 @@ export function useAssistantSplit(username?: string) {
   const key = 'hgsdlc.assistant.layout.' + (username ?? '');
   const [stored, setStored] = useState(() => ({ key, ratio: readRatio(key) }));
   if (key !== stored.key) setStored({ key, ratio: readRatio(key) });
-  const root = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const wide = !width || width >= SPLIT_AT;
   const drag = useRef<{ id: number; x: number; start: number }>();
   const [preview, setPreview] = useState<number>();
 
   useLayoutEffect(() => {
-    const el = root.current;
-    if (!el) return;
+    // Keep saved proportions and the 960px breakpoint independent of the navigation rail.
+    const el = document.documentElement;
     const measure = () => {
       if (el.clientWidth) setWidth(el.clientWidth);
     };
@@ -88,7 +87,7 @@ export function useAssistantSplit(username?: string) {
     },
   };
   return {
-    root, wide, separator,
+    wide, separator,
     dividerWidth: DIVIDER,
     chatWidth: available - left,
   };

@@ -42,54 +42,216 @@
 
 .assistant-workspace {
   display: flex;
-  height: 100dvh;
+  position: relative;
+  flex: 1;
+  min-height: 0;
 }
 
 .assistant-page {
+  display: flex;
   flex: 1;
   min-width: 0;
 }
 
 .assistant-sidebar {
+  --assistant-ink: var(--text);
+  --assistant-paper: var(--surface);
+  --assistant-muted: color-mix(in srgb, var(--text-secondary) 86%, var(--surface));
+  --assistant-edge: color-mix(in srgb, var(--text) 11%, var(--surface));
+  --assistant-frame: color-mix(in srgb, var(--text) 17%, var(--surface));
+  --assistant-hover: color-mix(in srgb, var(--text) 5%, var(--surface));
+  --assistant-bubble: color-mix(in srgb, var(--text) 7%, var(--surface));
+  --assistant-shadow: 0 2px 6px #0000000a, 0 6px 20px #00000008;
+  --assistant-gutter: clamp(14px, 4.8cqi, 30px);
+  --assistant-measure: 704px;
+  --assistant-control: 32px;
+  container: assistant / inline-size;
   display: flex;
   flex: none;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  color: var(--text);
-  background: var(--surface);
+  color: var(--assistant-ink);
+  background: var(--assistant-paper);
   overflow-wrap: anywhere;
+  font: 400 14.5px/1.52 -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+  letter-spacing: -.007em;
+  -webkit-font-smoothing: antialiased;
+}
+
+:root[data-theme="dark"] .assistant-sidebar {
+  --assistant-edge: color-mix(in srgb, var(--text) 14%, var(--surface));
+  --assistant-frame: color-mix(in srgb, var(--text) 24%, var(--surface));
+  --assistant-bubble: color-mix(in srgb, var(--text) 10%, var(--surface));
+  --assistant-shadow: 0 2px 6px #0002, 0 6px 20px #0002;
+}
+
+.assistant-sidebar:not(.is-overlay) {
+  margin-block: var(--workspace-inset);
+  margin-inline-end: var(--workspace-inset);
+  border-radius: var(--radius-lg);
 }
 
 .assistant-sidebar.is-overlay {
-  position: fixed;
-  inset: 0 0 auto auto;
-  width: min(440px, 100%);
-  height: 100dvh;
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(440px, 100vw);
   z-index: 999;
   box-shadow: var(--overlay-shadow);
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--assistant-edge);
 }
 
 .assistant-heading {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
-  min-height: 48px;
-  padding: 8px 12px;
+  gap: 3px;
+  min-height: 56px;
+  padding: 8px 10px 8px calc(var(--assistant-gutter) - 8px);
   user-select: none;
-  border-bottom: 1px solid var(--border);
 }
 
-.assistant-heading strong { margin-right: auto; font-size: 15px; }
+.assistant-heading strong { margin-right: auto; margin-left: 8px; font-size: 15px; }
 .assistant-sidebar > .ant-spin { margin: auto; }
 .assistant-sidebar > .ant-alert { margin: 12px; align-self: flex-start; }
 .assistant-messages { overscroll-behavior: contain; }
-.assistant-sidebar .assistant-empty { min-height: 0; overflow: auto; }
+
+.assistant-sidebar .ant-select {
+  min-width: 0;
+  height: var(--assistant-control);
+  font-size: 12.5px;
+  color: var(--assistant-muted);
+}
+
+.assistant-sidebar .ant-select.ant-select-single .ant-select-selector {
+  padding-inline: 8px 24px;
+  color: inherit;
+}
+
+.assistant-sidebar .ant-select .ant-select-selection-placeholder,
+.assistant-sidebar .ant-select .ant-select-arrow,
+.assistant-heading .ant-btn { color: var(--assistant-muted); }
+.assistant-sidebar .ant-select .ant-select-arrow { inset-inline-end: 8px; font-size: 10px; }
+.assistant-sidebar .ant-select .ant-select-prefix { margin-inline-end: 9px; color: var(--assistant-muted); }
+.assistant-sidebar .ant-select:not(.ant-select-disabled):is(:hover, .ant-select-open) .ant-select-selector,
+.assistant-sidebar .assistant-heading .ant-btn:is(:hover, :focus-visible):enabled {
+  background: var(--assistant-hover);
+  color: var(--assistant-ink);
+}
+.assistant-sidebar .ant-select-focused .ant-select-selector { outline: 2px solid var(--assistant-frame); }
+.assistant-heading .ant-select.assistant-chat-picker { max-width: 100%; margin-right: auto; font-size: 14px; }
+.assistant-heading .assistant-chat-picker .ant-select-selection-item,
+.assistant-heading .assistant-chat-picker .ant-select-selection-placeholder {
+  font-weight: 600;
+  letter-spacing: -.018em;
+  color: var(--assistant-ink);
+}
+
+.assistant-heading .ant-btn.ant-btn-icon-only,
+.assistant-compose-tools .ant-btn.ant-btn-icon-only {
+  flex: none;
+  height: var(--assistant-control);
+  width: var(--assistant-control);
+  font-size: 16px;
+  padding: 0;
+}
+
+.assistant-dock {
+  box-sizing: border-box;
+  flex: none;
+  padding: 8px calc(var(--assistant-gutter) - 4px) max(10px, env(safe-area-inset-bottom));
+  width: 100%;
+  max-width: var(--assistant-measure);
+  margin-inline: auto;
+}
+
+.assistant-composer {
+  border-radius: 21px;
+  padding: 12px 10px 9px;
+  background: var(--assistant-paper);
+  border: 1px solid var(--assistant-frame);
+  box-shadow: var(--assistant-shadow);
+  transition: border-color .15s;
+}
+
+.assistant-composer:focus-within {
+  border-color: color-mix(in srgb, var(--assistant-muted) 50%, var(--assistant-frame));
+}
+
+.assistant-composer textarea.ant-input {
+  display: block;
+  padding: 0 5px;
+  resize: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  line-height: 23px;
+  scrollbar-width: thin;
+}
+
+.assistant-composer textarea.ant-input::placeholder { color: var(--assistant-muted); }
+.assistant-compose-tools, .assistant-context, .assistant-recipient {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.assistant-compose-tools { margin-top: 15px; }
+.assistant-compose-tools .assistant-model { margin-left: auto; max-width: calc(100% - var(--assistant-control) - 8px); }
+.assistant-composer .assistant-compose-tools .assistant-send.ant-btn {
+  border-radius: 50% !important;
+  background: var(--assistant-ink);
+  color: var(--assistant-paper);
+}
+.assistant-compose-tools .assistant-send.ant-btn:enabled:hover {
+  background: color-mix(in srgb, var(--assistant-ink) 80%, var(--assistant-paper));
+  color: var(--assistant-paper);
+}
+.assistant-composer .assistant-compose-tools .assistant-send:disabled { opacity: .3; }
+.assistant-send svg { stroke: currentColor; stroke-width: 54; }
+.assistant-context {
+  min-height: 24px;
+  margin-top: 6px;
+  padding-inline: 6px;
+  color: var(--assistant-muted);
+  font-size: 12px;
+}
+
+.assistant-recipient { flex: 1; }
+.assistant-recipient > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.assistant-recipient > .anticon { font-size: 14px; }
+.assistant-context .assistant-session { margin-left: auto; max-width: 46%; font-size: 12px; }
+@container assistant (max-width: 540px) {
+  .assistant-context { flex-wrap: wrap; row-gap: 2px; }
+  .assistant-context .assistant-session { order: -1; width: 100%; max-width: none; }
+}
+@media (pointer: coarse) {
+  .assistant-sidebar { --assistant-control: 44px; }
+  .assistant-composer textarea.ant-input { font-size: 16px; }
+  .assistant-heading { padding-block: 4px; gap: 0; }
+}
+@media (max-height: 500px) {
+  .assistant-heading { min-height: var(--assistant-control); padding-block: 0; }
+  .assistant-dock { padding-block: 3px; }
+  .assistant-composer { display: flex; padding: 3px; align-items: center; }
+  .assistant-compose-tools { display: contents; }
+  /* The autosizing textarea sets both heights and overflow inline. */
+  .assistant-composer textarea.ant-input {
+    flex: 1;
+    min-width: 0;
+    max-height: 46px !important;
+    overflow-y: auto !important;
+  }
+  .assistant-compose-tools .assistant-model { max-width: 36%; }
+  .assistant-context { margin-top: 0; flex-wrap: nowrap; }
+  .assistant-context .assistant-session { order: 0; max-width: 48%; }
+  .assistant-recipient > span:last-child { max-height: 46px; overflow-y: auto; }
+}
 
 .assistant-divider {
+  margin-block: var(--workspace-inset);
   flex: none;
   display: grid;
   place-items: center;

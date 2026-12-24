@@ -1,87 +1,63 @@
-import { Select, Spin, theme } from 'antd';
+import { Select, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
-import type { ChatModelOption, ChatSessionOption } from '@domains/runtime/gate';
 import { normalizeModelOptions, normalizeSessionOptions } from '@domains/runtime/gate';
-import type { AssistantMode } from '../hooks/useAssistantMode';
+import type { UseAssistantChat } from '../hooks';
 
 interface Props {
-  mode: AssistantMode;
-  model: string;
-  modelOptions: ChatModelOption[];
-  onModelChange: (value: string) => void;
-  session: string;
-  sessionOptions: ChatSessionOption[];
-  dedicatedSession: boolean;
-  onSessionChange: (value: string) => void;
-  selectorsReady: boolean;
-  contextHint: string;
+  chat: UseAssistantChat;
   disabled: boolean;
 }
 
-// Selector row: model always shown (gate: run session models; chat: conversation agent
-// session models); session only in gate mode. Switching retargets the next question only.
-export function AssistantToolbar({
-  mode,
-  model,
-  modelOptions,
-  onModelChange,
-  session,
-  sessionOptions,
-  dedicatedSession,
-  onSessionChange,
-  selectorsReady,
-  contextHint,
-  disabled,
-}: Props): JSX.Element {
+// Both selectors apply to the next question. The model lives in the composer,
+// while the Gate's agent session belongs next to the recipient underneath.
+export function AssistantModelSelect({ chat, disabled, isGate }: Props & { isGate: boolean }) {
   const { t } = useTranslation();
-  const { token } = theme.useToken();
-  const isGate = mode === 'gate';
-  const selectDisabled = disabled || !selectorsReady;
-
   return (
-    <div style={{ padding: '8px 12px', borderTop: `1px solid ${token.colorBorderSecondary}` }}>
-      <div style={{ display: 'flex', gap: 8 }}>
-        {isGate && (
-          <Select
-            allowClear={dedicatedSession}
-            showSearch
-            aria-label={t('assistant.session_placeholder')}
-            data-testid={TESTIDS.assistant.sessionSelect}
-            value={session || undefined}
-            onChange={(value) => onSessionChange(value || '')}
-            placeholder={t(dedicatedSession ? 'assistant.gateDedicatedSession' : 'assistant.session_placeholder')}
-            disabled={selectDisabled}
-            optionFilterProp="label"
-            notFoundContent={selectorsReady ? t('assistant.no_sessions') : <Spin size="small" />}
-            style={{ flex: 1, minWidth: 0 }}
-            options={normalizeSessionOptions(sessionOptions, session)}
-          />
-        )}
-        <Select
-          allowClear={isGate}
-          showSearch
-          aria-label={t('assistant.default_model')}
-          data-testid={TESTIDS.assistant.modelSelect}
-          value={model || undefined}
-          onChange={(value) => onModelChange(value || '')}
-          placeholder={t('assistant.default_model')}
-          disabled={selectDisabled}
-          optionFilterProp="label"
-          notFoundContent={
-            selectorsReady
-              ? t(isGate ? 'assistant.no_models_acp' : 'assistant.no_models_chat')
-              : <Spin size="small" />
-          }
-          style={{ flex: 1, minWidth: 0 }}
-          options={normalizeModelOptions(modelOptions, model)}
-        />
-      </div>
-      {isGate && contextHint && (
-        <div style={{ marginTop: 4, fontSize: token.fontSizeSM, color: token.colorTextTertiary }}>
-          {contextHint}
-        </div>
-      )}
-    </div>
+    <Select
+      className="assistant-model"
+      variant="borderless"
+      popupMatchSelectWidth={264}
+      placement="topRight"
+      allowClear={isGate}
+      showSearch
+      aria-label={t('assistant.default_model')}
+      data-testid={TESTIDS.assistant.modelSelect}
+      value={chat.model || undefined}
+      onChange={(value) => chat.setModel(value || '')}
+      placeholder={t('assistant.default_model')}
+      disabled={disabled || !chat.selectorsReady}
+      optionFilterProp="label"
+      notFoundContent={
+        chat.selectorsReady
+          ? t(isGate ? 'assistant.no_models_acp' : 'assistant.no_models_chat')
+          : <Spin size="small" />
+      }
+      options={normalizeModelOptions(chat.modelOptions, chat.model)}
+    />
+  );
+}
+
+export function AssistantSessionSelect({ chat, disabled }: Props) {
+  const { t } = useTranslation();
+  return (
+    <Select
+      className="assistant-session"
+      variant="borderless"
+      popupMatchSelectWidth={280}
+      placement="topRight"
+      allowClear={chat.dedicatedSession}
+      showSearch
+      aria-label={t('assistant.session_placeholder')}
+      data-testid={TESTIDS.assistant.sessionSelect}
+      title={chat.contextHint}
+      value={chat.session || undefined}
+      onChange={(value) => chat.setSession(value || '')}
+      placeholder={t(chat.dedicatedSession ? 'assistant.gateDedicatedSession' : 'assistant.session_placeholder')}
+      disabled={disabled || !chat.selectorsReady}
+      optionFilterProp="label"
+      notFoundContent={chat.selectorsReady ? t('assistant.no_sessions') : <Spin size="small" />}
+      options={normalizeSessionOptions(chat.sessionOptions, chat.session)}
+    />
   );
 }

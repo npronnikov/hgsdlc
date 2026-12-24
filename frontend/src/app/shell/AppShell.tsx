@@ -23,7 +23,7 @@ import {
   TeamOutlined,
   UserSwitchOutlined,
 } from '@ant-design/icons';
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { Link, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   apiRequest,
@@ -42,6 +42,7 @@ import {
   useThemeMode,
   type PermissionHaver,
 } from '@shared/index';
+import { AssistantOverlay } from '@domains/assistant';
 import { hasCompletePermissions } from '@shared/auth/types';
 import { RunViewContext, useRunViewPreference } from '@shared/lib/runView';
 import { routeMeta } from './routeMeta';
@@ -133,6 +134,7 @@ function shortRunId(runId: string | null | undefined): string {
 
 export function AppShell(): JSX.Element {
   const location = useLocation();
+  const clarificationRoute = useMatch('/gate-clarification');
   const confirmLogout: ShellOutletContext['confirmLogout'] = useRef(null);
   const { user, logout, refreshUser, permissionsLoading, permissionsError } = useAuth();
   const runView = useRunViewPreference(user?.username);
@@ -553,25 +555,27 @@ export function AppShell(): JSX.Element {
               <div id="hg-header-actions-root" className="hg-header-actions" />
             </div>
           </Header>
-          <Content className="hg-content">
-            {(!hasCompletePermissions(user?.permissions) || permissionsLoading || permissionsError) && <Alert type={permissionsLoading ? 'info' : 'error'} showIcon message={permissionsError || t('auth.permissionsUnavailable')}
-              action={<Button loading={permissionsLoading} onClick={() => void refreshUser()}>{t('common.retry')}</Button>} />}
-            {/* Suspense ограничен областью контента: при ленивой загрузке страницы
-                сам каркас (Sider/Header) остаётся смонтированным, поэтому страницы
-                монтируются один раз (иначе boundary над AppShell перемонтировал
-                весь каркас и эффекты страниц срабатывали дважды). */}
-            <Suspense
-              fallback={(
-                <div style={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}>
-                  <Spin size="large" />
-                </div>
-              )}
-            >
-              <RunViewContext.Provider value={runView.mode}>
-                <Outlet key={user?.username} context={{ confirmLogout } satisfies ShellOutletContext} />
-              </RunViewContext.Provider>
-            </Suspense>
-          </Content>
+          <AssistantOverlay username={user?.username} hidden={Boolean(clarificationRoute)}>
+            <Content className="hg-content">
+              {(!hasCompletePermissions(user?.permissions) || permissionsLoading || permissionsError) && <Alert type={permissionsLoading ? 'info' : 'error'} showIcon message={permissionsError || t('auth.permissionsUnavailable')}
+                action={<Button loading={permissionsLoading} onClick={() => void refreshUser()}>{t('common.retry')}</Button>} />}
+              {/* Suspense ограничен областью контента: при ленивой загрузке страницы
+                  сам каркас (Sider/Header) остаётся смонтированным, поэтому страницы
+                  монтируются один раз (иначе boundary над AppShell перемонтировал
+                  весь каркас и эффекты страниц срабатывали дважды). */}
+              <Suspense
+                fallback={(
+                  <div style={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}>
+                    <Spin size="large" />
+                  </div>
+                )}
+              >
+                <RunViewContext.Provider value={runView.mode}>
+                  <Outlet key={user?.username} context={{ confirmLogout } satisfies ShellOutletContext} />
+                </RunViewContext.Provider>
+              </Suspense>
+            </Content>
+          </AssistantOverlay>
         </Layout>
       </Layout>
       <VersionModal open={versionModalOpen} onClose={() => setVersionModalOpen(false)} />

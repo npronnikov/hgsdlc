@@ -275,6 +275,7 @@
     "error": "Error"
   },
   "assistant": {
+    "welcome": "How can I help?",
     "loadFailed": "Could not load the assistant",
     "resizeChat": "Resize chat",
     "resizeHint": "Drag the divider or use the arrow keys. Double-click or press Enter to restore the 70/30 split.",

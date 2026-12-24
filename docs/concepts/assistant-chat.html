@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ИИ-ассистент · HG SDLC · Макеты</title>
+  <link rel="stylesheet" href="assistant-chat.css">
+  <script src="assistant-chat.js"></script>
+  <style>
+    * { box-sizing: border-box }
+    body {
+      --base: light-dark(#fff, #202020);
+      --line: light-dark(#dededf, #414143);
+      --muted: light-dark(#676769, #b2b2b5);
+      --wash: light-dark(#f2f2f3, #303032);
+      --fg: light-dark(#202022, #f3f3f3);
+      margin: 0; height: 100dvh; display: flex; flex-direction: column;
+      font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      color: var(--fg); background: var(--base); -webkit-font-smoothing: antialiased;
+    }
+    button, select { font: inherit; color: inherit; border: 0; padding: 0; background: none; cursor: pointer }
+    [hidden] { display: none !important }
+    .preview, .modes, .tabs, .group { display: flex; align-items: center; gap: 5px }
+    .preview { flex: none; justify-content: space-between; padding: 9px 16px; border-bottom: 1px solid var(--line); gap: 10px }
+    .group { gap: 9px; font-size: 13px; font-weight: 600 }
+    .preview svg, #open svg { width: 17px; height: 17px }
+    .tabs, .modes { background: var(--wash); padding: 3px; border-radius: 11px; gap: 2px }
+    .preview :is(button,select) {
+      display: grid; place-items: center; min-height: 30px; border-radius: 8px; padding: 4px 12px;
+      font-size: 12.5px; font-weight: 500; color: var(--muted);
+    }
+    .preview button:is(:hover,[aria-pressed=true]) { color: var(--fg) }
+    .preview button[aria-pressed=true] { background: var(--base); box-shadow: 0 1px 3px #0001, 0 0 0 1px #00000005 }
+    .preview .group button { width: 32px; padding: 0 }
+    .preview .group button:hover { background: var(--base) }
+    .preview select { display: none; background: var(--wash); color: var(--fg); max-width: 46vw }
+    .stage { flex: 1; position: relative; display: flex; min-height: 0 }
+    iframe { flex: 1; width: 0; border: 0 }
+    .hg-chat { width: var(--panel); flex: none }
+    #divider { flex: none; width: 14px; cursor: col-resize; touch-action: none; display: grid; place-items: center; position: relative }
+    #divider::before, #divider::after { content: ""; background: var(--line); width: 1px; height: 100%; position: absolute }
+    #divider::after { width: 3px; border-radius: 4px; height: 36px }
+    #divider:is(:hover,:focus-visible,:active)::after { background: var(--muted) }
+    #open {
+      position: absolute; bottom: 20px; right: 20px; display: flex; align-items: center; gap: 8px;
+      border-radius: 28px; padding: 12px 18px; background: var(--fg); color: var(--base); font-weight: 500;
+      box-shadow: 0 3px 14px #0002;
+    }
+    .stage[data-mode="app"][data-overlay] .hg-chat {
+      position: absolute; inset: 0 0 0 auto; width: min(440px,100%); box-shadow: -2px 0 24px #0001, 0 0 0 1px var(--line);
+    }
+    .stage:not([data-mode="app"]) {
+      justify-content: center; align-items: center; padding: 16px;
+      background: radial-gradient(circle, var(--line) .8px, transparent 1px) 0 0/14px 14px var(--wash);
+    }
+    .stage:not([data-mode="app"]) iframe { display: none }
+    .stage:not([data-mode="app"]) .hg-chat {
+      width: min(100%,520px); height: min(100%,850px); border-radius: 22px;
+      box-shadow: 0 8px 36px #0000000c, 0 0 0 1px var(--line);
+    }
+    .stage[data-mode="phone"] .hg-chat { width: min(100%,375px); height: min(100%,780px) }
+    .stage:not([data-mode="app"]) #open { position: static }
+    @media (max-width: 840px) {
+      .preview { padding: 7px 10px }
+      .preview > strong, .preview .tabs { display: none }
+      .preview select { display: block }
+    }
+    @media (max-width: 420px) {
+      .preview { padding: 6px; gap: 4px }
+      .preview .group { gap: 2px }
+      .stage:not([data-mode="app"]) { padding: 4px }
+    }
+    @media (pointer: coarse) {
+      .preview :is(button,select) { min-height: 44px }
+      .preview .group button { width: 44px }
+      .preview select { max-width: calc(100vw - 210px) }
+    }
+    @media (max-height: 500px) {
+      .stage:not([data-mode="app"]) { padding: 2px }
+      .hg-chat header { padding-block: 0 }
+      .hg-chat footer { padding-block: 4px }
+      .hg-chat .composer { display: flex; padding: 3px; align-items: center }
+      .hg-chat .composer textarea { flex: 1; max-height: 46px }
+      .hg-chat .tools { display: contents }
+      .hg-chat .tools .icon { order: -1 }
+      .hg-chat .status:not(:empty), .hg-chat .foot-context { padding-block: 2px 0 }
+      .hg-chat .status:not(:empty) + .foot-context { display: none }
+      .hg-chat .menu:is(.models,.prompts,.sessions) { max-height: 48dvh }
+    }
+  </style>
+</head>
+<body>
+  <nav class="preview" aria-label="Макеты ассистента">
+    <strong class="group" id="label">Макеты</strong>
+    <div class="tabs" role="group" aria-label="Сценарий"></div>
+    <select aria-label="Сценарий"></select>
+    <div class="group">
+      <div class="modes" role="group" aria-label="Отображение"></div>
+      <button id="theme" type="button"></button>
+    </div>
+  </nav>
+  <main class="stage" data-mode="app">
+    <iframe title="Пример рабочей области HG SDLC"></iframe>
+    <button id="divider" role="separator" aria-orientation="vertical" aria-label="Ширина чата"
+      title="Перетащите или используйте стрелки. Двойной щелчок или Enter возвращает ширину 30%."></button>
+    <aside class="hg-chat" aria-label="ИИ-ассистент"></aside>
+    <button id="open" hidden>ИИ-ассистент</button>
+  </main>
+  <script>
+    const stage = document.querySelector('.stage')
+    const panel = document.querySelector('.hg-chat')
+    const openButton = document.getElementById('open')
+    const divider = document.getElementById('divider')
+    const narrowPicker = document.querySelector('.preview select')
+    const themeButton = document.getElementById('theme')
+    const scenes = { run: 'Диалог', empty: 'Новый чат', working: 'В работе', flow: 'Предложение', gate: 'Гейт' }
+    const modes = { app: ['desktop', 'В приложении'], chat: ['panel', 'Только чат'], phone: ['phone', 'Телефон'] }
+    let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    let context = 'run'
+    let ratio = .3
+
+    function layout() {
+      const area = stage.clientWidth - 14
+      const overlay = stage.clientWidth < 960
+      stage.toggleAttribute('data-overlay', overlay)
+      divider.hidden = overlay || panel.hidden || stage.dataset.mode !== 'app'
+      if (divider.hidden) return
+      const width = Math.min(area - 600, Math.max(320, Math.round(area * ratio)))
+      stage.style.setProperty('--panel', width + 'px')
+      divider.setAttribute('aria-valuemin', 320)
+      divider.setAttribute('aria-valuemax', area - 600)
+      divider.setAttribute('aria-valuenow', width)
+      divider.setAttribute('aria-valuetext', width + ' пикселей')
+    }
+    function resize(width) {
+      const area = stage.clientWidth - 14
+      ratio = width == null ? .3 : Math.min(area - 600, Math.max(320, width)) / area
+      layout()
+    }
+    let drag
+    divider.onpointerdown = event => {
+      if (!event.isPrimary || event.button !== 0) return
+      divider.setPointerCapture(event.pointerId)
+      drag = { start: event.clientX, width: panel.clientWidth }
+    }
+    divider.onpointermove = event => {
+      if (drag && divider.hasPointerCapture(event.pointerId)) resize(drag.width + drag.start - event.clientX)
+    }
+    divider.onlostpointercapture = () => { drag = null }
+    divider.ondblclick = () => resize()
+    divider.onkeydown = event => {
+      const width = panel.clientWidth
+      const keys = { ArrowLeft: width + 24, ArrowRight: width - 24, Home: 320, End: stage.clientWidth, Enter: null }
+      if (!Object.hasOwn(keys, event.key)) return
+      event.preventDefault()
+      resize(keys[event.key])
+    }
+    new ResizeObserver(layout).observe(stage)
+    function togglePanel(show) {
+      panel.hidden = !show
+      openButton.hidden = show
+      layout()
+      if (!show) openButton.focus()
+    }
+    function paintWorkspace() {
+      const frame = stage.querySelector('iframe')
+      const url = 'assistant-workspace.html?theme=' + theme + '#' + context
+      if (frame.getAttribute('src') !== url) frame.setAttribute('src', url)
+    }
+    function setTheme(value) {
+      theme = value
+      document.documentElement.style.colorScheme = value
+      themeButton.innerHTML = hgIcon(value === 'dark' ? 'sun' : 'moon')
+      themeButton.title = value === 'dark' ? 'Светлая тема' : 'Тёмная тема'
+      themeButton.setAttribute('aria-label', themeButton.title)
+      paintWorkspace()
+    }
+    function switchMode(mode) {
+      stage.dataset.mode = mode
+      document.querySelectorAll('[data-view]').forEach(button => button.setAttribute('aria-pressed', button.dataset.view === mode))
+      togglePanel(true)
+    }
+    function updateScene(scene, page) {
+      context = page
+      paintWorkspace()
+      narrowPicker.value = scene
+      document.querySelectorAll('[data-scene]').forEach(button => button.setAttribute('aria-pressed', button.dataset.scene === scene))
+      if (location.hash.slice(1) !== scene) history.replaceState(null, '', '#' + scene)
+    }
+    function choose(scene) {
+      togglePanel(true)
+      chat.show(scene)
+    }
+    for (const [scene, name] of Object.entries(scenes)) {
+      const button = document.createElement('button')
+      button.textContent = name
+      button.dataset.scene = scene
+      button.onclick = () => choose(scene)
+      document.querySelector('.tabs').append(button)
+      narrowPicker.add(new Option(name, scene))
+    }
+    for (const [mode, [icon, label]] of Object.entries(modes)) {
+      const button = document.createElement('button')
+      button.dataset.view = mode
+      button.title = label
+      button.setAttribute('aria-label', label)
+      button.innerHTML = hgIcon(icon)
+      button.onclick = () => switchMode(mode)
+      document.querySelector('.modes').append(button)
+    }
+    const currentScene = () => Object.hasOwn(scenes, location.hash.slice(1)) ? location.hash.slice(1) : 'run'
+    const chat = mountHgChat(panel, currentScene(), updateScene, () => togglePanel(false))
+    panel.onpointerover = event => {
+      const target = event.target.closest('[data-tooltip]')
+      if (target) target.title = target.dataset.tooltip
+    }
+    openButton.insertAdjacentHTML('afterbegin', hgIcon('chat'))
+    openButton.onclick = () => { togglePanel(true); chat.focus() }
+    document.getElementById('label').insertAdjacentHTML('afterbegin', hgIcon('layers'))
+    narrowPicker.onchange = () => choose(narrowPicker.value)
+    window.onhashchange = () => choose(currentScene())
+    themeButton.onclick = () => setTheme(theme === 'dark' ? 'light' : 'dark')
+    setTheme(theme)
+    switchMode('app')
+  </script>
+</body>
+</html>

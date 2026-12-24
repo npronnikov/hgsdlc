@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Input, Modal, Select, Space, theme } from 'antd';
 import type { DefaultOptionType } from 'antd/es/select';
-import { DownOutlined, EditOutlined, PlusOutlined, RobotOutlined, SafetyOutlined, SwapOutlined } from '@ant-design/icons';
+import { DownOutlined, EditOutlined, FormOutlined, HistoryOutlined, MessageOutlined, SafetyOutlined, SwapOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import type { ConversationKind, ConversationSummary } from '../model';
@@ -40,10 +40,6 @@ interface ConvoOption {
 
 const GATE_ROW_PREFIX = 'gate:';
 
-// Chat-mode switcher: grouped Select («Чаты» + «Гейты рана» на run-страницах) +
-// "New chat"; footer carries "Load more" (#18) and the scope toggle. Each item
-// is prefixed with a kind icon (ASSISTANT: robot, GATE: shield); rename/new act
-// only on ASSISTANT rows — гейт-строки read-only.
 export function AssistantConversationBar({
   conversations,
   activeId,
@@ -79,8 +75,6 @@ export function AssistantConversationBar({
     label: g.label,
     kind: 'GATE',
   }));
-  // antd groups: leaves carry label/kind for search + render; a flat index backs labelRender.
-  const leaves = [...chatOptions, ...gateOptions];
   const groupedOptions: DefaultOptionType[] = [
     ...(chatOptions.length > 0 ? [{ label: t('assistant.chat_group'), options: chatOptions }] : []),
     ...(gateOptions.length > 0 ? [{ label: t('assistant.run_gates'), options: gateOptions }] : []),
@@ -90,13 +84,6 @@ export function AssistantConversationBar({
   const activeConv = conversations.find((c) => c.id === activeId) ?? null;
   // Гейт-строки не переименовываются: activeId=null пока выбрана гейт-строка.
   const canRename = !!activeConv && activeConv.kind === 'ASSISTANT' && !!onRename;
-
-  const renderKindIcon = (kind: ConversationKind) => {
-    const color = kind === 'GATE' ? token.colorTextTertiary : token.colorPrimary;
-    return kind === 'GATE'
-      ? <SafetyOutlined style={{ color }} />
-      : <RobotOutlined style={{ color }} />;
-  };
 
   const showLoadMore = hasMore && typeof onLoadMore === 'function';
 
@@ -123,115 +110,95 @@ export function AssistantConversationBar({
   };
 
   return (
-    <div
-      style={{
-        padding: '8px 12px',
-        borderBottom: `1px solid ${token.colorBorderSecondary}`,
-      }}
-    >
-      <div style={{ display: 'flex', gap: 8 }}>
-        <Select
-          showSearch
-          aria-label={t('assistant.select_conversation')}
-          data-testid={TESTIDS.assistant.convoSelect}
-          value={activeValue}
-          onChange={(value) => {
-            const v = String(value);
-            if (v.startsWith(GATE_ROW_PREFIX)) onSelectGate?.(v.slice(GATE_ROW_PREFIX.length));
-            else onSelect(v);
-          }}
-          placeholder={t('assistant.select_conversation')}
-          // List refetch must not lock the selector: the footer scope toggle
-          // lives inside the same dropdown (loading only shows the spinner).
-          disabled={disabled}
-          loading={loading}
-          optionFilterProp="label"
-          notFoundContent={
-            loading
-              ? t('common.loading')
-              : scope === 'context'
-                ? (
-                  <div>
-                    <div>{t('assistant.no_context_conversations')}</div>
-                    <div style={{ fontSize: token.fontSizeSM, color: token.colorTextTertiary }}>
-                      {t('assistant.no_context_hint')}
-                    </div>
+    <>
+      <Select
+        variant="borderless"
+        className="assistant-chat-picker"
+        prefix={<HistoryOutlined />}
+        popupMatchSelectWidth={292}
+        listHeight={200}
+        showSearch
+        aria-label={t('assistant.select_conversation')}
+        data-testid={TESTIDS.assistant.convoSelect}
+        value={activeValue}
+        onChange={(value) => {
+          const v = String(value);
+          if (v.startsWith(GATE_ROW_PREFIX)) onSelectGate?.(v.slice(GATE_ROW_PREFIX.length));
+          else onSelect(v);
+        }}
+        placeholder={t('assistant.new_chat')}
+        // List refetch must not lock the selector: the footer scope toggle
+        // lives inside the same dropdown (loading only shows the spinner).
+        disabled={disabled}
+        loading={loading}
+        optionFilterProp="label"
+        notFoundContent={
+          loading
+            ? t('common.loading')
+            : scope === 'context'
+              ? (
+                <div>
+                  <div>{t('assistant.no_context_conversations')}</div>
+                  <div style={{ fontSize: token.fontSizeSM, color: token.colorTextTertiary }}>
+                    {t('assistant.no_context_hint')}
                   </div>
-                )
-                : t('assistant.no_conversations')
-          }
-          options={groupedOptions}
-          optionRender={(opt) => (
-            <Space size={6}>
-              {renderKindIcon((opt.data?.kind as ConversationKind) ?? 'ASSISTANT')}
-              <span>{opt.label}</span>
-            </Space>
-          )}
-          labelRender={(props) => {
-            // labelRender gets only {label,value}; resolve kind from the flat leaf index.
-            const matched = leaves.find((o) => o.value === String(props.value));
-            const kind = matched?.kind ?? 'ASSISTANT';
-            return (
-              <Space size={6}>
-                {renderKindIcon(kind)}
-                <span>{props.label}</span>
-              </Space>
-            );
-          }}
-          style={{ flex: 1, minWidth: 0 }}
-          dropdownRender={(menu) => (
-            <>
-              {menu}
-              <div
-                style={{ borderTop: `1px solid ${token.colorBorderSecondary}`, padding: 4 }}
-              >
-                {showLoadMore && (
-                  <div data-testid="assistant-load-more-conversations">
-                    <Button
-                      type="link"
-                      block
-                      icon={<DownOutlined />}
-                      loading={loadingMore}
-                      onClick={() => onLoadMore?.()}
-                    >
-                      {t('assistant.load_more')}
-                    </Button>
-                  </div>
-                )}
-                <Button
-                  type="link"
-                  block
-                  data-testid={TESTIDS.assistant.scopeToggle}
-                  icon={<SwapOutlined />}
-                  onClick={() => onScopeChange(scope === 'context' ? 'all' : 'context')}
-                >
-                  {t(scope === 'context' ? 'assistant.show_all_chats' : 'assistant.context_chats')}
-                </Button>
-              </div>
-            </>
-          )}
-        />
-        {canRename && (
-          <Button
-            data-testid={TESTIDS.assistant.rename}
-            icon={<EditOutlined />}
-            onClick={openRename}
-            disabled={disabled}
-            aria-label={t('assistant.rename')}
-            title={t('assistant.rename')}
-          />
+                </div>
+              )
+              : t('assistant.no_conversations')
+        }
+        options={groupedOptions}
+        optionRender={(opt) => (
+          <Space size={6}>
+            {opt.data.kind === 'GATE' ? <SafetyOutlined /> : <MessageOutlined />}
+            <span>{opt.label}</span>
+          </Space>
         )}
-        <Button
-          title={t('assistant.new_chat')}
-          data-testid={TESTIDS.assistant.newChat}
-          icon={<PlusOutlined />}
-          onClick={onNew}
-          disabled={disabled}
-          aria-label={t('assistant.new_chat')}
-        >
-          {t('assistant.new_chat')}
-        </Button>
-      </div>
+        popupRender={(menu) => (
+          <>
+            {menu}
+            <div
+              style={{ borderTop: `1px solid ${token.colorBorderSecondary}`, padding: 4 }}
+            >
+              {showLoadMore && (
+                <div data-testid="assistant-load-more-conversations">
+                  <Button
+                    type="link"
+                    block
+                    icon={<DownOutlined />}
+                    loading={loadingMore}
+                    onClick={() => onLoadMore?.()}
+                  >
+                    {t('assistant.load_more')}
+                  </Button>
+                </div>
+              )}
+              <Button
+                type="text"
+                block
+                data-testid={TESTIDS.assistant.scopeToggle}
+                icon={<SwapOutlined />}
+                onClick={() => onScopeChange(scope === 'context' ? 'all' : 'context')}
+              >
+                {t(scope === 'context' ? 'assistant.show_all_chats' : 'assistant.context_chats')}
+              </Button>
+            </div>
+          </>
+        )}
+      />
+      {canRename && (
+        <Button type="text" data-testid={TESTIDS.assistant.rename} icon={<EditOutlined />}
+          onClick={openRename} disabled={disabled}
+          aria-label={t('assistant.rename')} title={t('assistant.rename')} />
+      )}
+      <Button
+        type="text"
+        title={t('assistant.new_chat')}
+        data-testid={TESTIDS.assistant.newChat}
+        icon={<FormOutlined />}
+        onClick={onNew}
+        disabled={disabled}
+        aria-label={t('assistant.new_chat')}
+      />
 
       <Modal
         open={renameOpen}
@@ -259,6 +226,6 @@ export function AssistantConversationBar({
           </div>
         )}
       </Modal>
-    </div>
+    </>
   );
 }

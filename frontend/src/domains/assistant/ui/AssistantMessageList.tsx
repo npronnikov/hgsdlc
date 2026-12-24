@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Alert, Button, Empty, Spin, theme } from 'antd';
-import { ArrowDownOutlined, UpOutlined } from '@ant-design/icons';
+import { Alert, Button } from 'antd';
+import { ArrowDownOutlined, BranchesOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { MarkdownPreview, TESTIDS } from '@shared/index';
 import type { AssistantProposal, ChatMessage } from '../model';
 import { FLOW_EDIT_TYPE } from '../model';
+import './assistantMessages.css';
 
 /** Within this distance (px) of the bottom we consider the user "pinned". */
 const STICK_THRESHOLD_PX = 80;
@@ -156,40 +157,35 @@ export function AssistantMessageList({
 
   if (empty) {
     return (
-      <div
-        className="assistant-empty" data-testid={TESTIDS.assistant.empty}
-        style={{ flex: 1, display: 'grid', placeItems: 'center', padding: 16 }}
-      >
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('assistant.empty')} />
+      <div className="assistant-empty" data-testid={TESTIDS.assistant.empty}>
+        <div>
+          <svg viewBox="0 0 58 48" aria-hidden="true" fill="none" stroke="currentColor"
+            strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round">
+            <path d="M37 9H16C9 9 5 13 5 20v8c0 6 4 10 10 10h2v6l10-6h10c7 0 11-4 11-11v-6" />
+            <path d="m16 18 5 5-5 5m10 0h8M46 2q0 8-8 9 8 0 8 9 0-9 8-9-8-1-8-9Z" />
+          </svg>
+          <h2>{t('assistant.welcome')}</h2>
+          <p>{t('assistant.empty')}</p>
+        </div>
       </div>
     );
   }
 
   const jump = unread > 0 && (
-    <div
-      style={{
-        position: 'absolute',
-        bottom: 8,
-        left: '50%',
-        transform: 'translateX(-50%)',
-      }}
+    <Button
+      className="assistant-jump"
+      type="text"
+      data-testid={TESTIDS.assistant.newMessages}
+      icon={<ArrowDownOutlined />}
+      aria-label={t('assistant.jump_to_new')}
+      onClick={jumpToBottom}
     >
-      <Button
-        size="small"
-        shape="round"
-        type="primary"
-        data-testid={TESTIDS.assistant.newMessages}
-        icon={<ArrowDownOutlined />}
-        aria-label={t('assistant.jump_to_new')}
-        onClick={jumpToBottom}
-      >
-        {t('assistant.new_messages', { count: unread })}
-      </Button>
-    </div>
+      {t('assistant.new_messages', { count: unread })}
+    </Button>
   );
 
   return (
-    <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex' }}>
+    <div className="assistant-feed">
       <div
         ref={scrollRef}
         className="assistant-messages"
@@ -197,28 +193,18 @@ export function AssistantMessageList({
         onScroll={handleScroll}
         aria-live="polite"
         aria-label={t('assistant.title')}
-        style={{
-          flex: 1,
-          overflowY: 'auto',
-          padding: 12,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 8,
-        }}
       >
         {hasMore && typeof onLoadMore === 'function' && (
-          <div style={{ display: 'flex', justifyContent: 'center' }}>
-            <Button
-              size="small"
-              type="link"
-              data-testid="assistant-load-more-messages"
-              icon={<UpOutlined />}
-              loading={loadingMore}
-              onClick={() => onLoadMore?.()}
-            >
-              {t('assistant.load_more')}
-            </Button>
-          </div>
+          <Button
+            className="assistant-earlier"
+            type="text"
+            data-testid="assistant-load-more-messages"
+            icon={<UpOutlined />}
+            loading={loadingMore}
+            onClick={() => onLoadMore?.()}
+          >
+            {t('assistant.load_more')}
+          </Button>
         )}
         {messages.map((m) => (
           <Bubble key={m.id} role={m.role} text={m.text} />
@@ -232,15 +218,7 @@ export function AssistantMessageList({
           />
         ))}
         {isTyping && <TypingBubble />}
-        {error && (
-          <Alert
-            type="error"
-            showIcon
-            message={error}
-            // Вторая строка (detail от агента) должна переноситься, а не склеиваться в одну.
-            style={{ margin: 0, whiteSpace: 'pre-line' }}
-          />
-        )}
+        {error && <Alert className="assistant-reply-error" type="error" showIcon message={error} />}
       </div>
       {jump}
     </div>
@@ -248,28 +226,12 @@ export function AssistantMessageList({
 }
 
 function Bubble({ role, text }: { role: ChatMessage['role']; text: string }): JSX.Element {
-  const { token } = theme.useToken();
   const isUser = role === 'user';
   return (
-    <div style={{ display: 'flex', justifyContent: isUser ? 'flex-end' : 'flex-start' }}>
-      <div
-        className={isUser ? 'assistant-user-message' : 'assistant-reply'}
-        data-testid={TESTIDS.assistant.bubble(role)}
-        style={{
-          maxWidth: '80%',
-          padding: '8px 12px',
-          borderRadius: token.borderRadiusLG,
-          whiteSpace: isUser ? 'pre-wrap' : 'normal',
-          wordBreak: 'break-word',
-          background: isUser ? token.colorPrimaryBg : token.colorBgContainer,
-          border: `1px solid ${isUser ? token.colorPrimaryBorder : token.colorBorderSecondary}`,
-          color: token.colorText,
-        }}
-      >
-        {isUser ? text : (
-          <MarkdownPreview markdown={text} className="assistant-message-markdown" />
-        )}
-      </div>
+    <div className={isUser ? 'assistant-user-message' : 'assistant-reply'} data-testid={TESTIDS.assistant.bubble(role)}>
+      {isUser ? text : (
+        <MarkdownPreview markdown={text} className="assistant-message-markdown" />
+      )}
     </div>
   );
 }
@@ -285,52 +247,37 @@ function ProposalCard({
   onDecide?: (id: string, action: 'accept' | 'decline') => void;
 }): JSX.Element {
   const { t } = useTranslation();
-  const { token } = theme.useToken();
   return (
-    <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-      <div
-        data-testid={TESTIDS.assistant.proposalCard(proposal.id)}
-        style={{
-          maxWidth: '85%',
-          padding: '8px 12px',
-          borderRadius: token.borderRadiusLG,
-          background: token.colorWarningBg,
-          border: `1px solid ${token.colorWarningBorder}`,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 6,
-        }}
-      >
-        <div style={{ fontSize: token.fontSizeSM, color: token.colorTextTertiary }}>
+    <div className="assistant-proposal" data-testid={TESTIDS.assistant.proposalCard(proposal.id)}>
+      <div className="assistant-proposal-kind">
+        <BranchesOutlined />
+        <span>
           {t('assistant.proposalBadge')}
           {proposal.type === FLOW_EDIT_TYPE ? ` · ${t('assistant.proposalTypeFlowEdit')}` : ''}
-        </div>
-        <div style={{ fontWeight: 600, color: token.colorText }}>{proposal.title}</div>
-        {proposal.description && (
-          <div style={{ whiteSpace: 'pre-wrap', color: token.colorText }}>{proposal.description}</div>
-        )}
-        <div style={{ display: 'flex', gap: 8 }}>
-          <Button
-            size="small"
-            type="primary"
-            data-testid={TESTIDS.assistant.proposalAccept(proposal.id)}
-            loading={deciding}
-            disabled={!onDecide}
-            onClick={() => onDecide?.(proposal.id, 'accept')}
-          >
-            {t('assistant.proposalAccept')}
-          </Button>
-          <Button
-            size="small"
-            danger
-            data-testid={TESTIDS.assistant.proposalDecline(proposal.id)}
-            loading={deciding}
-            disabled={!onDecide}
-            onClick={() => onDecide?.(proposal.id, 'decline')}
-          >
-            {t('assistant.proposalDecline')}
-          </Button>
-        </div>
+        </span>
+      </div>
+      <strong>{proposal.title}</strong>
+      {proposal.description && <div className="assistant-proposal-description">{proposal.description}</div>}
+      <div className="assistant-decisions">
+        <Button
+          className="assistant-accept"
+          type="text"
+          data-testid={TESTIDS.assistant.proposalAccept(proposal.id)}
+          loading={deciding}
+          disabled={!onDecide}
+          onClick={() => onDecide?.(proposal.id, 'accept')}
+        >
+          {t('assistant.proposalAccept')}
+        </Button>
+        <Button
+          type="text"
+          data-testid={TESTIDS.assistant.proposalDecline(proposal.id)}
+          loading={deciding}
+          disabled={!onDecide}
+          onClick={() => onDecide?.(proposal.id, 'decline')}
+        >
+          {t('assistant.proposalDecline')}
+        </Button>
       </div>
     </div>
   );
@@ -338,22 +285,10 @@ function ProposalCard({
 
 function TypingBubble(): JSX.Element {
   const { t } = useTranslation();
-  const { token } = theme.useToken();
   return (
-    <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-      <div
-        data-testid={TESTIDS.assistant.typing}
-        aria-busy="true"
-        aria-label={t('assistant.typing')}
-        style={{
-          padding: '10px 14px',
-          borderRadius: token.borderRadiusLG,
-          background: token.colorBgContainer,
-          border: `1px solid ${token.colorBorderSecondary}`,
-        }}
-      >
-        <Spin size="small" />
-      </div>
+    <div className="assistant-typing" data-testid={TESTIDS.assistant.typing}
+      aria-busy="true" aria-label={t('assistant.typing')}>
+      {t('assistant.typing')}
     </div>
   );
 }

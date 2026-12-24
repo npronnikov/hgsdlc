@@ -1,0 +1,149 @@
+.assistant-empty {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+  text-align: center;
+}
+
+.assistant-empty svg { width: 47px; height: 39px; display: block; margin: 0 auto 15px; }
+.assistant-empty h2 { margin: 0; font-size: 24px; font-weight: 550; line-height: 1.2; letter-spacing: -.04em; }
+.assistant-empty p { margin: 7px 0 0; color: var(--assistant-muted); font-size: 13px; }
+
+.assistant-feed {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.assistant-messages {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-block: 14px 18px;
+  padding-inline: calc(var(--assistant-gutter) + max(0px, (100% - var(--assistant-measure)) / 2));
+}
+
+.assistant-messages > * + * { margin-top: 22px; }
+.assistant-user-message {
+  width: fit-content;
+  max-width: min(87%, 490px);
+  margin-left: auto;
+  padding: 10px 15px;
+  border-radius: 19px;
+  background: var(--assistant-bubble);
+  white-space: pre-wrap;
+  line-height: 1.45;
+}
+
+.assistant-reply .assistant-message-markdown .human-gate-markdown-inline-code {
+  padding: 2px 4px;
+  background: var(--assistant-hover);
+  border: none;
+  border-radius: 5px;
+}
+
+.assistant-reply .assistant-message-markdown pre {
+  max-width: 100%;
+  margin: 12px 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.assistant-reply .assistant-message-markdown .human-gate-markdown-code {
+  padding: 12px;
+  margin: 0;
+  color: var(--assistant-ink);
+  background: var(--assistant-hover);
+  border: 1px solid var(--assistant-edge);
+  border-radius: 14px;
+  font: 12.5px/1.65 var(--font-mono);
+}
+
+.assistant-message-markdown img { max-width: 100%; }
+.assistant-reply .assistant-message-markdown > :first-child { margin-top: 0; }
+.assistant-reply .assistant-message-markdown > :last-child { margin-bottom: 0; }
+
+.assistant-typing,
+.assistant-proposal-kind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--assistant-muted);
+  font-size: 13px;
+}
+
+.assistant-reply + .assistant-typing { margin-top: 10px; }
+.assistant-typing::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--assistant-ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-typing::before { animation: assistant-pulse .8s ease-in-out infinite alternate; }
+  @keyframes assistant-pulse { to { opacity: .25; } }
+}
+
+.assistant-messages .assistant-reply-error {
+  white-space: pre-line;
+  border-radius: 14px;
+  font-size: 13px;
+}
+
+.assistant-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 15px;
+  border: 1px solid var(--assistant-edge);
+  border-radius: 14px;
+  box-shadow: var(--assistant-shadow);
+  font-size: 13.5px;
+}
+
+.assistant-proposal-kind .anticon { font-size: 16px; }
+.assistant-proposal-description { white-space: pre-wrap; }
+.assistant-decisions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+
+.assistant-feed .ant-btn {
+  height: var(--assistant-control);
+  border-radius: 20px !important;
+  color: var(--assistant-ink);
+  font-size: 13px;
+}
+
+.assistant-feed .ant-btn:enabled:hover {
+  color: var(--assistant-ink);
+  background: var(--assistant-hover);
+}
+
+.assistant-feed .assistant-earlier { display: flex; margin-inline: auto; color: var(--assistant-muted); }
+.assistant-feed .assistant-jump {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--assistant-paper);
+  box-shadow: var(--assistant-shadow);
+  border: 1px solid var(--assistant-edge);
+}
+
+.assistant-decisions .ant-btn { border: 1px solid var(--assistant-edge); padding-inline: 14px; }
+.assistant-decisions .assistant-accept { color: var(--assistant-paper); background: var(--assistant-ink); }
+.assistant-decisions .assistant-accept:enabled:hover {
+  color: var(--assistant-paper);
+  background: color-mix(in srgb, var(--assistant-ink) 82%, var(--assistant-paper));
+}
+.assistant-decisions .ant-btn:disabled { opacity: .5; }
+
+@container assistant (max-width: 380px) {
+  .assistant-user-message { max-width: 94%; }
+  .assistant-proposal { padding: 12px; }
+}

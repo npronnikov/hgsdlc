@@ -801,8 +801,8 @@ body {
 }
 
 .hg-layout {
-  min-height: 100vh;
-  height: 100vh;
+  --workspace-inset: 18px;
+  height: 100dvh;
   background: var(--bg);
 }
 
@@ -824,8 +824,7 @@ body {
   padding: 10px 10px;
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
-  height: 100vh;
+  height: 100%;
   overflow: hidden;
 }
 
@@ -1200,10 +1199,14 @@ body {
 }
 
 .hg-content {
-  padding: 18px;
-  height: calc(100vh - 56px);
+  padding: var(--workspace-inset);
   overflow: auto;
   min-height: 0;
+}
+
+/* The divider fills the gap between columns. Keep the outer inset on the chat side. */
+.assistant-workspace:has(> .assistant-divider) .hg-content {
+  padding-inline-end: 0;
 }
 
 .hg-breadcrumbs {

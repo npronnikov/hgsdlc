@@ -1,9 +1,11 @@
-import { Button, Input, theme } from 'antd';
-import { SendOutlined } from '@ant-design/icons';
+import type { ReactNode } from 'react';
+import { Button, Input } from 'antd';
+import { ArrowUpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 
 interface Props {
+  modelSelect: ReactNode;
   onSend: (text: string) => void;
   disabled: boolean;
   /** Per-thread draft, owned by the hook so it survives thread switches and
@@ -12,10 +14,8 @@ interface Props {
   onDraftChange: (value: string) => void;
 }
 
-/** Messenger-style input: textarea on the left, Send button to its right. */
-export function AssistantInput({ onSend, disabled, draft, onDraftChange }: Props): JSX.Element {
+export function AssistantInput({ onSend, disabled, draft, onDraftChange, modelSelect }: Props): JSX.Element {
   const { t } = useTranslation();
-  const { token } = theme.useToken();
 
   const submit = () => {
     const trimmed = draft.trim();
@@ -25,16 +25,9 @@ export function AssistantInput({ onSend, disabled, draft, onDraftChange }: Props
   };
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        gap: 8,
-        alignItems: 'flex-end',
-        padding: 12,
-        borderTop: `1px solid ${token.colorBorderSecondary}`,
-      }}
-    >
+    <div className="assistant-composer">
       <Input.TextArea
+        variant="borderless"
         data-testid={TESTIDS.assistant.input}
         value={draft}
         onChange={(e) => onDraftChange(e.target.value)}
@@ -50,18 +43,21 @@ export function AssistantInput({ onSend, disabled, draft, onDraftChange }: Props
             submit();
           }
         }}
-        style={{ flex: 1, resize: 'none' }}
       />
-      <Button
-        type="primary"
-        data-testid={TESTIDS.assistant.send}
-        aria-label={t('assistant.send')}
-        icon={<SendOutlined />}
-        onClick={submit}
-        disabled={disabled || !draft.trim()}
-      >
-        {t('assistant.send')}
-      </Button>
+      <div className="assistant-compose-tools">
+        {modelSelect}
+        <Button
+          className="assistant-send"
+          data-testid={TESTIDS.assistant.send}
+          aria-label={t('assistant.send')}
+          title={t('assistant.send')}
+          type="text"
+          shape="circle"
+          icon={<ArrowUpOutlined />}
+          onClick={submit}
+          disabled={disabled || !draft.trim()}
+        />
+      </div>
     </div>
   );
 }

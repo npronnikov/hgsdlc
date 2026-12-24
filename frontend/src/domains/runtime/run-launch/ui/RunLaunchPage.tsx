@@ -287,7 +287,6 @@ export function RunLaunchPage(): JSX.Element {
     <>
       <Button
         type={send ? 'text' : 'primary'}
-        shape={send ? 'circle' : 'default'}
         className={send ? 'launch-send' : undefined}
         aria-label={launchLabel}
         aria-keyshortcuts="Control+Enter Meta+Enter"

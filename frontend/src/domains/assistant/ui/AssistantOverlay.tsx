@@ -44,7 +44,7 @@ function DeferredAssistant(props: AssistantWindowProps) {
   </AssistantSidebar>;
 }
 
-// Keep the shell mounted even when the assistant is hidden or access is revoked.
+// Keep the page mounted even when the assistant is hidden or access is revoked.
 export function AssistantOverlay({ hidden = false, children, username }: PropsWithChildren<{ hidden?: boolean; username?: string }>): JSX.Element {
   const [run, register] = useState<RunAssistant | null>(null);
   const layout = useAssistantSplit(username);
@@ -55,7 +55,7 @@ export function AssistantOverlay({ hidden = false, children, username }: PropsWi
   // A lazy route may not have mounted yet. Wait for a matching, authorised Run.
   const current = runId && run?.runId === runId && run.session === session ? run : null;
   return (
-    <div className="assistant-workspace" ref={layout.root}>
+    <div className="assistant-workspace">
       <div id={pageId} className="assistant-page">
         <RunAssistantContext.Provider value={register}>{children}</RunAssistantContext.Provider>
       </div>

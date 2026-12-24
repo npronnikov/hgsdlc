@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useAssistantSplit } from './useAssistantSplit';
 
 function Split({ username }: { username: string }) {
-  const { root, separator, chatWidth } = useAssistantSplit(username);
-  return <div ref={root}>
+  const { separator, chatWidth } = useAssistantSplit(username);
+  return <div>
     <div role="separator" {...separator} />
     <output>{chatWidth}</output>
   </div>;
