@@ -60,7 +60,7 @@ Stop сохраняет команду, и карточка показывает
 ## acpProcessStatus flips (НЕ run/node errorCode)
 `SUSPENDED`/`STOPPED` — значения `run.acpProcessStatus`, не errorCode. Run при этом может быть в нормальном статусе.
 - **acp-session-resume → AGENT_SESSION_RESUME_FAILED**: ACP-процесс завершается перед Shell-нодой и при выходе из тика, включая ожидание гейта. При `resume_previous_session` новый процесс восстанавливает сохранённый session ID. Проверьте поддержку `session/load` агентом и лог ошибки загрузки сессии.
-- **acp-mcp-fingerprint-recycle → STOPPED**: fingerprint MCP-конфига изменился между попытками → старый процесс уничтожен (STOPPED, маркер «MCP configuration changed»), стартует свежий; сессия/контекст потеряны. Не менять `mcp_servers` во время run.
+- **MCP_CONFIG_MATERIALIZATION_FAILED**. Проверьте настройки и секреты серверов из `mcp_refs` текущей ноды. Worker передаёт серверы через `mcpServers` при создании и загрузке ACP-сессии.
 - **recovery-acp-orphan-cleanup**: после рестарта acpProcessStatus → SUSPENDED (non-terminal run) или STOPPED (terminal), `acpProcessPid → null`. Намеренная сверка; для CRASHED-ранов STOPPED корректен; Recover пересоздаст ACP-процесс на следующем AI-tick.
 
 ## Действия после ошибки

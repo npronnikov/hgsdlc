@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
@@ -391,6 +392,9 @@ public class RunWorkspaceBootstrap {
             return null;
         }
         String settingsJson = agentSettings.getRuntimeAgentSettingsJson(codingAgent);
+        if ("qwen".equals(codingAgent) || "gigacode".equals(codingAgent)) {
+            settingsJson = McpWorkspaceMaterializer.withoutWorkspaceServers(objectMapper, settingsJson);
+        }
         Path settingsJsonPath = "opencode".equals(codingAgent)
                 ? projectRoot.resolve("opencode.json")
                 : projectRoot.resolve("." + codingAgent).resolve("settings.json");

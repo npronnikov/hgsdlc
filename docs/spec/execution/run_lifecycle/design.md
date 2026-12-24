@@ -16,7 +16,7 @@ last_updated: 2026-12-19
 | `modules:orchestration`, `modules:orchestration-api`, `modules:orchestration:execution` | Владеют Run, приёмом команд, очередью, транзакционными переходами, публичными контрактами и правилами автономного тика |
 | `runtime-composition`, `database-schema` | Общая ролевая композиция, адаптеры взаимодействия доменов и единственная история Liquibase |
 | `worker` | Предоставляет физические адаптеры ACP, Git, Shell и workspace, управляет процессами, локальным допуском и очисткой файлов |
-| `standalone` | Собирает API и worker в одной JVM. По умолчанию регистрирует `worker_solo` и обслуживает операции владельца локально |
+| `standalone` | Собирает API и worker в одной JVM. По умолчанию регистрирует `@Solo` и обслуживает операции владельца локально |
 
 Раздельные API и worker используют общую PostgreSQL. API обращается к владельцу для дерева и файлов Run, diff, содержимого артефактов и логов попыток. Маршрут привязан к актуальному поколению владельца `(worker_id, incarnation_id)`. Если владелец недоступен, файловый запрос получает `503 run_worker_unavailable`. Сохранённые в БД метаданные остаются доступны через API. [Маршрутизация workspace](../../../../backend/control-plane/src/main/java/ru/hgd/sdlc/adapters/internal/worker/WorkerHttpClient.java) · [Локальная композиция](../../../../backend/standalone/src/main/java/ru/hgd/sdlc/bootstrap/LocalRunOwnerLifecycle.java)
 

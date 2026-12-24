@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.settings.mcp;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
@@ -49,8 +48,7 @@ public class McpServerPreviewService {
                 .orElseThrow(() -> new ValidationException("Unsupported coding_agent: " + codingAgent));
 
         String canonicalName = normalizer.normalizeCanonicalName(command.canonicalName());
-        JsonNode config = withServerName(command.config(), canonicalName);
-        validator.validate(canonicalName, config);
+        JsonNode config = validator.validate(canonicalName, command.config());
         McpTransport transport = validator.resolveTransport(config);
         McpRunSnapshot.Setting setting = new McpRunSnapshot.Setting(transport, config, List.of());
 
@@ -73,15 +71,6 @@ public class McpServerPreviewService {
                 formatContent(format, previewFile.getValue()),
                 rendered.additionalCliArgs()
         );
-    }
-
-    private JsonNode withServerName(JsonNode config, String canonicalName) {
-        if (config == null || !config.isObject()) {
-            return config;
-        }
-        ObjectNode copy = config.deepCopy();
-        copy.put("server_name", canonicalName);
-        return copy;
     }
 
     private String normalizeAgent(String value) {

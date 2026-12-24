@@ -195,7 +195,7 @@ class WorkerRolePostgresTest {
             assertThat(context.getBeansOfType(RunEventPublisher.class)).hasSize(1);
             assertThat(context.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);
             assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
-                    .containsExactlyInAnyOrder("acp-deferred-cleanup",
+                    .containsExactlyInAnyOrder("acp-deferred-cleanup", "mcp-diagnostic-cleanup",
                             "server-metric-sample", "worker-heartbeat", "worker-run-queue", "workspace-cleanup-queue");
             assertThat(context.getBean(LocalWorkerObservability.class)).isNotNull();
             assertThat(context.getBean(WorkerObservabilityController.class)).isNotNull();

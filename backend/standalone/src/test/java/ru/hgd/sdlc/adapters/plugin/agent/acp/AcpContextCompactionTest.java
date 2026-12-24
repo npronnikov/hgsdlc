@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -61,8 +62,8 @@ class AcpContextCompactionTest {
         var completionError = new AcpRuntimeException("ACP_COMPLETION_OBSERVATION_LOST", completionMessage,
                 Map.of("original_error_code", "ACP_REQUEST_FAILED"));
         when(settings.getAiTimeoutSeconds()).thenReturn(30);
-        when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", List.of(), Map.of(), "", stderr)).thenReturn(process);
-        when(connection.newSession(eq(workspace), any(Duration.class))).thenReturn(session);
+        when(manager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", stderr)).thenReturn(process);
+        when(connection.newSession(eq(workspace), eq(List.of()), any(Duration.class))).thenReturn(session);
         when(manager.beginPreparedPrompt(process)).thenReturn(true);
         when(connection.prompt(eq("session"), eq("make the requested change"), eq(AcpTurnPolicy.AI_NODE),
                 any(AcpTurnListener.class), any(Duration.class))).thenAnswer(call -> {
@@ -75,7 +76,7 @@ class AcpContextCompactionTest {
             return new AcpClientSideConnection.PromptTurnResult("end_turn", "completed using the agent context");
         });
         var request = new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), null, null, "qwen", workspace, promptPath, stdout,
-                stderr, "model", null, AcpSessionOperation.NEW_SESSION, null, null, null, List.of(), Map.of(), "");
+                stderr, "model", null, AcpSessionOperation.NEW_SESSION, null, null, null, List.of(), List.of(), null);
 
         try (var prepared = adapter.prepareNodeTurn(request)) {
             verify(connection, never()).prompt(anyString(), anyString(), any(), any(), any());
@@ -87,8 +88,8 @@ class AcpContextCompactionTest {
                 verify(manager, never()).stopPreparedProcess(eq(process), anyString());
             }
         }
-        verify(manager, times(1)).ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", List.of(), Map.of(), "", stderr);
+        verify(manager, times(1)).ensureRunProcess(AcpRuntimeSnapshots.run(run), "qwen", stderr);
         verify(connection, times(1)).prompt(anyString(), anyString(), any(), any(), any());
-        verify(connection, never()).loadSession(any(), anyString(), any());
+        verify(connection, never()).loadSession(any(), anyString(), anyList(), any());
     }
 }

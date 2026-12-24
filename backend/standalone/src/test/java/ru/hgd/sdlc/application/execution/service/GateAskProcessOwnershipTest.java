@@ -43,6 +43,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
+import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -84,7 +85,8 @@ class GateAskProcessOwnershipTest {
     private static final String OLD_SESSION = "historical-session";
     private static final String REPLY = "saved clarification answer";
     private static final String ASK_BODY = "{\"question\":\"Why?\",\"session_id\":\"" + OLD_SESSION + "\"}";
-    private static final List<String> MCP_ARGS = List.of("--mcp-config", "mcp.json");
+    private static final List<AcpMcpServer> SERVERS = List.of(
+            new AcpMcpServer.Http("demo", "https://demo.invalid/mcp", List.of()));
 
     @TempDir Path workspace;
     private final UUID clarificationGateId = UUID.randomUUID();
@@ -168,10 +170,8 @@ class GateAskProcessOwnershipTest {
         var adapter = new AcpRuntimeAdapter(processes, settings, mapper);
         var continuationProcess = stubProcess(continuation, attempt.getAgentSessionId());
         var chatProcess = stubProcess(chat, OLD_SESSION);
-        doReturn(continuationProcess).when(launcher).start(eq("claude"), eq(workspace), eq(run.getId()), eq(MCP_ARGS),
-                anyMap(), nullable(Path.class));
-        doReturn(chatProcess, continuationProcess).when(launcher).start(eq("claude"), eq(workspace), eq(run.getId()), eq(List.of()),
-                anyMap(), nullable(Path.class));
+        doReturn(chatProcess, continuationProcess).when(launcher).start(eq("claude"), eq(workspace), eq(run.getId()),
+                nullable(Path.class));
         var users = mock(UserRepository.class);
         when(users.findByUsername(actor.getUsername())).thenReturn(Optional.of(actor));
         when(users.findById(actor.getId())).thenReturn(Optional.of(actor));
@@ -198,7 +198,7 @@ class GateAskProcessOwnershipTest {
                 return new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), new AcpNodeContext(attempt.getNodeId(), null),
                         AcpRuntimeSnapshots.attempt(attempt), "claude", workspace, null, workspace.resolve("continuation.log"),
                         null, null, null, AcpSessionOperation.LOAD_SESSION, saved.sessionId(), "explicit", "ai_clarification",
-                        withMcp ? MCP_ARGS : List.of(), Map.of(), withMcp ? "mcp-config" : "", List.of(), reply);
+                        withMcp ? SERVERS : List.of(), List.of(), reply);
             }).orElseThrow();
             assertEquals("end_turn", started.result().stopReason());
             assertEquals(RunStatus.RUNNING, run.getStatus());
@@ -225,6 +225,8 @@ class GateAskProcessOwnershipTest {
     @Test
     void historicalGateEndpointsConflictWhileMcpContinuationOwnsProcess() throws Exception {
         setUp(true);
+        doReturn(stubProcess(continuation, attempt.getAgentSessionId())).when(launcher)
+                .start(eq("claude"), eq(workspace), eq(run.getId()), nullable(Path.class));
         var authorization = mock(AuthorizationService.class);
         org.mockito.Mockito.doCallRealMethod().when(authorization).requireGateRespondSnapshot(eq(historicalGateId), nullable(User.class));
         when(authorization.requireGateRespond(eq(historicalGateId), nullable(User.class)))
@@ -259,6 +261,7 @@ class GateAskProcessOwnershipTest {
         }
         assertEquals(RunStatus.COMPLETED, run.getStatus());
         verify(launcher, never()).stop(any());
+        verify(continuation).loadSession(eq(workspace), eq(attempt.getAgentSessionId()), eq(SERVERS), any());
         verifyNoInteractions(chat);
     }
 
@@ -325,6 +328,8 @@ class GateAskProcessOwnershipTest {
     private AcpProcessLauncher.StartedAcpProcess stubProcess(AcpClientSideConnection connection, String sessionId) {
         var process = mock(Process.class);
         when(process.isAlive()).thenReturn(true);
+        when(connection.loadSession(eq(workspace), eq(sessionId), org.mockito.ArgumentMatchers.anyList(), any()))
+                .thenReturn(new AcpClientSideConnection.SessionResult(sessionId, null));
         when(connection.loadSession(eq(workspace), eq(sessionId), any())).thenReturn(
                 new AcpClientSideConnection.SessionResult(sessionId, null));
         return new AcpProcessLauncher.StartedAcpProcess("claude", process, connection);

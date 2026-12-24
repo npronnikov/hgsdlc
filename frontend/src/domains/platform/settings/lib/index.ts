@@ -12,8 +12,10 @@ export {
 } from './settingsDefaults';
 export {
   DEFAULT_MCP_FORM_VALUES,
+  McpCustomFieldError,
   MCP_SECRET_MASK,
   buildMcpConfigFromForm,
+  buildMcpDraft,
   mcpConfigToFormValues,
   formatMcpConfigJson,
   type McpConfig,

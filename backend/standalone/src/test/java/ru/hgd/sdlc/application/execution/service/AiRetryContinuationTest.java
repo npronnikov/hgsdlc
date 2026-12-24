@@ -24,7 +24,6 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.config.AiRetryContinuationProperties;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
-import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
@@ -105,7 +104,7 @@ class AiRetryContinuationTest {
 
         Mockito.when(codingAgentPort.codingAgent()).thenReturn("codex");
         Mockito.when(mcpWorkspaceMaterializer.materialize(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
-                .thenReturn(new RenderedMcpConfig(Map.of(), List.of(), Map.of()));
+                .thenReturn(List.of());
 
         service = new AiNodeExecutionService(
                 instructionTemplateRenderer,

@@ -14,6 +14,9 @@ public final class SystemJobs {
     // Повторяет отложенную очистку ресурсов процессов ACP. Раз в минуту, первый вызов через минуту.
     public static final FixedDelay ACP_DEFERRED_CLEANUP = springDelay("acp-deferred-cleanup", "60000", "60000");
 
+    // Удаляет временные каталоги прерванных проверок MCP при запуске и затем каждый час.
+    public static final FixedDelay MCP_DIAGNOSTIC_CLEANUP = springDelay("mcp-diagnostic-cleanup", "1h", "0");
+
     // Разбирает очередь полного удаления workspace. Первый вызов сразу, затем каждые 120 с.
     public static final FixedDelay WORKSPACE_CLEANUP_QUEUE = springDelay("workspace-cleanup-queue", "120000", "0");
 

@@ -24,7 +24,7 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
-import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
+import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -209,8 +209,7 @@ public class AiNodeExecutionService {
                     AcpRuntimeSnapshots.attempt(execution), codingAgent,
                     runWorkspacePaths.resolveRunWorkspaceRoot(run), null, context.stdout(), context.stderr(),
                     execution.getRequestedModel(), run.getAiSessionMode(), AcpSessionOperation.LOAD_SESSION,
-                    saved.sessionId(), "explicit", "ai_clarification", mcp.additionalCliArgs(), mcp.environment(),
-                    mcp.fingerprint(), List.of(), ownedContinuation(turnNo, saved.answer().reply(), baseline));
+                    saved.sessionId(), "explicit", "ai_clarification", mcp, List.of(), ownedContinuation(turnNo, saved.answer().reply(), baseline));
         }));
     }
 
@@ -415,7 +414,7 @@ public class AiNodeExecutionService {
             NodeExecutionEntity execution, InitialTurn turn, AttemptState attemptBaseline) {
         var invocation = turn.invocation();
         var selection = turn.session();
-        var mcp = turn.mcpConfig();
+        var mcp = turn.mcpServers();
         String baseline = null;
         AcpRuntimePort.TurnContinuation continuation = null;
         if (turn.clarificationAvailable()) {
@@ -426,8 +425,7 @@ public class AiNodeExecutionService {
                     AcpRuntimeSnapshots.attempt(execution), turn.codingAgent(),
                 turn.runWorkspaceRoot(), invocation.promptPath(), invocation.stdoutPath(), invocation.stderrPath(),
                 node.getModel(), selection.sessionMode(), selection.operation(), selection.sessionId(),
-                selection.resumeStrategy(), selection.sessionLookup(), mcp.additionalCliArgs(), mcp.environment(),
-                mcp.fingerprint(), List.of(), continuation);
+                selection.resumeStrategy(), selection.sessionLookup(), mcp, List.of(), continuation);
         return new OwnedAcpAttemptStart.PreparedInvocation(request, baseline,
                 () -> traceInitialTurn(run, node, execution, turn));
     }
@@ -457,7 +455,7 @@ public class AiNodeExecutionService {
         Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         materializeWorkspaceSettings(run, workingRoot);
-        RenderedMcpConfig mcpConfig = materializeMcpConfig(run, flowModel, node, projectRoot, workingRoot);
+        List<AcpMcpServer> mcpConfig = materializeMcpConfig(run, flowModel, node, projectRoot, workingRoot);
         try {
             agentInvocationContext = strategy.materializeWorkspace(new CodingAgentPort.MaterializationRequest(
                     run,
@@ -526,7 +524,7 @@ public class AiNodeExecutionService {
 
     private record InitialTurn(FlowModel flow, String codingAgent, Path runWorkspaceRoot,
                                AgentInvocationContext invocation, List<Map<String, Object>> context,
-                               AgentSessionSelection session, RenderedMcpConfig mcpConfig,
+                               AgentSessionSelection session, List<AcpMcpServer> mcpServers,
                                AttemptArtifactPolicy artifactPolicy, boolean clarificationAvailable) {}
 
     private AttemptState readAttemptState(NodeExecutionEntity execution) {
@@ -812,7 +810,7 @@ public class AiNodeExecutionService {
         }
     }
 
-    private RenderedMcpConfig materializeMcpConfig(
+    private List<AcpMcpServer> materializeMcpConfig(
             RunEntity run,
             FlowModel flowModel,
             NodeModel node,

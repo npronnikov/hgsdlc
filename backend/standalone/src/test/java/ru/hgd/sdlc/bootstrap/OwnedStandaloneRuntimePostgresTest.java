@@ -236,7 +236,7 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         assertThat(context.getBeansOfType(AcpDeferredCleanup.class)).hasSize(1);
         assertThat(context.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
-                .containsExactlyInAnyOrder("acp-deferred-cleanup",
+                .containsExactlyInAnyOrder("acp-deferred-cleanup", "mcp-diagnostic-cleanup",
                         "server-metric-sample", "workspace-cleanup-queue", "worker-heartbeat", "worker-run-queue")
                 .doesNotContain("api-key-cleanup", "worker-stale-heartbeat-sweep", "worker-route-refresh",
                         "worker-external-gate-queue", "run-workspace-retention", "worker-operator-shutdown",
@@ -248,9 +248,9 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
         assertThat(context.getBeansOfType(WorkerWorkspaceCleanupJob.class))
                 .containsOnlyKeys("workerWorkspaceCleanupJob");
         var identity = resources.processes().identity();
-        assertThat(identity.workerId()).isEqualTo("worker_solo");
+        assertThat(identity.workerId()).isEqualTo("@Solo");
         assertThat(jdbcTemplate.queryForList("SELECT worker_id FROM run_workers", String.class))
-                .containsExactly("worker_solo");
+                .containsExactly("@Solo");
         assertThat(registry.findByWorkerId(identity.workerId()).orElseThrow().state()).isEqualTo(State.READY);
         var remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(volume, remote);

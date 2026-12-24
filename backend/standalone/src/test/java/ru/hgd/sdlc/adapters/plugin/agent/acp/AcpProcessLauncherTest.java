@@ -23,8 +23,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -78,9 +76,10 @@ class AcpProcessLauncherTest {
 
         launcher.stop(new AcpProcessLauncher.StartedAcpProcess("agent", process, connection));
 
-        Mockito.verify(connection).close();
-        Mockito.verify(child).destroy();
-        Mockito.verify(parent).destroy();
+        var order = Mockito.inOrder(child, parent, connection);
+        order.verify(child).destroy();
+        order.verify(parent).destroy();
+        order.verify(connection).close();
     }
 
     @Test
@@ -108,14 +107,14 @@ class AcpProcessLauncherTest {
         UUID contextId = UUID.randomUUID();
         AcpProcessLauncher.StartedAcpProcess started = Mockito.mock(AcpProcessLauncher.StartedAcpProcess.class);
         Mockito.doReturn(started).when(launcher).start(
-                "claude", workspace, contextId, List.of(), Map.of(), stderrDump, Duration.ofSeconds(240));
+                "claude", workspace, contextId, stderrDump, Duration.ofSeconds(240));
 
         Assertions.assertSame(
                 started,
-                launcher.start("claude", workspace, contextId, List.of(), Map.of(), stderrDump));
+                launcher.start("claude", workspace, contextId, stderrDump));
 
         Mockito.verify(launcher).start(
-                "claude", workspace, contextId, List.of(), Map.of(), stderrDump, Duration.ofSeconds(240));
+                "claude", workspace, contextId, stderrDump, Duration.ofSeconds(240));
     }
 
     @Test
@@ -129,8 +128,7 @@ class AcpProcessLauncherTest {
         Path stderrDump = tempDir.resolve("agent.stderr.log");
         try {
             AcpRuntimeException ex = Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.start(
-                    "claude", tempDir.resolve("workspace"), UUID.randomUUID(), List.of(), Map.of(),
-                    stderrDump, Duration.ofMillis(500)));
+                    "claude", tempDir.resolve("workspace"), UUID.randomUUID(), stderrDump, Duration.ofMillis(500)));
             Assertions.assertEquals("ACP_TIMEOUT", ex.getErrorCode());
             Assertions.assertTrue(Files.readString(stderrDump).contains("fixture-started"));
             AcpShellFixture.assertStopped(fixture);
@@ -153,7 +151,7 @@ class AcpProcessLauncherTest {
         AcpRuntimeException ex = Assertions.assertThrows(
                 AcpRuntimeException.class,
                 () -> launcher.start(
-                        "claude", workspace, UUID.randomUUID(), List.of(), Map.of(), stderrDump, Duration.ofMillis(500)));
+                        "claude", workspace, UUID.randomUUID(), stderrDump, Duration.ofMillis(500)));
 
         Assertions.assertEquals("ACP_TIMEOUT", ex.getErrorCode());
         Assertions.assertTrue(Files.readString(stderrDump).contains("agent-crashed"));
@@ -165,7 +163,7 @@ class AcpProcessLauncherTest {
     @Timeout(10)
     void managedStopConfirmsExitBeforeClosingTransport(boolean closeConnectionDirectly) throws Exception {
         try (var peer = managedPeer("ready")) {
-            var started = peer.launcher.start("claude", tempDir, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(2));
+            var started = peer.launcher.start("claude", tempDir, UUID.randomUUID(), Duration.ofSeconds(2));
             if (closeConnectionDirectly) {
                 started.connection().close();
             } else {
@@ -185,7 +183,7 @@ class AcpProcessLauncherTest {
         try (var peer = managedPeer("initialize-error")) {
             Path stderrDump = tempDir.resolve("managed.stderr.log");
             var failure = Assertions.assertThrows(AcpRuntimeException.class, () -> peer.launcher.start(
-                    "claude", tempDir, UUID.randomUUID(), List.of(), Map.of(), stderrDump, Duration.ofSeconds(2)));
+                    "claude", tempDir, UUID.randomUUID(), stderrDump, Duration.ofSeconds(2)));
 
             Assertions.assertEquals("ACP_REQUEST_FAILED", failure.getErrorCode());
             Assertions.assertTrue(Files.readString(stderrDump).contains("fixture-started"));
@@ -212,7 +210,7 @@ class AcpProcessLauncherTest {
                 }
                 throw new IOException("missing exit proof");
             }).when(peer.owner).stopAndConfirm(Mockito.eq(peer.process), Mockito.any());
-            var started = peer.launcher.start("claude", tempDir, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(2));
+            var started = peer.launcher.start("claude", tempDir, UUID.randomUUID(), Duration.ofSeconds(2));
             var failure = Assertions.assertThrows(AcpProcessLauncher.ManagedStopUnconfirmed.class,
                     () -> peer.launcher.stop(started));
             var cleanupCount = new java.util.concurrent.atomic.AtomicInteger();
@@ -247,7 +245,7 @@ class AcpProcessLauncherTest {
             }
 
             var failure = Assertions.assertThrows(AcpRuntimeException.class, () -> peer.launcher.start(
-                    "claude", tempDir, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(2)));
+                    "claude", tempDir, UUID.randomUUID(), Duration.ofSeconds(2)));
 
             Mockito.verify(peer.owner).stopAndConfirm(peer.process, Duration.ofSeconds(10));
             Mockito.verify(peer.process, Mockito.never()).destroy();
@@ -289,7 +287,8 @@ class AcpProcessLauncherTest {
         });
         Mockito.when(owner.spawn(Mockito.any(ProcessExecutionRequest.class))).thenReturn(process);
         Mockito.doAnswer(call -> {
-            real.destroy();
+            // The supervisor signals the process without closing Java's pipes before stderr is drained.
+            real.toHandle().destroy();
             Assertions.assertTrue(real.waitFor(2, TimeUnit.SECONDS));
             stopped.set(true);
             return null;

@@ -25,7 +25,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.function.BiConsumer;
 
 @Service
 public class McpSettingsService {
@@ -95,8 +94,7 @@ public class McpSettingsService {
     @Transactional
     public McpServerSettingRecord create(UUID projectId, CreateMcpServerSettingCommand command, User actor) {
         String canonicalName = normalizer.normalizeCanonicalName(command.canonicalName());
-        JsonNode config = withServerName(command.config(), canonicalName);
-        validator.validate(canonicalName, config);
+        JsonNode config = validator.validate(canonicalName, command.config());
         McpTransport transport = validator.resolveTransport(config);
         findByScopeAndName(projectId, canonicalName).ifPresent(existing -> {
             throw new ValidationException("MCP server setting already exists: " + canonicalName);
@@ -105,8 +103,8 @@ public class McpSettingsService {
         Instant now = Instant.now(clock);
         UUID id = UUID.randomUUID();
         List<McpServerSecretEntity> pendingSecrets = new ArrayList<>();
-        JsonNode sanitizedConfig = sanitizeSecrets(id, config, now, pendingSecrets);
-        List<String> requiredEnv = secretNameExtractor.extract(sanitizedConfig);
+        sanitizeSecrets(id, config, now, pendingSecrets);
+        List<String> requiredEnv = secretNameExtractor.extract(config);
         McpServerSettingEntity entity = McpServerSettingEntity.builder()
                 .id(id)
                 .projectId(projectId)
@@ -114,7 +112,7 @@ public class McpSettingsService {
                 .description(trimToNull(command.description()))
                 .enabled(command.enabled())
                 .transport(transport)
-                .configJson(writeJson(sanitizedConfig))
+                .configJson(writeJson(config))
                 .requiredEnvJson(writeJson(requiredEnv))
                 .createdBy(actorName(actor))
                 .createdAt(now)
@@ -138,8 +136,7 @@ public class McpSettingsService {
         McpServerSettingEntity entity = requireScoped(id, projectId);
         requireResourceVersion(command.resourceVersion(), entity);
         String canonicalName = normalizer.normalizeCanonicalName(command.canonicalName());
-        JsonNode config = withServerName(command.config(), canonicalName);
-        validator.validate(canonicalName, config);
+        JsonNode config = validator.validate(canonicalName, command.config());
         McpTransport transport = validator.resolveTransport(config);
         findByScopeAndName(projectId, canonicalName)
                 .filter(existing -> !existing.getId().equals(id))
@@ -147,14 +144,21 @@ public class McpSettingsService {
                     throw new ValidationException("MCP server setting already exists: " + canonicalName);
                 });
 
+        // Saving a changed endpoint first must not bypass the same check during diagnostics.
+        if (transport == McpTransport.HTTP) {
+            var saved = new McpSavedSecrets(id, readJson(entity.getConfigJson()), config, secretRepository);
+            for (var binding : McpSecretBinding.from(config)) {
+                if (binding.value().path("value").asText("").isBlank()) saved.requireActive(binding);
+            }
+        }
         entity.setCanonicalName(canonicalName);
         entity.setDescription(trimToNull(command.description()));
         entity.setEnabled(command.enabled());
         entity.setTransport(transport);
         List<McpServerSecretEntity> pendingSecrets = new ArrayList<>();
-        JsonNode sanitizedConfig = sanitizeSecrets(id, config, Instant.now(clock), pendingSecrets);
-        entity.setConfigJson(writeJson(sanitizedConfig));
-        entity.setRequiredEnvJson(writeJson(secretNameExtractor.extract(sanitizedConfig)));
+        sanitizeSecrets(id, config, Instant.now(clock), pendingSecrets);
+        entity.setConfigJson(writeJson(config));
+        entity.setRequiredEnvJson(writeJson(secretNameExtractor.extract(config)));
         entity.setUpdatedBy(actorName(actor));
         entity.setUpdatedAt(Instant.now(clock));
         McpServerSettingEntity saved = repository.save(entity);
@@ -219,7 +223,10 @@ public class McpSettingsService {
 
     private McpServerSettingRecord toRecord(McpServerSettingEntity entity) {
         JsonNode config = readJson(entity.getConfigJson());
-        forEachSecretBinding(config, (bindingKey, value) -> removeResetSecretId(entity.getId(), value));
+        McpSecretBinding.removeInactiveToken(config);
+        for (var binding : McpSecretBinding.from(config)) {
+            removeResetSecretId(entity.getId(), binding.value());
+        }
         return new McpServerSettingRecord(
                 entity.getId(),
                 entity.getCanonicalName(),
@@ -245,42 +252,9 @@ public class McpSettingsService {
         }
     }
 
-    private JsonNode withServerName(JsonNode config, String canonicalName) {
-        if (config == null || !config.isObject()) {
-            return config;
-        }
-        ObjectNode copy = config.deepCopy();
-        copy.put("server_name", canonicalName);
-        return copy;
-    }
-
-    private JsonNode sanitizeSecrets(UUID serverId, JsonNode config, Instant now, List<McpServerSecretEntity> pendingSecrets) {
-        ObjectNode copy = config.deepCopy();
-        forEachSecretBinding(copy, (bindingKey, value) -> sanitizeValue(serverId, bindingKey, value, now, pendingSecrets));
-        return copy;
-    }
-
-    private void forEachSecretBinding(JsonNode config, BiConsumer<String, ObjectNode> consumer) {
-        if (config == null || !config.isObject()) {
-            return;
-        }
-        JsonNode environment = config.get("environment");
-        if (environment != null && environment.isArray()) {
-            environment.forEach(entry -> visitSecret("env:" + entry.path("name").asText(), entry.get("value"), consumer));
-        }
-        JsonNode auth = config.path("connection").path("auth");
-        if (auth.isObject()) {
-            visitSecret("auth:bearer", auth.get("token"), consumer);
-        }
-        JsonNode headers = config.get("headers");
-        if (headers != null && headers.isArray()) {
-            headers.forEach(header -> visitSecret("header:" + header.path("name").asText(), header.get("value"), consumer));
-        }
-    }
-
-    private void visitSecret(String bindingKey, JsonNode value, BiConsumer<String, ObjectNode> consumer) {
-        if (value instanceof ObjectNode object && "SECRET".equalsIgnoreCase(object.path("kind").asText().trim())) {
-            consumer.accept(bindingKey, object);
+    private void sanitizeSecrets(UUID serverId, JsonNode config, Instant now, List<McpServerSecretEntity> pendingSecrets) {
+        for (var binding : McpSecretBinding.from(config)) {
+            sanitizeValue(serverId, binding.key(), binding.value(), now, pendingSecrets);
         }
     }
 

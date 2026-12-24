@@ -8,11 +8,11 @@ import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -51,41 +51,13 @@ public interface AcpRuntimePort {
             String sessionId,
             String resumeStrategy,
             String sessionLookup,
-            List<String> additionalCliArgs,
-            Map<String, String> environment,
-            String mcpConfigFingerprint,
+            @com.fasterxml.jackson.annotation.JsonIgnore List<AcpMcpServer> mcpServers,
             List<Path> readOnlyRoots,
             TurnContinuation clarificationTurn
     ) {
-        public NodeTurnRequest(
-                AcpRunLaunch run, AcpNodeContext node, AcpAttemptContext execution, String codingAgent,
-                Path runWorkspaceRoot, Path promptPath, Path stdoutPath, Path stderrPath, String requestedModel,
-                AiSessionMode sessionMode, AcpSessionOperation sessionOperation, String sessionId,
-                String resumeStrategy, String sessionLookup, List<String> additionalCliArgs,
-                Map<String, String> environment, String mcpConfigFingerprint
-        ) {
-            this(run, node, execution, codingAgent, runWorkspaceRoot, promptPath, stdoutPath, stderrPath,
-                    requestedModel, sessionMode, sessionOperation, sessionId, resumeStrategy, sessionLookup,
-                    additionalCliArgs, environment, mcpConfigFingerprint, List.of(), null);
-        }
-
-        public NodeTurnRequest(
-                AcpRunLaunch run, AcpNodeContext node, AcpAttemptContext execution, String codingAgent,
-                Path runWorkspaceRoot, Path promptPath, Path stdoutPath, Path stderrPath, String requestedModel,
-                AiSessionMode sessionMode, AcpSessionOperation sessionOperation, String sessionId,
-                String resumeStrategy, String sessionLookup, List<String> additionalCliArgs,
-                Map<String, String> environment, String mcpConfigFingerprint, List<Path> readOnlyRoots
-        ) {
-            this(run, node, execution, codingAgent, runWorkspaceRoot, promptPath, stdoutPath, stderrPath,
-                    requestedModel, sessionMode, sessionOperation, sessionId, resumeStrategy, sessionLookup,
-                    additionalCliArgs, environment, mcpConfigFingerprint, readOnlyRoots, null);
-        }
-
         public NodeTurnRequest {
+            mcpServers = List.copyOf(mcpServers);
             readOnlyRoots = readOnlyRoots == null ? List.of() : List.copyOf(readOnlyRoots);
-            additionalCliArgs = additionalCliArgs == null ? List.of() : List.copyOf(additionalCliArgs);
-            environment = environment == null ? Map.of() : Map.copyOf(environment);
-            mcpConfigFingerprint = mcpConfigFingerprint == null ? "" : mcpConfigFingerprint;
         }
     }
 

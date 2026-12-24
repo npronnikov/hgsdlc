@@ -133,7 +133,7 @@ class StandaloneCompositionContractTest extends RuntimeIntegrationTestBase {
         assertThat(fixtureContext.containsBean("workerWorkspaceCleanupExecutor")).isTrue();
         assertThat(fixtureContext.getBean(JobRegistry.class).registrations())
                 .extracting(registration -> registration.job().name())
-                .containsExactlyInAnyOrder("acp-deferred-cleanup",
+                .containsExactlyInAnyOrder("acp-deferred-cleanup", "mcp-diagnostic-cleanup",
                         "server-metric-sample", "workspace-cleanup-queue", "worker-heartbeat", "worker-run-queue");
         assertThat(fixtureContext.getBeansOfType(RunEventPublisher.class)).hasSize(1);
         assertThat(fixtureContext.getBeansOfType(AssistantEventPublisher.class)).hasSize(1);

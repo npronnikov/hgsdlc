@@ -198,7 +198,7 @@ class OwnedRunStepServiceTest {
         var request = new AcpRuntimePort.NodeTurnRequest(AcpRuntimeSnapshots.run(run), AcpRuntimeSnapshots.node(node),
                 AcpRuntimeSnapshots.attempt(attempt), "codex", root, root.resolve("prompt.md"),
                 root.resolve("stdout.log"), root.resolve("stderr.log"), null, run.getAiSessionMode(), null,
-                null, null, null, List.of(), Map.of(), "");
+                null, null, null, List.of(), List.of(), null);
         when(acp.prepareNodeTurn(request)).thenThrow(new CapacityUnavailableException("ACP capacity unavailable", Map.of()));
         var start = new OwnedAcpAttemptStart(acp, transactions, workspace, checkpoints);
         assertThrows(CapacityUnavailableException.class,

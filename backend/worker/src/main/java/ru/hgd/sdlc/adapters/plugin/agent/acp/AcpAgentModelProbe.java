@@ -17,7 +17,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 public final class AcpAgentModelProbe implements AcpModelCatalogProbe {
@@ -72,7 +71,7 @@ public final class AcpAgentModelProbe implements AcpModelCatalogProbe {
                 if (workspaceBootstrap != null) {
                     workspaceBootstrap.materializeAgentSettingsJson(codingAgent, workspace);
                 }
-                started = launcher.start(codingAgent, workspace, slot, List.of(), Map.of(), remaining(deadline));
+                started = launcher.start(codingAgent, workspace, slot, remaining(deadline));
                 AcpClientSideConnection.SessionResult session = started.connection()
                         .newSession(workspace, remaining(deadline));
                 List<AcpClientSideConnection.ModelInfo> models = session.models() == null

@@ -1,15 +1,22 @@
 package ru.hgd.sdlc.application.execution.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.UUID;
 
 public final class McpEnvironmentNameUtil {
     private McpEnvironmentNameUtil() {
+    }
+
+    public static String comparisonKey(McpTransport transport, String name) {
+        String key = name.trim();
+        return transport == McpTransport.HTTP || java.io.File.separatorChar == '\\' ? key.toLowerCase(Locale.ROOT) : key;
     }
 
     public static String bearerTokenName(JsonNode secret, String serverName) {

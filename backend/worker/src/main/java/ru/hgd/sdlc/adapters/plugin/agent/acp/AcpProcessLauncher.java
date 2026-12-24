@@ -65,36 +65,29 @@ public class AcpProcessLauncher {
             String codingAgent,
             Path workspaceRoot,
             UUID contextId,
-            List<String> additionalCliArgs,
-            Map<String, String> environment,
             Path stderrDumpPath
     ) {
-        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath, DEFAULT_HANDSHAKE_TIMEOUT);
+        return start(codingAgent, workspaceRoot, contextId, stderrDumpPath, DEFAULT_HANDSHAKE_TIMEOUT);
     }
 
     public StartedAcpProcess start(
             String codingAgent,
             Path workspaceRoot,
             UUID contextId,
-            List<String> additionalCliArgs,
-            Map<String, String> environment,
             Duration initializationTimeout
     ) {
-        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, null, initializationTimeout);
+        return start(codingAgent, workspaceRoot, contextId, null, initializationTimeout);
     }
 
     public StartedAcpProcess start(
             String codingAgent,
             Path workspaceRoot,
             UUID contextId,
-            List<String> additionalCliArgs,
-            Map<String, String> environment,
             Path stderrDumpPath,
             Duration initializationTimeout
     ) {
         try (var writer = enterWriter(contextId)) {
-            return startAdmitted(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
-                    initializationTimeout);
+            return startAdmitted(codingAgent, workspaceRoot, contextId, stderrDumpPath, initializationTimeout);
         }
     }
 
@@ -107,25 +100,13 @@ public class AcpProcessLauncher {
     }
 
     private StartedAcpProcess startAdmitted(String codingAgent, Path workspaceRoot, UUID contextId,
-            List<String> additionalCliArgs, Map<String, String> environment, Path stderrDumpPath,
-            Duration initializationTimeout) {
-        String command = appendCliArgs(settings.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
+            Path stderrDumpPath, Duration initializationTimeout) {
+        String command = settings.getRuntimeAgentLaunchCommand(codingAgent);
         Process process = null;
         AcpClientSideConnection connection = null;
         Instant startedAt = null;
         try {
-            Files.createDirectories(workspaceRoot);
-            ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
-            builder.directory(workspaceRoot.toFile());
-            configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot);
-            if (environment != null) {
-                builder.environment().putAll(environment);
-            }
-            ProcessShells.configureBashEnvironment(builder);
-            process = workerProcesses == null
-                    ? builder.start()
-                    : workerProcesses.spawn(new ProcessExecutionRequest(contextId, builder.command(), workspaceRoot,
-                            builder.environment(), 0, null, null, false));
+            process = spawn(command, codingAgent, workspaceRoot, contextId);
             // The Process identity supplied by a supervisor is diagnostic.
             startedAt = process.info().startInstant().orElse(null);
             Process startedProcess = process;
@@ -155,6 +136,50 @@ public class AcpProcessLauncher {
         }
     }
 
+    private Process spawn(String command, String codingAgent, Path workspaceRoot, UUID contextId) throws IOException {
+        Files.createDirectories(workspaceRoot);
+        ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
+        builder.directory(workspaceRoot.toFile());
+        configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot);
+        ProcessShells.configureBashEnvironment(builder);
+        return workerProcesses == null
+                ? builder.start()
+                : workerProcesses.spawn(new ProcessExecutionRequest(contextId, builder.command(), workspaceRoot,
+                        builder.environment(), 0, null, null, false));
+    }
+
+    public StartedAcpProcess startDiagnostic(String command, String codingAgent, Path workspaceRoot)
+            throws IOException {
+        UUID contextId = UUID.randomUUID();
+        try (var writer = enterWriter(contextId)) {
+            var process = spawn(workerProcesses == null ? diagnosticJob(command) : command,
+                    codingAgent, workspaceRoot, contextId);
+            try {
+                var connection = AcpClientSideConnection.forDiagnostics(process, workspaceRoot, objectMapper);
+                return new StartedAcpProcess(command, process, connection);
+            } catch (RuntimeException failure) {
+                stopProcessTree(process);
+                throw failure;
+            }
+        }
+    }
+
+    private String diagnosticJob(String command) {
+        // Keep each diagnostic CLI in its own Bash job. Once its leader exits, Java can no longer
+        // find orphaned descendants via ProcessHandle, but they can still hold our pipes open.
+        return """
+                set -m
+                (
+                %s
+                ) <&0 &
+                agent_pid=$!
+                agent_status=0
+                wait "$agent_pid" 2>/dev/null || agent_status=$?
+                kill -KILL -- "-$agent_pid" 2>/dev/null || :
+                exit "$agent_status"
+                """.formatted(command);
+    }
+
     void configureProcessEnvironment(ProcessBuilder builder, UUID contextId, String codingAgent, Path workspaceRoot) {
         builder.environment().put("HGSDLC_ACP_RUN_ID", contextId.toString());
         builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
@@ -181,7 +206,7 @@ public class AcpProcessLauncher {
         if (hasManagedGroup(started.process())) {
             stopManaged(started);
         } else {
-            closeAndStopUnmanaged(started.process(), started.connection());
+            stopUnmanaged(started, null);
         }
     }
 
@@ -201,20 +226,10 @@ public class AcpProcessLauncher {
     // The tree must be terminated before close(): close()'s Process.destroy() slams the
     // pipes first and the agent would die of SIGPIPE before its TERM handler runs.
     private void cleanupFailedSpawn(StartedAcpProcess started, Path stderrDumpPath, Exception startupFailure) {
-        Process process = started.process();
-        AcpClientSideConnection connection = started.connection();
-        if (hasManagedGroup(process)) {
+        if (hasManagedGroup(started.process())) {
             cleanupManagedFailedSpawn(started, stderrDumpPath, startupFailure);
-            return;
-        }
-        List<ProcessHandle> processTree = process == null
-                ? List.of()
-                : captureProcessTree(process.toHandle());
-        try {
-            dumpStderr(started, stderrDumpPath);
-        } finally {
-            terminateCapturedProcessTree(processTree);
-            closeUnmanagedConnection(connection);
+        } else {
+            stopUnmanaged(started, stderrDumpPath);
         }
     }
 
@@ -260,14 +275,15 @@ public class AcpProcessLauncher {
         }
     }
 
-    private void closeAndStopUnmanaged(Process process, AcpClientSideConnection connection) {
-        List<ProcessHandle> processTree = process == null
-                ? List.of()
-                : captureProcessTree(process.toHandle());
+    private void stopUnmanaged(StartedAcpProcess started, Path stderrDumpPath) {
+        var process = started.process();
+        List<ProcessHandle> processTree = process == null ? List.of() : captureProcessTree(process.toHandle());
+        dumpStderr(started, stderrDumpPath);
+        // Closing stdin can block on a writer if the agent has stopped reading ACP requests.
         try {
-            closeUnmanagedConnection(connection);
-        } finally {
             terminateCapturedProcessTree(processTree);
+        } finally {
+            closeUnmanagedConnection(started.connection());
         }
     }
 
@@ -412,21 +428,6 @@ public class AcpProcessLauncher {
         } catch (IOException ignored) {
             // Best effort after OS exit confirmation.
         }
-    }
-
-    private String appendCliArgs(String command, List<String> additionalCliArgs) {
-        if (additionalCliArgs == null || additionalCliArgs.isEmpty()) {
-            return command;
-        }
-        StringBuilder result = new StringBuilder(command == null ? "" : command);
-        for (String arg : additionalCliArgs) {
-            result.append(' ').append(shellQuote(arg));
-        }
-        return result.toString();
-    }
-
-    private String shellQuote(String value) {
-        return "'" + (value == null ? "" : value.replace("'", "'\"'\"'")) + "'";
     }
 
     private void inheritCodexAuth(Map<String, String> environment, Path targetCodexHome) {
