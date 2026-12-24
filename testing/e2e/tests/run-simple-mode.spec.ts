@@ -45,14 +45,6 @@ async function failureEvents(world: World, request: Page['request'], nodeId: str
   return events;
 }
 
-async function capture(page: Page, name: string) {
-  const output = process.env.SIMPLE_RUN_SCREENSHOTS;
-  if (!output) return;
-  await page.mouse.move(1, 1);
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: join(output, name + '.png'), animations: 'disabled' });
-}
-
 test('Simple Mode — выполнение, лог, согласование, возврат к графу и результат', async ({ request, page }) => {
   test.setTimeout(90_000);
   const world = new World(request);
@@ -91,7 +83,6 @@ test('Simple Mode — выполнение, лог, согласование, в
   const requestHeading = simple.getByTestId('simple-request');
   const clipped = await requestHeading.evaluate(el => el.scrollHeight > el.clientHeight + 1);
   await expect(page.getByTestId('simple-expand-request')).toHaveCount(clipped ? 1 : 0);
-  await capture(page, '01-running');
   await page.getByTestId('simple-params').click();
   await expect(page.getByTestId('simple-task')).toContainText('Orders Web');
   await page.getByTestId('simple-params').click();
@@ -112,7 +103,6 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(status).toBeInViewport();
   expect((await log.locator('.monaco-editor').boundingBox())!.height).toBeGreaterThan(420);
   expect(await rendered.locator('.view-line').count()).toBeLessThan(500);
-  await capture(page, '01-running-expanded');
   await simple.getByText('В начало').click();
   await expect(rendered).toContainText(/orders=1\s/);
   const jump = log.getByRole('button', { name: 'В конец лога' });
@@ -149,7 +139,6 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expectPlainStatus(page, 'simple-summary');
   await expect(simple.getByTestId('simple-summary')).toContainText('Проверить экспорт заказов с фильтром по статусу');
   await expect(page.getByTestId(TESTIDS.gate.summaryCard)).toHaveCount(0);
-  await capture(page, '02-gate-summary');
   await openGate.click();
   await new RunConsolePage(page).waitForGate();
   await expect(page.getByTestId(TESTIDS.gate.summaryCard).locator('.ant-tag').first())
@@ -173,7 +162,6 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(input).toBeVisible();
   await expect(divider).toHaveAttribute('aria-valuenow', '70');
   await expect(input).toHaveValue('');
-  await capture(page, '02-gate');
   await openGate.click();
   await expect(page.getByTestId(TESTIDS.gate.summaryCard)).toBeHidden();
   await expect(simple.getByTestId('simple-summary')).toBeVisible();
@@ -192,7 +180,6 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(divider).toHaveCount(0);
   await expect(input).toBeHidden();
   await expect(page.getByTestId(TESTIDS.assistant.send)).toBeHidden();
-  await capture(page, '03-gate-full');
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('simple-task')).toBeVisible();
   await expect(input).toBeInViewport();
@@ -224,7 +211,6 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(simple.getByText('user_approved')).toHaveCount(0);
   await expect(input).toHaveValue('Черновик запуска');
   await input.clear();
-  await capture(page, '04-completed');
   await simple.getByRole('button', { name: 'Показать изменения' }).click();
   const projectFiles = simple.getByTestId(TESTIDS.run.codeEditor).locator('.code-files-content');
   await expect(projectFiles).toHaveCSS('background-color', paper);
@@ -232,10 +218,10 @@ test('Simple Mode — выполнение, лог, согласование, в
   await expect(projectFiles.locator('.ant-tree')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 });
 
-for (const [flow, requestText, reason, image] of [
-  ['orders-count', 'Проверить выгрузку оплаченных заказов в CSV.', 'Ожидалось 2, получено 12', '05-test'],
-  ['orders-tool', 'Сверить структуру выгрузки заказов со схемой CSV.', 'Не найдена команда или файл', '06-tool'],
-  ['orders-access', 'Собрать отчёт по выполненным заказам за неделю.', 'Недостаточно прав', '07-access'],
+for (const [flow, requestText, reason] of [
+  ['orders-count', 'Проверить выгрузку оплаченных заказов в CSV.', 'Ожидалось 2, получено 12'],
+  ['orders-tool', 'Сверить структуру выгрузки заказов со схемой CSV.', 'Не найдена команда или файл'],
+  ['orders-access', 'Собрать отчёт по выполненным заказам за неделю.', 'Недостаточно прав'],
 ]) {
   test('Simple Mode — диагностика ' + flow, async ({ request, page }) => {
     test.setTimeout(60000);
@@ -252,7 +238,6 @@ for (const [flow, requestText, reason, image] of [
     const assistant = new AssistantConsole(page);
     await assistant.open();
     await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
-    if (flow !== 'orders-count') await capture(page, image);
     if (flow === 'orders-access') {
       await page.setViewportSize({ width: 540, height: 800 });
       await expect(page.getByTestId(TESTIDS.assistant.divider)).toHaveCount(0);
@@ -266,7 +251,6 @@ for (const [flow, requestText, reason, image] of [
       await expect(modes).toBeInViewport({ ratio: 1 });
       await expect(page.getByRole('button', { name: 'Действия с запуском' })).toBeInViewport({ ratio: 1 });
       await expect(new RunConsolePage(page).statusBadge()).toBeInViewport({ ratio: 1 });
-      await capture(page, '07-access-narrow');
       await new RunConsolePage(page).toggleMode();
       await expect(page.getByTestId('simple-run')).toBeHidden();
       await expect(page.getByTestId(TESTIDS.assistant.launcher)).toBeVisible();
@@ -299,7 +283,6 @@ for (const [flow, requestText, reason, image] of [
       await expect(cause.getByRole('heading', { name: /Ожидалось 2, получено 12/ })).toBeInViewport();
       await cause.getByText('Показать контекст').click();
       await expect(cause).toContainText('В CSV попали 12 заказов вместо 2');
-      await capture(page, image);
       await cause.getByRole('button', { name: 'Копировать фрагмент' }).click();
       await expect.poll(() => page.evaluate(() => sessionStorage.getItem('test-log'))).toContain('Проверка экспорта');
     }
@@ -329,7 +312,6 @@ test('Simple Mode — ошибка подготовки до первой поп
   await expect(error.locator('pre')).toHaveCSS('background-color', 'rgb(32, 39, 53)');
   await new AssistantConsole(page).open();
   await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
-  await capture(page, '08-checkout');
 });
 
 test('Simple Mode — обязательный вход отсутствует до старта команды', async ({ request, page }) => {
@@ -355,7 +337,6 @@ test('Simple Mode — обязательный вход отсутствует �
   await expect(cause.locator('pre')).toBeInViewport();
   await expect(cause).not.toContainText('Unexpected command execution');
   await expect(page.getByTestId('simple-log')).toHaveCount(0);
-  await capture(page, '09-missing-input');
 });
 
 test('Simple Mode — последние пять чекпоинтов и раскрытие истории', async ({ request, page }) => {

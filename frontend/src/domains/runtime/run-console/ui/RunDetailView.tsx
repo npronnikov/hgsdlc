@@ -629,8 +629,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
           <RunCodeEditor
             runId={runId}
             runStatus={run.status}
-            active={showCode}
-            gateId={run.current_gate?.gate_id}
+            runConsole={{ active: showCode, gateId: run.current_gate?.gate_id }}
             takeoverMode={canOperate && !isRunCleared && !run.current_gate?.event_payload_pending
               ? run.current_gate?.payload?.takeover_mode : null}
           />

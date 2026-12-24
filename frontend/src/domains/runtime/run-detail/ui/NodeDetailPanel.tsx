@@ -124,7 +124,7 @@ function NodeDetailPanelImpl({
   canRetryPublish = true,
   onTabChange = null,
   showPublicationTab = true,
-  canOperate,
+  canOperate = true,
   onReadError,
   onRunUpdated,
 }: NodeDetailPanelProps): JSX.Element {

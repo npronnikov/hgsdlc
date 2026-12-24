@@ -16,6 +16,9 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunStartFailure;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
@@ -57,15 +60,16 @@ public class OwnedRunCrashRecovery {
         if (run.isDebugMode()) {
             throw new ConflictException("DEBUG_CONTINUATION_REQUIRED");
         }
+        if (run.getClearedAt() != null || RunStartFailure.isNonRecoverable(run.getErrorCode())) {
+            throw new ConflictException("Run is unavailable for crash recovery");
+        }
         try (var writer = activities.enterWriter(work.runId())) {
             adapters.validateRunAdaptersAvailable(work.runId());
             var interrupted = Optional.ofNullable(work.attemptId()).flatMap(id -> attempts.findByIdAndRunId(id, work.runId()))
-                    .filter(attempt -> RunContinuationPolicy.isInterrupted(attempt.getStatus(), attempt.getCurrentLine()));
-            if (!RunContinuationPolicy.canRecover(RuntimeViewMapper.run(run),
-                    interrupted.map(RuntimeViewMapper::node).orElse(null))) {
-                throw new ConflictException("Run is unavailable for crash recovery");
-            }
-            var checkpoint = interrupted.filter(attempt -> RunContinuationPolicy.executable(attempt.getNodeKind()))
+                    .filter(attempt -> attempt.getStatus() == NodeExecutionStatus.CRASHED
+                            && Boolean.TRUE.equals(attempt.getCurrentLine()));
+            var checkpoint = interrupted.filter(attempt -> NodeKind.AI.equals(attempt.getNodeKind())
+                            || NodeKind.COMMAND.equals(attempt.getNodeKind()))
                     .map(attempt -> workspace.verifyCheckpoint(run, attempt.getId())).orElse(null);
             if (checkpoint == null) {
                 workspace.requireWorkspace(run);

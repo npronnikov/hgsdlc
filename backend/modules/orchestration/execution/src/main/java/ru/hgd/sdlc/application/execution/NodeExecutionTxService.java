@@ -33,7 +33,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.BooleanSupplier;
 
 @Service
 public class NodeExecutionTxService {
@@ -70,19 +69,6 @@ public class NodeExecutionTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean recordStart(RunWork work, AttemptPlan plan, SessionRef session) {
-        return recordStart(work, plan, session, false);
-    }
-
-    /** A failed preparation has a checkpoint but never acquired an ACP session. */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean recordAiPreparationFailureStart(RunWork work, AttemptPlan plan) {
-        if (!NodeKind.AI.equals(plan.nodeKind())) {
-            throw new IllegalArgumentException("Expected an AI attempt");
-        }
-        return recordStart(work, plan, null, true);
-    }
-
-    private boolean recordStart(RunWork work, AttemptPlan plan, SessionRef session, boolean preparationFailed) {
         if (!workerQueue.lockForTransition(work, RunStatus.QUEUED)) {
             return false;
         }
@@ -131,7 +117,7 @@ public class NodeExecutionTxService {
             attempt.setAgentSessionId(session.sessionId());
             attempt.setRequestedModel(session.requestedModel());
             attempt.setEffectiveModel(session.effectiveModel());
-        } else if (NodeKind.AI.equals(plan.nodeKind()) && !preparationFailed) {
+        } else if ("ai".equals(plan.nodeKind())) {
             throw new ConflictException("Attempt ACP session was not prepared");
         }
         nodeExecutionRepository.save(attempt);
@@ -204,18 +190,8 @@ public class NodeExecutionTxService {
 
     public static Optional<RunWork> commitOwnedAttempt(NodeExecutionTxService transactions, RunWork queued,
             AttemptPlan plan, SessionRef session) {
-        return commitStart(transactions, queued, plan, session, () -> transactions.recordStart(queued, plan, session));
-    }
-
-    public static Optional<RunWork> commitFailedAiPreparation(NodeExecutionTxService transactions, RunWork queued,
-            AttemptPlan plan) {
-        return commitStart(transactions, queued, plan, null, () -> transactions.recordAiPreparationFailureStart(queued, plan));
-    }
-
-    private static Optional<RunWork> commitStart(NodeExecutionTxService transactions, RunWork queued,
-            AttemptPlan plan, SessionRef session, BooleanSupplier start) {
         try {
-            if (!start.getAsBoolean()) {
+            if (!transactions.recordStart(queued, plan, session)) {
                 return Optional.empty();
             }
         } catch (RuntimeException failure) {

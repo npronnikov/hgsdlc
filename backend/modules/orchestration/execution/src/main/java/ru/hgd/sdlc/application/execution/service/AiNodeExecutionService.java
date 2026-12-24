@@ -164,18 +164,7 @@ public class AiNodeExecutionService {
         var node = step.node();
         var attempt = step.attempt();
         var preparedAttempt = starter.prepareAttempt(step.queued(), run, attempt);
-        InitialTurn turn;
-        try {
-            turn = prepareInitialTurn(run, node, attempt);
-        } catch (NodeFailureException failure) {
-            if (!"MISSING_EXECUTION_CONTEXT".equals(failure.getErrorCode())
-                    && !"PATH_POLICY_VIOLATION".equals(failure.getErrorCode())) throw failure;
-            var plan = new NodeExecutionTxService.AttemptPlan(attempt.getId(), NodeKind.AI,
-                    attempt.getAttemptNo(), preparedAttempt.checkpoint());
-            return NodeExecutionTxService.commitFailedAiPreparation(nodeExecutionTxService, step.queued(), plan)
-                    .map(work -> transitions.finishOwnedFailure(work, failure))
-                    .orElse(StepResult.NO_CONFIRMED_ADVANCE);
-        }
+        var turn = prepareInitialTurn(run, node, attempt);
         var baseline = snapshotBeforeTurn(run, node, attempt, turn.artifactPolicy());
         var invocation = prepareOwnedInvocation(run, node, attempt, turn, baseline);
         var paths = turn.invocation();

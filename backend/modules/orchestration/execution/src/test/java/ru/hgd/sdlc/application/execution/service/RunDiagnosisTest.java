@@ -113,6 +113,32 @@ class RunDiagnosisTest {
     }
 
     @Test
+    void onlyOffersRetryWhenTheOwnerWouldRestoreTheDiagnosedAttempt() {
+        var run = mock(RunView.class);
+        when(run.status()).thenReturn(RunStatus.FAILED);
+        when(run.currentNodeId()).thenReturn("fail");
+        when(run.errorCode()).thenReturn(CODE);
+        when(run.perAttemptCheckpoints()).thenReturn(true);
+        when(run.flowSnapshotJson()).thenReturn("""
+                {"nodes":[{"id":"fail","type":"terminal"}]}
+                """);
+        var command = attempt("command", NodeExecutionStatus.FAILED, 1);
+        var other = attempt("ai", NodeExecutionStatus.FAILED, 2);
+        var terminal = attempt("terminal", NodeExecutionStatus.SUCCEEDED, 3);
+        when(terminal.nodeId()).thenReturn("fail");
+        var edge = new AuditView(UUID.randomUUID(), run.id(), command.id(), null, 2, "transition_applied",
+                Instant.now(), null, null, "{\"target_node_id\":\"fail\"}");
+        var nodes = List.of(command, other, terminal);
+        var result = from(run, nodes, List.of(edge), List.of(CODE));
+        assertThat(result.execution()).isEqualTo(command.id());
+        assertThat(result.retryable()).isFalse();
+        when(other.currentLine()).thenReturn(false);
+        assertThat(from(run, nodes, List.of(edge), List.of(CODE)).retryable()).isTrue();
+        when(run.perAttemptCheckpoints()).thenReturn(false);
+        assertThat(from(run, nodes, List.of(edge), List.of(CODE)).retryable()).isFalse();
+    }
+
+    @Test
     void timeoutEvidenceIsBoundToCurrentTransitionAndCannotRetrySuccessfulNode() {
         var run = mock(RunView.class);
         when(run.status()).thenReturn(RunStatus.FAILED);

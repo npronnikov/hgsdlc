@@ -1872,6 +1872,20 @@ describe('NodeDetailPanel external gate summary', () => {
     );
   });
 
+  it('keeps external gate retry in Flow Debugger while respecting read-only console access', async () => {
+    vi.mocked(apiRequest).mockImplementation(async path => path.endsWith('/exchanges')
+      ? [] : [{ id: 'gate-1', status: 'delivery_unknown' }]);
+    const props = {
+      nodeModel: { id: 'external-gate', nodeKind: 'external_gate' },
+      nodeExecution: { node_execution_id: 'attempt-1' },
+      runId: 'run-1', activeTabKey: 'info',
+    };
+    const { rerender } = render(<NodeDetailPanel {...props} showPublicationTab={false} />);
+    expect(await screen.findByTestId('external-gate-retry-dispatch')).toBeInTheDocument();
+    rerender(<NodeDetailPanel {...props} canOperate={false} />);
+    expect(screen.queryByTestId('external-gate-retry-dispatch')).toBeNull();
+  });
+
   it('hides the previous attempt while a newly selected gate is loading', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path) => {
       if (path === '/runs/run-1/external-gates?nodeExecutionId=attempt-1') {
@@ -2660,12 +2674,12 @@ describe('RunCodeEditor read-only gating + default panel', () => {
   });
 
   it('reconciles once when a hidden Run finishes without enabling periodic reads', () => {
-    const { rerender } = render(<RunCodeEditor runId="r1" runStatus="human_takeover" />);
-    rerender(<RunCodeEditor runId="r1" runStatus="running" active={false} />);
-    rerender(<RunCodeEditor runId="r1" runStatus="completed" active={false} />);
+    const { rerender } = render(<RunCodeEditor runId="r1" runStatus="human_takeover" runConsole={{ active: true }} />);
+    rerender(<RunCodeEditor runId="r1" runStatus="running" runConsole={{ active: false }} />);
+    rerender(<RunCodeEditor runId="r1" runStatus="completed" runConsole={{ active: false }} />);
     expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(false);
     expect(lastWorkbenchProps?.refreshKey).toBe(0);
-    rerender(<RunCodeEditor runId="r1" runStatus="completed" />);
+    rerender(<RunCodeEditor runId="r1" runStatus="completed" runConsole={{ active: true }} />);
     expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(true);
     act(() => vi.advanceTimersByTime(60_000));
     expect(lastWorkbenchProps?.refreshKey).toBe(1);
@@ -2688,16 +2702,32 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     expect(lastWorkbenchProps?.refreshKey).toBe(refreshKeyBeforePause);
   });
 
-  it('Code редактируем только для ответственного в local takeover', async () => {
+  it('Flow Debugger позволяет редактировать при local takeover без опроса Gate', () => {
     const { rerender } = render(<RunCodeEditor runId="r1" runStatus="running" />);
     expect(lastWorkbenchProps?.editMode).toBe('readonly');
 
     rerender(<RunCodeEditor runId="r1" runStatus="human_takeover" takeoverMode="ide" />);
     expect(lastWorkbenchProps?.editMode).toBe('readonly');
 
+    rerender(<RunCodeEditor runId="r1" runStatus="human_takeover" takeoverMode="local" />);
+    expect(lastWorkbenchProps?.editMode).toBe('direct-save');
+    expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(false);
+    act(() => vi.advanceTimersByTime(6000));
+    expect(apiRequest).not.toHaveBeenCalled();
+    rerender(<RunCodeEditor runId="r1" runStatus="completed" />);
+    expect(lastWorkbenchProps?.editMode).toBe('readonly');
+    expect(lastWorkbenchProps?.backgroundRefreshEnabled).toBe(false);
+    expect(lastWorkbenchProps?.refreshKey).toBe(0);
+  });
+
+  it('Run Console позволяет редактировать только ответственному в local takeover', async () => {
+    const editor = (gateId?: string) => <RunCodeEditor runId="r1" runConsole={{ active: true, gateId }}
+      runStatus="human_takeover" takeoverMode="local" />;
+    const { rerender } = render(editor());
+    expect(lastWorkbenchProps?.editMode).toBe('readonly');
     const review = reviewFixture({ run_id: 'r1', phase: 'TAKEOVER_IN_PROGRESS' });
     vi.mocked(apiRequest).mockResolvedValueOnce(review);
-    rerender(<RunCodeEditor runId="r1" gateId="gate-1" runStatus="human_takeover" takeoverMode="local" />);
+    rerender(editor('gate-1'));
     expect(lastWorkbenchProps?.editMode).toBe('readonly');
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(lastWorkbenchProps?.editMode).toBe('direct-save');
@@ -2705,7 +2735,7 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     await act(() => vi.advanceTimersByTimeAsync(5001));
     expect(lastWorkbenchProps?.editMode).toBe('readonly');
     vi.mocked(apiRequest).mockResolvedValueOnce(review);
-    rerender(<RunCodeEditor runId="r1" gateId="gate-2" runStatus="human_takeover" takeoverMode="local" />);
+    rerender(editor('gate-2'));
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(lastWorkbenchProps?.editMode).toBe('readonly');
   });

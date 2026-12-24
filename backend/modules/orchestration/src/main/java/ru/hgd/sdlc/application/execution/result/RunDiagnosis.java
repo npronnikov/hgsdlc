@@ -45,8 +45,7 @@ public record RunDiagnosis(UUID execution, String code, String message, String e
                 ? null : attempt;
         var event = matchingEvent(run, node, latest);
         var message = node != null && node.errorMessage() != null ? node.errorMessage() : run.errorMessage();
-        boolean retry = canOperate && RunContinuationPolicy.retryRejection(run, retryCodes) == null
-                && RunContinuationPolicy.retryCheckpointAvailable(run, node);
+        boolean retry = canOperate && RunContinuationPolicy.canRetry(run, nodes, node, retryCodes);
         return new RunDiagnosis(node == null ? null : node.id(), SecretText.redactOutput(run.errorCode()),
                 SecretText.redactOutput(message), event == null ? null : event.eventType(), excerpt(event), retry,
                 canOperate && RunContinuationPolicy.canRecover(run, attempt),

@@ -231,8 +231,8 @@ export interface RunCodeEditorProps {
   runId?: string | null;
   runStatus?: string | null;
   takeoverMode?: string | null;
-  gateId?: string | null;
-  active?: boolean;
+  /** Только в консоли запусков редактор разделён между двумя режимами и проверяет владельца Gate. */
+  runConsole?: { active: boolean; gateId?: string | null };
 }
 
 /** Props HumanGatePanel (1:1 переэкспорт gate/GatePanel). */

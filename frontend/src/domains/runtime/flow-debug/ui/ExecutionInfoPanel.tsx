@@ -17,7 +17,6 @@ import { Button, Card, Space, Switch, Tag, Typography } from 'antd';
 const { Text } = Typography;
 import { CompressOutlined, ExpandOutlined, DownOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import { canUseRunConsole, useAuth } from '@shared/index';
 import { NodeDetailPanel, STATUS_COLORS } from '@domains/runtime/run-detail';
 
 import { CollapsiblePanel, useInfoPanelResize } from '@domains/runtime/lib';
@@ -53,7 +52,6 @@ export interface ExecutionInfoPanelProps {
 }
 
 export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element {
-  const { user } = useAuth();
   const {
     collapsed, onExpand,
     centerColumnRef,
@@ -163,7 +161,6 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
           )}
         >
           <NodeDetailPanel
-            canOperate={canUseRunConsole(user)}
             nodeModel={infoScope === 'node' ? selectedNode : null}
             nodeExecution={infoScope === 'node' ? selectedNodeExec : null}
             runId={selectedRunId}

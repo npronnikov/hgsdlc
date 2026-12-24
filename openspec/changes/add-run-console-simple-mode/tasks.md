@@ -1,4 +1,4 @@
-[Проверки реализации и ограничения стенда](verification.md) · [Снимки приложения](../../../docs/concepts/simple-mode-screens/README.md)
+[Проверки реализации и ограничения стенда](verification.md)
 
 ## 1. Данные и права
 

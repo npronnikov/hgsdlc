@@ -25,8 +25,7 @@ export function RunCodeEditor({
   runId,
   runStatus,
   takeoverMode = null,
-  gateId,
-  active = true,
+  runConsole,
 }: RunCodeEditorProps): JSX.Element {
   const dataSource = useMemo(
     () => createRunCodeDataSource(String(runId ?? '')),
@@ -56,13 +55,15 @@ export function RunCodeEditor({
     update();
     return () => document.removeEventListener('visibilitychange', update);
   }, []);
-  const shown = active && visible && paneVisible;
+  const inConsole = runConsole !== undefined;
+  const shown = (runConsole?.active ?? true) && visible && paneVisible;
   const pollingEnabled = shown && runStatus === 'running';
   const finished = isRunTerminal(runStatus) || runStatus === 'publish_failed';
-  // Reconcile once after a hidden interval, including a Run that has already stopped.
+  // Flow Debugger catches up only when polling resumes. The console also refreshes
+  // a finished Run when returning to its editor from another view.
   const [last, setLast] = useState({ shown, runStatus, version: 0 });
   if (last.shown !== shown || last.runStatus !== runStatus) {
-    const refresh = shown && (!last.shown || finished || pollingEnabled);
+    const refresh = pollingEnabled || (inConsole && shown && (!last.shown || finished));
     setLast({ shown, runStatus, version: last.version + Number(refresh) });
   }
 
@@ -74,8 +75,9 @@ export function RunCodeEditor({
     return () => clearInterval(timer);
   }, [pollingEnabled]);
 
-  const canEdit = useRunEditAccess(runId, gateId, active && runStatus === 'human_takeover' && takeoverMode === 'local');
-  const editMode = canEdit
+  const localTakeover = runStatus === 'human_takeover' && takeoverMode === 'local';
+  const canEdit = useRunEditAccess(runId, runConsole?.gateId, !!runConsole?.active && localTakeover);
+  const editMode = localTakeover && (!inConsole || canEdit)
     ? 'direct-save'
     : 'readonly';
 
@@ -84,11 +86,11 @@ export function RunCodeEditor({
       <CodeChangesWorkbench
         dataSource={dataSource}
         refreshKey={refreshKey + last.version}
-        reconcileKey={last.version}
-        backgroundRefreshEnabled={shown && (pollingEnabled || finished || runStatus === 'human_takeover')}
+        reconcileKey={inConsole ? last.version : undefined}
+        backgroundRefreshEnabled={pollingEnabled || (inConsole && shown && (finished || runStatus === 'human_takeover'))}
         showFullTree
         editMode={editMode}
-        showReadOnlyDraft
+        showReadOnlyDraft={inConsole}
         defaultPanel="tree"
       />
     </div>

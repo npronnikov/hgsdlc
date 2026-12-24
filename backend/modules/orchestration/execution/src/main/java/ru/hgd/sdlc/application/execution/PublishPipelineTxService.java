@@ -15,8 +15,6 @@ import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository.PushIntent;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.application.execution.service.RunContinuationPolicy;
-import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunPrObservationIdentity;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
@@ -543,9 +541,6 @@ public class PublishPipelineTxService implements RunPrMergeTransitions {
         if (status == RunStatus.WAITING_PUBLISH) {
             if (run.getPublishStatus() == RunPublishStatus.PENDING) return run;
             throw new ConflictException("Publication is already running");
-        }
-        if (!RunContinuationPolicy.canRetryPublication(RuntimeViewMapper.run(run))) {
-            throw new ConflictException("Run is unavailable for publication retry");
         }
         return resetPublishForRetry(work.runId(), actorId);
     }

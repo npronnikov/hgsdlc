@@ -7,7 +7,6 @@ import ru.hgd.sdlc.application.execution.result.RuntimeViews.AuditView;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
-import ru.hgd.sdlc.domain.execution.RunCheckpoint;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunStartFailure;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -18,8 +17,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
-/** Pure metadata checks shared by the console and the owner. Git, adapters and ownership are
- * checked again by the worker under its normal execution fence. */
+/** Read-only hints for the console. The owner checks the actual workspace, adapters and ownership. */
 public final class RunContinuationPolicy {
     private static final ObjectMapper JSON = new ObjectMapper();
     private RunContinuationPolicy() {}
@@ -88,7 +86,7 @@ public final class RunContinuationPolicy {
         }
     }
 
-    public static boolean isInterrupted(NodeExecutionStatus status, Boolean currentLine) {
+    private static boolean isInterrupted(NodeExecutionStatus status, Boolean currentLine) {
         return status == NodeExecutionStatus.CRASHED && Boolean.TRUE.equals(currentLine);
     }
 
@@ -97,7 +95,7 @@ public final class RunContinuationPolicy {
         try {
             for (var node : JSON.readTree(run.flowSnapshotJson()).path("nodes")) {
                 if (run.currentNodeId().equals(node.path("id").asText())) {
-                    return NodeKind.TERMINAL.equalsIgnoreCase(node.path("node_kind").asText(node.path("type").asText()));
+                    return NodeKind.TERMINAL.equals(TextUtil.normalize(node.path("node_kind").asText(node.path("type").asText())));
                 }
             }
         } catch (JsonProcessingException ignored) {
@@ -106,26 +104,30 @@ public final class RunContinuationPolicy {
         return false;
     }
 
-    public static String retryRejection(RunView run, Collection<String> retryCodes) {
-        if (startFailure(run)) {
-            return "Run start failed; create a new Run instead of continuing it";
-        }
-        if (run.benchmarkProtected()) return "Protected benchmark Run cannot be retried";
-        if (run.debugMode()) return "DEBUG_CONTINUATION_REQUIRED";
-        if (run.status() != RunStatus.FAILED) return "Retry is allowed only for failed runs";
-        if (run.clearedAt() != null) {
-            return "Run workspace was cleaned: node retry is unavailable, restart the whole flow instead";
-        }
+    public static boolean canRetry(RunView run, List<NodeView> nodes, NodeView source, Collection<String> retryCodes) {
+        if (run.status() != RunStatus.FAILED || run.clearedAt() != null || run.benchmarkProtected()
+                || run.debugMode() || startFailure(run) || source == null || !executable(source.nodeKind())
+                || !hasCheckpoint(run, source)) return false;
         String code = TextUtil.normalize(run.errorCode());
-        if (code.isBlank() || retryCodes.stream().map(TextUtil::normalize).noneMatch(code::equals)) {
-            return "Retry is not supported for error code: " + run.errorCode();
+        if (code.isBlank() || retryCodes.stream().map(TextUtil::normalize).noneMatch(code::equals)) return false;
+
+        // RunManualRetryPreparation selects by start order, while diagnosis can follow an audit
+        // transition. Only offer retry if the owner would restore the attempt shown to the user.
+        NodeView latest = null;
+        for (NodeView node : nodes.reversed()) {
+            if (!Objects.equals(run.id(), node.runId()) || node.status() != NodeExecutionStatus.FAILED
+                    || !run.errorCode().equals(node.errorCode())) continue;
+            if (!run.perAttemptCheckpoints()) return source.id().equals(node.id());
+            if (!Boolean.TRUE.equals(node.currentLine())) continue;
+            if (latest == null) latest = node;
+            if (Objects.equals(run.currentNodeId(), node.nodeId())) return source.id().equals(node.id());
         }
-        return null;
+        return latest != null && source.id().equals(latest.id()) && terminalInSnapshot(run);
     }
 
-    public static boolean retryCheckpointAvailable(RunView run, NodeView failed) {
-        return failed != null && executable(failed.nodeKind())
-                && RunCheckpoint.available(run.perAttemptCheckpoints(), failed.preAttemptSha(), failed.checkpointRef());
+    private static boolean hasCheckpoint(RunView run, NodeView node) {
+        return TextUtil.trimToNull(node.preAttemptSha()) != null
+                && (!run.perAttemptCheckpoints() || TextUtil.trimToNull(node.checkpointRef()) != null);
     }
 
     public static boolean canRecover(RunView run, NodeView interrupted) {
@@ -134,10 +136,10 @@ public final class RunContinuationPolicy {
         // A crash between steps has no interrupted workspace to roll back. For interrupted
         // AI and command nodes the owner's verifyCheckpoint requires PER_ATTEMPT.
         return interrupted == null || !executable(interrupted.nodeKind())
-                || (run.perAttemptCheckpoints() && retryCheckpointAvailable(run, interrupted));
+                || (run.perAttemptCheckpoints() && hasCheckpoint(run, interrupted));
     }
 
-    public static boolean executable(String kind) {
+    private static boolean executable(String kind) {
         return NodeKind.AI.equalsIgnoreCase(kind) || NodeKind.COMMAND.equalsIgnoreCase(kind);
     }
 
