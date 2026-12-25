@@ -139,8 +139,9 @@ fun Test.withRoleWorkspaceFixtureClasspaths() {
 
 tasks.named<Test>("test") {
     postgresMigrationTests.forEach { exclude("**/$it.class") }
-    // Поднимает Kafka в контейнере: отдельно от основного прогона, как миграции на Postgres
-    exclude("**/UserActivityKafkaRoundTripTest.class")
+    // Поднимают Kafka в контейнере: отдельно от основного прогона, как миграции на Postgres
+    exclude("**/UserActivityKafkaRoundTripTest*.class")
+    exclude("**/UserActivityKafkaJdbcEquivalenceTest.class")
     withRoleWorkspaceFixtureClasspaths()
 }
 
@@ -308,7 +309,8 @@ tasks.register<Test>("auditKafkaTest") {
     workingDir = rootProject.projectDir
     useJUnitPlatform()
     filter {
-        includeTestsMatching("*.UserActivityKafkaRoundTripTest")
+        includeTestsMatching("*.UserActivityKafkaRoundTripTest*")
+        includeTestsMatching("*.*UserActivityKafkaJdbcEquivalenceTest")
     }
     maxParallelForks = 1
 }

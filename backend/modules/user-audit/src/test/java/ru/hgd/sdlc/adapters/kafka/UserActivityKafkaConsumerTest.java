@@ -78,8 +78,11 @@ class UserActivityKafkaConsumerTest {
         verifyNoInteractions(store);
     }
 
+    // событие готовит запись по HTTP: границы колонок и маскировка. Читатель чужую сборку не повторяет:
+    // не подготовленное записью событие в таблицу не попадает — усечь или замаскировать его он не может,
+    // не зная, где в нём секрет, — а сохраняется в карантине целиком, и смещение подтверждается
     @Test
-    void validRecordIsInsertedSanitised() {
+    void eventNotPreparedByTheCaptureIsQuarantinedInsteadOfBeingFixedUp() {
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("password", "hunter2-secret-value");
         details.put("attempt", 3);
@@ -88,25 +91,24 @@ class UserActivityKafkaConsumerTest {
                 "SUCCESS", null, "203.0.113.42", "Mozilla/5.0", "POST", "/api/tokens?token=abcdefgh12345678", "req-1", 200,
                 null, false, 0, details, null, null, "node-9", "password= hunter2-secret-value rejected");
 
-        consumer.onBatch(List.of(record(10, UserActivityEventJson.write(foreign))));
+        assertThatCode(() -> consumer.onBatch(List.of(record(10, UserActivityEventJson.write(foreign)))))
+                .doesNotThrowAnyException();
 
-        ArgumentCaptor<List<UserActivityEvent>> appended = ArgumentCaptor.forClass(List.class);
-        verify(store).append(appended.capture());
-        assertThat(appended.getValue()).hasSize(1);
-        UserActivityEvent stored = appended.getValue().get(0);
-        // тот же путь, что у захвата по HTTP: усечение по колонке, маскировка секретов, границы события
-        assertThat(stored.userId()).hasSize(128);
-        assertThat(stored.usernameSnapshot()).isEqualTo(stored.userId());
-        assertThat(stored.httpPath()).isEqualTo("/api/tokens?[redacted]");
-        assertThat(stored.entityTitle()).isEqualTo("Token [redacted]");
-        // IP хранится полностью — как и у захвата по HTTP
-        assertThat(stored.ip()).isEqualTo("203.0.113.42");
-        assertThat(stored.coalesceCount()).isEqualTo(1);
-        assertThat(stored.details()).containsEntry("password", "[redacted]").containsEntry("attempt", 3);
-        assertThat(stored.id()).isEqualTo(foreign.id());
-        assertThat(stored.occurredAt()).isEqualTo(foreign.occurredAt());
-        assertThat(stored.eventType()).isEqualTo("LOGIN");
-        assertThat(stored.sourceNode()).isEqualTo("node-9");
+        assertThat(quarantined()).singleElement().satisfies(rejected -> {
+            assertThat(rejected.reason()).isEqualTo("user_activity_event_not_normalized");
+            assertThat(body(rejected)).isEqualTo(UserActivityEventJson.write(foreign));
+        });
+        verifyNoInteractions(store);
+    }
+
+    // подготовленное записью событие читатель отдаёт хранилищу как есть — без пересборки
+    @Test
+    void preparedEventIsAppendedAsItCame() {
+        UserActivityEvent prepared = contract(UUID.randomUUID(), "alice");
+
+        consumer.onBatch(List.of(record(10, UserActivityEventJson.write(prepared))));
+
+        verify(store).append(List.of(prepared));
         verifyNoInteractions(quarantine);
     }
 

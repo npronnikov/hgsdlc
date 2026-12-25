@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.useractivity;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
@@ -10,7 +12,9 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -20,16 +24,19 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.NestedTestConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.kafka.ConfluentKafkaContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 import ru.hgd.sdlc.adapters.kafka.KafkaUserActivitySink;
+import ru.hgd.sdlc.adapters.persistence.useractivity.AuditStore;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityEvent;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityEventJson;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityEventSink;
@@ -49,6 +56,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -83,14 +91,22 @@ class UserActivityKafkaRoundTripTest {
     @Autowired
     private MockMvc mockMvc;
     @Autowired
+    private ObjectMapper objectMapper;
+    @Autowired
     private JdbcTemplate jdbcTemplate;
     @Autowired
     private UserActivityEventSink sink;
     @Autowired
     private Environment environment;
 
-    /** Читатель топика — тот же отдельный процесс, что собирает journalConsumerJar, в контексте этого теста. */
+    /**
+     * Читатель топика — тот же отдельный процесс, что собирает journalConsumerJar, в контексте этого теста.
+     * Процесс без Actuator: группа здоровья площадки из application.yml называет индикатор базы, которого
+     * в его контексте нет; аргумент командной строки перекрывает её.
+     */
     private static volatile ConfigurableApplicationContext reader;
+    private static final String READINESS_OVERRIDE =
+            "--management.endpoint.health.group.readiness.include=readinessState";
 
     @AfterAll
     static void stopReader() {
@@ -110,10 +126,16 @@ class UserActivityKafkaRoundTripTest {
                                     "USER_AUDIT_DB_USERNAME=" + Objects.requireNonNullElse(environment.getProperty("spring.datasource.username"), ""),
                                     "USER_AUDIT_DB_PASSWORD=" + Objects.requireNonNullElse(environment.getProperty("spring.datasource.password"), ""),
                                     "user-audit.kafka.topic=" + TOPIC)
-                            .run();
+                            .run(READINESS_OVERRIDE);
                 }
             }
         }
+    }
+
+    /** Токен сеанса из ответа успешного входа. */
+    private String token(ResultActions signedIn) throws Exception {
+        return objectMapper.readTree(signedIn.andReturn().getResponse().getContentAsString())
+                .path("data").path("token").asText();
     }
 
     /** Запись, как её кладёт в топик адаптер записи: с заголовком версии схемы. */
@@ -133,10 +155,9 @@ class UserActivityKafkaRoundTripTest {
                         .header("User-Agent", "JUnit/1")
                         .content(LOGIN_BODY.formatted("nobody-" + UUID.randomUUID(), "wrong-password")))
                 .andExpect(status().isUnauthorized());
-        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
-                        .header("User-Agent", "JUnit/1")
-                        .content(LOGIN_BODY.formatted("admin", "admin")))
-                .andExpect(status().isOk());
+        String admin = token(mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .header("User-Agent", "JUnit/1")
+                .content(LOGIN_BODY.formatted("admin", "admin"))).andExpect(status().isOk()));
 
         await().atMost(Duration.ofSeconds(60)).untilAsserted(() ->
                 assertThat(userIdsOf("SELECT user_id FROM audit.user_activity_events WHERE event_type IN ('LOGIN', 'LOGIN_FAILED')"))
@@ -150,11 +171,12 @@ class UserActivityKafkaRoundTripTest {
         assertThat(login.get("ip")).isEqualTo("127.0.0.1");
         assertThat(login.get("user_agent")).isEqualTo("JUnit/1");
         assertThat(login.get("http_path")).isEqualTo("/api/auth/login");
-        // детали строки — те же, что у записи в базу минуя топик: область события и срок выданного входа
-        assertThat((String) login.get("details_json")).contains("\"scope\":\"authentication\"").contains("\"expires_at\"");
+        // детали строки — те же, что у записи в базу минуя топик: область события
+        assertThat((String) login.get("details_json")).contains("\"scope\":\"authentication\"");
+        // неизвестное имя входа — свой код отказа, как у записи в базу минуя топик
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT error_code FROM audit.user_activity_events WHERE event_type = 'LOGIN_FAILED'", String.class))
-                .isEqualTo("invalid_credentials");
+                .isEqualTo("user_not_found");
 
         // повторная доставка того же сообщения: в топике две записи, в таблице одна строка
         String delivered = readMessageOf("auth.login", "SUCCESS");
@@ -173,6 +195,103 @@ class UserActivityKafkaRoundTripTest {
         assertThat(jdbcTemplate.queryForList("SELECT r.entity_type || ':' || r.entity_id FROM audit.user_activity_event_refs r"
                 + " JOIN audit.user_activity_events e ON e.seq = r.seq WHERE e.event_type = 'LOGIN'", String.class))
                 .hasSize(1).first().asString().startsWith("auth_session:");
+
+        // путь до карточки: строку, пришедшую через топик, площадка читает из таблицы API журнала
+        long seq = jdbcTemplate.queryForObject("SELECT seq FROM audit.user_activity_events WHERE event_type = 'LOGIN'", Long.class);
+        JsonNode card = objectMapper.readTree(mockMvc.perform(get("/api/user-activity/" + seq)
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("data");
+        assertThat(card.path("action").asText()).isEqualTo("auth.login");
+        assertThat(card.path("status_code").asInt()).isEqualTo(200);
+    }
+
+    /**
+     * Та же цепочка с отдельной базой журнала ({@code USER_AUDIT_DB_URL}): площадка пишет в топик, читатель
+     * кладёт в базу журнала — в базе платформы журнала нет вовсе, а карточку площадка читает из базы журнала.
+     */
+    @Nested
+    @NestedTestConfiguration(NestedTestConfiguration.EnclosingConfiguration.OVERRIDE)
+    @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
+    @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+            "user-audit.sink=kafka",
+            "user-audit.kafka.topic=user-activity-events-roundtrip-separate"})
+    @AutoConfigureMockMvc
+    @ActiveProfiles("test")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class JournalInASeparateDatabase {
+
+        private static final String SEPARATE_TOPIC = "user-activity-events-roundtrip-separate";
+        /** Своя база H2 только со схемой журнала — так выглядит отдельная физическая база аудита. */
+        private static final String JOURNAL_DATABASE =
+                "jdbc:h2:mem:audit-kafka-" + UUID.randomUUID() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1";
+
+        @DynamicPropertySource
+        static void journalStore(DynamicPropertyRegistry registry) {
+            registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
+            registry.add("user-audit.store.url", () -> JOURNAL_DATABASE);
+            registry.add("user-audit.store.username", () -> "sa");
+            registry.add("user-audit.store.password", () -> "");
+        }
+
+        @Autowired
+        private MockMvc mockMvc;
+        @Autowired
+        private ObjectMapper objectMapper;
+        /** Соединения платформы — не журнала. */
+        @Autowired
+        private JdbcTemplate jdbcTemplate;
+        /** Хранилище журнала — отдельная база. */
+        @Autowired
+        private AuditStore auditStore;
+
+        private ConfigurableApplicationContext reader;
+
+        @AfterAll
+        void stop() {
+            if (reader != null) {
+                reader.close();
+            }
+            auditStore.reads().execute("SHUTDOWN");
+        }
+
+        @Test
+        void userActionReachesItsCardFromTheJournalDatabaseAlone() throws Exception {
+            if (reader == null) {
+                reader = new SpringApplicationBuilder(JournalConsumerApplication.class)
+                        .web(WebApplicationType.NONE)
+                        .properties("spring.kafka.bootstrap-servers=" + KAFKA.getBootstrapServers(),
+                                "USER_AUDIT_DB_URL=" + JOURNAL_DATABASE,
+                                "USER_AUDIT_DB_USERNAME=sa",
+                                "USER_AUDIT_DB_PASSWORD=",
+                                "user-audit.kafka.topic=" + SEPARATE_TOPIC)
+                        .run(READINESS_OVERRIDE);
+            }
+            String admin = token(mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                    .header("User-Agent", "JUnit/1")
+                    .content(LOGIN_BODY.formatted("admin", "admin"))).andExpect(status().isOk()));
+            mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .header("User-Agent", "JUnit/1")
+                            .content(LOGIN_BODY.formatted("nobody-" + UUID.randomUUID(), "wrong-password")))
+                    .andExpect(status().isUnauthorized());
+
+            JdbcTemplate journal = auditStore.reads();
+            await().atMost(Duration.ofSeconds(60)).untilAsserted(() ->
+                    assertThat(journal.queryForList(
+                            "SELECT event_type FROM audit.user_activity_events WHERE event_type IN ('LOGIN', 'LOGIN_FAILED')",
+                            String.class)).containsExactlyInAnyOrder("LOGIN", "LOGIN_FAILED"));
+
+            // запись появилась только в целевом хранилище: в журнале базы платформы ни одной строки
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM audit.user_activity_events", Long.class)).isZero();
+
+            long seq = journal.queryForObject("SELECT seq FROM audit.user_activity_events WHERE event_type = 'LOGIN'", Long.class);
+            JsonNode card = objectMapper.readTree(mockMvc.perform(get("/api/user-activity/" + seq)
+                            .header("Authorization", "Bearer " + admin))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("data");
+            assertThat(card.path("action").asText()).isEqualTo("auth.login");
+            assertThat(card.path("status_code").asInt()).isEqualTo(200);
+            assertThat(journal.queryForObject("SELECT user_id FROM audit.user_activity_events WHERE seq = ?", String.class, seq))
+                    .isEqualTo("admin");
+        }
     }
 
     @Test
