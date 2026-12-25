@@ -57,16 +57,17 @@ public final class AuditJournalDefaults {
         public static final Duration STILL_UNAVAILABLE_AFTER = Duration.ofMinutes(60);
     }
 
-    /** Кеш настроек журнала. */
+    /** Фоновое обновление настроек журнала. */
     public static final class Settings {
 
         private Settings() {
         }
 
-        /** Срок жизни прочитанных настроек: изменение применяется не позднее, чем через этот интервал. */
-        public static final long CACHE_TTL_MILLIS = 30_000;
-        /** Сколько раз чтение начинается заново, если настройки меняются всё это время: дальше действует последнее прочитанное. */
-        public static final int REFILL_ATTEMPTS = 5;
+        /** Как часто настройки сверяются с базой: изменение, о котором экземпляр не узнал из уведомления, действует не позднее. */
+        public static final long RECONCILE_MILLIS = 30_000;
+        /** Пауза перед повторным чтением, пока ни одно не удалось: растёт вдвое до предела. */
+        public static final long RETRY_MIN_MILLIS = 1_000;
+        public static final long RETRY_MAX_MILLIS = 60_000;
     }
 
     /** Кеш недавних идентификаторов событий в записывающем сервисе. */

@@ -323,7 +323,7 @@ fun expectedResolvedProjects(modulePath: String, classpath: String): Set<String>
 val postgresTests: Map<String, List<String>> = mapOf(
     ":control-plane" to listOf(
         "ApiAssistantModuleHttpTest", "ApiGateCommandHttpTest", "ApiModuleContextTest",
-        "ApiRolePostgresTest",
+        "ApiRolePostgresTest", "ApiUserActivitySettingsClusterPostgresTest",
     ),
     ":event-stream" to listOf(
         "PostgresNotificationReceiverTest",

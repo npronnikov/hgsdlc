@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
 import ru.hgd.sdlc.application.useractivity.model.CategorySettings;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
 import ru.hgd.sdlc.application.useractivity.model.UserActivitySettingsChangedEvent;
+import ru.hgd.sdlc.application.useractivity.port.out.UserActivitySettingsChangeNotifier;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.useractivity.ActivityCategory;
 import ru.hgd.sdlc.domain.useractivity.ActivityResult;
@@ -71,20 +72,28 @@ class UserActivitySettingsServiceTest {
         assertThat(updated.enabledOverridden()).isTrue();
     }
 
-    /** Внутри транзакции сброс кэшей ждёт коммита: до него параллельный читатель наполнил бы кэш старым значением. */
+    /** Событие публикуется внутри транзакции, а коммита ждёт уже слушатель: до него перечитывать нечего. */
     @Test
-    void cacheIsDroppedOnlyAfterTheCommit() {
-        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
-        try {
-            service.update("assistant", false, null, "admin");
+    void changeIsPublishedOnceAndTheOtherInstancesAreNotified() {
+        UserActivitySettingsChangeNotifier notifier = mock(UserActivitySettingsChangeNotifier.class);
+        service.clusterNotifier(notifier);
 
-            org.mockito.Mockito.verify(publisher, org.mockito.Mockito.never())
-                    .publishEvent(any(UserActivitySettingsChangedEvent.class));
-            org.springframework.transaction.support.TransactionSynchronizationUtils.triggerAfterCommit();
-            org.mockito.Mockito.verify(publisher).publishEvent(any(UserActivitySettingsChangedEvent.class));
-        } finally {
-            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
-        }
+        service.update("assistant", false, null, "admin");
+
+        verify(publisher).publishEvent(any(UserActivitySettingsChangedEvent.class));
+        verify(notifier).settingsChanged();
+    }
+
+    /** Отклонённая попытка ничего не меняет: ни события, ни уведомления другим экземплярам. */
+    @Test
+    void rejectedChangeIsNeitherPublishedNorNotified() {
+        UserActivitySettingsChangeNotifier notifier = mock(UserActivitySettingsChangeNotifier.class);
+        service.clusterNotifier(notifier);
+
+        assertThatThrownBy(() -> service.update("no-such-type", true, null, "admin")).isInstanceOf(ValidationException.class);
+
+        verify(publisher, never()).publishEvent(any(UserActivitySettingsChangedEvent.class));
+        verify(notifier, never()).settingsChanged();
     }
 
     @Test

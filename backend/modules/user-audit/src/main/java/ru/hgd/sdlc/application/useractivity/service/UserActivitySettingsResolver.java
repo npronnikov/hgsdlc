@@ -13,7 +13,6 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.useractivity.ActivityCategory;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -78,11 +77,20 @@ public class UserActivitySettingsResolver {
                 values.put(setting.getSettingKey(), setting.getSettingValue());
             }
         }
-        Map<ActivityCategory, CategorySettings> current = new EnumMap<>(ActivityCategory.class);
+        return resolveAll(values::get);
+    }
+
+    /** Настройки одной конфигурации — так журнал действует, пока база не прочитана впервые. */
+    public Map<ActivityCategory, CategorySettings> configured() {
+        return resolveAll(key -> null);
+    }
+
+    private Map<ActivityCategory, CategorySettings> resolveAll(Function<String, String> setting) {
+        Map<ActivityCategory, CategorySettings> all = new EnumMap<>(ActivityCategory.class);
         for (ActivityCategory category : ActivityCategory.values()) {
-            current.put(category, resolve(category, values::get));
+            all.put(category, resolve(category, setting));
         }
-        return Collections.unmodifiableMap(current);
+        return Collections.unmodifiableMap(all);
     }
 
     private CategorySettings resolve(ActivityCategory category, Function<String, String> setting) {
@@ -123,12 +131,8 @@ public class UserActivitySettingsResolver {
         );
     }
 
-    public List<CategorySettings> all() {
-        return Arrays.stream(ActivityCategory.values()).map(this::resolve).toList();
-    }
-
     /**
-     * Значение лежит в базе, пока его не удалят, а кэш перечитывает настройки каждые 30 секунд:
+     * Значение лежит в базе, пока его не удалят, а настройки периодически сверяются с базой:
      * о каждом значении — одно предупреждение. {@code source} — {@code database} или {@code configuration}.
      */
     private void warnIgnoredOnce(String key, String source) {

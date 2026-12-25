@@ -1,14 +1,14 @@
 package ru.hgd.sdlc.application.useractivity.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.useractivity.model.CategorySettings;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
 import ru.hgd.sdlc.application.useractivity.model.UserActivitySettingsChangedEvent;
+import ru.hgd.sdlc.application.useractivity.port.out.UserActivitySettingsChangeNotifier;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.useractivity.ActivityCategory;
 import ru.hgd.sdlc.domain.useractivity.UserActivityType;
@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
 import ru.hgd.sdlc.domain.useractivity.ActivityResult;
 import lombok.RequiredArgsConstructor;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,9 +35,12 @@ public class UserActivitySettingsService {
     private final ApplicationEventPublisher eventPublisher;
     private final UserActivityRecorder recorder;
     private final AuditUserActivityProperties properties;
+    /** Без кластерного уведомителя событие этого экземпляра после коммита — всё, что нужно. */
+    private UserActivitySettingsChangeNotifier notifier = () -> { };
 
     public List<CategorySettings> view() {
-        return resolver.all();
+        Map<ActivityCategory, CategorySettings> current = resolver.current();
+        return Arrays.stream(ActivityCategory.values()).map(current::get).toList();
     }
 
     @Transactional
@@ -85,7 +89,9 @@ public class UserActivitySettingsService {
             changes.put("retention_days", Map.of("old", before.retentionDays(), "new", retentionDays));
         }
 
-        invalidateCachesAfterCommit();
+        // свой экземпляр перечитает настройки после коммита, остальные — по уведомлению той же транзакции
+        notifier.settingsChanged();
+        eventPublisher.publishEvent(new UserActivitySettingsChangedEvent());
         if (!changes.isEmpty()) {
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("category", category.key());
@@ -103,21 +109,10 @@ public class UserActivitySettingsService {
         return resolver.resolve(category);
     }
 
-    /**
-     * Сбой кэшей настроек — после коммита. Сброшенный до коммита кэш параллельный читатель наполняет
-     * ещё старым значением и держит его до конца срока: выключенная категория продолжала бы записываться.
-     */
-    private void invalidateCachesAfterCommit() {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            eventPublisher.publishEvent(new UserActivitySettingsChangedEvent());
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                eventPublisher.publishEvent(new UserActivitySettingsChangedEvent());
-            }
-        });
+    /** Уведомитель кластера есть только в сборке Control Plane на PostgreSQL. */
+    @Autowired(required = false)
+    void clusterNotifier(UserActivitySettingsChangeNotifier notifier) {
+        this.notifier = notifier;
     }
 
     /**

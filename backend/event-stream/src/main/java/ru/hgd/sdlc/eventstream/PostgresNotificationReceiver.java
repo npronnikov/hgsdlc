@@ -13,6 +13,8 @@ import ru.hgd.sdlc.application.execution.event.RunChangedEvent;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -33,6 +35,18 @@ public final class PostgresNotificationReceiver implements SmartLifecycle, AutoC
     public record Diagnostics(boolean connected, long connections, long disconnects, long notifications,
                               long malformed, double notificationQueueUsage) {}
 
+    /** Дополнительный канал приёмника: уведомления уходят слушателю, а вставшая подписка — повод перечитать состояние. */
+    public interface ChannelListener {
+        void onNotification(String payload);
+
+        /**
+         * Подписка на канал встала или восстановилась после разрыва. Вызывается после LISTEN: состояние
+         * читают вслед за ней, иначе изменение между чтением и подпиской остаётся незамеченным.
+         */
+        default void onSubscribed() {
+        }
+    }
+
     private final ConnectionFactory connectionFactory;
     private final ObjectMapper objectMapper;
     private final RunEventFeed runs;
@@ -42,6 +56,8 @@ public final class PostgresNotificationReceiver implements SmartLifecycle, AutoC
     private final int networkTimeoutMillis;
     private final long monitorNanos;
     private final double queueWarningThreshold;
+    /** Каналы, чьи уведомления приёмник не разбирает: их получают слушатели. Задаются до start(). */
+    private final Map<String, ChannelListener> listenedChannels = new ConcurrentHashMap<>();
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicReference<Connection> activeConnection = new AtomicReference<>();
     private final AtomicLong connections = new AtomicLong();
@@ -71,6 +87,11 @@ public final class PostgresNotificationReceiver implements SmartLifecycle, AutoC
         this.queueWarningThreshold = queueWarningThreshold;
     }
 
+    /** Дополнительный канал: приёмник слушает его, а уведомления передаёт слушателю — сам их не разбирает. */
+    public void addChannel(String channel, ChannelListener listener) {
+        listenedChannels.put(channel, listener);
+    }
+
     @Override
     public void start() {
         if (enabled && running.compareAndSet(false, true)) {
@@ -94,13 +115,17 @@ public final class PostgresNotificationReceiver implements SmartLifecycle, AutoC
                 try (var statement = connection.createStatement()) {
                     statement.execute("LISTEN " + RunChangedEvent.CHANNEL);
                     statement.execute("LISTEN " + AssistantChangedEvent.CHANNEL);
+                    for (String channel : listenedChannels.keySet()) {
+                        statement.execute("LISTEN " + channel);
+                    }
                 }
                 connected = true;
                 connections.incrementAndGet();
                 runs.transportReady();
                 assistant.invalidate();
+                listenedChannels.values().forEach(this::subscribed);
                 retryMillis = INITIAL_RETRY_MILLIS;
-                log.info("PostgreSQL event listener registered both channels");
+                log.info("PostgreSQL event listener registered its channels");
                 long nextMonitor = System.nanoTime();
                 boolean warning = false;
                 while (running.get()) {
@@ -168,6 +193,15 @@ public final class PostgresNotificationReceiver implements SmartLifecycle, AutoC
         return high;
     }
 
+    /** Слушатель дополнительного канала узнаёт о подписке; его сбой не рвёт подключение приёмника. */
+    private void subscribed(ChannelListener listener) {
+        try {
+            listener.onSubscribed();
+        } catch (RuntimeException failure) {
+            log.warn("PostgreSQL event listener subscriber failed after LISTEN ({})", failure.getClass().getSimpleName());
+        }
+    }
+
     private void dispatch(PGNotification notification) {
         notifications.incrementAndGet();
         String channel = notification.getName();
@@ -175,6 +209,16 @@ public final class PostgresNotificationReceiver implements SmartLifecycle, AutoC
             String payload = notification.getParameter();
             if (payload == null || payload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length >= MAX_NOTIFY_BYTES) {
                 throw new IllegalArgumentException("Notification payload is absent or exceeds the supported limit");
+            }
+            ChannelListener listener = listenedChannels.get(channel);
+            if (listener != null) {
+                // уведомление чужого канала — не сбой транспорта: ленты Run и Assistant пересинхронизировать не нужно
+                try {
+                    listener.onNotification(payload);
+                } catch (RuntimeException failure) {
+                    log.warn("PostgreSQL event listener subscriber rejected a notification ({})", failure.getClass().getSimpleName());
+                }
+                return;
             }
             if (RunChangedEvent.CHANNEL.equals(channel)) {
                 var event = objectMapper.readValue(payload, RunChangedEvent.class);

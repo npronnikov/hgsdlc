@@ -36,6 +36,7 @@ import ru.hgd.sdlc.bootstrap.ApiServerStateConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerDrainConfiguration;
 import ru.hgd.sdlc.bootstrap.AuditStoreConfiguration;
 import ru.hgd.sdlc.bootstrap.UserActivityConfiguration;
+import ru.hgd.sdlc.bootstrap.UserActivityClusterConfiguration;
 import ru.hgd.sdlc.bootstrap.UserActivityHttpConfiguration;
 import ru.hgd.sdlc.bootstrap.UserActivityPersistenceConfiguration;
 import ru.hgd.sdlc.bootstrap.UserActivitySecurityConfiguration;
@@ -70,7 +71,9 @@ import ru.hgd.sdlc.scheduler.SchedulerRuntimeConfiguration;
         // Журнал действий: подключение к его базе, сторона записи, хранилище, контекст запроса и фильтры
         // в цепочке безопасности. Импортирует только сборка API: у worker журнала в класспасе нет
         AuditStoreConfiguration.class, UserActivityConfiguration.class, UserActivityPersistenceConfiguration.class,
-        UserActivityStoreConfig.class, UserActivitySecurityConfiguration.class, UserActivityHttpConfiguration.class
+        UserActivityStoreConfig.class, UserActivitySecurityConfiguration.class, UserActivityHttpConfiguration.class,
+        // настройки журнала между экземплярами Control Plane на PostgreSQL
+        UserActivityClusterConfiguration.class
 })
 public class ApiModuleConfiguration {
 }
