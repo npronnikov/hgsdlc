@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityJobLease;
 import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
+import ru.hgd.sdlc.application.useractivity.model.CategorySettings;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityArchivePort;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
@@ -28,6 +29,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import ru.hgd.sdlc.application.useractivity.config.AuditJournalDefaults;
 
@@ -48,6 +50,16 @@ import ru.hgd.sdlc.application.useractivity.config.AuditJournalDefaults;
  * и то, есть ли копия удалённых строк. Если архив
  * не принял пакет, порция не удаляется. При переполнении журнала действуют два порога: на первом
  * поднимается предупреждение, на втором старейшие строки уходят в архив и удаляются.
+ * <p>
+ * Будет ли у порции копия, решает одно место — {@link #purge}: доступность архива проверяется
+ * один раз на непустую порцию. Архив, признанный доступным, обязан принять пакет — не принявший
+ * оставляет порцию в журнале; архив, признанный недоступным, копией не считается, и удалять без
+ * копии разрешает только настройка удаления без архива. Второй проверки на порцию быть не должно:
+ * между двумя проверками архив мог изменить ответ, и строки уходили без копии там, где она обязательна.
+ * <p>
+ * Сроки хранения очистка читает из базы перед каждым запуском, одним запросом, а не из кеша:
+ * экземпляр мог не узнать об увеличении срока, а удаление необратимо. Не прочитав сроки, запуск
+ * пропускается.
  * <p>
  * Без архива истёкшие строки удаляются только там, где это явно разрешено ({@code purge-without-archive})
  * или по умолчанию вне профиля {@code prod}: в {@code prod} удаление без копии не выполняется — строки
@@ -170,6 +182,14 @@ public class UserActivityCleanupJob {
     }
 
     private int cleanupLeased(Instant now) {
+        Map<ActivityCategory, CategorySettings> policy;
+        try {
+            policy = settings.current();
+        } catch (RuntimeException unreadable) {
+            // в кеше срок хранения мог остаться прежним после увеличения: по нему строки ушли бы раньше срока
+            log.warn("user_activity_cleanup_skipped reason=settings_unreadable error={}", LogFailures.code(unreadable));
+            return 0;
+        }
         int deletedTotal = 0;
         List<String> blockedCategories = new ArrayList<>();
         int expiredRows = 0;
@@ -181,7 +201,8 @@ public class UserActivityCleanupJob {
             List<UserActivityType> types = Arrays.stream(UserActivityType.values())
                     .filter(type -> type.category() == category).toList();
             try {
-                Instant cutoff = now.minus(Duration.ofDays(properties.retentionFloorDays(settings.retentionDays(category))));
+                Instant cutoff = now.minus(Duration.ofDays(
+                        properties.retentionFloorDays(policy.get(category).retentionDays())));
                 int deleted;
                 do {
                     if (!stillLeased()) {
@@ -191,12 +212,13 @@ public class UserActivityCleanupJob {
                     if (ids.isEmpty()) {
                         break;
                     }
-                    if (!purgeWithoutArchiveAllowed()) {
+                    Purged purged = purge(ids, category, "retention");
+                    if (purged.blocked()) {
                         expiredRows += ids.size();
                         blockedCategories.add(category.key());
                         break;
                     }
-                    deleted = purge(ids, category, "retention");
+                    deleted = purged.rows();
                     deletedTotal += deleted;
                 } while (deleted == AuditJournalDefaults.Archive.CLEANUP_CHUNK_SIZE);
             } catch (DeleteRefused deleteRefused) {
@@ -222,7 +244,7 @@ public class UserActivityCleanupJob {
                     refused.key(), MAINTENANCE_ROLE_HINT);
             return deletedTotal;
         }
-        deletedTotal += enforceQuota(now);
+        deletedTotal += enforceQuota(now, policy);
         if (deletedTotal > 0) {
             log.info("user_activity_cleanup_completed deleted={}", deletedTotal);
         }
@@ -235,30 +257,37 @@ public class UserActivityCleanupJob {
     }
 
     /**
-     * Удаляет порцию: сначала архив, затем удаление, затем события архивации и очистки.
-     * Исключение архива останавливает порцию — строки остаются в журнале; событие «заархивировано»
-     * пишется только после удаления — не удалившаяся порция не считается архивированной.
+     * Удаляет порцию: сначала архив, затем удаление, затем события архивации и очистки. Будет ли
+     * у порции копия, решается здесь — одно на непустую порцию: архив спрашивается о доступности
+     * один раз. Признанный доступным архив обязан принять пакет: не принявший оставляет порцию в
+     * журнале (исключение архива откатывает её). Признанный недоступным — не копия, и удалять без
+     * копии разрешает только настройка удаления без архива. Событие «заархивировано» пишется только
+     * после удаления: не удалившаяся порция не считается архивированной.
      */
-    private int purge(List<UUID> ids, ActivityCategory category, String reason) {
-        // архив, удаление и отметки цепочки — одна транзакция хранилища журнала; события о ней
-        // ставятся в очередь только после её коммита: откат не оставляет записи об удалении, которого
-        // не было, и очередь писателя не пишет в хранилище из-под блокировки головы цепочки
+    private Purged purge(List<UUID> ids, ActivityCategory category, String reason) {
+        Optional<String> unavailable = UserActivityArchivePort.unavailable(archive);
+        if (unavailable.isPresent() && !properties.effectivePurgeWithoutArchive(production)) {
+            return Purged.BLOCKED;
+        }
+        boolean copy = unavailable.isEmpty();
+        // удаление и события о нём — одна работа: события ставятся в очередь только после коммита
+        // транзакции удаления, откат не оставляет записи об удалении, которого не было
         List<UserActivityRecord> journal = new ArrayList<>(2);
         int deleted = transactions == null
-                ? purgeAndJournal(ids, category, reason, journal)
-                : transactions.inTransaction(() -> purgeAndJournal(ids, category, reason, journal));
+                ? purgeAndJournal(ids, category, reason, copy, journal)
+                : transactions.inTransaction(() -> purgeAndJournal(ids, category, reason, copy, journal));
         if (recorder != null) {
             journal.forEach(recorder::record);
         }
-        return deleted;
+        return new Purged(deleted, false);
     }
 
-    private int purgeAndJournal(List<UUID> ids, ActivityCategory category, String reason,
+    private int purgeAndJournal(List<UUID> ids, ActivityCategory category, String reason, boolean copy,
                                 List<UserActivityRecord> journal) {
         Map<String, Object> archivedEvent = null;
         String batchId = null;
-        // архив, который не принимает запись, обходит порцию: копии из него нет, решает настройка удаления без копии
-        if (archive != null && UserActivityArchivePort.unavailable(archive).isEmpty()) {
+        // решение о копии уже принято одним вопросом архиву: доступный архив обязан принять пакет
+        if (copy) {
             List<UserActivityEventEntity> rows = repository.findAllById(ids);
             UserActivityArchivePort.ArchiveResult result = archive.archive(rows);
             Map<String, Object> details = period(category, PurgedRows.of(rows));
@@ -285,23 +314,13 @@ public class UserActivityCleanupJob {
         return purged.rows();
     }
 
-    /**
-     * Удалять ли без архивной копии: архив задан, либо это разрешено настройкой, либо действует
-     * умолчание профиля (вне {@code prod} — разрешено).
-     */
-    private boolean purgeWithoutArchiveAllowed() {
-        // архив, который не принимает запись, — не копия: считается, что архива нет, и решает та же настройка
-        return UserActivityArchivePort.unavailable(archive).isEmpty()
-                || properties.effectivePurgeWithoutArchive(production);
-    }
-
     /** Почему очистка без копии не идёт: архива нет либо заданный архив не принимает запись. */
     private String noArchiveReason() {
         return archive == null ? "no_archive" : "archive_unavailable";
     }
 
     /** Два порога квоты: предупреждение и принудительная очистка старейших строк до первого порога. */
-    private int enforceQuota(Instant now) {
+    private int enforceQuota(Instant now, Map<ActivityCategory, CategorySettings> policy) {
         long maxRows = properties.getStorageMaxRows();
         if (maxRows <= 0) {
             return 0;
@@ -317,7 +336,7 @@ public class UserActivityCleanupJob {
         int force = Math.max(1, Math.min(properties.getStorageForcePercent(), 100));
         int warn = Math.max(1, Math.min(properties.getStorageWarnPercent(), force));
         if (total >= maxRows * force / 100) {
-            return purgeOverflow(now, total, maxRows * warn / 100);
+            return purgeOverflow(now, total, maxRows * warn / 100, policy);
         }
         if (total >= maxRows * warn / 100) {
             log.warn("user_activity_storage_almost_full rows={} warn_percent={} force_percent={}", total, warn, force);
@@ -325,8 +344,8 @@ public class UserActivityCleanupJob {
         return 0;
     }
 
-    private int purgeOverflow(Instant now, long total, long target) {
-        Instant floor = now.minus(Duration.ofDays(overflowFloorDays()));
+    private int purgeOverflow(Instant now, long total, long target, Map<ActivityCategory, CategorySettings> policy) {
+        Instant floor = now.minus(Duration.ofDays(overflowFloorDays(policy)));
         int deleted = 0;
         try {
             while (total - deleted > target) {
@@ -337,15 +356,16 @@ public class UserActivityCleanupJob {
                 List<UUID> ids = repository.findOldestIds(floor, chunk);
                 if (ids.isEmpty()) {
                     log.warn("user_activity_storage_overflow_blocked rows={} target={} floor_days={} reason=retention_floor",
-                            total - deleted, target, overflowFloorDays());
+                            total - deleted, target, overflowFloorDays(policy));
                     break;
                 }
-                if (!purgeWithoutArchiveAllowed()) {
+                Purged purged = purge(ids, null, "overflow");
+                if (purged.blocked()) {
                     log.warn("user_activity_storage_overflow_blocked rows={} target={} reason={}",
                             total - deleted, target, noArchiveReason());
                     break;
                 }
-                deleted += purge(ids, null, "overflow");
+                deleted += purged.rows();
             }
         } catch (DeleteRefused deleteRefused) {
             if (purgesWithMaintenanceRole()) {
@@ -374,11 +394,11 @@ public class UserActivityCleanupJob {
     }
 
     /** Переполнение не удаляет строки обязательных категорий моложе их собственного срока. */
-    private int overflowFloorDays() {
+    private int overflowFloorDays(Map<ActivityCategory, CategorySettings> policy) {
         int floor = Math.max(0, properties.getMinRetentionDays());
         for (ActivityCategory category : ActivityCategory.values()) {
             if (properties.isMandatory(category)) {
-                floor = Math.max(floor, properties.retentionFloorDays(settings.retentionDays(category)));
+                floor = Math.max(floor, properties.retentionFloorDays(policy.get(category).retentionDays()));
             }
         }
         return floor;
@@ -411,5 +431,13 @@ public class UserActivityCleanupJob {
                 .scheduled(true)
                 .details(details)
                 .build();
+    }
+
+    /**
+     * Итог порции: сколько строк удалено. Заблокированная порция осталась в журнале целиком:
+     * копии нет, а удалять без копии настройка не разрешает.
+     */
+    private record Purged(int rows, boolean blocked) {
+        private static final Purged BLOCKED = new Purged(0, true);
     }
 }

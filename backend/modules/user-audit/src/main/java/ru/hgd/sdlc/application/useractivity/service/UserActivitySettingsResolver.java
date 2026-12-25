@@ -12,10 +12,16 @@ import ru.hgd.sdlc.application.useractivity.model.CategorySettings;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.useractivity.ActivityCategory;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 /**
  * Действующие настройки типа по схеме «значение из БД или дефолт из YAML».
@@ -52,10 +58,38 @@ public class UserActivitySettingsResolver {
     }
 
     public CategorySettings resolve(ActivityCategory category) {
+        return resolve(category, key -> settingStore == null ? null
+                : settingStore.findSetting(key).map(SystemSetting::getSettingValue).orElse(null));
+    }
+
+    /**
+     * Действующие настройки всех категорий — одним запросом к базе, без кеша. Так читает политику
+     * работа, которой она нужна здесь и сейчас: удаление строк по устаревшему сроку хранения необратимо.
+     */
+    public Map<ActivityCategory, CategorySettings> current() {
+        List<String> keys = new ArrayList<>(ActivityCategory.values().length * 2);
+        for (ActivityCategory category : ActivityCategory.values()) {
+            keys.add(enabledKey(category));
+            keys.add(retentionKey(category));
+        }
+        Map<String, String> values = new HashMap<>();
+        if (settingStore != null) {
+            for (SystemSetting setting : settingStore.findSettings(keys)) {
+                values.put(setting.getSettingKey(), setting.getSettingValue());
+            }
+        }
+        Map<ActivityCategory, CategorySettings> current = new EnumMap<>(ActivityCategory.class);
+        for (ActivityCategory category : ActivityCategory.values()) {
+            current.put(category, resolve(category, values::get));
+        }
+        return Collections.unmodifiableMap(current);
+    }
+
+    private CategorySettings resolve(ActivityCategory category, Function<String, String> setting) {
         AuditUserActivityProperties.CategoryDefaults defaults = properties.defaultsFor(category);
         boolean captureAvailable = category.captureImplemented();
-        Boolean enabledOverride = captureAvailable ? readBoolean(enabledKey(category)) : null;
-        Integer retentionOverride = readInt(retentionKey(category), MIN_RETENTION_DAYS, MAX_RETENTION_DAYS);
+        Boolean enabledOverride = captureAvailable ? readBoolean(enabledKey(category), setting) : null;
+        Integer retentionOverride = readInt(retentionKey(category), MIN_RETENTION_DAYS, MAX_RETENTION_DAYS, setting);
         // политика действует и на то, что уже хранится: выключенное или переопределённое до того,
         // как категория стала обязательной, значение не выключает её и не меняет срок
         boolean mandatory = properties.isMandatory(category);
@@ -107,44 +141,45 @@ public class UserActivitySettingsResolver {
     // значение настройки в журнал приложения не пишется — только ключ: значение лежит в общей таблице
     // настроек, и в нём бывает ключ или токен, оказавшийся под ключом настройки журнала
 
-    private Boolean readBoolean(String key) {
-        if (settingStore == null) {
+    private Boolean readBoolean(String key, Function<String, String> setting) {
+        String value = stored(setting.apply(key));
+        if (value == null) {
             return null;
         }
-        return settingStore.findSetting(key).map(SystemSetting::getSettingValue)
-                .map(String::trim).filter(value -> !value.isEmpty())
-                .map(value -> {
-                    if (value.equalsIgnoreCase("true")) {
-                        return Boolean.TRUE;
-                    }
-                    if (value.equalsIgnoreCase("false")) {
-                        return Boolean.FALSE;
-                    }
-                    log.warn("user_activity_setting_invalid key={} expected=true|false", key);
-                    return null;
-                })
-                .orElse(null);
+        if (value.equalsIgnoreCase("true")) {
+            return Boolean.TRUE;
+        }
+        if (value.equalsIgnoreCase("false")) {
+            return Boolean.FALSE;
+        }
+        log.warn("user_activity_setting_invalid key={} expected=true|false", key);
+        return null;
     }
 
-    private Integer readInt(String key, int min, int max) {
-        if (settingStore == null) {
+    private Integer readInt(String key, int min, int max, Function<String, String> setting) {
+        String value = stored(setting.apply(key));
+        if (value == null) {
             return null;
         }
-        return settingStore.findSetting(key).map(SystemSetting::getSettingValue)
-                .map(String::trim).filter(value -> !value.isEmpty())
-                .map(value -> {
-                    try {
-                        int parsed = Integer.parseInt(value);
-                        if (parsed < min || parsed > max) {
-                            log.warn("user_activity_setting_out_of_range key={} min={} max={}", key, min, max);
-                            return null;
-                        }
-                        return parsed;
-                    } catch (NumberFormatException ex) {
-                        log.warn("user_activity_setting_invalid key={} expected=integer_days", key);
-                        return null;
-                    }
-                })
-                .orElse(null);
+        try {
+            int parsed = Integer.parseInt(value);
+            if (parsed < min || parsed > max) {
+                log.warn("user_activity_setting_out_of_range key={} min={} max={}", key, min, max);
+                return null;
+            }
+            return parsed;
+        } catch (NumberFormatException ex) {
+            log.warn("user_activity_setting_invalid key={} expected=integer_days", key);
+            return null;
+        }
+    }
+
+    /** Значение настройки без краёв; null — значения в базе нет или оно пусто. */
+    private static String stored(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

@@ -63,6 +63,15 @@ public class UserActivitySettingsCache {
         return get(category).retentionDays();
     }
 
+    /**
+     * Действующие настройки всех категорий прямо из базы, одним запросом — мимо кеша. Для работы
+     * с необратимыми действиями: в кеше этого экземпляра срок хранения мог остаться прежним после
+     * того, как его увеличили на другом.
+     */
+    public Map<ActivityCategory, CategorySettings> current() {
+        return resolver.current();
+    }
+
     @EventListener
     public void onSettingsChanged(UserActivitySettingsChangedEvent event) {
         generation.incrementAndGet();

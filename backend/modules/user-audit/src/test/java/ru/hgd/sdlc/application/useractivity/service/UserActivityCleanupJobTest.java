@@ -16,6 +16,8 @@ import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository.PurgedRows;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository.DeleteRefused;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityJobLease;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.useractivity.ActivityCategory;
 import ru.hgd.sdlc.domain.useractivity.ActivityResult;
 import ru.hgd.sdlc.domain.useractivity.UserActivityEventEntity;
@@ -24,7 +26,9 @@ import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
@@ -32,6 +36,8 @@ import java.util.stream.IntStream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -45,9 +51,13 @@ class UserActivityCleanupJobTest {
     private static final Instant NOW = Instant.parse("2026-11-23T03:17:00Z");
     private static final Instant OLDEST = Instant.parse("2026-10-01T10:00:00Z");
     private static final Instant NEWEST = Instant.parse("2026-10-02T10:00:00Z");
+    private static final String AUTH_RETENTION = UserActivitySettingsResolver.retentionKey(ActivityCategory.AUTH);
+    private static final long DAY = 24 * 3600;
 
     private final UserActivityRepository repository = mock(UserActivityRepository.class);
     private final UserActivitySettingsCache settings = mock(UserActivitySettingsCache.class);
+    /** Сроки хранения по категориям, как их вернёт база перед запуском очистки. */
+    private final Map<ActivityCategory, Integer> retention = new EnumMap<>(ActivityCategory.class);
     private final UserActivityCleanupJob job = new UserActivityCleanupJob(repository, settings, mock(ClockPort.class));
 
     @Test
@@ -355,6 +365,118 @@ class UserActivityCleanupJobTest {
         verify(repository).deleteByIdIn(ids);
     }
 
+    // будет ли у порции копия, решает purge() одним вопросом архиву: очистка по сроку спрашивает
+    // один раз на непустую порцию — две порции, два вопроса
+    @Test
+    void archiveIsAskedOncePerPortionOfTheRetentionPurge() {
+        stubEveryCategory(90);
+        when(repository.findExpiredIds(any(), any(), anyInt())).thenReturn(chunk(5000), chunk(10), List.of());
+        UserActivityArchivePort archive = workingArchive();
+        stubDeletion();
+
+        assertThat(job(archive, null, new AuditUserActivityProperties(), true).cleanup(NOW)).isEqualTo(5010);
+
+        verify(repository, times(2)).deleteByIdIn(any());
+        verify(archive, times(2)).unavailabilityReason();
+        verify(archive, times(2)).archive(any());
+        // сроки хранения читаются из базы один раз на запуск
+        verify(settings, times(1)).current();
+    }
+
+    // то же для очистки по квоте: одна порция — один вопрос архиву
+    @Test
+    void archiveIsAskedOncePerPortionOfTheOverflowPurge() {
+        stubEveryCategory(3650);
+        AuditUserActivityProperties properties = loosePolicy();
+        properties.setStorageMaxRows(1_000);
+        when(repository.countAll()).thenReturn(960L);
+        when(repository.findOldestIds(any(), anyInt())).thenReturn(chunk(160));
+        UserActivityArchivePort archive = workingArchive();
+        stubDeletion();
+
+        assertThat(job(archive, null, properties, true).cleanup(NOW)).isEqualTo(160);
+
+        verify(repository, times(1)).deleteByIdIn(any());
+        verify(archive, times(1)).unavailabilityReason();
+    }
+
+    // архив ответил «готов» на единственный вопрос и «не пишется» следом: решение уже принято,
+    // доступный архив обязан принять пакет — копия записана, событие очистки называет её.
+    // Прежняя вторая проверка опускала копию, и строки уходили без неё там, где она обязательна
+    @Test
+    void archiveThatStopsAnsweringAfterTheCheckStillGetsTheCopy(CapturedOutput output) {
+        stubEveryCategory(90);
+        List<UUID> ids = chunk(2);
+        List<UserActivityEventEntity> rows = List.of(event(), event());
+        UserActivityArchivePort flapping = mock(UserActivityArchivePort.class);
+        when(flapping.unavailabilityReason()).thenReturn(Optional.empty(), Optional.of("not_writable"));
+        when(repository.findExpiredIds(any(), any(), anyInt())).thenReturn(ids, List.of());
+        when(repository.findAllById(ids)).thenReturn(rows);
+        when(flapping.archive(rows)).thenReturn(new UserActivityArchivePort.ArchiveResult("batch-1", "abc123", 42, 2));
+        stubDeletion();
+        UserActivityRecorder recorder = mock(UserActivityRecorder.class);
+
+        assertThat(job(flapping, recorder, new AuditUserActivityProperties(), true).cleanup(NOW)).isEqualTo(2);
+
+        verify(flapping, times(1)).unavailabilityReason();
+        verify(flapping).archive(rows);
+        ArgumentCaptor<UserActivityRecord> events = ArgumentCaptor.forClass(UserActivityRecord.class);
+        verify(recorder, times(2)).record(events.capture());
+        assertThat(events.getAllValues()).extracting(UserActivityRecord::getType)
+                .containsExactly(UserActivityType.JOURNAL_ARCHIVED, UserActivityType.JOURNAL_PURGED);
+        assertThat(events.getAllValues().get(1).getDetails())
+                .containsEntry("archive", "file").containsEntry("batch_id", "batch-1");
+        assertThat(output).doesNotContain("user_activity_purge_blocked");
+    }
+
+    // экземпляр не узнал об увеличении срока хранения: в его кеше ещё 365 дней, в базе уже 730.
+    // Очистка читает срок из базы перед запуском — записи возрастом 400 дней остаются
+    @Test
+    void cleanupFollowsTheRetentionStoredInTheDatabaseNotTheCachedOne() {
+        AuditUserActivityProperties properties = loosePolicy();
+        SystemSettingStore store = mock(SystemSettingStore.class);
+        when(store.findSetting(anyString())).thenAnswer(invocation -> Optional.ofNullable(
+                stored(invocation.getArgument(0), "365")));
+        when(store.findSettings(anyList())).thenAnswer(invocation -> {
+            List<SystemSetting> rows = new ArrayList<>();
+            for (Object key : (Collection<?>) invocation.getArgument(0)) {
+                SystemSetting row = stored((String) key, "730");
+                if (row != null) {
+                    rows.add(row);
+                }
+            }
+            return rows;
+        });
+        UserActivitySettingsCache cache = new UserActivitySettingsCache(new UserActivitySettingsResolver(properties, store));
+        // кеш наполнен прежним сроком, и срок его жизни не истёк
+        assertThat(cache.retentionDays(ActivityCategory.AUTH)).isEqualTo(365);
+
+        new UserActivityCleanupJob(repository, cache, mock(ClockPort.class), properties, null, null).cleanup(NOW);
+
+        List<UserActivityType> auth = List.of(UserActivityType.LOGIN, UserActivityType.LOGIN_FAILED,
+                UserActivityType.LOGOUT, UserActivityType.ACCESS_DENIED);
+        verify(repository).findExpiredIds(eq(auth), eq(NOW.minusSeconds(730 * DAY)), anyInt());
+        verify(repository, never()).findExpiredIds(eq(auth), eq(NOW.minusSeconds(365 * DAY)), anyInt());
+    }
+
+    // сроки хранения не прочитаны — запуск пропускается целиком: по устаревшему сроку строки
+    // ушли бы раньше времени; аренда при этом возвращается
+    @Test
+    void cleanupIsSkippedWhenTheRetentionPolicyCannotBeRead(CapturedOutput output) {
+        when(settings.current()).thenThrow(new IllegalStateException("settings store is down"));
+        UserActivityJobLease lease = mock(UserActivityJobLease.class);
+        when(lease.acquire(eq(UserActivityJobLease.CLEANUP), any())).thenReturn(true);
+
+        int deleted = new UserActivityCleanupJob(repository, settings, mock(ClockPort.class),
+                new AuditUserActivityProperties(), null, null, lease, null).cleanup(NOW);
+
+        assertThat(deleted).isZero();
+        verify(repository, never()).findExpiredIds(any(), any(), anyInt());
+        verify(repository, never()).countAll();
+        verify(lease).release(UserActivityJobLease.CLEANUP);
+        assertThat(output).contains("user_activity_cleanup_skipped reason=settings_unreadable");
+    }
+
     // переполнение без архива в prod не удаляет старейшие строки: как и переполнение, упёршееся в срок хранения
     @Test
     void prodWithoutAnArchiveBlocksTheOverflowPurgeAndWarns(CapturedOutput output) {
@@ -503,8 +625,7 @@ class UserActivityCleanupJobTest {
         verify(recorder, never()).record(any());
 
         // работа выполняется внутри транзакции хранилища, а события о ней уходят рекордеру только после неё:
-        // откат не оставляет записи об удалении, которого не было, и очередь писателя не пишет из-под
-        // блокировки головы цепочки
+        // откат не оставляет записи об удалении, которого не было
         when(transactions.inTransaction(org.mockito.ArgumentMatchers.<Supplier<Integer>>any()))
                 .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(0)).get());
         when(repository.findExpiredIds(any(), any(), anyInt())).thenReturn(ids, List.of());
@@ -659,8 +780,36 @@ class UserActivityCleanupJobTest {
     }
 
     private void stubRetention(ActivityCategory category, int days) {
-        when(settings.retentionDays(category)).thenReturn(days);
-        when(settings.get(category)).thenReturn(new CategorySettings(category, true, days, false, false, true, days, true));
+        retention.put(category, days);
+        when(settings.current()).thenAnswer(invocation -> {
+            Map<ActivityCategory, CategorySettings> policy = new EnumMap<>(ActivityCategory.class);
+            // категория без заданного срока читается с нулевым сроком
+            for (ActivityCategory each : ActivityCategory.values()) {
+                policy.put(each, policy(each, retention.getOrDefault(each, 0)));
+            }
+            return policy;
+        });
+    }
+
+    private static CategorySettings policy(ActivityCategory category, int days) {
+        return new CategorySettings(category, true, days, false, false, true, days, true);
+    }
+
+    /** Исправный архив: готов писать и принимает любой пакет. */
+    private static UserActivityArchivePort workingArchive() {
+        UserActivityArchivePort archive = mock(UserActivityArchivePort.class);
+        when(archive.unavailabilityReason()).thenReturn(Optional.empty());
+        when(archive.archive(any())).thenReturn(new UserActivityArchivePort.ArchiveResult("batch-1", "abc123", 42, 2));
+        return archive;
+    }
+
+    /** Строка таблицы настроек: срок хранения — заданным числом дней; остальных ключей в базе нет. */
+    private static SystemSetting stored(String key, String authRetentionDays) {
+        if (!key.endsWith(".retention_days")) {
+            return null;
+        }
+        return SystemSetting.builder().settingKey(key)
+                .settingValue(key.equals(AUTH_RETENTION) ? authRetentionDays : "365").build();
     }
 
     private static List<UUID> chunk(int size) {
