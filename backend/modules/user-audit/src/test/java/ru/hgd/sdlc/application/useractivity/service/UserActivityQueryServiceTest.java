@@ -149,7 +149,7 @@ class UserActivityQueryServiceTest {
     @Test
     void adminGetsTheFactOfAnEventWithoutContextAndData() {
         UserActivityEventEntity whole = fullEvent(30);
-        when(repository.findEvents(any(), anyInt())).thenReturn(List.of(whole));
+        when(repository.findEvents(any(), eq(0), anyInt())).thenReturn(List.of(whole));
 
         UserActivityPage page = service.list(UserActivityQuery.builder().build(), admin);
 
@@ -197,14 +197,13 @@ class UserActivityQueryServiceTest {
     // а полный запрос не получает вовсе: скрытые столбцы не покидают базу
     @Test
     void maskedListIsReadByTheFactQueryOfTheStore() {
-        when(factsReader().findFacts(any(), anyInt())).thenReturn(List.of(fullEvent(30)));
+        when(factsReader().findFacts(any(), eq(0), anyInt())).thenReturn(List.of(fullEvent(30)));
 
         UserActivityPage page = serviceOfSelectingStore.list(UserActivityQuery.builder().build(), admin);
 
         assertThat(page.masked()).isTrue();
         // одна строка сверх лимита — узнать, есть ли следующая страница
-        verify(factsReader()).findFacts(any(), eq(51));
-        verify(factsReader(), never()).findFacts(any(), anyInt(), anyInt());
+        verify(factsReader()).findFacts(any(), eq(0), eq(51));
         verify(selecting, never()).findEvents(any(), anyInt());
         verify(selecting, never()).findEvents(any(), anyInt(), anyInt());
         // какой бы ни была строка из хранилища, читателю отдаётся только факт записи
@@ -234,13 +233,13 @@ class UserActivityQueryServiceTest {
     @Test
     void auditorListIsReadByTheWholeRowQueryAndNeverByTheFactQuery() {
         UserActivityEventEntity whole = fullEvent(30);
-        when(selecting.findEvents(any(), anyInt())).thenReturn(List.of(whole));
+        when(selecting.findEvents(any(), eq(0), anyInt())).thenReturn(List.of(whole));
 
         UserActivityPage page = serviceOfSelectingStore.list(UserActivityQuery.builder().build(), auditor);
 
         assertThat(page.masked()).isFalse();
         assertThat(page.items()).containsExactly(whole);
-        verify(selecting).findEvents(any(), eq(51));
+        verify(selecting).findEvents(any(), eq(0), eq(51));
         verify(factsReader(), never()).findFacts(any(), anyInt());
         verify(factsReader(), never()).findFacts(any(), anyInt(), anyInt());
     }
@@ -249,7 +248,7 @@ class UserActivityQueryServiceTest {
     // и передан в следующий запрос факта
     @Test
     void cursorOfAMaskedListIsBuiltFromFactRowsAndPassedToTheNextFactQuery() {
-        when(factsReader().findFacts(any(), anyInt()))
+        when(factsReader().findFacts(any(), eq(0), anyInt()))
                 .thenReturn(List.of(UserActivityFacts.of(fullEvent(30)), UserActivityFacts.of(fullEvent(20))));
 
         UserActivityPage page = serviceOfSelectingStore.list(UserActivityQuery.builder().limit(1).build(), admin);
@@ -258,7 +257,7 @@ class UserActivityQueryServiceTest {
         assertThat(page.items()).extracting(UserActivityEventEntity::getSeq).containsExactly(30L);
         assertThat(UserActivityCursor.decode(page.nextCursor()).seq()).isEqualTo(30L);
         ArgumentCaptor<UserActivityEventFilter> captor = ArgumentCaptor.forClass(UserActivityEventFilter.class);
-        verify(factsReader(), times(2)).findFacts(captor.capture(), eq(2));
+        verify(factsReader(), times(2)).findFacts(captor.capture(), eq(0), eq(2));
         assertThat(captor.getValue().cursorSeq()).isEqualTo(30L);
         assertThat(captor.getValue().cursorTime()).isEqualTo(NOW);
     }
@@ -268,8 +267,7 @@ class UserActivityQueryServiceTest {
     @Test
     void maskedExportIsReadByTheFactQueryPageAfterPage() {
         List<UserActivityEventEntity> page = List.copyOf(java.util.Collections.nCopies(500, UserActivityFacts.of(fullEvent(30))));
-        when(factsReader().findFacts(any(), anyInt())).thenReturn(page);
-        when(selecting.countEvents(any())).thenReturn(600L);
+        when(factsReader().findFacts(any(), eq(0), anyInt())).thenReturn(page);
 
         UserActivityQueryService.UserActivityExport masked =
                 serviceOfSelectingStore.export(UserActivityQuery.builder().build(), admin);
@@ -279,18 +277,17 @@ class UserActivityQueryServiceTest {
         assertThat(masked.page()).hasSize(500).extracting(UserActivityEventEntity::getUserId).containsOnlyNulls();
         // полная страница — за ней читается следующая, запросом факта с курсором за последней строкой
         ArgumentCaptor<UserActivityEventFilter> captor = ArgumentCaptor.forClass(UserActivityEventFilter.class);
-        verify(factsReader(), times(2)).findFacts(captor.capture(), intThat(size -> size > 0 && size <= UserActivityQueryService.EXPORT_LIMIT));
+        verify(factsReader(), times(2)).findFacts(captor.capture(), eq(0), intThat(size -> size > 0 && size <= UserActivityQueryService.EXPORT_LIMIT));
         assertThat(captor.getAllValues().get(0).cursorSeq()).isNull();
         assertThat(captor.getAllValues().get(1).cursorSeq()).isEqualTo(30L);
         verify(selecting, never()).findEvents(any(), anyInt());
         verify(selecting, never()).findEvents(any(), anyInt(), anyInt());
-        verify(factsReader(), never()).findFacts(any(), anyInt(), anyInt());
     }
 
     @Test
     void auditorSeesTheWholeEvent() {
         UserActivityEventEntity whole = fullEvent(30);
-        when(repository.findEvents(any(), anyInt())).thenReturn(List.of(whole));
+        when(repository.findEvents(any(), eq(0), anyInt())).thenReturn(List.of(whole));
 
         UserActivityPage page = service.list(UserActivityQuery.builder().build(), auditor);
 
@@ -372,7 +369,7 @@ class UserActivityQueryServiceTest {
 
     @Test
     void exportOfAnAdminIsMaskedAndOfAnAuditorIsNot() {
-        when(repository.findEvents(any(), anyInt())).thenReturn(List.of(fullEvent(30)));
+        when(repository.findEvents(any(), eq(0), anyInt())).thenReturn(List.of(fullEvent(30)));
 
         UserActivityQueryService.UserActivityExport masked = service.export(UserActivityQuery.builder().build(), admin);
         UserActivityQueryService.UserActivityExport whole = service.export(UserActivityQuery.builder().build(), auditor);
@@ -384,6 +381,18 @@ class UserActivityQueryServiceTest {
         assertThat(masked.nextPage()).isEmpty();
         assertThat(whole.masked()).isFalse();
         assertThat(whole.page()).extracting(UserActivityEventEntity::getUserId).containsExactly("alice");
+    }
+
+    // признак превышения предела выгрузки — наличие строки за пределом, а не число строк выборки: её не считают
+    @Test
+    void exportLimitIsAskedAsTheExistenceOfARowBeyondTheLimit() {
+        when(repository.findEvents(any(), eq(0), anyInt())).thenReturn(List.of(fullEvent(30)));
+        when(repository.exceeds(any(), eq(10_000L))).thenReturn(true);
+
+        assertThat(service.export(UserActivityQuery.builder().build(), admin).overLimit()).isTrue();
+        assertThat(service.export(UserActivityQuery.builder().build(), auditor).overLimit()).isTrue();
+        verify(repository, times(2)).exceeds(any(), eq(10_000L));
+        verify(repository, never()).countEvents(any());
     }
 
     @Test
@@ -404,10 +413,10 @@ class UserActivityQueryServiceTest {
     // сколько нужно, чтобы набрать предел, и ни одной сверх; превышение предела известно до первой страницы
     @Test
     void adminExportReadsUpToExportLimit() {
-        when(repository.countEvents(any())).thenReturn(UserActivityQueryService.EXPORT_LIMIT + 1L);
-        when(repository.findEvents(any(), anyInt())).thenAnswer(call -> {
+        when(repository.exceeds(any(), eq(10_000L))).thenReturn(true);
+        when(repository.findEvents(any(), eq(0), anyInt())).thenAnswer(call -> {
             List<UserActivityEventEntity> page = new java.util.ArrayList<>();
-            for (int i = 0; i < (int) call.getArgument(1); i++) {
+            for (int i = 0; i < (int) call.getArgument(2); i++) {
                 page.add(fullEvent(30));
             }
             return page;
@@ -423,7 +432,7 @@ class UserActivityQueryServiceTest {
         assertThat(export.overLimit()).isTrue();
         assertThat(rows).isEqualTo(UserActivityQueryService.EXPORT_LIMIT);
         verify(repository, times(UserActivityQueryService.EXPORT_LIMIT / AuditJournalDefaults.Query.EXPORT_PAGE_SIZE))
-                .findEvents(any(), anyInt());
+                .findEvents(any(), eq(0), anyInt());
     }
 
     // неудачная выгрузка известна до чтения хранилища: неизвестный тип — отказ с кодом ошибки проверки
@@ -445,7 +454,7 @@ class UserActivityQueryServiceTest {
 
     @Test
     void nextCursorPointsAfterTheLastReturnedItem() {
-        when(repository.findEvents(any(), anyInt())).thenReturn(List.of(event(30), event(20), event(10)));
+        when(repository.findEvents(any(), eq(0), anyInt())).thenReturn(List.of(event(30), event(20), event(10)));
 
         UserActivityPage page = service.list(UserActivityQuery.builder().limit(2).build(), admin);
 
@@ -456,7 +465,7 @@ class UserActivityQueryServiceTest {
 
     @Test
     void lastPageHasNoCursor() {
-        when(repository.findEvents(any(), anyInt())).thenReturn(List.of(event(30), event(20)));
+        when(repository.findEvents(any(), eq(0), anyInt())).thenReturn(List.of(event(30), event(20)));
 
         assertThat(service.list(UserActivityQuery.builder().limit(2).build(), admin).nextCursor()).isNull();
     }
@@ -561,7 +570,7 @@ class UserActivityQueryServiceTest {
         org.mockito.Mockito.doThrow(new InvalidDataAccessResourceUsageException("Table \"audit.user_activity_events\" not found"))
                 .when(repository).countEvents(any());
         org.mockito.Mockito.doThrow(new InvalidDataAccessResourceUsageException("Table \"audit.user_activity_events\" not found"))
-                .when(repository).findEvents(any(), anyInt());
+                .when(repository).findEvents(any(), eq(0), anyInt());
 
         UserActivitySummary summary = service.summary(admin);
 
@@ -588,7 +597,7 @@ class UserActivityQueryServiceTest {
 
     private UserActivityEventFilter capturedFilter() {
         ArgumentCaptor<UserActivityEventFilter> captor = ArgumentCaptor.forClass(UserActivityEventFilter.class);
-        verify(repository).findEvents(captor.capture(), anyInt());
+        verify(repository).findEvents(captor.capture(), eq(0), anyInt());
         return captor.getValue();
     }
 

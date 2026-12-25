@@ -85,11 +85,11 @@ public class UserActivityQueryService {
         int limit = clampLimit(validated.getLimit(), AuditJournalDefaults.Query.MAX_LIMIT);
         UserActivityCursor cursor = validated.getCursor() == null || validated.getCursor().isBlank()
                 ? null : UserActivityCursor.decode(validated.getCursor());
-        List<UserActivityEventEntity> events = read(() -> rows(toFilter(validated, cursor), limit + 1, masked));
+        List<UserActivityEventEntity> events = read(() -> rows(toFilter(validated, cursor), 0, limit + 1, masked));
         boolean hasMore = events.size() > limit;
         List<UserActivityEventEntity> items = hasMore ? events.subList(0, limit) : events;
         String nextCursor = hasMore ? UserActivityCursor.encode(items.get(items.size() - 1)) : null;
-        return new UserActivityPage(visible(items, masked), nextCursor, null, null, null, masked);
+        return new UserActivityPage(items, nextCursor, null, null, null, masked);
     }
 
     /**
@@ -106,7 +106,7 @@ public class UserActivityQueryService {
         long total = read(() -> repository.countEvents(filter));
         String nextCursor = !items.isEmpty() && offset + items.size() < total
                 ? UserActivityCursor.encode(items.get(items.size() - 1)) : null;
-        return new UserActivityPage(visible(items, masked), nextCursor, total, page, size, masked);
+        return new UserActivityPage(items, nextCursor, total, page, size, masked);
     }
 
     public UserActivitySummary summary(User viewer) {
@@ -149,8 +149,8 @@ public class UserActivityQueryService {
         boolean masked = !canViewContext(viewer);
         return read(() -> {
             UserActivityRepository.UserActivityEventFilter filter = toFilter(validated, null);
-            // выборка из стольких строк, сколько предел, целиком помещается и обрезанной не считается
-            boolean overLimit = repository.countEvents(filter) > EXPORT_LIMIT;
+            // есть ли строка за пределом: выборка читается до неё, а не считается целиком
+            boolean overLimit = repository.exceeds(filter, EXPORT_LIMIT);
             UserActivityExport export = new UserActivityExport(validated, masked, overLimit);
             export.readPage();
             return export;
@@ -256,7 +256,7 @@ public class UserActivityQueryService {
 
         private List<UserActivityEventEntity> readPage() {
             int size = Math.min(AuditJournalDefaults.Query.EXPORT_PAGE_SIZE, EXPORT_LIMIT - fetched);
-            List<UserActivityEventEntity> events = rows(toFilter(query, cursor), size, masked);
+            List<UserActivityEventEntity> events = rows(toFilter(query, cursor), 0, size, masked);
             fetched += events.size();
             // страница короче запрошенного — выборка кончилась; за полной нужно смотреть дальше
             cursor = events.size() < size ? null : new UserActivityCursor(
@@ -266,32 +266,23 @@ public class UserActivityQueryService {
         }
     }
 
-    /** Строки в том виде, в каком их видит читатель: аудитору — целиком, остальным — только факт записи. */
-    private static List<UserActivityEventEntity> visible(List<UserActivityEventEntity> events, boolean masked) {
-        return List.copyOf(masked ? events.stream().map(UserActivityFacts::of).toList() : events);
-    }
-
     /**
-     * Строки выборки, новые сверху, — не более {@code limit}: аудитору целиком, остальным — факт записи;
-     * строка факта обрезается всегда, каким бы хранилищем она ни была прочитана.
+     * Строки выборки, новые сверху, — не более {@code limit} начиная с {@code offset}: аудитору целиком,
+     * остальным — факт записи. Строка факта обрезается здесь, один раз на запрос, каким бы хранилищем
+     * она ни была прочитана: для читателя факта хранилище либо отдаёт сразу только столбцы факта,
+     * либо — всю строку, и тогда её обрезает журнал.
      */
-    private List<UserActivityEventEntity> rows(UserActivityEventFilter filter, int limit, boolean masked) {
-        if (!masked) {
-            return repository.findEvents(filter, limit);
-        }
-        return visible(repository instanceof UserActivityFacts.ColumnReader selecting
-                ? selecting.findFacts(filter, limit)
-                : repository.findEvents(filter, limit), true);
-    }
-
-    /** Окно строк по номеру: аудитору — целиком, остальным — факт записи (см. {@link #rows}). */
     private List<UserActivityEventEntity> rows(UserActivityEventFilter filter, int offset, int limit, boolean masked) {
         if (!masked) {
             return repository.findEvents(filter, offset, limit);
         }
         return visible(repository instanceof UserActivityFacts.ColumnReader selecting
                 ? selecting.findFacts(filter, offset, limit)
-                : repository.findEvents(filter, offset, limit), true);
+                : repository.findEvents(filter, offset, limit));
+    }
+
+    private static List<UserActivityEventEntity> visible(List<UserActivityEventEntity> events) {
+        return List.copyOf(events.stream().map(UserActivityFacts::of).toList());
     }
 
     /** Чтение журнала: отказ хранилища — отказ с понятным клиенту кодом, а не внутренняя ошибка. */

@@ -131,8 +131,15 @@ class JdbcUserActivityRepositoryFactsTest {
         repository.findEvents(byEntity("run", "r-1"), 50);
         repository.countEvents(byEntity("run", "r-1"));
 
-        assertThat(projections(jdbc.sqls.get(0))).containsExactly(UserActivityRows.COLUMNS, "e.*", "e.*");
-        assertThat(projections(jdbc.sqls.get(1))).containsExactly("count(*)", "e.*", "e.*");
+        assertThat(projections(jdbc.sqls.get(0))).containsExactly(UserActivityRows.COLUMNS, UserActivityRows.COLUMNS,
+                UserActivityRows.COLUMNS);
+        // подсчёт и проверка наличия выбирают в ветках уникальный номер строки: union схлопнул бы одинаковые константы в одну строку
+        assertThat(projections(jdbc.sqls.get(1))).containsExactly("count(*)", "e.seq", "e.seq");
+
+        repository.exceeds(byEntity("run", "r-1"), 10_000);
+
+        assertThat(jdbc.sqls.get(2)).startsWith("select 1 from (select e.seq").endsWith(" limit 1 offset ?");
+        assertThat(jdbc.sqls.get(2)).doesNotContain("count(");
     }
 
     // маппер, который получает запрос факта, читает только столбцы списка — по именам из него; прочие поля строки не заполняет

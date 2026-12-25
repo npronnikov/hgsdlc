@@ -45,12 +45,14 @@ public class JdbcUserActivityRepository implements UserActivityRepository, UserA
     private static final String REF_SEQS_BY_TYPE_AND_ID = "select r.seq from " + REFS
             + " r where r.entity_type = ? and r.entity_id = ?";
     private static final String NEWEST_FIRST = " order by occurred_at desc, seq desc";
-    /** Полный читатель получает строку целиком — со всеми столбцами. */
-    private static final String WHOLE_ROW = "e.*";
     private static final RowMapper<UserActivityEventEntity> ROW = (row, index) -> UserActivityRows.map(row);
     /** Строка факта: заполняются только столбцы списка {@link UserActivityFacts#COLUMNS} — того же, что выбирает запрос. */
     private static final RowMapper<UserActivityEventEntity> FACT_ROW =
             (row, index) -> fact(row, UserActivityFacts.COLUMNS);
+    private static final String FACT_COLUMNS = String.join(", ", UserActivityFacts.COLUMNS);
+
+    /** Что выбирают ветки подсчёта и проверки наличия: уникальный номер строки — union не схлопывает разные строки в одну. */
+    private static final String ROW_STAMP = "e.seq";
 
     private final JdbcTemplate jdbc;
     /** Удаление порции и подсчёт квоты — соединения и транзакции фоновой работы с долгим пределом. */
@@ -69,33 +71,24 @@ public class JdbcUserActivityRepository implements UserActivityRepository, UserA
     }
 
     @Override
-    public List<UserActivityEventEntity> findEvents(UserActivityEventFilter filter, int limit) {
-        return findEvents(filter, 0, limit);
-    }
-
-    @Override
     public List<UserActivityEventEntity> findEvents(UserActivityEventFilter filter, int offset, int limit) {
-        Selection selection = select(filter);
-        selection.bind(Math.max(limit, 0));
-        selection.bind(Math.max(offset, 0));
-        return jdbc.query("select " + UserActivityRows.COLUMNS + selection.sql(WHOLE_ROW) + NEWEST_FIRST + " limit ? offset ?",
-                ROW, selection.args().toArray());
+        return query(UserActivityRows.COLUMNS, ROW, filter, offset, limit);
     }
 
     /** Строка факта — тот же запрос и порядок, что {@link #findEvents}, но из базы уходят только столбцы факта. */
     @Override
-    public List<UserActivityEventEntity> findFacts(UserActivityEventFilter filter, int limit) {
-        return findFacts(filter, 0, limit);
+    public List<UserActivityEventEntity> findFacts(UserActivityEventFilter filter, int offset, int limit) {
+        return query(FACT_COLUMNS, FACT_ROW, filter, offset, limit);
     }
 
-    @Override
-    public List<UserActivityEventEntity> findFacts(UserActivityEventFilter filter, int offset, int limit) {
-        String columns = String.join(", ", UserActivityFacts.COLUMNS);
+    /** Один запрос с двумя наборами столбцов: вся строка аудитору, только столбцы факта — читателю факта. */
+    private List<UserActivityEventEntity> query(String columns, RowMapper<UserActivityEventEntity> mapper,
+                                               UserActivityEventFilter filter, int offset, int limit) {
         Selection selection = select(filter);
         selection.bind(Math.max(limit, 0));
         selection.bind(Math.max(offset, 0));
         return jdbc.query("select " + columns + selection.sql(columns) + NEWEST_FIRST + " limit ? offset ?",
-                FACT_ROW, selection.args().toArray());
+                mapper, selection.args().toArray());
     }
 
     /** Карточка записи аудитору: строка целиком, по уникальному номеру строки. */
@@ -107,8 +100,16 @@ public class JdbcUserActivityRepository implements UserActivityRepository, UserA
     /** Карточка записи читателю факта: тот же номер строки, но из базы уходят только столбцы факта. */
     @Override
     public UserActivityEventEntity findFactBySeq(long seq) {
-        return first(jdbc.query("select " + String.join(", ", UserActivityFacts.COLUMNS) + " from " + TABLE
-                + " where seq = ?", FACT_ROW, seq));
+        return first(jdbc.query("select " + FACT_COLUMNS + " from " + TABLE + " where seq = ?", FACT_ROW, seq));
+    }
+
+    /** Есть ли строка за пределами первых {@code offset}: выборка читается до неё, а не считается целиком. */
+    @Override
+    public boolean exceeds(UserActivityEventFilter filter, long offset) {
+        Selection selection = select(filter);
+        selection.bind((int) Math.min(offset, Integer.MAX_VALUE));
+        return !jdbc.query("select 1" + selection.sql(ROW_STAMP) + " limit 1 offset ?", (row, index) -> 1,
+                selection.args().toArray()).isEmpty();
     }
 
     /**
@@ -158,7 +159,7 @@ public class JdbcUserActivityRepository implements UserActivityRepository, UserA
     @Override
     public long countEvents(UserActivityEventFilter filter) {
         Selection selection = select(filter);
-        Long count = jdbc.queryForObject("select count(*)" + selection.sql(WHOLE_ROW), Long.class, selection.args().toArray());
+        Long count = jdbc.queryForObject("select count(*)" + selection.sql(ROW_STAMP), Long.class, selection.args().toArray());
         return count == null ? 0 : count;
     }
 

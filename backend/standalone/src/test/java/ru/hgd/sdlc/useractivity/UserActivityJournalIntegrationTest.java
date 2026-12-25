@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -820,6 +822,30 @@ class UserActivityJournalIntegrationTest {
         // строк в файле ровно предел, плюс строка заголовка CSV
         String csv = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(csv.split("\r\n")).filteredOn(line -> !line.isBlank()).hasSize(UserActivityQueryService.EXPORT_LIMIT + 1);
+    }
+
+    // выгрузка в пределах предела строк не обрезана: ровно на пределе и на строку меньше — признак превышения
+    // спрашивает у базы наличие строки за пределом, а не число строк выборки
+    @ParameterizedTest
+    @ValueSource(ints = {UserActivityQueryService.EXPORT_LIMIT - 1, UserActivityQueryService.EXPORT_LIMIT})
+    void exportAtOrBelowTheLimitIsNotTruncated(int rowsInTheJournal) throws Exception {
+        String adminToken = adminToken();
+        awaitEvent(UserActivityType.LOGIN, "auth.login", 1);
+        List<UUID> rows = new java.util.ArrayList<>();
+        // событие входа администратора уже в журнале: добираем выборку до нужного числа строк
+        for (int i = 1; i < rowsInTheJournal; i++) {
+            rows.add(UUID.randomUUID());
+        }
+        jdbcTemplate.batchUpdate("""
+                        INSERT INTO audit.user_activity_events (id, occurred_at, user_id, username_snapshot, event_type, action, result, schema_version)
+                        VALUES (?, now(), 'alice', 'Alice', 'LOGIN', 'auth.login', 'SUCCESS', 1)
+                        """, rows, 1_000, (statement, id) -> statement.setObject(1, id));
+
+        MvcResult result = export("LOGIN", adminToken);
+
+        assertThat(result.getResponse().getHeader("X-Export-Truncated")).isNotEqualTo("true");
+        String csv = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(csv.split("\r\n")).filteredOn(line -> !line.isBlank()).hasSize(rowsInTheJournal + 1);
     }
 
     /** Потоковая выгрузка: тело собирается, пока пишется поток ответа — ждём его окончания. */

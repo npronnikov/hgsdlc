@@ -53,8 +53,10 @@ public final class UserActivityFacts {
     /** Необязательная способность хранилища журнала: выбрать читателю факта сразу только столбцы факта. */
     public interface ColumnReader {
 
-        /** Строки факта, новые сверху — то же окно, что у {@code findEvents(filter, limit)}. */
-        List<UserActivityEventEntity> findFacts(UserActivityEventFilter filter, int limit);
+        /** Строки факта, новые сверху — то же окно, что у {@code findEvents(filter, offset, limit)} с нулевым смещением. */
+        default List<UserActivityEventEntity> findFacts(UserActivityEventFilter filter, int limit) {
+            return findFacts(filter, 0, limit);
+        }
 
         /** Окно строк факта — то же, что у {@code findEvents(filter, offset, limit)}. */
         List<UserActivityEventEntity> findFacts(UserActivityEventFilter filter, int offset, int limit);

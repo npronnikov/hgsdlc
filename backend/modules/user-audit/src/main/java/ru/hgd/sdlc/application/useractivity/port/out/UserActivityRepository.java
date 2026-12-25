@@ -18,7 +18,9 @@ public interface UserActivityRepository {
 
 
     /** Страница событий, новые сверху: occurred_at DESC, seq DESC; null-поля фильтра не применяются. */
-    List<UserActivityEventEntity> findEvents(UserActivityEventFilter filter, int limit);
+    default List<UserActivityEventEntity> findEvents(UserActivityEventFilter filter, int limit) {
+        return findEvents(filter, 0, limit);
+    }
 
     /** Страница по номеру: {@code limit} строк, начиная с {@code offset}-й, в том же порядке. */
     List<UserActivityEventEntity> findEvents(UserActivityEventFilter filter, int offset, int limit);
@@ -37,6 +39,11 @@ public interface UserActivityRepository {
     }
 
     long countEvents(UserActivityEventFilter filter);
+
+    /** true — в выборке больше {@code offset} строк: признак превышения предела без подсчёта всей выборки. */
+    default boolean exceeds(UserActivityEventFilter filter, long offset) {
+        return countEvents(filter) > offset;
+    }
 
     /** Идентификаторы строк типов, срок хранения которых истёк (от момента записи строки), — порциями для chunked-удаления. */
     List<UUID> findExpiredIds(Collection<UserActivityType> eventTypes, Instant before, int limit);
