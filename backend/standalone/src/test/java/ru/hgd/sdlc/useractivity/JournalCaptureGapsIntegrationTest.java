@@ -180,8 +180,9 @@ class JournalCaptureGapsIntegrationTest {
         assertThat(updates.toString()).doesNotContain("test-token").doesNotContain("replaced-token");
     }
 
+    /** Отказ проверки связи пришёл с ответом 200: событие — неудача с разрешённым кодом причины, без текста отказа и секрета. */
     @Test
-    void connectionCheckWithHttpOkLeavesNoEventAndNoSecret() throws Exception {
+    void connectionCheckWithHttpOkIsAJournalFailureWithTheAllowedCodeAndNoSecret() throws Exception {
         String username = teamUser("DEV");
         Project project = project(DEFAULT_TEAM_ID);
         int closedPort;
@@ -208,10 +209,16 @@ class JournalCaptureGapsIntegrationTest {
         assertThat(objectMapper.readTree(tested.getResponse().getContentAsString()).path("data").path("ok").asBoolean())
                 .isFalse();
 
-        Thread.sleep(700);
         String action = "projects.external_gates.adapters.test_connection";
-        assertThat(eventsOf(UserActivityType.USER_MUTATION).stream().filter(event -> action.equals(event.getAction())))
-                .isEmpty();
+        awaitEvent(action);
+        // одна попытка — одна строка: неудача с кодом причины; текст отказа с адресом внешней системы не хранится
+        List<UserActivityEventEntity> checks = eventsOf(UserActivityType.USER_MUTATION).stream()
+                .filter(event -> action.equals(event.getAction())).toList();
+        assertThat(checks).hasSize(1);
+        assertThat(checks.get(0).getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(checks.get(0).getErrorCode()).isEqualTo("UNREACHABLE");
+        assertThat(checks.get(0).getStatusCode()).isEqualTo(200);
+        assertThat(checks.get(0).toString()).doesNotContain("127.0.0.1:" + closedPort);
         assertThat(eventsOf(UserActivityType.USER_MUTATION).toString()).doesNotContain("test-token");
     }
 

@@ -57,6 +57,11 @@ import ru.hgd.sdlc.application.useractivity.config.AuditJournalDefaults;
  * (перехватчиком, телом, которое не разобралось или не прошло проверку), — только как неудача.
  * Отказ в доступе и запрос без входа записываются на любом маршруте — их источник не контроллер.
  * <p>
+ * Чем журнал отвечает на запрос, решает одним разбором метода и шаблона пути
+ * {@link UserActivityRoutes.Decision}: пишет ли, видом какого события и с каким действием. То же решение
+ * читают запись просмотра и проверка покрытия маршрутов — трёх ответов на один вопрос нет. Приоритет
+ * правил: аннотация метода, готовое правило маршрута, затем стандартное событие изменения.
+ * <p>
  * Журнал не читает состояние объекта вокруг контроллера: событием остаётся каждый успешный запрос
  * изменения, а разница «было — стало» в событие не попадает — для точных значений нужен факт
  * от владельца изменения. Чтение записывается как просмотр только по списку маршрутов
@@ -195,15 +200,15 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
         // потоковый ответ живёт минутами и завершается обрывом связи: просмотр фиксируется в момент открытия;
         // как и завершение запроса: просмотр пишет только контроллер журнала
         String pattern = bestPattern(request);
-        if (handler instanceof HandlerMethod handlerMethod
-                && journals(handlerMethod.getBeanType())
-                && !UserActivityRoutes.isMutating(request.getMethod())
-                && UserActivityRoutes.isView(request.getMethod(), pattern)) {
-            try {
-                request.setAttribute(VIEW_RECORDED_ATTRIBUTE, true);
-                recordView(request, pattern, response.getStatus(), null);
-            } catch (RuntimeException auditFailure) {
-                captureFailed(request, auditFailure);
+        if (handler instanceof HandlerMethod handlerMethod && journals(handlerMethod.getBeanType())) {
+            UserActivityRoutes.Decision route = route(handlerMethod, request.getMethod(), pattern);
+            if (route.view()) {
+                try {
+                    request.setAttribute(VIEW_RECORDED_ATTRIBUTE, true);
+                    recordView(request, route, pattern, response.getStatus(), null);
+                } catch (RuntimeException auditFailure) {
+                    captureFailed(request, auditFailure);
+                }
             }
         }
     }
@@ -253,25 +258,20 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
             recordAuth(request, status, failure);
             return;
         }
-        boolean mutating = UserActivityRoutes.isMutating(method);
-        boolean readThrough = UserActivityRoutes.isReadThrough(method, pattern);
-        UserActivityRoutes.Kind kind = UserActivityRoutes.classify(method, pattern);
-        boolean view = readThrough || (!mutating && UserActivityRoutes.isView(method, pattern));
-        boolean accountManagement = UserActivityRoutes.isAccountManagement(method, pattern);
-        // определение команды меняет администратор: как её состав и роли, оно видно отбором по типам администратора
-        boolean teamManagement = UserActivityRoutes.isTeamManagement(method, pattern);
-        if (kind == UserActivityRoutes.Kind.SKIP && !view) {
+        // одно решение на запрос: пишет ли журнал этот маршрут, видом какого события и с каким действием
+        UserActivityRoutes.Decision route = route(handlerMethod, method, pattern);
+        if (!route.journaled()) {
             return;
         }
-        if (kind == UserActivityRoutes.Kind.JOURNAL_ACCESS) {
+        if (route.kind() == UserActivityRoutes.Kind.JOURNAL_ACCESS) {
             recordJournalAccess(request, status, failure);
             return;
         }
-        if (view) {
+        if (route.view()) {
             // отказ доступа записан выше, 4xx — не просмотр; неудачное чтение видно только по ошибке сервера;
             // поток записан при открытии: завершение потока не пишет его второй раз
             if (request.getAttribute(VIEW_RECORDED_ATTRIBUTE) == null && (status < 400 || status >= 500)) {
-                recordView(request, pattern, status, failure);
+                recordView(request, route, pattern, status, failure);
             }
             return;
         }
@@ -281,8 +281,11 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
                 && ActivityStreamOutcome.failure(request) == null) {
             contextAdapter.addDetails(Map.of("replay", true));
         }
-        // проверка связи с адаптером отвечает 200 и при отказе: по ответу исход не различить, успех не записывается
-        if (status < 400 && UserActivityRoutes.outcomeInResponseBody(pattern)) {
+        // проверка связи с адаптером отвечает 200 и при отказе: исход называет только тело ответа;
+        // пока тело его не назвало, событие не пишется
+        ActivityResponseFacts.ConnectionTest connectionTest = route.connectionTest()
+                ? ActivityResponseFacts.connectionTest(request) : null;
+        if (route.connectionTest() && status < 400 && connectionTest == null) {
             return;
         }
         Actor actor = actor(request.getAttribute(PRINCIPAL_ATTRIBUTE));
@@ -292,6 +295,9 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
         Map<String, String> variables = UserActivityRoutes.uriVariables(request);
         UUID pathProjectId = ActivityRequestFacts.uuid(UserActivityRoutes.projectId(variables));
         boolean succeeded = status < 400 && failure == null;
+        // определение команды меняет администратор: как её состав и роли, оно видно отбором по типам администратора
+        boolean accountManagement = UserActivityRoutes.isAccountManagement(method, pattern);
+        boolean teamManagement = UserActivityRoutes.isTeamManagement(method, pattern);
         var record = UserActivityRecord.builder()
                 .userId(actor.userId())
                 .displayName(actor.displayName())
@@ -300,20 +306,26 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
                 .result(result(failure, status))
                 .errorCode(ActivityErrorCodes.of(failure, status))
                 .context(contextAdapter.of(request, status));
-        switch (kind) {
+        switch (route.kind()) {
             case MUTATION -> {
-                mutations.event(request, method, pattern, status, accountManagement, teamManagement, succeeded, record);
+                mutations.event(request, route.action(), method, pattern, status, accountManagement,
+                        teamManagement, succeeded, record);
             }
             case SETTINGS -> {
                 settingsEvent(request, method, pattern, variables, record, sanitizer);
             }
             // команда узлу — действие без «ничего не изменилось»: неудача тоже остаётся строкой
-            case WORKER_OPERATION -> workerOperationEvent(request, method, pattern, record);
+            case WORKER_OPERATION -> workerOperationEvent(request, route.action(), record);
             case ASSISTANT_REQUEST -> assistantRequestEvent(request, pattern, variables, record);
             case ASSISTANT_DECIDED -> assistantDecidedEvent(request, pattern, variables, record);
             case JOURNAL_ACCESS, SKIP -> { }
             // вход и выход записаны выше, до правила изменений
             case AUTH_LOGIN, AUTH_LOGOUT -> { }
+        }
+        // отказ проверки связи пришёл с ответом 200: событие становится неудачей — с разрешённым кодом причины,
+        // без текста отказа (в нём бывает адрес внешней системы)
+        if (connectionTest != null && !connectionTest.ok() && succeeded) {
+            record.result(ActivityResult.FAILURE).errorCode(connectionTest.code());
         }
         // потоковый вызов отвечает 200, а исход называет терминальная строка потока (вопрос ассистенту по гейту)
         UserActivityRecord journalRecord = record.build();
@@ -397,11 +409,11 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
                 .details(ActivityRequestDetails.withBodyFacts(request, new LinkedHashMap<>(), sanitizer));
     }
 
-    private static void workerOperationEvent(HttpServletRequest request, String method, String pattern,
+    private static void workerOperationEvent(HttpServletRequest request, String action,
                                               UserActivityRecord.UserActivityRecordBuilder record) {
         String workerId = ActivityRequestDetails.snapshot(request).get("worker_id") instanceof String id ? id : null;
         record.type(UserActivityType.ADMIN_SETTINGS_CHANGED)
-                .action(UserActivityRoutes.action(method, pattern))
+                .action(action)
                 .entityType(UserActivityRoutes.WORKER)
                 .entityId(workerId)
                 .entityTitle(workerId)
@@ -514,13 +526,14 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
     }
 
     /** Просмотр — факт без содержимого: какой объект, вид, число записей и чем он задан. */
-    private void recordView(HttpServletRequest request, String pattern, int status, Throwable failure) {
+    private void recordView(HttpServletRequest request, UserActivityRoutes.Decision route, String pattern, int status,
+                            Throwable failure) {
         Actor actor = actor(request.getAttribute(PRINCIPAL_ATTRIBUTE));
         if (actor == null) {
             return;
         }
         Map<String, String> variables = UserActivityRoutes.uriVariables(request);
-        String action = UserActivityRoutes.viewAction(request.getMethod(), pattern);
+        String action = route.action();
         String viewKind = UserActivityRoutes.viewKind(pattern);
         String section = UserActivityRoutes.viewSection(pattern);
         // запуск назван по шаблону пути, а не «последней переменной»: у вложенного маршрута последняя бывает не запуском
@@ -600,20 +613,12 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
     }
 
     /**
-     * Пишет ли журнал событие действия контроллера по этому маршруту (перехватчик стоит только на {@code /api/**}; внутренние маршруты узла журнал не ведёт): изменение, просмотр, доступ
-     * к журналу или неудача операции, успех которой записывает служба. Отказ в доступе записывается
-     * на любом маршруте и здесь не учитывается. Контракт покрытия маршрутов контроллерами журнала
-     * построен на этом правиле.
+     * Решение журнала о запросе — общее для записи события, записи просмотра и проверки покрытия
+     * ({@link UserActivityRoutes.Decision}). Отказ в доступе записывается на любом маршруте
+     * и решением не зависит. Контракт покрытия маршрутов контроллерами журнала построен на нём же.
      */
-    static boolean journalsRoute(String method, String pattern) {
-        if (!isApi(pattern)) {
-            return false;
-        }
-        boolean mutating = UserActivityRoutes.isMutating(method);
-        boolean view = UserActivityRoutes.isReadThrough(method, pattern)
-                || (!mutating && UserActivityRoutes.isView(method, pattern));
-        UserActivityRoutes.Kind kind = UserActivityRoutes.classify(method, pattern);
-        return kind != UserActivityRoutes.Kind.SKIP || view;
+    private static UserActivityRoutes.Decision route(HandlerMethod handler, String method, String pattern) {
+        return UserActivityRoutes.decide(handler.getMethod(), method, pattern);
     }
 
     /**

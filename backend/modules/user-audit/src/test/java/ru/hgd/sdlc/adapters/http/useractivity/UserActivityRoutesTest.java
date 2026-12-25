@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.lang.reflect.Method;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -409,6 +410,86 @@ class UserActivityRoutesTest {
                 .isEqualTo("run-schedules/{}/trigger");
         assertThat(UserActivityRoutes.shape("/api/run-schedules/{id}/trigger"))
                 .isEqualTo("run-schedules/{}/trigger");
+    }
+
+    // ---------- одно решение на запрос ----------
+
+    /** Новая команда изменения данных, которой нет в таблице, записывается стандартным событием изменения. */
+    @Test
+    void newMutationCommandGetsTheStandardEventWithoutBeingListed() {
+        UserActivityRoutes.Decision route = UserActivityRoutes.decide("POST", "/api/projects/{projectId}/new-command");
+
+        assertThat(route.journaled()).isTrue();
+        assertThat(route.kind()).isEqualTo(UserActivityRoutes.Kind.MUTATION);
+        assertThat(route.action()).isEqualTo("projects.new_command");
+        assertThat(route.view()).isFalse();
+        assertThat(route.exclusion()).isNull();
+    }
+
+    /** Аннотация метода — первое правило: помеченный вызов журнал не пишет, каким бы ни было правило маршрута. */
+    @Test
+    void methodAnnotationWinsOverAnyRouteRule() throws Exception {
+        Method create = PartlyJournaled.class.getDeclaredMethod("create");
+        Method excluded = PartlyJournaled.class.getDeclaredMethod("excluded");
+
+        assertThat(UserActivityRoutes.decide(create, "POST", "/api/projects").journaled()).isTrue();
+        UserActivityRoutes.Decision route = UserActivityRoutes.decide(excluded, "POST", "/api/projects");
+        assertThat(route.journaled()).isFalse();
+        assertThat(route.exclusion()).isEqualTo(UserActivityRoutes.EXCLUDED_BY_METHOD);
+    }
+
+    /** Аннотированный GET из списка просмотров просмотром не становится: аннотация выше правила маршрута. */
+    @Test
+    void annotatedViewIsNotAViewForTheJournal() throws Exception {
+        Method view = PartlyJournaled.class.getDeclaredMethod("excluded");
+
+        assertThat(UserActivityRoutes.decide("GET", "/api/projects/{projectId}").view()).isTrue();
+        assertThat(UserActivityRoutes.decide(view, "GET", "/api/projects/{projectId}").journaled()).isFalse();
+    }
+
+    /** Просмотр — тоже решение с действием, которое выводит маршрут. */
+    @Test
+    void viewDecisionCarriesTheActionOfTheRoute() {
+        UserActivityRoutes.Decision route = UserActivityRoutes.decide("GET", "/api/projects/{projectId}");
+
+        assertThat(route.journaled()).isTrue();
+        assertThat(route.view()).isTrue();
+        assertThat(route.action()).isEqualTo("projects.get");
+    }
+
+    /** Ранее исключённое чтение остаётся исключённым и называет причину. */
+    @Test
+    void excludedReadKeepsItsReason() {
+        UserActivityRoutes.Decision route = UserActivityRoutes.decide("GET", "/api/runs/{}");
+
+        assertThat(route.journaled()).isFalse();
+        assertThat(route.exclusion()).isEqualTo(UserActivityRoutes.NOT_VIEW_POLLED);
+    }
+
+    /** Вне /api журнал не стоит: решения о запросе нет. */
+    @Test
+    void outsideApiThereIsNoDecision() {
+        assertThat(UserActivityRoutes.decide("POST", "/internal/worker/runs/wake").journaled()).isFalse();
+        assertThat(UserActivityRoutes.decide("GET", null).journaled()).isFalse();
+    }
+
+    /** Проверка связи с адаптером — изменение, чей исход называет только тело ответа. */
+    @Test
+    void connectionTestIsMarkedInTheDecision() {
+        assertThat(UserActivityRoutes.decide("POST", "/api/" + UserActivityRoutes.CONNECTION_TEST).connectionTest()).isTrue();
+        assertThat(UserActivityRoutes.decide("POST", "/api/projects/{projectId}/external-gates/adapters")
+                .connectionTest()).isFalse();
+    }
+
+    @SuppressWarnings("unused")
+    static class PartlyJournaled {
+
+        public void create() {
+        }
+
+        @ActivityJournal(disabled = true)
+        public void excluded() {
+        }
     }
 
 }

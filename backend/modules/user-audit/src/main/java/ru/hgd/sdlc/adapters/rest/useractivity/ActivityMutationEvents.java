@@ -33,10 +33,10 @@ final class ActivityMutationEvents {
     private static final String PROJECT_TYPE = "project";
     private static final String PROJECT_DELETION_SHAPE = "projects/{}";
 
-    /** Дополняет строку события изменения и возвращает её. */
-    UserActivityRecord.UserActivityRecordBuilder event(HttpServletRequest request, String method, String pattern,
-                                                       int status, boolean accountManagement, boolean teamManagement,
-                                                       boolean succeeded,
+    /** Дополняет строку события изменения и возвращает её; {@code action} — имя действия, которое вывел маршрут. */
+    UserActivityRecord.UserActivityRecordBuilder event(HttpServletRequest request, String action, String method,
+                                                       String pattern, int status, boolean accountManagement,
+                                                       boolean teamManagement, boolean succeeded,
                                                        UserActivityRecord.UserActivityRecordBuilder record) {
         Map<String, String> variables = UserActivityRoutes.uriVariables(request);
         UUID pathProject = ActivityRequestFacts.uuid(UserActivityRoutes.projectId(variables));
@@ -60,7 +60,7 @@ final class ActivityMutationEvents {
         record.type(accountManagement ? UserActivityType.ADMIN_USER_CHANGED
                 : teamManagement ? UserActivityType.ADMIN_SETTINGS_CHANGED : UserActivityType.USER_MUTATION)
                 // направление операции (создание или изменение, включение или отключение) называет тело
-                .action(UserActivityRoutes.namedAction(method, pattern, UserActivityRoutes.action(method, pattern),
+                .action(UserActivityRoutes.namedAction(method, pattern, action,
                         ActivityRequestDetails.snapshot(request)))
                 .entityType(entityType)
                 .entityId(catalogueRepair ? UserActivityHttpInterceptor.CATALOGUE_ID : entityId);

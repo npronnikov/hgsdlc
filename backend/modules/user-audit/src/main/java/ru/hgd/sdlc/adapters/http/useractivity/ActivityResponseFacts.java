@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import ru.hgd.sdlc.application.useractivity.config.AuditJournalDefaults;
 
@@ -43,6 +44,11 @@ public final class ActivityResponseFacts {
     /** Списки простых строк, где строка сама — идентификатор (логины авторов запусков); прочие строки — не сущности. */
     private static final List<String> SCALAR_IDENTIFIER_ROUTES = List.of("/api/runs/creators");
     private static final String CATALOGUE_REPAIR = "/api/settings/catalog/repair";
+    /** Коды причины отказа проверки связи, которые журнал хранит: те, что называет служба адаптеров. */
+    private static final Set<String> CONNECTION_TEST_CODES = Set.of("AUTH_FAILURE", "JOB_NOT_FOUND", "UNEXPECTED_RESPONSE", "UNREACHABLE");
+    /** Код отказа проверки связи, которого служба не назвала или назвала незнакомый. */
+    private static final String CONNECTION_TEST_FAILED = "CONNECTION_FAILED";
+    private static final String CONNECTION_TEST_ATTRIBUTE = ActivityResponseFacts.class.getName() + ".connectionTest";
     /** Числа результата ремонта каталога: что сделано, без путей и текстов ошибок. */
     private static final List<String> REPAIR_COUNTS = List.of(
             "scannedSkills", "scannedSubagents", "scannedFlows", "inserted", "updated", "skipped");
@@ -103,6 +109,35 @@ public final class ActivityResponseFacts {
             request.setAttribute(VERSION_ATTRIBUTE, String.valueOf(version));
         }
         captureCatalogueRepair(request, body);
+        captureConnectionTest(request, body);
+    }
+
+    /**
+     * Проверка связи с адаптером: ответ 200 приходит и при отказе, исход называет только тело.
+     * В журнал уходят сам исход и разрешённый код причины отказа; текст отказа не уходит — в нём бывает
+     * адрес внешней системы.
+     */
+    private static void captureConnectionTest(HttpServletRequest request, Object body) {
+        if (!(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE) instanceof String pattern)
+                || !UserActivityRoutes.isConnectionTest(pattern) || !(read(body, "ok") instanceof Boolean ok)) {
+            return;
+        }
+        String code = null;
+        if (!ok) {
+            // код причины хранится только из набора, который называет служба адаптеров; прочий читается как «не удалась»
+            code = read(body, "code") instanceof String reason && CONNECTION_TEST_CODES.contains(reason)
+                    ? reason : CONNECTION_TEST_FAILED;
+        }
+        request.setAttribute(CONNECTION_TEST_ATTRIBUTE, new ConnectionTest(ok, code));
+    }
+
+    /** Исход проверки связи с адаптером; null — это не её маршрут либо тело исход не назвало. */
+    public static ConnectionTest connectionTest(HttpServletRequest request) {
+        return request.getAttribute(CONNECTION_TEST_ATTRIBUTE) instanceof ConnectionTest test ? test : null;
+    }
+
+    /** Удалась ли проверка связи и с каким разрешённым кодом причины она не удалась. */
+    public record ConnectionTest(boolean ok, String code) {
     }
 
     /** Вошедшая учётная запись ответа входа; null — ответ её не называет. */

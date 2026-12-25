@@ -31,9 +31,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Контракт привязки журнала к контроллерам: каждый маршрут, по которому журнал пишет действие
  * контроллера, принадлежит контроллеру журнала — классу, входящему в правило журнала
  * ({@link UserActivityHttpInterceptor#journals(Class)}): перехватчик пишет действие по обработчику
- * такого класса. Контроллер вне правила с маршрутами вне
- * журнала (раздача интерфейса) обязан нести явный {@code @ActivityJournal(disabled = true)}:
- * так «не записывать» остаётся решением, а не забытой настройкой. Внутренние контроллеры узла —
+ * такого класса — по общему решению {@link UserActivityRoutes.Decision}, тем же, каким пишет
+ * перехватчик. Контроллер вне правила с маршрутами вне
+ * журнала (раздача интерфейса) обязан нести явный {@code @ActivityJournal(disabled = true)} — на классе
+ * или на самом методе: так «не записывать» остаётся решением, а не забытой настройкой. Внутренние
+ * контроллеры узла —
  * единственное исключение: это вызовы между частями платформы, действие человека записано на стороне
  * API, и «не записывать» для всего пакета решено здесь, а не пометкой на каждом классе — модуль
  * {@code worker} остаётся вне журнала.
@@ -65,7 +67,9 @@ class ActivityJournalCoverageIntegrationTest {
                     ? info.getPathPatternsCondition().getPatternValues() : info.getDirectPaths();
             for (String path : paths) {
                 for (var method : info.getMethodsCondition().getMethods()) {
-                    boolean journaled = UserActivityHttpInterceptor.journalsRoute(method.name(), path);
+                    // то же решение, по которому перехватчик пишет событие: с аннотацией метода и правилом маршрута
+                    UserActivityRoutes.Decision route = UserActivityRoutes.decide(handler.getMethod(), method.name(), path);
+                    boolean journaled = route.journaled();
                     boolean controller = UserActivityHttpInterceptor.journals(handler.getBeanType());
                     if (journaled) {
                         journaledRoutes.add(method + " " + path);
@@ -75,10 +79,12 @@ class ActivityJournalCoverageIntegrationTest {
                     } else if (handler.getBeanType().getName().startsWith(WORKER_INTERNAL_CONTROLLERS)) {
                         workerInternalRoutes.add(method + " " + path);
                     } else if (!controller) {
-                        // маршрут вне журнала на контроллере вне правила: контроль записан явно, а не забыт
+                        // маршрут вне журнала на контроллере вне правила: контроль записан явно, а не забыт —
+                        // аннотацией на классе или на самом методе
                         ActivityJournal marker = AnnotatedElementUtils.findMergedAnnotation(handler.getBeanType(),
                                 ActivityJournal.class);
-                        if (marker == null || !marker.disabled()) {
+                        boolean markedOnMethod = UserActivityRoutes.EXCLUDED_BY_METHOD.equals(route.exclusion());
+                        if ((marker == null || !marker.disabled()) && !markedOnMethod) {
                             silentlyOutside.add(method + " " + path + " → " + handler.getBeanType().getName());
                         }
                     }
@@ -115,9 +121,10 @@ class ActivityJournalCoverageIntegrationTest {
                     if (!path.startsWith("/api/") || !(anyMethod || methods.contains(RequestMethod.valueOf(verb)))) {
                         continue;
                     }
-                    if (UserActivityRoutes.isView(verb, path)) {
+                    UserActivityRoutes.Decision route = UserActivityRoutes.decide(handler.getMethod(), verb, path);
+                    if (route.view()) {
                         views.add(UserActivityRoutes.shape(path));
-                    } else if (UserActivityRoutes.viewExclusion(path) == null) {
+                    } else if (route.exclusion() == null) {
                         unclassified.add(verb + " " + path + " → " + handler.getBeanType().getName());
                     }
                 }
@@ -127,9 +134,10 @@ class ActivityJournalCoverageIntegrationTest {
         assertThat(views).contains("projects/{}", "runs/{}/file", "app-logs/stream");
         assertThat(unclassified).isEmpty();
         // чтение самого журнала — не просмотр: карточка записи и субъекты фильтра идут по своему правилу журнала
-        for (String route : List.of("/api/user-activity/{eventId}", "/api/user-activity/actors")) {
-            assertThat(UserActivityRoutes.viewExclusion(route)).as(route).isEqualTo(UserActivityRoutes.NOT_VIEW_JOURNAL);
-            assertThat(UserActivityRoutes.classify("GET", route)).as(route).isEqualTo(UserActivityRoutes.Kind.JOURNAL_ACCESS);
+        for (String path : List.of("/api/user-activity/{eventId}", "/api/user-activity/actors")) {
+            UserActivityRoutes.Decision route = UserActivityRoutes.decide("GET", path);
+            assertThat(route.exclusion()).as(path).isEqualTo(UserActivityRoutes.NOT_VIEW_JOURNAL);
+            assertThat(route.kind()).as(path).isEqualTo(UserActivityRoutes.Kind.JOURNAL_ACCESS);
         }
     }
 

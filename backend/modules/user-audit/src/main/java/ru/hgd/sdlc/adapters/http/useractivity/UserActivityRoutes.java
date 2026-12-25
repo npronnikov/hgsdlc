@@ -1,8 +1,10 @@
 package ru.hgd.sdlc.adapters.http.useractivity;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.web.servlet.HandlerMapping;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,9 +35,61 @@ public final class UserActivityRoutes {
         WORKER_OPERATION
     }
 
+    /** Почему журнал не пишет вызов, помеченный на методе: решение контроллера, а не забытое правило. */
+    public static final String EXCLUDED_BY_METHOD = "excluded_by_method";
+
+    /**
+     * Решение журнала о запросе — один разбор метода и шаблона пути для всех, кто о нём спрашивает:
+     * перехватчика, записи просмотров и проверки покрытия. Приоритет правил: аннотация метода, готовое
+     * правило маршрута, затем стандартное событие изменения для всякой новой команды изменения данных.
+     * <p>
+     * Вид события выбирает и обработчик разрешённых полей: у каждого вида он свой. {@code action} — имя
+     * действия, которое выводит маршрут (у изменений, команд узлу и просмотров); у остальных видов его
+     * называет не маршрут, а само событие. {@code exclusion} — причина исключения: почему вызов помеченного
+     * метода журнал не пишет либо почему чтение не считается просмотром; null — исключения нет.
+     */
+    public record Decision(Kind kind, String action, boolean view, boolean connectionTest, String exclusion) {
+
+        /** Пишет ли журнал событие этого запроса: действие контроллера, просмотр или доступ к журналу. */
+        public boolean journaled() {
+            return kind != Kind.SKIP || view;
+        }
+    }
+
+    /** Журнал стоит только на {@code /api/**}: вне его о запросе решения нет. */
+    public static final Decision OUTSIDE_API = new Decision(Kind.SKIP, null, false, false, null);
+
+    /** Первое правило — аннотация метода: явное «не записывать» для одного вызова контроллера. */
+    public static Decision decide(Method handler, String method, String pattern) {
+        ActivityJournal annotation = AnnotatedElementUtils.findMergedAnnotation(handler, ActivityJournal.class);
+        if (annotation != null && annotation.disabled()) {
+            return new Decision(Kind.SKIP, null, false, false, EXCLUDED_BY_METHOD);
+        }
+        return decide(method, pattern);
+    }
+
+    /** Готовое правило маршрута; новой команде изменения данных — стандартное событие изменения. */
+    public static Decision decide(String method, String pattern) {
+        if (pattern == null || !pattern.startsWith("/api/")) {
+            return OUTSIDE_API;
+        }
+        Kind kind = classify(method, pattern);
+        boolean view = isReadThrough(method, pattern) || (!isMutating(method) && isView(method, pattern));
+        boolean connectionTest = isConnectionTest(pattern);
+        if (view) {
+            return new Decision(kind, viewAction(method, pattern), true, false, null);
+        }
+        String action = kind == Kind.MUTATION || kind == Kind.WORKER_OPERATION ? action(method, pattern) : null;
+        // чтение вне списка просмотров называет причину: новое чтение не пройдёт проверку покрытия молча
+        String exclusion = view || isMutating(method) ? null : viewExclusion(pattern);
+        return new Decision(kind, action, false, connectionTest, exclusion);
+    }
+
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
 
     private static final String ADAPTERS = "projects/{}/external-gates/adapters";
+    /** Проверка связи с адаптером: успех и отказ приходят одним кодом ответа. */
+    static final String CONNECTION_TEST = ADAPTERS + "/{}/test-connection";
     /** Команды рабочему узлу: последний сегмент — сама команда, глагол метода в имя действия не входит. */
     private static final Set<String> WORKER_OPERATIONS = Set.of(
             "runtime/server-state/workers/drain", "runtime/server-state/workers/shutdown",
@@ -359,9 +413,12 @@ public final class UserActivityRoutes {
                 && shape(pattern).equals("settings/catalog/repair");
     }
 
-    /** Маршрут, чей ответ 200 сообщает и отказ ({@code ok: false}): по ответу журнал исход не различает, поэтому успех не записывает. */
-    public static boolean outcomeInResponseBody(String pattern) {
-        return pattern != null && shape(pattern).equals(ADAPTERS + "/{}/test-connection");
+    /**
+     * Проверка связи с адаптером: её ответ 200 приходит и при отказе ({@code ok: false}), исход называет
+     * только тело — по коду ответа журнал его не различает.
+     */
+    public static boolean isConnectionTest(String pattern) {
+        return pattern != null && shape(pattern).equals(CONNECTION_TEST);
     }
 
     public static Kind classify(String method, String pattern) {

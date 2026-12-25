@@ -14,9 +14,13 @@ import java.lang.annotation.Target;
  * Контроллеры API в {@code ru.hgd.sdlc.adapters.rest} журнал получает без аннотации.
  * Аннотация нужна контроллеру вне этого пакета, чтобы журнал записывал его вызовы,
  * или со значением {@link #disabled()} {@code true}, чтобы не записывал.
+ * <p>
+ * На методе контроллера действует только {@link #disabled()} {@code true}: один его вызов журнал
+ * не записывает, какое бы правило ни было у маршрута. Это первое правило выбора — выше правила
+ * маршрута и стандартного события изменения.
  */
 @Documented
-@Target(ElementType.TYPE)
+@Target({ElementType.TYPE, ElementType.METHOD})
 @Retention(RetentionPolicy.RUNTIME)
 public @interface ActivityJournal {
 

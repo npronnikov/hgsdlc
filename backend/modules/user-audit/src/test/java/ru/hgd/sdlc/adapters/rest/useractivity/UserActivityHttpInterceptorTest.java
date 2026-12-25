@@ -1156,39 +1156,7 @@ class UserActivityHttpInterceptorTest {
         assertThat(event.getDetails()).containsEntry("launch_profile_id", SERVER_ID);
     }
 
-    @Test
-    void adapterConnectionCheckIsLeftToTheServiceUnlessTheRequestItselfFails() throws Exception {
-        String route = "/api/projects/{projectId}/external-gates/adapters/{id}/test-connection";
-        Map<String, String> variables = Map.of("projectId", PROJECT_ID, "id", SERVER_ID);
-
-        // ответ 200 приходит и при отказе адаптера: исход записывает служба, которой он известен
-        complete("POST", route, variables, 200, null);
-        verify(recorder, never()).recordAfterRequest(any());
-
-        complete("POST", route, variables, 500, new IllegalStateException("config rejected"));
-
-        UserActivityRecord event = lastRecorded(1);
-        assertThat(event.getAction()).isEqualTo("projects.external_gates.adapters.test_connection");
-        assertThat(event.getResult().name()).isEqualTo("FAILURE");
-        assertThat(event.getContext().statusCode()).isEqualTo(500);
-        assertThat(event.getErrorMessage()).isNull();
-    }
-
-    @ParameterizedTest
-    @CsvSource(delimiter = '|', value = {"approve", "withdraw", "retry"})
-    void publicationDecisionWithoutBodyIsNamedByTheRoute(String decision) throws Exception {
-        complete("POST", "/api/publications/flows/{flowId}/versions/{version}/" + decision,
-                Map.of("flowId", "flow-1", "version", "3"), 200, null);
-
-        assertThat(lastRecorded(1).getDetails()).containsEntry("decision", decision);
-    }
-
-    @Test
-    void auditFailureInAfterCompletionNeverEscapes() throws Exception {
-        doThrow(new IllegalStateException("audit down")).when(recorder).recordAfterRequest(any());
-
-        complete("POST", "/api/projects", Map.of(), 201, null);
-    }
+    // ---------- создание запуска: один объект и один контекст у всех четырёх маршрутов ----------
 
     /** Создание и изменение команды — действия администратора: тип административный, как у состава и ролей. */
     @ParameterizedTest
@@ -1256,6 +1224,146 @@ class UserActivityHttpInterceptorTest {
 
         public void call() {
         }
+    }
+
+    // ---------- одно решение на запрос: аннотация метода и исход проверки связи ----------
+
+    /** Контроллер журнала, один метод которого помечен «не записывать». */
+    @ActivityJournal
+    static class PartlyJournaledController {
+
+        public void create() {
+        }
+
+        @ActivityJournal(disabled = true)
+        public void excluded() {
+        }
+    }
+
+    private static HandlerMethod method(String name) throws Exception {
+        return new HandlerMethod(new PartlyJournaledController(), PartlyJournaledController.class.getMethod(name));
+    }
+
+    /** Аннотация на методе — первое правило: вызов помеченного метода журнал не пишет, хотя правило маршрута — изменение. */
+    @Test
+    void methodMarkedNotJournaledLeavesNoEventWhateverTheRouteRuleSays() throws Exception {
+        begin("POST", "/api/projects", Map.of(), method("excluded"), null);
+        response.setStatus(201);
+
+        interceptor.afterCompletion(request, response, method("excluded"), null);
+
+        verify(recorder, never()).recordAfterRequest(any());
+    }
+
+    /** Аннотированный GET из списка просмотров просмотром не становится. */
+    @Test
+    void annotatedViewOfTheJournalLeavesNoEvent() throws Exception {
+        begin("GET", "/api/projects/{id}", Map.of("id", PROJECT_ID), method("excluded"), null);
+        response.setStatus(200);
+
+        interceptor.afterCompletion(request, response, method("excluded"), null);
+
+        verify(recorder, never()).recordAfterRequest(any());
+    }
+
+    /** Метод того же контроллера без аннотации записывается — стандартным событием изменения для новой команды. */
+    @Test
+    void unmarkedMethodOfTheSameControllerIsJournaledWithTheStandardEvent() throws Exception {
+        begin("POST", "/api/projects/{id}/new-command", Map.of("id", PROJECT_ID), method("create"), null);
+        response.setStatus(201);
+
+        interceptor.afterCompletion(request, response, method("create"), null);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getType()).isEqualTo(UserActivityType.USER_MUTATION);
+        assertThat(event.getAction()).isEqualTo("projects.new_command");
+        assertThat(event.getResult()).isEqualTo(ActivityResult.SUCCESS);
+    }
+
+    /** Тело ответа проверки связи: исход — {@code ok}, причина отказа — код и текст, которого в журнале быть не должно. */
+    record ConnectionOutcome(boolean ok, String code, String message) {
+    }
+
+    private static final String CONNECTION_TEST = "/api/projects/{projectId}/external-gates/adapters/{id}/test-connection";
+    private static final String CONNECTION_ACTION = "projects.external_gates.adapters.test_connection";
+    private static final Map<String, String> ADAPTER = Map.of("projectId", PROJECT_ID, "id", SERVER_ID);
+
+    /** Успешная проверка связи — событие изменения с успехом; код причины не нужен. */
+    @Test
+    void successfulConnectionCheckIsJournaledAsSuccess() throws Exception {
+        begin("POST", CONNECTION_TEST, ADAPTER);
+        ActivityResponseFacts.capture(request, new ConnectionOutcome(true, "OK", "Connected"));
+        finish(200, null, null);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getType()).isEqualTo(UserActivityType.USER_MUTATION);
+        assertThat(event.getAction()).isEqualTo(CONNECTION_ACTION);
+        assertThat(event.getResult()).isEqualTo(ActivityResult.SUCCESS);
+        assertThat(event.getErrorCode()).isNull();
+    }
+
+    /** Отказ адаптера пришёл с ответом 200: событие — неудача с разрешённым кодом причины и без текста отказа. */
+    @Test
+    void failedConnectionCheckWithHttp200IsAJournalFailureWithTheAllowedCodeOnly() throws Exception {
+        begin("POST", CONNECTION_TEST, ADAPTER);
+        ActivityResponseFacts.capture(request, new ConnectionOutcome(false, "UNREACHABLE", "http://10.0.0.7:8080 refused"));
+        finish(200, null, null);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getAction()).isEqualTo(CONNECTION_ACTION);
+        assertThat(event.getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(event.getErrorCode()).isEqualTo("UNREACHABLE");
+        assertThat(event.getContext().statusCode()).isEqualTo(200);
+        assertThat(event.toString()).doesNotContain("10.0.0.7").doesNotContain("refused");
+    }
+
+    /** Незнакомый код причины в журнал не попадает: отказ читается как «связь не установилась». */
+    @Test
+    void unknownConnectionCheckCodeIsNotStored() throws Exception {
+        begin("POST", CONNECTION_TEST, ADAPTER);
+        ActivityResponseFacts.capture(request, new ConnectionOutcome(false, "token-abcdef123456", "secret"));
+        finish(200, null, null);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(event.getErrorCode()).isEqualTo("CONNECTION_FAILED");
+        assertThat(event.toString()).doesNotContain("abcdef123456").doesNotContain("secret");
+    }
+
+    /** Тело исход не назвало: по одному коду 200 исход не различить — событие не пишется. */
+    @Test
+    void connectionCheckWhoseOutcomeTheBodyDidNotNameIsNotJournaledOn200() throws Exception {
+        complete("POST", CONNECTION_TEST, ADAPTER, 200, null);
+
+        verify(recorder, never()).recordAfterRequest(any());
+    }
+
+    /** Отказ самого запроса (не адаптера) — обычная неудача изменения, как у всякой иной команды. */
+    @Test
+    void failedConnectionCheckRequestIsAnOrdinaryFailure() throws Exception {
+        complete("POST", CONNECTION_TEST, ADAPTER, 500, new IllegalStateException("config rejected"));
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getAction()).isEqualTo(CONNECTION_ACTION);
+        assertThat(event.getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(event.getContext().statusCode()).isEqualTo(500);
+        assertThat(event.getErrorMessage()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"approve", "withdraw", "retry"})
+    void publicationDecisionWithoutBodyIsNamedByTheRoute(String decision) throws Exception {
+        complete("POST", "/api/publications/flows/{flowId}/versions/{version}/" + decision,
+                Map.of("flowId", "flow-1", "version", "3"), 200, null);
+
+        assertThat(lastRecorded(1).getDetails()).containsEntry("decision", decision);
+    }
+
+    @Test
+    void auditFailureInAfterCompletionNeverEscapes() throws Exception {
+        doThrow(new IllegalStateException("audit down")).when(recorder).recordAfterRequest(any());
+
+        complete("POST", "/api/projects", Map.of(), 201, null);
     }
 
     // ---------- создание запуска: один объект и один контекст у всех четырёх маршрутов ----------
