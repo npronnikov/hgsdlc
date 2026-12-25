@@ -21,6 +21,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
@@ -31,6 +32,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -1025,6 +1027,88 @@ class UserActivityWriterTest {
         assertThat(writer.pendingCount()).isEqualTo(1);
     }
 
+    // ---------- один владелец очереди до конца остановки ----------
+
+    /**
+     * Приёмник держит нить писателя в записи дольше, чем остановка готова ждать, и не реагирует на прерывание:
+     * остановка не забирает очередь и не пишет рядом — одновременно выполняется одна запись. Такая остановка
+     * некорректна: ничего не объявлено потерянным, метка остаётся, а нить писателя заканчивает запись сама.
+     */
+    @Test
+    void stuckSinkKeepsTheQueueWithTheWriterThreadAndNeverWritesInParallel() throws Exception {
+        BlockingSink slow = new BlockingSink();
+        executor = Executors.newSingleThreadScheduledExecutor();
+        writer = new UserActivityWriter(slow, 100, 500, executor, 10, 200).stateMarker(tempDir.toString(), "node-1")
+                .shutdownThreadWaitMillis(100);
+        writer.start();
+        writer.enqueue(event(1));
+        slow.awaitEntered();
+        writer.enqueue(event(2));
+
+        writer.shutdown();
+
+        assertThat(slow.maxInFlight).hasValue(1);
+        assertThat(slow.delivered).isEmpty();
+        assertThat(writer.lostCount()).isZero();
+        // остановка некорректна: метка осталась на диске — следующий запуск сообщит, что потери неизвестны
+        assertThat(markerFile(tempDir, "node-1")).exists();
+        // первое событие — в записи нити писателя, второе ждёт её в буфере
+        assertThat(writer.pendingCount()).isEqualTo(1);
+
+        // нить писателя заканчивает запись сама, по одному вызову за раз: доставлено всё, ничего не потеряно
+        slow.release();
+        awaitCondition(() -> writer.pendingCount() == 0);
+        assertThat(slow.maxInFlight).hasValue(1);
+        assertThat(deliveredIds(slow.delivered)).containsExactly(event(1).getId(), event(2).getId());
+        assertThat(writer.lostCount()).isZero();
+    }
+
+    /** Остановка пишет накопленное порциями не больше batch-max-size, как штатная запись: 1200 событий уходят тремя. */
+    @Test
+    void shutdownWritesTheBacklogInPortionsOfTheBatchMaximum() throws Exception {
+        writer = new UserActivityWriter(sink, 2000, 500, stalledExecutor(), 10, 200);
+        List<UUID> ids = new ArrayList<>();
+        for (int number = 1; number <= 1200; number++) {
+            writer.enqueue(event(number));
+            ids.add(event(number).getId());
+        }
+
+        writer.shutdown();
+
+        assertThat(sink.delivered).extracting(List::size).containsExactly(500, 500, 200);
+        assertThat(deliveredIds(sink.delivered)).containsExactlyElementsOf(ids);
+        assertThat(writer.lostCount()).isZero();
+    }
+
+    /**
+     * Пришедшие после остановки события ждут нить, владеющую очередью, но их очередь не безгранична:
+     * вместимость — как у основного буфера, сверх неё событие теряется сосчитанным с причиной shutdown.
+     */
+    @Test
+    void lateEventsAreBoundedByTheBufferCapacity() throws Exception {
+        BlockingSink slow = new BlockingSink();
+        executor = Executors.newSingleThreadScheduledExecutor();
+        writer = new UserActivityWriter(slow, 100, 500, executor, 10, 200).shutdownThreadWaitMillis(100);
+        writer.enqueue(event(1));
+        slow.awaitEntered();
+        // остановка не дождалась нити писателя: очередь остаётся у неё
+        writer.shutdown();
+        ListAppender<ILoggingEvent> log = captureLog();
+        try {
+            // буфер вмещает 100 событий: сто первое уже не ждёт
+            for (int number = 2; number <= 102; number++) {
+                writer.enqueue(event(number));
+            }
+
+            assertThat(writer.pendingCount()).isEqualTo(100);
+            assertThat(writer.lostCount()).isEqualTo(1);
+            assertThat(messages(log, "user_activity_events_lost")).anySatisfy(line -> assertThat(line).contains("reason=shutdown"));
+        } finally {
+            detach(log);
+            slow.release();
+        }
+    }
+
     // ---------- прочие потери ----------
 
     /** Строка, из которой не собрать событие контракта, не запишется никогда: теряется сосчитанной и названной по типам. */
@@ -1145,6 +1229,11 @@ class UserActivityWriterTest {
         return reports.get(0);
     }
 
+    /** Идентификаторы событий в том порядке, в каком они доставлены. */
+    private static List<UUID> deliveredIds(List<List<UserActivityEvent>> delivered) {
+        return delivered.stream().flatMap(List::stream).map(UserActivityEvent::id).toList();
+    }
+
     /** Занимает единственную нить писателя до отпирания защёлки (или до interrupt). */
     private CountDownLatch blockWriterThread() {
         CountDownLatch release = new CountDownLatch(1);
@@ -1205,6 +1294,53 @@ class UserActivityWriterTest {
                 .detailsJson("{\"comment\":\"comment-canary\",\"note\":\"detail-canary\"}")
                 .result(ActivityResult.SUCCESS)
                 .build();
+    }
+
+    /**
+     * Приёмник, который не реагирует на прерывание: первую запись держит, пока её не отпустят, и считает,
+     * сколько записей выполняется одновременно.
+     */
+    private static final class BlockingSink implements UserActivityEventSink {
+
+        private final CountDownLatch entered = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private final AtomicBoolean first = new AtomicBoolean(true);
+        private final AtomicInteger inFlight = new AtomicInteger();
+        private final AtomicInteger maxInFlight = new AtomicInteger();
+        private final List<List<UserActivityEvent>> delivered = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void append(List<UserActivityEvent> events) {
+            maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
+            try {
+                if (first.compareAndSet(true, false)) {
+                    entered.countDown();
+                    boolean interrupted = false;
+                    while (true) {
+                        try {
+                            release.await();
+                            break;
+                        } catch (InterruptedException ignored) {
+                            interrupted = true;
+                        }
+                    }
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                delivered.add(events);
+            } finally {
+                inFlight.decrementAndGet();
+            }
+        }
+
+        void awaitEntered() throws InterruptedException {
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+        }
+
+        void release() {
+            release.countDown();
+        }
     }
 
     /** Адаптер, который помнит доставленные батчи и отказывает заданное число раз или пока «лежит». */

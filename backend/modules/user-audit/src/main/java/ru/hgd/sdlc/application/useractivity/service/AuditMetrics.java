@@ -145,13 +145,21 @@ public class AuditMetrics {
         timer(CAPTURE_SECONDS).record(nanos, TimeUnit.NANOSECONDS);
     }
 
-    /** Очередь писателя: сколько ждёт, её предел и возраст самого раннего ждущего события. */
-    void queue(IntSupplier pending, IntSupplier capacity, LongSupplier oldestPendingSeconds) {
+    /**
+     * Очереди писателя — основной буфер, очередь повтора и пришедшие после остановки события: сколько ждёт
+     * в каждой и предел каждой. У каждой он свой: заполнение одной очереди с вместимостью другой не сравнить.
+     */
+    void queue(IntSupplier bufferSize, IntSupplier retrySize, IntSupplier lateSize, IntSupplier capacity,
+               LongSupplier oldestPendingSeconds) {
         if (registry == null) {
             return;
         }
-        gauge(QUEUE_SIZE, pending, IntSupplier::getAsInt);
-        gauge(QUEUE_CAPACITY, capacity, IntSupplier::getAsInt);
+        gauge(QUEUE_SIZE, "buffer", bufferSize);
+        gauge(QUEUE_SIZE, "retry", retrySize);
+        gauge(QUEUE_SIZE, "late", lateSize);
+        gauge(QUEUE_CAPACITY, "buffer", capacity);
+        gauge(QUEUE_CAPACITY, "retry", capacity);
+        gauge(QUEUE_CAPACITY, "late", capacity);
         gauge(OLDEST_PENDING_SECONDS, oldestPendingSeconds, LongSupplier::getAsLong);
     }
 
@@ -162,6 +170,12 @@ public class AuditMetrics {
     private <T> void gauge(String name, T state, ToDoubleFunction<T> value) {
         gaugeStates.add(state);
         Gauge.builder(name, state, value).register(registry);
+    }
+
+    /** Датчик одной очереди писателя: значение — состояние, которое держит журнал. */
+    private void gauge(String name, String queue, IntSupplier value) {
+        gaugeStates.add(value);
+        Gauge.builder(name, value, IntSupplier::getAsInt).tag("queue", queue).register(registry);
     }
 
     private Counter counter(String name, String tag, String value) {

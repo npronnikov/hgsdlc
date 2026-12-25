@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.concurrent.locks.ReentrantLock;
 import ru.hgd.sdlc.application.useractivity.config.AuditJournalDefaults;
 import ru.hgd.sdlc.application.useractivity.service.AuditMetrics;
 
@@ -46,8 +47,14 @@ import ru.hgd.sdlc.application.useractivity.service.AuditMetrics;
  * <p>
  * Нить вызова никогда не обращается к хранилищу и не ждёт записи: событие ставится в буфер без
  * ожидания, а при переполнении теряется сосчитанным ({@code queue_full}). При остановке очередь
- * сливается в нити остановки в пределах отведённого времени; что не принято до его конца — теряется,
- * сосчитывается и входит в итог серии как потеря.
+ * сливается в нити остановки в пределах отведённого времени, порциями не больше {@code batch-max-size};
+ * что не принято до его конца — теряется, сосчитывается и входит в итог серии как потеря.
+ * <p>
+ * Очередью повторов и состоянием доставки владеет одна нить: нить писателя, а с началом остановки —
+ * останавливающая, и только выпустив первую. Приёмник в нити писателя может не реагировать на
+ * прерывание, и остановка не пишет, пока та не вышла из записи: две нити с одной очередью писали бы
+ * одно и то же дважды и расходились бы в счётчиках. Не дождавшись владения, остановка считается
+ * некорректной: очередь не трогается, а метка состояния остаётся свидетелем для следующего запуска.
  * <p>
  * Дискового буфера нет: потеря названа по типам в журнале приложения и поимённо — итогом серии
  * ({@link DeliveryReport}), событием журнала. Само падение узнаёт {@link DeliveryStateMarker}:
@@ -115,6 +122,8 @@ public class UserActivityWriter implements SmartLifecycle {
     /** Пришедшие после остановки писателя события: их допишет (или потеряет) нить остановки, не нить вызова. */
     private final ConcurrentLinkedQueue<UserActivityEvent> late = new ConcurrentLinkedQueue<>();
     private final Object lateLock = new Object();
+    /** Владелец очереди повторов и состояния доставки: нить писателя, а с началом остановки — останавливающая. */
+    private final ReentrantLock owner = new ReentrantLock();
     /** Когда каждое ждущее событие встало в очередь: от этого времени считается доставка и возраст очереди. */
     private final Map<UUID, Long> enqueuedAt = new ConcurrentHashMap<>();
     private final List<Consumer<DeliveryReport>> deliveryListeners = new CopyOnWriteArrayList<>();
@@ -128,10 +137,12 @@ public class UserActivityWriter implements SmartLifecycle {
     private Thread stoppingThread;
     private volatile boolean running;
     /** Идёт отчёт о закрытой серии: потеря самого отчёта не должна открыть новую серию теми же событиями. */
-    private boolean closing;
+    private volatile boolean closing;
     /** Приёмник для метрик: {@code jdbc} или {@code kafka}. */
     private volatile String sinkName = "jdbc";
     private long arrivalsLogIntervalMillis = ARRIVALS_LOG_INTERVAL_MILLIS;
+    /** Сколько остановка ждёт, пока нить писателя выпустит очередь: её приёмник может не реагировать на прерывание. */
+    private long shutdownThreadWaitMillis = AuditJournalDefaults.Writer.SHUTDOWN_THREAD_WAIT_MILLIS;
 
     @Autowired
     public UserActivityWriter(UserActivityEventSink sink, AuditUserActivityProperties properties) {
@@ -183,10 +194,17 @@ public class UserActivityWriter implements SmartLifecycle {
         return this;
     }
 
+    /** Сколько остановка ждёт нить писателя (тесты ручной сборки). */
+    UserActivityWriter shutdownThreadWaitMillis(long millis) {
+        this.shutdownThreadWaitMillis = Math.max(0, millis);
+        return this;
+    }
+
     @Autowired(required = false)
     void metrics(AuditMetrics metrics) {
         this.metrics = metrics;
-        metrics.queue(this::pendingCount, () -> capacity, this::oldestPendingSeconds);
+        // заполнение и вместимость — по каждой очереди в отдельности: вместе они не сравнимы с одной вместимостью
+        metrics.queue(buffer::size, this::retrySize, late::size, () -> capacity, this::oldestPendingSeconds);
     }
 
     /** Возраст самого раннего ждущего события в секундах; 0 — ничего не ждёт. */
@@ -392,30 +410,40 @@ public class UserActivityWriter implements SmartLifecycle {
             lostWithoutContract(List.of(event), notAnEvent);
             return;
         }
-        if (Thread.currentThread() == stoppingThread) {
+        if (Thread.currentThread() == stoppingThread
+                && (owner.isHeldByCurrentThread() || shutdownFinished)) {
             if (!attempt(List.of(contract), true) && !closing) {
                 List<UserActivityEvent> undelivered = drainRetries();
                 loseUndelivered(undelivered, undelivered.size());
             }
             return;
         }
+        // без владения очередью остановка не пишет: событие ждёт нити писателя вместе с прочими
         synchronized (lateLock) {
-            if (shutdownFinished) {
-                lostBeforeStore(event, LOSS_SHUTDOWN);
-            } else {
+            if (!shutdownFinished && late.size() < capacity) {
                 if (event.getId() != null) {
                     enqueuedAt.put(event.getId(), System.nanoTime());
                 }
                 late.add(contract);
+                return;
             }
         }
+        lostBeforeStore(event, LOSS_SHUTDOWN);
     }
 
     /** События, пришедшие после остановки писателя: их получает нить остановки. */
     private List<UserActivityEvent> drainLate() {
+        return takeLate(Integer.MAX_VALUE);
+    }
+
+    /** До {@code limit} поздних событий, старейшими первыми. */
+    private List<UserActivityEvent> takeLate(int limit) {
         synchronized (lateLock) {
-            List<UserActivityEvent> taken = new ArrayList<>(late);
-            late.clear();
+            List<UserActivityEvent> taken = new ArrayList<>();
+            UserActivityEvent event;
+            while (taken.size() < limit && (event = late.poll()) != null) {
+                taken.add(event);
+            }
             return taken;
         }
     }
@@ -435,7 +463,16 @@ public class UserActivityWriter implements SmartLifecycle {
     }
 
     private void flushOnWriterThread() {
-        flush();
+        // нить писателя владеет очередью, пока остановка не заберёт владение вместе с этим замком;
+        // задача, оставшаяся в плановике после остановки, ничего не пишет
+        owner.lock();
+        try {
+            if (!shutdownFinished) {
+                flush();
+            }
+        } finally {
+            owner.unlock();
+        }
     }
 
     private void flush() {
@@ -449,23 +486,14 @@ public class UserActivityWriter implements SmartLifecycle {
             replayRetries();
             boolean delayedByEpisode = episode != null;
             if (retry.isEmpty()) {
-                List<UserActivityEventEntity> taken = new ArrayList<>(batchSize);
-                while (buffer.drainTo(taken, batchSize) > 0) {
-                    List<UserActivityEventEntity> batch = new ArrayList<>(taken);
-                    taken.clear();
-                    List<UserActivityEvent> drained = convertible(batch);
-                    try {
-                        // не собравшиеся в контракт уже сосчитаны потерянными: задержанными они не становятся
-                        if (attempt(drained, true) && delayedByEpisode && !drained.isEmpty()) {
-                            noteDelayed(Math.min(drained.size(), waitingSinceFailure));
-                        }
-                    } catch (Error flushFailure) {
-                        // батч уже выбран из буфера: попытка ловит только RuntimeException, а без возврата
-                        // батч оказался бы не записан, не в очереди и не учтён
-                        returnToRetry(batch, drained, flushFailure);
-                        throw flushFailure;
+                List<UserActivityEventEntity> taken;
+                while (!(taken = takeBufferPortion()).isEmpty()) {
+                    List<UserActivityEvent> drained = convertible(taken);
+                    // не собравшиеся в контракт уже сосчитаны потерянными: задержанными они не становятся
+                    if (writePortion(drained) && delayedByEpisode && !drained.isEmpty()) {
+                        noteDelayed(Math.min(drained.size(), waitingSinceFailure));
                     }
-                    waitingSinceFailure = Math.max(0, waitingSinceFailure - batch.size());
+                    waitingSinceFailure = Math.max(0, waitingSinceFailure - taken.size());
                     if (!retry.isEmpty()) {
                         break;
                     }
@@ -754,6 +782,28 @@ public class UserActivityWriter implements SmartLifecycle {
         return rest;
     }
 
+    /** Очередная порция буфера — не больше batch-max-size; пустая, когда буфер исчерпан. */
+    private List<UserActivityEventEntity> takeBufferPortion() {
+        List<UserActivityEventEntity> taken = new ArrayList<>(batchSize);
+        buffer.drainTo(taken, batchSize);
+        return taken;
+    }
+
+    /**
+     * Пишет готовую порцию — тем же путём штатная работа, повторы и остановка. true — порция принята;
+     * false — не принята: она стоит в очереди повтора либо потеряна.
+     */
+    private boolean writePortion(List<UserActivityEvent> portion) {
+        try {
+            return attempt(portion, true);
+        } catch (Error flushFailure) {
+            // порция уже выбрана из очереди: попытка ловит только RuntimeException, а без возврата
+            // она оказалась бы не записана, не в очереди и не учтена
+            returnToRetry(List.of(), portion, flushFailure);
+            throw flushFailure;
+        }
+    }
+
     private int retrySize() {
         int size = 0;
         for (Batch batch : retry) {
@@ -942,48 +992,51 @@ public class UserActivityWriter implements SmartLifecycle {
         stopped = true;
         stoppingThread = Thread.currentThread();
         executor.shutdown();
+        boolean owned = false;
         try {
-            if (!executor.awaitTermination(AuditJournalDefaults.Writer.SHUTDOWN_THREAD_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
-                executor.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
+            // владение очередью переходит к остановке только вместе с замком: пока нить писателя не выпустила его,
+            // она может стоять внутри sink.append(), который не реагирует на прерывание
+            owned = owner.tryLock(shutdownThreadWaitMillis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            executor.shutdownNow();
         }
-        // корректная остановка не теряет очередь: дописываем то, чего нить не успела
-        flushBeforeShutdown();
-        // метка снимается, если всё дописано либо сохранённый итог лежит в ней
-        marker.cleanStop();
+        if (!owned) {
+            // остановка некорректна: очередь не трогается — что ждало хранилища, знает только нить писателя.
+            // Метка остаётся на диске, и следующий запуск сообщит о потерях как о неизвестных
+            executor.shutdownNow();
+            log.error("user_activity_writer_stop_abandoned pending={} hint=the writer thread is still inside a store write",
+                    pendingCount());
+            return;
+        }
+        try {
+            // нить писателя больше ничего не пишет: задачи, оставшиеся в плановике, опускаются
+            executor.shutdownNow();
+            // корректная остановка не теряет очередь: дописываем то, чего нить не успела
+            flushBeforeShutdown();
+            // метка снимается, если всё дописано либо сохранённый итог лежит в ней
+            marker.cleanStop();
+        } finally {
+            // остановка закончилась: пришедшее после неё в нити вызова не пишется, а теряется сосчитанным
+            shutdownFinished = true;
+            owner.unlock();
+        }
     }
 
-    /** С повторами в пределах отведённого времени: сначала не принятые батчи, затем остаток буфера и пришедшее после остановки. */
+    /**
+     * С повторами в пределах отведённого времени: сначала не принятые батчи, затем остаток буфера и пришедшее
+     * после остановки — порциями не больше batch-max-size, тем же путём, что и штатная запись.
+     */
     private void flushBeforeShutdown() {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(shutdownFlushMillis);
         while (true) {
             replayRetries();
             if (retry.isEmpty()) {
-                List<UserActivityEventEntity> taken = drainBuffer();
-                List<UserActivityEvent> rest = convertible(taken);
-                rest.addAll(drainLate());
                 // при отказе батч уже стоит в очереди повтора либо потерян
-                if (!rest.isEmpty()) {
-                    try {
-                        attempt(rest, true);
-                    } catch (Error flushFailure) {
-                        // останов: батч возвращается в очередь — дальше его ждёт потеря вместе с остальным
-                        returnToRetry(List.of(), rest, flushFailure);
-                    }
-                }
+                writeShutdownPortions();
                 if (retry.isEmpty()) {
                     // всё дописано: пришедшие в это время после остановки тоже пишет остановка — последними
-                    List<UserActivityEvent> last = takeLateAndFinish();
-                    if (!last.isEmpty()) {
-                        try {
-                            attempt(last, true);
-                        } catch (Error flushFailure) {
-                            returnToRetry(List.of(), last, flushFailure);
-                        }
-                    }
+                    finishLate();
+                    writeShutdownPortions();
                     if (retry.isEmpty()) {
                         reportRecovered();
                         return;
@@ -1007,6 +1060,32 @@ public class UserActivityWriter implements SmartLifecycle {
         undelivered.addAll(convertible(drainBuffer()));
         undelivered.addAll(takeLateAndFinish());
         loseUndelivered(undelivered, fromRetries);
+    }
+
+    /** Готовое к записи — порциями не больше batch-max-size, пока хранилище принимает. */
+    private void writeShutdownPortions() {
+        while (true) {
+            List<UserActivityEvent> portion = shutdownPortion();
+            if (portion.isEmpty() || !writePortion(portion)) {
+                return;
+            }
+        }
+    }
+
+    /** Порция остановки: сначала буфер, остаток порции — пришедшие после остановки события. */
+    private List<UserActivityEvent> shutdownPortion() {
+        List<UserActivityEvent> portion = convertible(takeBufferPortion());
+        if (portion.size() < batchSize) {
+            portion.addAll(takeLate(batchSize - portion.size()));
+        }
+        return portion;
+    }
+
+    /** Остановка дописала всё ожидавшее: пришедшее после неё теряется, а не ждёт следующей порции. */
+    private void finishLate() {
+        synchronized (lateLock) {
+            shutdownFinished = true;
+        }
     }
 
     /** Остановка больше ничего не напишет: пришедшее после остановки теряется здесь, а не в нити вызова. */

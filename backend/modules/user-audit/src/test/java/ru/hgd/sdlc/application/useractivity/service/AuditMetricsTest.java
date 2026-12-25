@@ -56,12 +56,17 @@ class AuditMetricsTest {
     void queueGaugesSurviveGarbageCollection() {
         int[] queue = {3, 100};
         long[] oldest = {7};
-        metrics.queue(() -> queue[0], () -> queue[1], () -> oldest[0]);
+        metrics.queue(() -> queue[0], () -> 0, () -> 0, () -> queue[1], () -> oldest[0]);
         for (int round = 0; round < 3; round++) {
             System.gc();
         }
-        assertThat(registry.get("audit_queue_size").gauge().value()).isEqualTo(3);
-        assertThat(registry.get("audit_queue_capacity").gauge().value()).isEqualTo(100);
+        assertThat(registry.get("audit_queue_size").tag("queue", "buffer").gauge().value()).isEqualTo(3);
+        assertThat(registry.get("audit_queue_size").tag("queue", "retry").gauge().value()).isZero();
+        assertThat(registry.get("audit_queue_size").tag("queue", "late").gauge().value()).isZero();
+        // у каждой очереди своя вместимость: заполнение одной не сравнивают с вместимостью другой
+        assertThat(registry.get("audit_queue_capacity").tag("queue", "buffer").gauge().value()).isEqualTo(100);
+        assertThat(registry.get("audit_queue_capacity").tag("queue", "retry").gauge().value()).isEqualTo(100);
+        assertThat(registry.get("audit_queue_capacity").tag("queue", "late").gauge().value()).isEqualTo(100);
         assertThat(registry.get("audit_oldest_pending_seconds").gauge().value()).isEqualTo(7);
     }
 
@@ -88,8 +93,8 @@ class AuditMetricsTest {
             }
 
             assertThat(count("audit_dropped_total", "reason", "queue_full")).isEqualTo(200);
-            assertThat(registry.get("audit_queue_size").gauge().value()).isEqualTo(100);
-            assertThat(registry.get("audit_queue_capacity").gauge().value()).isEqualTo(100);
+            assertThat(registry.get("audit_queue_size").tag("queue", "buffer").gauge().value()).isEqualTo(100);
+            assertThat(registry.get("audit_queue_capacity").tag("queue", "buffer").gauge().value()).isEqualTo(100);
             assertThat(registry.get("audit_oldest_pending_seconds").gauge().value()).isGreaterThanOrEqualTo(0);
 
             // приёмник отказал один раз: батч повторён и принят, затем записано всё ждавшее
@@ -101,7 +106,7 @@ class AuditMetricsTest {
             assertThat(registry.get("audit_sink_errors_total").tag("sink", "jdbc").counter().count()).isEqualTo(1);
             assertThat(registry.get("audit_retries_total").tag("sink", "jdbc").counter().count()).isEqualTo(1);
             assertThat(registry.get("audit_delivery_seconds").timer().count()).isEqualTo(101);
-            assertThat(registry.get("audit_queue_size").gauge().value()).isZero();
+            assertThat(registry.get("audit_queue_size").tag("queue", "buffer").gauge().value()).isZero();
         } finally {
             release.countDown();
             executor.shutdownNow();
@@ -178,8 +183,9 @@ class AuditMetricsTest {
         }
 
         assertThat(registry.getMeters()).isNotEmpty().allSatisfy(meter -> {
+            // queue — имя очереди писателя (buffer, retry, late), одна из трёх, без данных событий
             assertThat(meter.getId().getTags()).extracting(tag -> tag.getKey())
-                    .isSubsetOf("reason", "sink", "outcome");
+                    .isSubsetOf("reason", "sink", "outcome", "queue");
             assertThat(meter.getId().getTags()).extracting(tag -> tag.getValue())
                     .doesNotContain("alice", "secret-entity");
         });
