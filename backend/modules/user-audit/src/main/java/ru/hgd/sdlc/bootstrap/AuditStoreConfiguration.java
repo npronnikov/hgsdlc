@@ -237,7 +237,7 @@ public class AuditStoreConfiguration {
 
     /**
      * Первое, чего не хватает записи журнала в этой базе: null — всё на месте. Проверяются таблицы и
-     * права, нужные всякому пишущему узлу (роль рабочего узла не чистит журнал и прав очистки не имеет).
+     * права, нужные роли API для записи: журнал ведёт только она, а удаляет только роль очистки.
      */
     static final String SHAPE_SQL = "SELECT CASE"
             + " WHEN to_regclass('audit.user_activity_events') IS NULL THEN 'table audit.user_activity_events is missing'"

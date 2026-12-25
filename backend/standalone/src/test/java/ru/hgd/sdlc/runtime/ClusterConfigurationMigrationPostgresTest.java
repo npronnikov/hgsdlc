@@ -13,14 +13,11 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import ru.hgd.sdlc.adapters.persistence.useractivity.JdbcUserActivityStore;
-import ru.hgd.sdlc.application.useractivity.model.UserActivityEvent;
 import ru.hgd.sdlc.bootstrap.secret.EncryptedDbSecretStore;
 import ru.hgd.sdlc.bootstrap.secret.SecretStoreRepository;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
@@ -37,7 +34,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Timestamp;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -278,21 +274,9 @@ class ClusterConfigurationMigrationPostgresTest {
         assertThatThrownBy(() -> workerJdbc.update("DELETE FROM run_read_revisions WHERE run_id=?", run))
                 .hasRootCauseMessage("ERROR: permission denied for table run_read_revisions");
 
-        // Журнал действий: рабочий узел дописывает события вместе со ссылками на сущности (поиск по идентификатору);
-        // удалять и править ссылки роль не может
-        var journalJdbc = new JdbcTemplate(workerDataSource);
-        var journalTransactions = new DataSourceTransactionManager(workerDataSource);
-        UserActivityEvent journaled = new UserActivityEvent(null, UUID.randomUUID(), Instant.now(), "system", "system",
-                "USER_MUTATION", "run.stage_changed", "run", "run-1", null, null, "SUCCESS", null, null, null, null, null,
-                null, null, null, false, 1, Map.of("node_id", "build", "run_id", "run-1"), null, null, null, null);
-        new JdbcUserActivityStore(journalJdbc, journalTransactions).append(List.of(journaled));
-        assertThat(workerJdbc.queryForList("SELECT r.entity_type || ':' || r.entity_id FROM audit.user_activity_event_refs r"
-                + " JOIN audit.user_activity_events e ON e.seq = r.seq WHERE e.id = ?", String.class, journaled.id()))
-                .containsExactlyInAnyOrder("run:run-1", "node:build");
-        assertThatThrownBy(() -> workerJdbc.update("DELETE FROM audit.user_activity_event_refs"))
-                .hasRootCauseMessage("ERROR: permission denied for table user_activity_event_refs");
-        assertThatThrownBy(() -> workerJdbc.update("UPDATE audit.user_activity_event_refs SET entity_id = 'x'"))
-                .hasRootCauseMessage("ERROR: permission denied for table user_activity_event_refs");
+        // Журнал действий ведёт только роль API: у роли рабочего узла нет прав на схему журнала — ни читать, ни писать
+        assertThatThrownBy(() -> workerJdbc.queryForList("SELECT 1 FROM audit.user_activity_events LIMIT 1"))
+                .rootCause().hasMessageStartingWith("ERROR: permission denied for schema audit");
     }
 
     @Test
