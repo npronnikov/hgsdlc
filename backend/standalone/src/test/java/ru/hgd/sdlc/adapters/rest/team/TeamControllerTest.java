@@ -9,7 +9,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
@@ -22,7 +21,6 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 class TeamControllerTest extends RuntimeIntegrationTestBase {
     @BeforeEach
     void setUp() {

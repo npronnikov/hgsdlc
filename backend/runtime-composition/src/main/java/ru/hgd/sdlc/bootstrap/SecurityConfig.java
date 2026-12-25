@@ -18,7 +18,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.util.matcher.DispatcherTypeRequestMatcher;
+import jakarta.servlet.Filter;
+import org.springframework.beans.factory.annotation.Qualifier;
+import ru.hgd.sdlc.adapters.http.auth.AccessDeniedJournal;
 import ru.hgd.sdlc.adapters.http.auth.ApiKeyAuthFilter;
+import ru.hgd.sdlc.adapters.http.auth.AuthEventJournal;
 import ru.hgd.sdlc.adapters.http.auth.JsonAuthErrorHandler;
 import ru.hgd.sdlc.adapters.http.auth.JwtAuthFilter;
 import ru.hgd.sdlc.adapters.http.auth.TokenAuthFilter;
@@ -34,30 +38,47 @@ import ru.hgd.sdlc.domain.auth.User;
 @EnableMethodSecurity
 @EnableConfigurationProperties({AuthProperties.class, AuthBootstrapProperties.class})
 public class SecurityConfig {
+    /**
+     * Цепочка безопасности одинакова во всех ролях. Журнал действий в неё не входит: фильтры и обработчики
+     * пишут в него через порты {@link AuthEventJournal} и {@link AccessDeniedJournal}, а реализует их
+     * только сборка журнала (роль API). В роли без журнала бинов нет — всё собирается с null, ничего не записывая.
+     */
     @Bean
     public TokenAuthFilter tokenAuthFilter(ObjectProvider<AuthQueryUseCase> authQueryUseCase, Environment environment,
-            ObjectProvider<WorkerSessionQuery> workerSessions) {
+            ObjectProvider<WorkerSessionQuery> workerSessions, ObjectProvider<AuthEventJournal> authJournal,
+            ObjectProvider<JwtAuthFilter> providerLogin) {
         if (ApplicationRole.read(environment) == ApplicationRole.WORKER
                 && environment.getProperty("hgsdlc.worker.operator-recovery-enabled", Boolean.class, false)) {
             return new TokenAuthFilter(workerSessions.getObject()::authenticate);
         }
-        return new TokenAuthFilter(authQueryUseCase.getObject());
+        // с фильтром токена внешнего провайдера JWT-подобный носитель разбирает он, без него — фильтр сессий
+        // записывает такой носитель отвергнутым
+        return new TokenAuthFilter(authQueryUseCase.getObject(), authJournal.getIfAvailable(),
+                providerLogin.getIfAvailable() != null);
     }
 
     @Bean
-    public ApiKeyAuthFilter apiKeyAuthFilter(ApiKeyQueryUseCase apiKeyQueryUseCase) {
-        return new ApiKeyAuthFilter(apiKeyQueryUseCase);
+    public ApiKeyAuthFilter apiKeyAuthFilter(ApiKeyQueryUseCase apiKeyQueryUseCase,
+                                             ObjectProvider<AuthEventJournal> authJournal) {
+        return new ApiKeyAuthFilter(apiKeyQueryUseCase, authJournal.getIfAvailable());
     }
 
     @Bean
-    public JsonAuthErrorHandler jsonAuthErrorHandler(ObjectMapper objectMapper) {
-        return new JsonAuthErrorHandler(objectMapper);
+    public JsonAuthErrorHandler jsonAuthErrorHandler(ObjectMapper objectMapper,
+                                                      ObjectProvider<AccessDeniedJournal> accessDeniedJournal,
+                                                      ObjectProvider<AuthEventJournal> authJournal) {
+        return new JsonAuthErrorHandler(objectMapper, accessDeniedJournal.getIfAvailable(),
+                authJournal.getIfAvailable());
     }
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    TokenAuthFilter tokenAuthFilter,
                                                    ApiKeyAuthFilter apiKeyAuthFilter,
+                                                   // фильтры журнала действий (сборка журнала, только роль API):
+                                                   // по имени, чтобы цепочка не знала их типов
+                                                   @Qualifier("auditorScopeFilter") ObjectProvider<Filter> auditorScopeFilter,
+                                                   @Qualifier("appLogStreamAccessFilter") ObjectProvider<Filter> appLogStreamAccessFilter,
                                                    ObjectProvider<JwtAuthFilter> jwtAuthFilterProvider,
                                                    JsonAuthErrorHandler jsonAuthErrorHandler) throws Exception {
         // Бин появляется только при настроенном auth.oidc.jwk-set-uri (OidcAuthConfig):
@@ -83,7 +104,8 @@ public class SecurityConfig {
                         // Callback внешних гейтов: публичный вход, авторизация —
                         // bearer-токен адаптера (constant-time сравнение hash в сервисе)
                         .requestMatchers("/api/external-gates/callback/**").permitAll()
-                        .requestMatchers("/h2-console/**", "/internal/scheduler/**").denyAll()
+                        .requestMatchers(JsonAuthErrorHandler.H2_CONSOLE_PATH + "**",
+                                JsonAuthErrorHandler.SCHEDULER_PATH + "**").denyAll()
                         .requestMatchers("/actuator/health", "/actuator/health/liveness",
                                 "/actuator/health/readiness").permitAll()
                         // Страница ошибок Boot: ERROR-dispatch после sendError() из любого места
@@ -91,8 +113,8 @@ public class SecurityConfig {
                         // security-цепочку заново. Без permitAll её отбивал anyRequest()
                         // с пустым SecurityContext → AccessDeniedException в логах Tomcat.
                         .requestMatchers("/error").permitAll()
-                        .requestMatchers("/api/external/v1/**").hasRole("API_KEY")
-                        .requestMatchers("/api/analytics/**")
+                        .requestMatchers(JsonAuthErrorHandler.EXTERNAL_API_PATH + "**").hasRole("API_KEY")
+                        .requestMatchers(JsonAuthErrorHandler.ANALYTICS_PATH + "**")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 authentication.get().getPrincipal() instanceof User user
                                         && IdentityAuthorization.canViewAnalytics(user)))
@@ -108,6 +130,17 @@ public class SecurityConfig {
                 // с clearContext() и должен пропускать JWT-shaped Bearer до затирания
                 // контекста, установленного JwtAuthFilter.
                 .addFilterBefore(tokenAuthFilter, UsernamePasswordAuthenticationFilter.class);
+
+        // За всеми аутентифицирующими фильтрами: аудитору открыты только журнал и вход.
+        // Отказ неоператору в журнале приложения пишется следом — с кодом ответа, который получит клиент.
+        // Без журнала (роль worker) обоих фильтров в цепочке нет: события аутентификации и отказов
+        // по внутренним маршрутам журнал не пишет — принято.
+        Filter auditorScope = auditorScopeFilter.getIfAvailable();
+        Filter appLogStreamAccess = appLogStreamAccessFilter.getIfAvailable();
+        if (auditorScope != null && appLogStreamAccess != null) {
+            http.addFilterAfter(auditorScope, UsernamePasswordAuthenticationFilter.class)
+                    .addFilterAfter(appLogStreamAccess, auditorScope.getClass());
+        }
 
         if (jwtAuthFilter != null) {
             http.addFilterBefore(jwtAuthFilter, TokenAuthFilter.class)

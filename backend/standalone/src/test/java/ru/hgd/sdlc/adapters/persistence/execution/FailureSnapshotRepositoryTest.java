@@ -10,7 +10,6 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
@@ -34,7 +33,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class FailureSnapshotRepositoryTest extends RuntimeIntegrationTestBase {
     @Autowired FailureSnapshotRepository snapshots;

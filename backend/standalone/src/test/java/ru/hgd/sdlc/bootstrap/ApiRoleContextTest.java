@@ -50,6 +50,7 @@ import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
 import ru.hgd.sdlc.application.scheduling.ScheduledJobHandler;
 import ru.hgd.sdlc.application.scheduling.SchedulerJobName;
 import ru.hgd.sdlc.scheduler.SchedulerEngine;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -70,7 +71,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers(disabledWithoutDocker = true)
 class ApiRoleContextTest {
     @Container
-    static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> DATABASE = TestPostgres.migratedDatabase();
     private static final String TEMP_DIRECTORY_PROPERTY = "java.io.tmpdir";
     private static Path tempDirectory;
     private static Path orphanWorkspace;
@@ -127,6 +128,7 @@ class ApiRoleContextTest {
         assertThat(context.getBeansOfType(SystemMetricsPort.class)).isEmpty();
         assertThat(context.getBeansOfType(ServerMetricQueryService.class)).hasSize(1);
         assertThat(context.getBeansOfType(RuntimeExecutorSizing.class)).isEmpty();
+        // локальный реестр заданий пуст: плановые задачи идут через планировщик БД
         assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
                 .isEmpty();
         assertThat(context.getBeansOfType(SchedulerEngine.class)).hasSize(1);

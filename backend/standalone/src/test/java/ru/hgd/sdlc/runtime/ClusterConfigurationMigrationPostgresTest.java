@@ -13,11 +13,14 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.persistence.useractivity.JdbcUserActivityStore;
+import ru.hgd.sdlc.application.useractivity.model.UserActivityEvent;
 import ru.hgd.sdlc.bootstrap.secret.EncryptedDbSecretStore;
 import ru.hgd.sdlc.bootstrap.secret.SecretStoreRepository;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
@@ -34,6 +37,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -74,6 +78,12 @@ class ClusterConfigurationMigrationPostgresTest {
     private static final List<String> ADDED = List.of(
             "run_workers", "run_input_files", "workspace_cleanup_jobs", "agent_model_catalog", "catalog_operation_lease",
             "run_read_revisions", "scheduled_tasks", "scheduler_job_executions", "scheduler_delivery_attempts", "notification_deliveries");
+    // Журнал действий появляется при обновлении из своего changelog (схема audit и своя таблица истории
+    // в основной схеме), не очищается переходом и в истории платформы не значится
+    private static final List<String> AUDIT_TABLES = List.of(
+            "user_activity_event_refs", "user_activity_events", "user_activity_job_lease", "user_activity_quarantine");
+    /** История changelog журнала лежит в основной схеме — рядом с историей платформы, не в ней. */
+    private static final List<String> AUDIT_HISTORY = List.of("audit_databasechangelog", "audit_databasechangelog_lock");
     private static final List<String> CHANGELOG = List.of("databasechangelog", "databasechangeloglock");
     private static final String MARKER_FAILURE = "worker-v2 fixture failure before cutover marker";
     private static final byte[] TEST_KEY = new byte[32];
@@ -267,6 +277,22 @@ class ClusterConfigurationMigrationPostgresTest {
                 .hasRootCauseMessage("ERROR: permission denied for table run_read_revisions");
         assertThatThrownBy(() -> workerJdbc.update("DELETE FROM run_read_revisions WHERE run_id=?", run))
                 .hasRootCauseMessage("ERROR: permission denied for table run_read_revisions");
+
+        // Журнал действий: рабочий узел дописывает события вместе со ссылками на сущности (поиск по идентификатору);
+        // удалять и править ссылки роль не может
+        var journalJdbc = new JdbcTemplate(workerDataSource);
+        var journalTransactions = new DataSourceTransactionManager(workerDataSource);
+        UserActivityEvent journaled = new UserActivityEvent(null, UUID.randomUUID(), Instant.now(), "system", "system",
+                "USER_MUTATION", "run.stage_changed", "run", "run-1", null, null, "SUCCESS", null, null, null, null, null,
+                null, null, null, false, 1, Map.of("node_id", "build", "run_id", "run-1"), null, null, null, null);
+        new JdbcUserActivityStore(journalJdbc, journalTransactions).append(List.of(journaled));
+        assertThat(workerJdbc.queryForList("SELECT r.entity_type || ':' || r.entity_id FROM audit.user_activity_event_refs r"
+                + " JOIN audit.user_activity_events e ON e.seq = r.seq WHERE e.id = ?", String.class, journaled.id()))
+                .containsExactlyInAnyOrder("run:run-1", "node:build");
+        assertThatThrownBy(() -> workerJdbc.update("DELETE FROM audit.user_activity_event_refs"))
+                .hasRootCauseMessage("ERROR: permission denied for table user_activity_event_refs");
+        assertThatThrownBy(() -> workerJdbc.update("UPDATE audit.user_activity_event_refs SET entity_id = 'x'"))
+                .hasRootCauseMessage("ERROR: permission denied for table user_activity_event_refs");
     }
 
     @Test
@@ -660,8 +686,10 @@ class ClusterConfigurationMigrationPostgresTest {
         return new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword());
     }
 
+    /** Экземпляр ведёт две истории: схему платформы — общий changelog, схему журнала — changelog журнала. */
     private void migrateRuntime(DriverManagerDataSource ds) throws Exception {
         migrate(ds, MASTER, new Contexts());
+        ru.hgd.sdlc.bootstrap.WorkerSchemaTestDatabase.migrateAudit(ds);
     }
 
     private void migrate(DriverManagerDataSource ds, String changelog, Contexts contexts) throws Exception {
@@ -900,7 +928,10 @@ class ClusterConfigurationMigrationPostgresTest {
         expectedTables.remove("external_gate_secrets");
         expectedTables.add("secret_store_entries");
         expectedTables.addAll(ADDED);
+        expectedTables.addAll(AUDIT_HISTORY);
         assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(expectedTables);
+        assertThat(jdbc.queryForList("SELECT tablename FROM pg_tables WHERE schemaname='audit' ORDER BY tablename", String.class))
+                .containsExactlyElementsOf(AUDIT_TABLES);
         assertThat(setting(jdbc, CUTOVER_SETTING)).containsExactly("1");
         assertThat(setting(jdbc, SCHEMA_SETTING)).containsExactly("1");
         assertThat(setting(jdbc, REVISION_SETTING)).containsExactly(settingsRevision);

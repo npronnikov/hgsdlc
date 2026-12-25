@@ -200,6 +200,9 @@ export const systemJobCatalog: SystemJobDefinition[] = [
     ui('metricRetention', 'server_metric_retention_days', '7', 'days', 'metrics'),
     fixed('receiptRetention', '24', 'hours'),
     ui('historyRetention', 'scheduler_history_retention_days', '7', 'days', 'history')),
+  // Журнал действий: задача планировщика БД (глобальная)
+  scheduled('user-activity-cleanup', 'data', 'control-plane',
+    deployment('user-audit.cleanup-cron', 'USER_AUDIT_CLEANUP_CRON', '0 17 3 * * *', 'cron')),
 ];
 
 export const retiredSchedulerJobs = ['worker-metric-prune', 'idempotency-prune', 'scheduler-history-prune'];

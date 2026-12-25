@@ -38,6 +38,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 @Testcontainers(disabledWithoutDocker = true)
 class CatalogCommandFailoverPostgresTest {
@@ -45,7 +46,7 @@ class CatalogCommandFailoverPostgresTest {
     private static final String RESPONSE_BARRIER = "X-Test-Response-Barrier";
     private static final Duration TIMEOUT = Duration.ofSeconds(60);
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = TestPostgres.migratedDatabase();
     private static DriverManagerDataSource database;
     private static JdbcTemplate jdbc;
 

@@ -7,6 +7,9 @@ import {
   RequireRunConsole,
   RequireRunList,
   RequireBenchmark,
+  LandingRedirect,
+  isAuditor,
+  useAuth,
 } from '@shared/index';
 import { AppShell } from '@app/shell';
 import { AssistantOverlay } from '@domains/assistant';
@@ -45,6 +48,8 @@ const ProductPipelinePage = lazyWithRetry(() => import('@domains/project').then(
 const AnalyticsPage = lazyWithRetry(() => import('@domains/analytics').then((m) => ({ default: m.AnalyticsPage })));
 const FirstRunSetupPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.FirstRunSetupPage })));
 const SettingsPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.SettingsPage })));
+// Журнал действий — только администратору и аудитору
+const UserActivityPage = lazyWithRetry(() => import('@domains/activity').then((m) => ({ default: m.UserActivityPage })));
 const BenchmarkRegistryPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.RegistryPage })));
 const BenchmarkWizardPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.WizardPage })));
 const BenchmarkDefinitionPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.BenchmarkDefinitionPage })));
@@ -59,6 +64,14 @@ function LegacyProjectRulesRedirect(): JSX.Element {
   return <Navigate to={`/projects/${projectId}/settings`} replace />;
 }
 
+// API ассистента закрыт для аудитора на сервере (AuditorScopeFilter): не монтируется
+// ни кнопка, ни фоновая подписка на события, иначе она переподключается по 403 бесконечно.
+function ShellAssistant({ hidden }: { hidden: boolean }): JSX.Element | null {
+  const { user } = useAuth();
+  if (isAuditor(user)) return null;
+  return <AssistantOverlay hidden={hidden} />;
+}
+
 export function AppRoutes(): JSX.Element {
   const clarificationRoute = useMatch('/gate-clarification');
   return (
@@ -71,13 +84,14 @@ export function AppRoutes(): JSX.Element {
         element={
           <RequireAuth>
             <AppShell />
-            <AssistantOverlay hidden={Boolean(clarificationRoute)} />
+            <ShellAssistant hidden={Boolean(clarificationRoute)} />
           </RequireAuth>
         }
       >
-        <Route index element={<Navigate to="/overview" replace />} />
-        <Route path="overview" element={<FirstRunSetupEntry><OverviewPage /></FirstRunSetupEntry>} />
-        <Route path="first-run-setup" element={<FirstRunSetupPage />} />
+          <Route index element={<LandingRedirect />} />
+          <Route path="overview" element={<FirstRunSetupEntry><OverviewPage /></FirstRunSetupEntry>} />
+          <Route path="first-run-setup" element={<FirstRunSetupPage />} />
+          <Route path="user-activity" element={<RequirePermission permission="user_activity_view"><UserActivityPage /></RequirePermission>} />
         <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="projects/:projectId/rules" element={<LegacyProjectRulesRedirect />} />
@@ -290,7 +304,7 @@ export function AppRoutes(): JSX.Element {
         />
         <Route path="publication-queue" element={<Navigate to="/requests" replace />} />
       </Route>
-      <Route path="*" element={<Navigate to="/overview" replace />} />
+      <Route path="*" element={<LandingRedirect />} />
     </Routes>
   );
 }

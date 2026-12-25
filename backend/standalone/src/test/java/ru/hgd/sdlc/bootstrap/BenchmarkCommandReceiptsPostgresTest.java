@@ -45,6 +45,7 @@ import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -87,7 +88,7 @@ import static org.mockito.Mockito.when;
 class BenchmarkCommandReceiptsPostgresTest extends RuntimeIntegrationTestBase {
     private static final AtomicReference<LostResponse> LOST_RESPONSE = new AtomicReference<>();
     @Container
-    static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> DATABASE = TestPostgres.migratedDatabase();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {

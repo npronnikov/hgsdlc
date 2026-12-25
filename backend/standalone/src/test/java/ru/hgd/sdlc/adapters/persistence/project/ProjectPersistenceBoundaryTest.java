@@ -3,7 +3,6 @@ package ru.hgd.sdlc.adapters.persistence.project;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,7 +24,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 @Transactional
 class ProjectPersistenceBoundaryTest {
     @Autowired ProjectRepository projects;

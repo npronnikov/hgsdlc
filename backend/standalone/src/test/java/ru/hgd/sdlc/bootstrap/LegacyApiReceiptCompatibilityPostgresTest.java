@@ -28,6 +28,7 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 /** Runs the pre-P0 packaged API against the migrated schema and a current API context. */
 @Testcontainers(disabledWithoutDocker = true)
@@ -36,7 +37,7 @@ class LegacyApiReceiptCompatibilityPostgresTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(60);
     private static final Pattern TOMCAT_PORT = Pattern.compile("Tomcat started on port (\\d+)");
     @Container
-    static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> DATABASE = TestPostgres.migratedDatabase();
 
     @TempDir Path directory;
     private final ObjectMapper json = new ObjectMapper();

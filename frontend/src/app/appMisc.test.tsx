@@ -47,7 +47,9 @@ vi.mock('@app/shell', async () => {
   const { Outlet } = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
   return { AppShell: () => <Outlet /> };
 });
-vi.mock('@domains/assistant', () => ({ AssistantOverlay: () => null }));
+vi.mock('@domains/assistant', () => ({
+  AssistantOverlay: ({ hidden = false }: { hidden?: boolean }) => (hidden ? null : <div>Assistant overlay</div>),
+}));
 
 const page = (label: string) => () => <div>{label}</div>;
 
@@ -83,6 +85,7 @@ vi.mock('@domains/project', () => ({
   ProductPipelinePage: page('Product pipeline page'),
 }));
 vi.mock('@domains/platform', () => ({ SettingsPage: page('Settings page') }));
+vi.mock('@domains/activity', () => ({ UserActivityPage: page('User activity page') }));
 
 // Импорт после vi.mock — иначе routes.tsx подтянет настоящие страницы.
 const { AppRoutes } = await import('./routes');
@@ -91,7 +94,8 @@ const operatorPermissions = { catalog_view: true, catalog_edit: true, publicatio
 const memberPermissions = { catalog_view: true, catalog_edit: false, run_console: true, run_list: true, product_launch: false, benchmark: false, project_settings_edit: true, flow_debug: false };
 // Captured server response fixtures, never the production frontend policy.
 const serverPermissions: Record<string, AuthUser['permissions']> = {
-  ADMIN: { ...operatorPermissions, users_manage: true },
+  ADMIN: { ...operatorPermissions, users_manage: true, user_activity_view: true },
+  AUDITOR: { user_activity_view: true },
   FLOW_CONFIGURATOR: { ...operatorPermissions, users_manage: false },
   PRODUCT_OWNER: { catalog_view: true, catalog_edit: false, product_launch: true, run_list: true, run_console: false, project_settings_edit: false },
   TEAM_MEMBER: memberPermissions, DEV: memberPermissions, QA: memberPermissions, SA: memberPermissions,
@@ -313,6 +317,40 @@ describe('Catalog access RBAC (v2 guards)', () => {
       expect(container.querySelector('.ant-spin')).toBeInTheDocument();
       expect(screen.queryByText('Skill detail page')).not.toBeInTheDocument();
       expect(screen.queryByText('Login page')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('user activity journal route', () => {
+    it('is closed to a regular user', () => {
+      expectAccessDenied(renderAt('/user-activity').container);
+    });
+
+    it('opens for the auditor, who lands on the journal, and for the administrator', async () => {
+      setUser(['AUDITOR']);
+      const auditor = renderAt('/');
+      expect(await screen.findByText('User activity page')).toBeInTheDocument();
+      auditor.unmount();
+      setUser(['ADMIN']);
+      renderAt('/user-activity');
+      expect(await screen.findByText('User activity page')).toBeInTheDocument();
+    });
+  });
+
+  describe('assistant overlay', () => {
+    it('is not mounted for the auditor: assistant API is closed for the role on the server', async () => {
+      setUser(['AUDITOR']);
+      renderAt('/');
+
+      expect(await screen.findByText('User activity page')).toBeInTheDocument();
+      expect(screen.queryByText('Assistant overlay')).not.toBeInTheDocument();
+    });
+
+    it('stays mounted for the other roles', async () => {
+      setUser(['ADMIN']);
+      renderAt('/');
+
+      expect(await screen.findByText('Overview page')).toBeInTheDocument();
+      expect(screen.getByText('Assistant overlay')).toBeInTheDocument();
     });
   });
 

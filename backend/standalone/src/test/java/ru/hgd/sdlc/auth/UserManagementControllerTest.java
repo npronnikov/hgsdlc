@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.auth;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -23,7 +24,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
@@ -39,7 +39,6 @@ import ru.hgd.sdlc.domain.auth.User;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 class UserManagementControllerTest {
     private static final String DEFAULT_TEAM_ID = "00000000-0000-0000-0000-000000000001";
 
@@ -317,13 +316,55 @@ class UserManagementControllerTest {
         mockMvc.perform(patch("/api/admin/users/{userId}", userId)
                         .header("Authorization", "Bearer " + admin)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("enabled", false))))
+                        .content(objectMapper.writeValueAsString(Map.of("enabled", false, "reason", "left the project"))))
                 .andExpect(status().isOk());
         mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + current))
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("username", username, "password", "replacement123"))))
                 .andExpect(status().isUnauthorized());
+    }
+
+    // причина блокировки — необязательный контекст из интерфейса: его читает только журнал действий,
+    // запрос без причины блокировку выполняет
+    @Test
+    void blockWithoutAReasonIsAccepted() throws Exception {
+        String admin = loginAs("admin", "admin");
+        String username = "reason." + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        UUID userId = createUser(admin, username);
+        String token = loginAs(username, "password123");
+
+        mockMvc.perform(patch("/api/admin/users/{userId}", userId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.enabled").value(false));
+        // блокировка действует сразу: выданный вход отозван
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+
+        // причина из одних пробелов и сохранение уже отключённой учётной записи — то же самое
+        mockMvc.perform(patch("/api/admin/users/{userId}", userId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"display_name\":\"Renamed While Blocked\",\"enabled\":false,\"reason\":\"   \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.display_name").value("Renamed While Blocked"))
+                .andExpect(jsonPath("$.data.enabled").value(false));
+    }
+
+    private JsonNode findUser(String token, String username) throws Exception {
+        JsonNode users = objectMapper.readTree(mockMvc.perform(get("/api/admin/users")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).path("data");
+        for (JsonNode user : users) {
+            if (username.equals(user.path("username").asText())) {
+                return user;
+            }
+        }
+        throw new AssertionError("no account " + username + " in the list");
     }
 
     private UUID createUser(String token, String username) throws Exception {

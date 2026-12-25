@@ -22,7 +22,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.context.annotation.Import;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MvcResult;
@@ -48,7 +47,6 @@ import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class LaunchProfileSearchIntegrationTest extends RuntimeIntegrationTestBase {
 

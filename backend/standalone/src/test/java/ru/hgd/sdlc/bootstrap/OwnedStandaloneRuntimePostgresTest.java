@@ -54,6 +54,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -86,7 +87,7 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
     private static final UUID VOLUME_ID = UUID.randomUUID();
 
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> POSTGRES = TestPostgres.migratedDatabase();
 
     @TempDir
     static Path volume;

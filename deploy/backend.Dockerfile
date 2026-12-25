@@ -17,6 +17,8 @@ COPY backend/modules/integrations/build.gradle.kts ./modules/integrations/
 COPY backend/modules/catalog/build.gradle.kts ./modules/catalog/
 COPY backend/modules/catalog/authoring/build.gradle.kts ./modules/catalog/authoring/
 COPY backend/modules/assistant/build.gradle.kts ./modules/assistant/
+COPY backend/modules/user-audit-api/build.gradle.kts ./modules/user-audit-api/
+COPY backend/modules/user-audit/build.gradle.kts ./modules/user-audit/
 COPY backend/database-schema/build.gradle.kts ./database-schema/
 COPY backend/runtime-composition/build.gradle.kts ./runtime-composition/
 COPY backend/event-stream/build.gradle.kts ./event-stream/
@@ -49,6 +51,8 @@ COPY backend/modules/integrations/src ./modules/integrations/src
 COPY backend/modules/catalog/src ./modules/catalog/src
 COPY backend/modules/catalog/authoring/src ./modules/catalog/authoring/src
 COPY backend/modules/assistant/src ./modules/assistant/src
+COPY backend/modules/user-audit-api/src ./modules/user-audit-api/src
+COPY backend/modules/user-audit/src ./modules/user-audit/src
 COPY backend/database-schema/src ./database-schema/src
 COPY backend/runtime-composition/src ./runtime-composition/src
 COPY backend/event-stream/src ./event-stream/src

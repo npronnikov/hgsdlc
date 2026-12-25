@@ -33,6 +33,7 @@ import ru.hgd.sdlc.application.authz.port.in.RunAccess;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.project.ProjectAuthorization;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
+import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestContextPort;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.RuntimeCompositionConfiguration;
@@ -45,6 +46,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -233,7 +235,7 @@ class ArchitectureTest {
     void assistantPersistenceIsPrivateToAssistant() {
         for (String repository : java.util.List.of("AssistantConversationRepository", "AssistantChatMessageRepository",
                 "AssistantProposalRepository", "AssistantConversationOwnerStore", "AssistantConversationCleanup")) {
-            noClasses().that().resideOutsideOfPackages(
+            noClasses().that(DescribedPredicate.not(journalReader())).and().resideOutsideOfPackages(
                             "ru.hgd.sdlc.application.assistant..",
                             "ru.hgd.sdlc.adapters.persistence.assistant..",
                             "ru.hgd.sdlc.bootstrap.assistant..")
@@ -252,21 +254,21 @@ class ArchitectureTest {
 
     @Test
     void projectRepositoriesArePrivateToProjects() {
-        noClasses().that().resideOutsideOfPackages(
+        noClasses().that(DescribedPredicate.not(journalReader())).and().resideOutsideOfPackages(
                         "ru.hgd.sdlc.application.project..",
                         "ru.hgd.sdlc.adapters.persistence.project..",
                         "ru.hgd.sdlc.bootstrap.projects..")
                 .should().dependOnClassesThat().haveFullyQualifiedName(
                         "ru.hgd.sdlc.application.project.port.out.ProjectRepository")
                 .check(CLASSES);
-        noClasses().that().resideOutsideOfPackages(
+        noClasses().that(DescribedPredicate.not(journalReader())).and().resideOutsideOfPackages(
                         "ru.hgd.sdlc.application.project..",
                         "ru.hgd.sdlc.adapters.persistence.project..",
                         "ru.hgd.sdlc.bootstrap.projects..")
                 .should().dependOnClassesThat().haveFullyQualifiedName(
                         "ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository")
                 .check(CLASSES);
-        noClasses().that().resideOutsideOfPackages(
+        noClasses().that(DescribedPredicate.not(journalReader())).and().resideOutsideOfPackages(
                         "ru.hgd.sdlc.application.project..",
                         "ru.hgd.sdlc.adapters.persistence.project..",
                         "ru.hgd.sdlc.bootstrap.projects..")
@@ -304,7 +306,7 @@ class ArchitectureTest {
                 "ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository",
                 "ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository",
                 "ru.hgd.sdlc.application.publication.port.out.PublicationRepository");
-        noClasses().that(outsideModules(Set.of(catalog, authoring)))
+        noClasses().that(outsideModules(Set.of(catalog, authoring)).and(DescribedPredicate.not(journalReader())))
                 .should().dependOnClassesThat(named("catalog repositories", repositories)).check(CLASSES);
         noClasses().that(outsideModules(Set.of(catalog)))
                 .should().dependOnClassesThat().resideInAnyPackage(
@@ -329,7 +331,7 @@ class ArchitectureTest {
                 "ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingPersistenceEntity",
                 "ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretPersistenceEntity");
         repositories.forEach(name -> assertTrue(CLASSES.contain(name), name));
-        noClasses().that(outsideModules(Set.of(integrations)))
+        noClasses().that(outsideModules(Set.of(integrations)).and(DescribedPredicate.not(journalReader())))
                 .should().dependOnClassesThat(named("integration persistence", repositories)).check(CLASSES);
     }
 
@@ -350,7 +352,7 @@ class ArchitectureTest {
                 "ru.hgd.sdlc.domain.webhook.OutboundHookEntity",
                 "ru.hgd.sdlc.domain.webhook.RunOutboundHookEntity",
                 "ru.hgd.sdlc.domain.webhook.OutboundHookRecordEntity");
-        noClasses().that(outsideModules(Set.of(notifications)))
+        noClasses().that(outsideModules(Set.of(notifications)).and(DescribedPredicate.not(journalReader())))
                 .should().dependOnClassesThat(named("notification persistence", privateTypes)).check(CLASSES);
         noClasses().that(outsideModules(Set.of(notifications)))
                 .should().dependOnClassesThat().resideInAPackage("ru.hgd.sdlc.adapters.persistence.webhook..")
@@ -366,7 +368,7 @@ class ArchitectureTest {
                 "ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository");
         noClasses().that(new DescribedPredicate<JavaClass>("API or physical process adapter") {
                     @Override public boolean test(JavaClass type) {
-                        return moduleOrigin(type).equals(api)
+                        return (moduleOrigin(type).equals(api) && !journalReader().test(type))
                                 || type.getName().startsWith("ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter")
                                 || type.getName().startsWith("ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager");
                     }
@@ -394,6 +396,290 @@ class ArchitectureTest {
         return new DescribedPredicate<>(description) {
             @Override public boolean test(JavaClass type) {
                 return names.contains(type.getName());
+            }
+        };
+    }
+
+    @Test
+    void journalReadsOwnersThroughPortsOnly() {
+        JOURNAL_READERS.forEach(name -> assertTrue(CLASSES.contain(name), name));
+        noClasses().that(journalReader())
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "ru.hgd.sdlc.adapters.persistence..", "ru.hgd.sdlc.adapters.plugin..")
+                .check(CLASSES);
+    }
+
+    /**
+     * Readers of the activity journal: to tell who acted they read the owners' repositories. The journal does
+     * not read the owners' persistence to name an object or project its change: an event carries only the facts
+     * of the request itself. Together with the composition they are the only classes outside an owner that may
+     * use its repository ports; {@link #journalReadsOwnersThroughPortsOnly()} keeps them on the ports.
+     */
+    private static final Set<String> JOURNAL_READERS = Set.of(
+            "ru.hgd.sdlc.adapters.rest.useractivity.UserActivityHttpInterceptor",
+            "ru.hgd.sdlc.adapters.rest.auth.LoginFailureAdvice",
+            "ru.hgd.sdlc.application.useractivity.service.DefaultUserActivityRecorder",
+            // признак повтора команды: идемпотентный совет контрольной плоскости читает квитанции, журнал читает только признак
+            "ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyAspect");
+
+    /**
+     * HTTP- и REST-адаптеры журнала принадлежат модулю журнала вместе с сервлетной обвязкой; в контрольной
+     * плоскости и общей сборке ролей остаётся только то, что её вызывает. Пакеты при этом неизменны,
+     * поэтому исключения по именам читателей журнала действуют, где бы класс ни лежал.
+     */
+    @Test
+    void journalHttpAdaptersBelongToTheJournalModule() {
+        String journal = moduleOrigin(CLASSES.get("ru.hgd.sdlc.application.useractivity.service.UserActivityWriter"));
+        String contracts = moduleOrigin(CLASSES.get("ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder"));
+        List<String> elsewhere = new ArrayList<>();
+        for (String name : JOURNAL_HTTP_ADAPTERS) {
+            String origin = moduleOrigin(CLASSES.get(name));
+            if (!journal.equals(origin)) {
+                elsewhere.add(name + " in " + origin);
+            }
+        }
+        if (!contracts.equals(moduleOrigin(CLASSES.get("ru.hgd.sdlc.adapters.http.useractivity.ActivityJournal")))) {
+            elsewhere.add("ActivityJournal outside the journal contracts");
+        }
+        assertTrue(elsewhere.isEmpty(), () -> "journal HTTP adapters outside the journal module: " + elsewhere);
+    }
+
+    /**
+     * Внутренние порты журнала — контракты между его же классами, бизнес-код их не знает: порт архива,
+     * приёмник событий, порты целостности, аренды работы и транзакции соединяют службы журнала с адаптерами
+     * его хранилища — в хранилище журнала пишет и читает он сам. Порт чтения {@code UserActivityRepository} внутренним не
+     * объявлен — им пользуются и проверки ролей.
+     */
+    private static final Set<String> JOURNAL_INTERNAL_PORTS = Set.of(
+            "ru.hgd.sdlc.application.useractivity.port.out.UserActivityArchivePort",
+            "ru.hgd.sdlc.application.useractivity.port.out.UserActivityEventSink",
+            "ru.hgd.sdlc.application.useractivity.port.out.UserActivityJobLease",
+            "ru.hgd.sdlc.application.useractivity.port.out.UserActivityStoreTransactions");
+
+    private static final List<String> JOURNAL_HTTP_ADAPTERS = List.of(
+            "ru.hgd.sdlc.adapters.rest.useractivity.ActivityDecisionBodyAdvice",
+            "ru.hgd.sdlc.adapters.rest.useractivity.ActivityReplays",
+            "ru.hgd.sdlc.adapters.rest.useractivity.ActivityRequestDetails", "ru.hgd.sdlc.adapters.rest.useractivity.ActivityRequestFacts",
+            "ru.hgd.sdlc.adapters.rest.useractivity.ActivitySearchFingerprint",
+            "ru.hgd.sdlc.adapters.rest.useractivity.UserActivityController", "ru.hgd.sdlc.adapters.rest.useractivity.UserActivityCsvWriter",
+            "ru.hgd.sdlc.adapters.rest.useractivity.UserActivityHttpInterceptor",
+            "ru.hgd.sdlc.adapters.rest.useractivity.UserActivityRestMapper",
+            "ru.hgd.sdlc.adapters.rest.useractivity.UserActivitySettingsController",
+            "ru.hgd.sdlc.adapters.http.useractivity.AccessDeniedRecorder", "ru.hgd.sdlc.adapters.http.useractivity.ActivityErrorCodes",
+            "ru.hgd.sdlc.adapters.http.useractivity.ActivityResponseFacts", "ru.hgd.sdlc.adapters.http.useractivity.ClientAddressResolver",
+            "ru.hgd.sdlc.adapters.http.useractivity.IpLiterals", "ru.hgd.sdlc.adapters.http.useractivity.RequestRejectedRecorder",
+            "ru.hgd.sdlc.adapters.http.useractivity.ServletRequestContextAdapter",
+            // след способа входа и разбор отказов декодера (AuthenticationTrace, JwtRejection, JwtRejections)
+            // теперь в shared-kernel: их оставляет и читает без журнала цепочка безопасности
+            "ru.hgd.sdlc.adapters.http.useractivity.UserActivityRoutes",
+            "ru.hgd.sdlc.adapters.http.auth.AuthEventCoalescer", "ru.hgd.sdlc.adapters.http.auth.AuthJournal",
+            "ru.hgd.sdlc.adapters.http.auth.CredentialFingerprint", "ru.hgd.sdlc.adapters.http.auth.CredentialIdentifier",
+            "ru.hgd.sdlc.adapters.http.auth.AuditorScopeFilter",
+            "ru.hgd.sdlc.adapters.http.useractivity.AppLogStreamAccessFilter",
+            "ru.hgd.sdlc.adapters.http.useractivity.ContainerRejectionJournalValve",
+            "ru.hgd.sdlc.bootstrap.UserActivitySecurityConfiguration", "ru.hgd.sdlc.bootstrap.UserActivityHttpConfiguration",
+            "ru.hgd.sdlc.bootstrap.UserActivityStoreConfig", "ru.hgd.sdlc.bootstrap.UserActivityRestConfiguration",
+            "ru.hgd.sdlc.adapters.rest.auth.LoginFailureJournal", "ru.hgd.sdlc.bootstrap.UserActivitySchedulerConfiguration",
+            "ru.hgd.sdlc.application.auth.oidc.DefaultOidcLoginJournal");
+
+    /** Читатель топика — отдельный процесс: его сборку знает только модуль журнала, ни одна роль его не импортирует. */
+    @Test
+    void kafkaReaderIsWiredOnlyInsideTheJournalModule() {
+        existing("ru.hgd.sdlc.bootstrap.JournalConsumerApplication");
+        Set<String> reader = Set.of("ru.hgd.sdlc.bootstrap.UserActivityKafkaConsumerConfig",
+                "ru.hgd.sdlc.adapters.kafka.UserActivityKafkaConsumer");
+        noClasses().that(outsideModules(journalModules()))
+                .should().dependOnClassesThat(insideTheList(reader))
+                .check(CLASSES);
+    }
+
+    /** Контрольная плоскость берёт из пакета REST-адаптеров журнала только открытые контракты (user-audit-api). */
+    @Test
+    void controlPlaneUsesOnlyJournalContractsOfTheRestAdapterPackage() {
+        String api = moduleOrigin(CLASSES.get(ApiApplication.class));
+        String contracts = moduleOrigin(existing("ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder"));
+        assertEquals(contracts, moduleOrigin(existing("ru.hgd.sdlc.adapters.rest.useractivity.ActivityStreamOutcome")));
+        List<String> violations = new ArrayList<>();
+        for (JavaClass type : CLASSES) {
+            if (!api.equals(moduleOrigin(type))) {
+                continue;
+            }
+            for (var dependency : type.getDirectDependenciesFromSelf()) {
+                String target = dependency.getTargetClass().getName();
+                if (target.startsWith("ru.hgd.sdlc.adapters.rest.useractivity.")
+                        && !contracts.equals(moduleOrigin(CLASSES.get(target)))) {
+                    violations.add(type.getName() + " -> " + target);
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(), () -> "control plane imports the journal implementation: " + violations);
+    }
+
+    /**
+     * Внутренние порты журнала не покидают его модули.
+     */
+    @Test
+    void journalInternalPortsStayInsideTheJournalModules() {
+        Set<String> journal = journalModules();
+        for (String port : JOURNAL_INTERNAL_PORTS) {
+            JavaClass contract = existing(port);
+            // правило не пусто: портом пользуются, и именно классы журнала
+            assertTrue(CLASSES.stream().anyMatch(insideModules(journal).and(dependsOn(contract))),
+                    () -> port + " is used by no class of the journal modules");
+        }
+        noClasses().that(outsideModules(journal))
+                .should().dependOnClassesThat(insideTheList(JOURNAL_INTERNAL_PORTS))
+                .check(CLASSES);
+    }
+
+    /**
+     * Журнал захватывает действия только механизмами Spring MVC (перехватчик, советы тела и ответа, фильтры)
+     * и не обёртывает вызов контроллера: среди его HTTP- и REST-адаптеров нет аспекта и зависимостей от AspectJ.
+     */
+    @Test
+    void journalHttpAdaptersAreNotAspects() {
+        assertTrue(CLASSES.contain("ru.hgd.sdlc.adapters.rest.useractivity.UserActivityHttpInterceptor"));
+        noClasses().that().resideInAnyPackage("ru.hgd.sdlc.adapters.rest.useractivity..",
+                "ru.hgd.sdlc.adapters.http.useractivity..")
+                .should().beAnnotatedWith("org.aspectj.lang.annotation.Aspect")
+                .orShould().dependOnClassesThat().resideInAnyPackage("org.aspectj..")
+                .check(CLASSES);
+    }
+
+    /** Модули журнала действий: реализация и её открытые контракты — два артефакта с общими именами пакетов. */
+    private static Set<String> journalModules() {
+        Set<String> journal = Set.of(
+                moduleOrigin(existing("ru.hgd.sdlc.application.useractivity.service.UserActivityWriter")),
+                moduleOrigin(existing("ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder")));
+        // два разных артефакта: совпавшие происхождения сделали бы правило слепым к одному из модулей
+        assertEquals(2, journal.size());
+        return journal;
+    }
+
+    /** Класс входит в модули журнала — в реализацию или в её открытые контракты. */
+    private static DescribedPredicate<JavaClass> insideModules(Set<String> origins) {
+        return new DescribedPredicate<>("classes of the journal modules") {
+            @Override public boolean test(JavaClass type) {
+                return origins.contains(moduleOrigin(type));
+            }
+        };
+    }
+
+    /** Класс зависит от данного типа — от него самого или от класса, в него вложенного. */
+    private static DescribedPredicate<JavaClass> dependsOn(JavaClass target) {
+        Set<String> names = Set.of(target.getName());
+        return new DescribedPredicate<>("classes that depend on " + target.getName()) {
+            @Override public boolean test(JavaClass type) {
+                return type.getDirectDependenciesFromSelf().stream()
+                        .anyMatch(dependency -> insideTheList(names).test(dependency.getTargetClass()));
+            }
+        };
+    }
+
+
+    /**
+     * Транзакционные сервисы не знают журнала действий: аудит ради журнала в транзакции домена не пишется,
+     * журнал пишут явные точки подключения контрольной плоскости. Правило без исключений и по всем модулям:
+     * транзакционному сервису не нужен ни один из пакетов журнала.
+     */
+    @Test
+    void transactionServicesDoNotKnowTheJournal() {
+        List<String> services = CLASSES.stream().filter(transactionService()).map(JavaClass::getName).toList();
+        // правило проверяет не пустоту и не один модуль: транзакционные сервисы есть и в оркестрации, и в каталоге
+        assertTrue(services.containsAll(List.of(
+                "ru.hgd.sdlc.application.execution.GateTxService",
+                "ru.hgd.sdlc.application.execution.NodeExecutionTxService",
+                "ru.hgd.sdlc.application.publication.PublicationTxService")),
+                () -> "transaction services are not found: " + services);
+        noClasses().that(transactionService())
+                .should().dependOnClassesThat(journalContract())
+                .check(CLASSES);
+    }
+
+    /**
+     * Классы обоих артефактов оркестрации не знают журнала действий: шедулер и службы запуска журнал не
+     * пишут, их итоги журнал узнаёт на уровне HTTP. Правило без исключений; проверка не пуста — классы
+     * есть в каждом из двух артефактов.
+     */
+    @Test
+    void orchestrationDoesNotKnowTheJournal() {
+        Set<String> artifacts = orchestrationArtifacts();
+        for (String artifact : artifacts) {
+            assertTrue(CLASSES.stream().anyMatch(inArtifacts(Set.of(artifact))),
+                    () -> "no classes of the orchestration artifact " + artifact);
+        }
+        noClasses().that(inArtifacts(artifacts))
+                .should().dependOnClassesThat(journalContract())
+                .check(CLASSES);
+    }
+
+    /**
+     * Артефакты оркестрации — модуль и его артефакт выполнения. Пакет {@code ru.hgd.sdlc.application.execution}
+     * у них общий, поэтому модуль узнаётся по происхождению класса, а не по пакету.
+     */
+    private static Set<String> orchestrationArtifacts() {
+        Set<String> artifacts = Set.of(
+                moduleOrigin(existing("ru.hgd.sdlc.application.execution.GateTxService")),
+                moduleOrigin(existing("ru.hgd.sdlc.application.execution.NodeExecutionTxService")));
+        // два разных артефакта: совпавшие происхождения сделали бы правила слепыми к одному из модулей
+        assertEquals(2, artifacts.size());
+        return artifacts;
+    }
+
+    /** Класс main-кода по имени: отсутствующее имя делает правило пустым, поэтому проверка на нём и останавливается. */
+    private static JavaClass existing(String name) {
+        assertTrue(CLASSES.contain(name), name);
+        return CLASSES.get(name);
+    }
+
+
+    private static DescribedPredicate<JavaClass> inArtifacts(Set<String> artifacts) {
+        return new DescribedPredicate<>("classes of the orchestration artifacts") {
+            @Override public boolean test(JavaClass type) {
+                return artifacts.contains(moduleOrigin(type));
+            }
+        };
+    }
+
+    /** Транзакционный сервис: само имя класса или имя класса, в который он вложен, оканчивается на {@code TxService}. */
+    private static DescribedPredicate<JavaClass> transactionService() {
+        return new DescribedPredicate<>("transaction service") {
+            @Override public boolean test(JavaClass type) {
+                String name = type.getName();
+                return type.getPackageName().startsWith("ru.hgd.sdlc.application.")
+                        && Arrays.stream(name.split("\\$", -1)).anyMatch(part -> part.endsWith("TxService"));
+            }
+        };
+    }
+
+    /** Контракты журнала действий и его HTTP- и REST-адаптеры. */
+    private static DescribedPredicate<JavaClass> journalContract() {
+        return new DescribedPredicate<>("activity journal") {
+            @Override public boolean test(JavaClass type) {
+                String name = type.getName();
+                return name.startsWith("ru.hgd.sdlc.application.useractivity.")
+                        || name.startsWith("ru.hgd.sdlc.adapters.http.useractivity.")
+                        || name.startsWith("ru.hgd.sdlc.adapters.rest.useractivity.");
+            }
+        };
+    }
+
+    /** Класс входит в список сам или тем классом верхнего уровня, в который вложен. */
+    private static DescribedPredicate<JavaClass> insideTheList(Set<String> names) {
+        return new DescribedPredicate<>("listed classes") {
+            @Override public boolean test(JavaClass type) {
+                String name = type.getName();
+                int nested = name.indexOf('$');
+                return names.contains(nested < 0 ? name : name.substring(0, nested));
+            }
+        };
+    }
+
+    private static DescribedPredicate<JavaClass> journalReader() {
+        return new DescribedPredicate<>("activity journal reader") {
+            @Override public boolean test(JavaClass type) {
+                String name = type.getName();
+                return JOURNAL_READERS.stream().anyMatch(reader -> name.equals(reader) || name.startsWith(reader + "$"));
             }
         };
     }
@@ -470,7 +756,7 @@ class ArchitectureTest {
         assertTrue(entitiesByOrigin.size() > 1);
         entitiesByOrigin.forEach((origin, managedTypes) -> {
             Set<String> ownerArtifacts = origin.equals(orchestration) ? Set.of(origin, execution) : Set.of(origin);
-            noClasses().that(outsideModules(ownerArtifacts))
+            noClasses().that(outsideModules(ownerArtifacts).and(DescribedPredicate.not(journalReader())))
                     .should().dependOnClassesThat(named("entities owned by " + origin, managedTypes))
                     .check(CLASSES);
         });
@@ -497,7 +783,8 @@ class ArchitectureTest {
             noClasses().that(new DescribedPredicate<JavaClass>("outside the owner and role composition") {
                         @Override public boolean test(JavaClass type) {
                             return !ownerArtifacts.contains(moduleOrigin(type))
-                                    && !type.getPackageName().startsWith("ru.hgd.sdlc.bootstrap");
+                                    && !type.getPackageName().startsWith("ru.hgd.sdlc.bootstrap")
+                                    && !journalReader().test(type);
                         }
                     })
                     .should().dependOnClassesThat(named("repository ports owned by " + origin, repositoryPorts))
@@ -542,7 +829,7 @@ class ArchitectureTest {
 
     @Test
     void identityPersistenceIsPrivateToIdentity() {
-        noClasses().that().resideOutsideOfPackages(
+        noClasses().that(DescribedPredicate.not(journalReader())).and().resideOutsideOfPackages(
                         "ru.hgd.sdlc.application.auth..",
                         "ru.hgd.sdlc.application.team..",
                         "ru.hgd.sdlc.adapters.persistence.auth..",

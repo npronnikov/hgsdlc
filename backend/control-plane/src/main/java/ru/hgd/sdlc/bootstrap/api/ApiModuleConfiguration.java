@@ -4,6 +4,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
 import ru.hgd.sdlc.adapters.rest.StrayAsyncDispatchInterceptor;
+import ru.hgd.sdlc.adapters.rest.auth.LoginFailureAdvice;
 import ru.hgd.sdlc.adapters.rest.external.ExternalRuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunScheduleController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunScheduleRestMapper;
@@ -33,9 +34,16 @@ import ru.hgd.sdlc.bootstrap.ApiRuntimeSettingsConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiSchedulerDomainConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiServerStateConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerDrainConfiguration;
+import ru.hgd.sdlc.bootstrap.AuditStoreConfiguration;
+import ru.hgd.sdlc.bootstrap.UserActivityConfiguration;
+import ru.hgd.sdlc.bootstrap.UserActivityHttpConfiguration;
+import ru.hgd.sdlc.bootstrap.UserActivityPersistenceConfiguration;
+import ru.hgd.sdlc.bootstrap.UserActivitySecurityConfiguration;
+import ru.hgd.sdlc.bootstrap.UserActivityStoreConfig;
 import ru.hgd.sdlc.bootstrap.OwnedRunAdmissionConfiguration;
 import ru.hgd.sdlc.bootstrap.RoleRunScheduleConfiguration;
 import ru.hgd.sdlc.bootstrap.RunCreationConfiguration;
+import ru.hgd.sdlc.bootstrap.UserActivityRestConfiguration;
 import ru.hgd.sdlc.bootstrap.WebMvcConfig;
 import ru.hgd.sdlc.bootstrap.analytics.AnalyticsMetricConfiguration;
 import ru.hgd.sdlc.eventstream.EventStreamConfiguration;
@@ -57,7 +65,12 @@ import ru.hgd.sdlc.scheduler.SchedulerRuntimeConfiguration;
         AnalyticsMetricConfiguration.class, ApiDashboardConfiguration.class, ApiServerStateConfiguration.class,
         ApiObservabilityConfiguration.class, HealthController.class, AppVersionController.class, AppVersionService.class,
         RoleRunScheduleConfiguration.class, RunScheduleViews.class, RunScheduleController.class, RunScheduleRestMapper.class,
-        SchedulerRuntimeConfiguration.class, ApiSchedulerDomainConfiguration.class, EventStreamConfiguration.class
+        SchedulerRuntimeConfiguration.class, ApiSchedulerDomainConfiguration.class, EventStreamConfiguration.class,
+        UserActivityRestConfiguration.class, LoginFailureAdvice.class,
+        // Журнал действий: подключение к его базе, сторона записи, хранилище, контекст запроса и фильтры
+        // в цепочке безопасности. Импортирует только сборка API: у worker журнала в класспасе нет
+        AuditStoreConfiguration.class, UserActivityConfiguration.class, UserActivityPersistenceConfiguration.class,
+        UserActivityStoreConfig.class, UserActivitySecurityConfiguration.class, UserActivityHttpConfiguration.class
 })
 public class ApiModuleConfiguration {
 }

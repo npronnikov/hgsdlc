@@ -225,3 +225,40 @@ export function toRussianError(raw: unknown, fallback: string = i18n.t(DEFAULT_F
   // A known error can include a path with Cyrillic characters.
   return /[\u0400-\u04FF]/.test(text) ? text : fallback;
 }
+
+function messageOf(error: unknown): string {
+  if (typeof error === 'string') return error.trim();
+  if (error && typeof error === 'object' && 'message' in error) {
+    return String((error as { message?: unknown }).message ?? '').trim();
+  }
+  return '';
+}
+
+/**
+ * Коды отказа сервера, у которых есть своя фраза в интерфейсе: текст сервера к ним —
+ * английский и технический, а отказ видит человек в русском или английском интерфейсе.
+ */
+const KNOWN_ERROR_CODES: Readonly<Record<string, string>> = {
+  audit_journal_unavailable: 'errors.auditJournalUnavailable',
+};
+
+/** Фраза известного кода отказа; у кода без своей фразы — пусто. */
+export function knownErrorText(code: string | undefined): string {
+  const key = code ? KNOWN_ERROR_CODES[code] : undefined;
+  return key ? i18n.t(key) : '';
+}
+
+
+/** Код отказа из конверта { status:'error', error:{ code } }: у ApiRequestError — его поле, у текста «код: текст» — начало. */
+export function apiErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === 'string' && code !== '') return code;
+  return /^([a-z][a-z0-9_]+): /.exec(messageOf(error))?.[1];
+}
+
+/** Текст ошибки сервера без кода в начале («код: текст» → «текст»): код рядом уже назван. */
+export function serverErrorDetail(error: unknown, code: string): string {
+  const message = messageOf(error);
+  return message.startsWith(`${code}: `) ? message.slice(code.length + 2) : message;
+}

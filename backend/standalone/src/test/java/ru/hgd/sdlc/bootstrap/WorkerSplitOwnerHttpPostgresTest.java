@@ -55,6 +55,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.execution.service.WorkerWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthCommandUseCase;
@@ -105,6 +106,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import ru.hgd.sdlc.eventstream.RunEventFeed;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -129,7 +131,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     private static final String OWNER_FILE = "main/owner.txt";
 
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> POSTGRES = TestPostgres.migratedDatabase();
 
     static boolean hasProcessSupervisor() {
         return OS.MAC.isCurrentOs() || Files.isExecutable(supervisorPath());
@@ -553,7 +555,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                         "http://127.0.0.1:" + unresponsive.getLocalPort(), identity.workerId());
                 routes.refresh();
                 purgeOldRun(token, second);
-                await().atMost(Duration.ofSeconds(140)).untilAsserted(() ->
+                localCleanupPoll(worker);
+                await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
                         assertThat(cleanupError(second)).contains("writers"));
             }
         }
@@ -631,6 +634,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                             SELECT count(*) FROM workspace_cleanup_jobs WHERE worker_id=? AND target_kind='RUN' AND target_key=?
                             """, Integer.class, first.identity().workerId(), firstRun.toString())).isOne();
 
+                    localCleanupPoll(second);
                     assertWorkerLocalCleanup(secondRun, secondPath, second.root());
                     try (var replacement = startWorker(first.identity().workerId(), first.root(), firstVolumeId, false)) {
                         assertThat(replacement.identity().incarnationId()).isNotEqualTo(first.identity().incarnationId());
@@ -688,6 +692,14 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         return jdbcTemplate.queryForObject("""
                 SELECT last_error FROM workspace_cleanup_jobs WHERE target_kind='RUN' AND target_key=?
                 """, String.class, run.toString());
+    }
+
+    /**
+     * Один опрос очереди очистки тем же входом, которым его вызывает таймер: интервал опроса фиксирован
+     * (120 с, см. {@code settingsUpdateLeavesTheWorkerCleanupPollAtFixedDelay}), и ждать его в сценарии нечего.
+     */
+    private static void localCleanupPoll(WorkerNode worker) {
+        worker.context().getBean(WorkerWorkspaceCleanupJob.class).scheduled();
     }
 
     @Test

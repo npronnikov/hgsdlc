@@ -77,6 +77,7 @@ import ru.hgd.sdlc.application.scheduling.WorkerSchedulerReceiver;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsSnapshotReader;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.scheduler.SchedulerEngine;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import javax.sql.DataSource;
 import java.nio.file.Files;
@@ -95,7 +96,7 @@ import static org.mockito.Mockito.mock;
 @EnabledIfEnvironmentVariable(named = "HGSDLC_CAPTURE_ROLE_INVENTORY", matches = "true")
 class RoleCompositionInventoryTest {
     @Container
-    static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> DATABASE = TestPostgres.migratedDatabase();
 
     @TempDir
     Path temp;
@@ -153,6 +154,7 @@ class RoleCompositionInventoryTest {
             assertThat(context.getType(admissionDefinition.getFactoryBeanName())).isEqualTo(RuntimeStartupConfiguration.class);
             assertThat(context.getBeansOfType(DataSource.class)).containsOnlyKeys("dataSource");
             assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");
+            // журнал действий — вне persistence unit платформы: свои строки он читает и пишет через JDBC (AuditStore)
             assertThat(context.getBean(EntityManagerFactory.class).getMetamodel().getEntities()).hasSize(51);
             assertThat(context.getBeansOfType(PlatformTransactionManager.class)).containsOnlyKeys("transactionManager");
             assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(50)

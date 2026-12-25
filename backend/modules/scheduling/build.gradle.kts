@@ -13,6 +13,8 @@ dependencies {
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
     testImplementation(project(":database-schema"))
+    // Общая PostgreSQL для Docker-тестов (TestPostgres): один контейнер на JVM, база класса — из шаблона
+    testImplementation(testFixtures(project(":database-schema")))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-jdbc")
     testImplementation("org.liquibase:liquibase-core")

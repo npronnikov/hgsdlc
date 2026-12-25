@@ -45,7 +45,6 @@ import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.annotation.DirtiesContext;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -96,7 +95,6 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     private static final String ORIGINAL_FORM = "{\"kind\":\"human-form\",\"fields\":["

@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   canEditSettings,
+  canManageUsers,
   getMonacoThemeName,
   canEditMcpSettings,
   useAuth,
@@ -25,6 +26,8 @@ import { ApiKeysSection } from './ApiKeysSection';
 import { useWorkerSelection } from '../hooks/useWorkerSelection';
 import { WorkerDetails } from './WorkerDetails';
 import { WorkersTable } from './WorkersTable';
+import { UserActivitySettingsSection } from './UserActivitySettingsSection';
+import { SettingSection } from './SettingSection';
 import { CatalogSettingsSection } from './CatalogSettingsSection';
 import { GitSettingsSection } from './GitSettingsSection';
 import { McpServersSection } from './McpServersSection';
@@ -37,11 +40,16 @@ const { Text } = Typography;
 
 export function SettingsPage(): JSX.Element {
   const { t } = useTranslation();
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedSection = searchParams.get('section');
-  const sectionMeta = SETTINGS_SECTIONS.find(({ key }) => key === requestedSection) ?? SETTINGS_SECTIONS[0];
+  // Настройки журнала действий — только администратор: остальным раздел закрыт и в API.
+  // Раздел берётся по доступному списку, а не по запрошенному: иначе раздел видно тем, кому он закрыт.
+  const sections = canManageUsers(user)
+    ? SETTINGS_SECTIONS
+    : SETTINGS_SECTIONS.filter(({ key }) => key !== 'user-activity');
+  const sectionMeta = sections.find(({ key }) => key === requestedSection) ?? sections[0];
   const activeSection = sectionMeta.key;
-  const { user } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const [form] = Form.useForm<SettingsFormValues>();
@@ -145,7 +153,7 @@ export function SettingsPage(): JSX.Element {
 
       <div className={`settings-body${showWorkers ? ' settings-workers' : showObservability ? ' settings-observability' : ''}`}>
         <nav className="settings-subnav">
-          {SETTINGS_SECTIONS.map(({ key, titleKey }) => (
+          {sections.map(({ key, titleKey }) => (
             <button
               type="button"
               key={key}
@@ -237,6 +245,12 @@ export function SettingsPage(): JSX.Element {
           )}
 
           {activeSection === 'background-jobs' && <SystemJobsSection />}
+
+          {!loading && activeSection === 'user-activity' && (
+            <SettingSection title={t('settingsPage.userActivitySectionTitle')} desc={t('settingsPage.userActivityToggleHint')}>
+              <UserActivitySettingsSection />
+            </SettingSection>
+          )}
 
           {!loading && activeSection === 'cleanup-metrics' && (
             <ServerStateSection mode="settings" readOnly={isReadOnlySettings} />

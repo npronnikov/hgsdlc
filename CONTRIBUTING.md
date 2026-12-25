@@ -198,6 +198,7 @@ Backend:
 ```bash
 cd backend
 ./gradlew test
+./gradlew postgresTest  # tests that start a PostgreSQL container; needs Docker
 ./gradlew build
 ```
 
@@ -232,7 +233,10 @@ normally require new tests, but all commands and examples must be verified.
 If a change modifies the database schema:
 
 - add a new Liquibase migration under
-  `backend/database-schema/src/main/resources/db/changelog/`;
+  `backend/database-schema/src/main/resources/db/changelog/`
+  (tables of the activity journal are the exception: their changelog is
+  `backend/modules/user-audit/src/main/resources/db/changelog/audit/`,
+  registered in `db.changelog-audit.yaml`);
 - choose a filename number that is unused in the target branch;
 - register it in `db.changelog-master.yaml`;
 - do not rewrite a migration that may already have been applied;

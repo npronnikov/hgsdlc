@@ -12,7 +12,6 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.annotation.DirtiesContext;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
@@ -48,7 +47,6 @@ import static org.mockito.Mockito.reset;
 @org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
     @Autowired GateReviewCommentService service;

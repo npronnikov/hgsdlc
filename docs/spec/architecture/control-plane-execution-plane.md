@@ -26,6 +26,7 @@ last_updated: 2026-12-20
 | `:event-stream` | Авторизованная доставка Run и Assistant событий, bounded fan-out и snapshot/reconnect через SSE |
 | `:modules:configuration`, `:modules:runtime-settings` | Техническое хранилище system_settings, типизированные настройки и адаптеры чтения/команд |
 | `:shared-kernel`, `:modules:http-streaming` | Общие технические примитивы и транспорт SSE |
+| `:modules:user-audit-api`, `:modules:user-audit` | Журнал действий: контракты и фабрики записей для точек подключения; реализация целиком, включая HTTP-адаптеры, сервлетную обвязку, запись и чтение через JDBC по собственному подключению и собственный changelog `db/changelog/audit/` в ресурсах модуля |
 | `:database-schema`, `:runtime-composition` | Единый Liquibase master, общая ролевая Spring-конфигурация и междоменные адаптеры |
 
 ## Spring-композиция ролей
@@ -114,7 +115,7 @@ Run Console и Flow Debugger используют общую авторизов�
 
 ## Эксплуатация
 
-- API и Standalone выполняют Liquibase через `:database-schema`. Split Worker проверяет готовность схемы перед стартом. Контрольные суммы одной истории проверяются в JAR всех ролей.
+- API и Standalone выполняют Liquibase через `:database-schema`. Схему `audit` журнала действий ведёт отдельный changelog модуля `:modules:user-audit` (`db/changelog/audit/` в ресурсах этого модуля, не в `:database-schema`); его запускает `AuditStoreConfiguration`. Split Worker проверяет готовность схемы перед стартом. Контрольные суммы одной истории проверяются в JAR всех ролей.
 - Worker применяет локальные DB-транзакции со своей PostgreSQL-ролью. [SQL grants](../../../deploy/k8s/worker-postgres.sql) ограничивают доступ к календарю, authoring, identity commands, отчётам, планированию и локальным DML. Обязательные row locks и fencing сохраняются.
 - Перед обновлением до расширенного SSE отключите `run_events_enabled`. Примените миграцию через API, заново выдайте права Worker на `run_read_revisions.read_state_json` штатным скриптом и обновите все API, Worker и frontend. Включайте SSE после готовности всего комплекта. Если поток выключен, клиент повторно проверяет доступность примерно через 60 секунд.
 - При обновлении разделённых ролей приостановить старые бизнес-таймеры, остановить прежних Worker, применить миграции через API, выдать новые grants и поднять новые Worker. После readiness включить Scheduler в Control Plane. Подробности перехода и отката зафиксированы в [плане Scheduling](../../superpowers/plans/2026-12-17-scheduler-module/plan.md).

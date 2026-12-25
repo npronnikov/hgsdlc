@@ -82,6 +82,34 @@ kubectl --context "$ctx" -n "$ns" port-forward svc/frontend 18081:80
 
 С активным port-forward открыть `http://127.0.0.1:18081/` или проверить прокси командой `curl --fail http://127.0.0.1:18081/api/auth/config`.
 
+## Журнал действий
+
+Журнал действий (`docs/user-guide/operations/activity-journal.md`) настроен в манифесте роли API. Роль worker его не пишет: манифест воркера не получает ни одной переменной журнала и прав на схему `audit`. Таблица перечисляет все переменные журнала манифеста [roles/api.yaml](roles/api.yaml), и только их:
+
+| Переменная | Где | Значение |
+|---|---|---|
+| `USER_AUDIT_ARCHIVE_DIR` | API, только с компонентом `audit-archive` | `/var/lib/hgsdlc/audit-archive` — архивные пакеты на PVC `audit-archive` (см. ниже); без компонента переменная не задана. Очистку ведёт только роль API |
+| `USER_AUDIT_TRUSTED_PROXIES` | API | ключ `audit-trusted-proxies` configMap `split-runtime`, `optional: true` — адреса или CIDR обратных прокси (ingress-контроллера), чьему `X-Forwarded-For` доверяет журнал; без него в журнал идёт адрес самого прокси. Диапазон у каждого кластера свой, поэтому умолчания нет |
+| `USER_AUDIT_PURGE_WITHOUT_ARCHIVE` | API | ключ `audit-purge-without-archive` configMap `split-runtime`, `optional: true` — `true` разрешает с профилем `prod` удалять истёкшие строки без архивной копии; без него строки остаются, а очистка пишет предупреждение `user_activity_purge_blocked` |
+| `USER_AUDIT_ALLOW_EMPTY_MANDATORY_CATEGORIES` | API | ключ `audit-allow-empty-mandatory-categories` configMap `split-runtime`, `optional: true` — `true` принимает пустой список обязательных категорий; без него экземпляр с таким списком под `prod` не стартует |
+| `USER_AUDIT_DB_URL` | API | ключ `audit-db-url` configMap `split-runtime`, `optional: true`; без него журнал живёт в базе платформы, в схеме `audit` |
+| `USER_AUDIT_DB_USERNAME`, `USER_AUDIT_DB_PASSWORD` | API | ключи `username`, `password` Secret `hgsdlc-audit-postgres`, `optional: true`; пустые учётные данные берутся от базы платформы |
+| `USER_AUDIT_DB_MAINTENANCE_URL` | API | ключ `audit-db-maintenance-url` configMap `split-runtime`, `optional: true` — адрес базы, к которой подключается роль очистки журнала |
+| `USER_AUDIT_DB_MAINTENANCE_USERNAME`, `USER_AUDIT_DB_MAINTENANCE_PASSWORD` | API | ключи `maintenance-username`, `maintenance-password` Secret `hgsdlc-audit-postgres`, `optional: true` — учётная запись роли очистки, которой дано удалять строки журнала (у роли приложения права удалять нет) |
+| `USER_AUDIT_STATE_DIR` | API | `/var/lib/hgsdlc/user-activity-state` — каталог состояния доставки журнала (метка потерянных после сбоя событий) на `emptyDir`, который переживает перезапуск контейнера внутри Pod, но не пересоздание Pod |
+
+Пределы пула и запросов базы журнала (`USER_AUDIT_DB_POOL_MAX_SIZE`, `USER_AUDIT_DB_CONNECTION_TIMEOUT_MS`, `USER_AUDIT_DB_QUERY_TIMEOUT_MS`, `USER_AUDIT_DB_READ_TIMEOUT_MS`, `USER_AUDIT_DB_MAINTENANCE_TIMEOUT_MS`) и `USER_AUDIT_DB_DRIVER_CLASS_NAME` манифесты не передают: действуют значения приложения по умолчанию.
+
+Роль очистки журнала — необязательная отдельная учётная запись: логин создаёт владелец базы, права ей выдаёт `deploy/sql/audit-schema-grants.sql` (запуск с `-v maintenance_user=<роль очистки>`). Три ключа `audit-db-maintenance-url`, `maintenance-username`, `maintenance-password` задаются вместе. Без них очистка идёт подключением приложения: от владельца базы удаление разрешено, а отдельной роли приложения база его отказывает, и строки остаются. При старте API проверяет права роли очистки и пишет недостающее в журнал приложения (`user_activity_purge_role_not_ready`).
+
+Очистка строк — задача планировщика Control Plane: её выполняет только роль API, поэтому с профилем `prod` удаление без архива требует либо архива у роли API, либо явного `audit-purge-without-archive=true`. По умолчанию комплект архива у роли API не задаёт, и истёкшие строки остаются (в журнале приложения — `user_activity_purge_blocked` с `reason=no_archive`).
+
+Архив у роли API подключается компонентом [audit-archive](audit-archive/): он создаёт PVC `audit-archive` (класс `hgsdlc-local-retain`, `ReadWriteOnce`, 8Gi — замените класс и размер под кластер в [pvc.yaml](audit-archive/pvc.yaml)), подключает его к Pod API в `/var/lib/hgsdlc/audit-archive`, задаёт `USER_AUDIT_ARCHIVE_DIR` и ставит `replicas: 1` у `hgsdlc-api`: том `ReadWriteOnce` нельзя подключить к двум Pod одновременно. Чтобы включить архив, добавьте в `kustomization.yaml` комплекта строку `components: [audit-archive]` (для комплекта, собирающего роли из `deploy/k8s-split/roles`, — путь к этому каталогу) и примените комплект; без этой строки манифесты ролей не ссылаются на PVC `audit-archive`, и комплект без него стартует как прежде. Два Pod API с одним томом требуют класса хранения с `ReadWriteMany`: в этом случае уберите `replicas: 1` из [api.yaml](audit-archive/api.yaml).
+
+Пакет архива — записи контракта событий; опись рядом (формат `sha256sum`) несёт сумму SHA-256 содержимого, и та же сумма названа в событии `journal.archived`. Каталог, который есть, но не принимает запись, архивом не считается: `audit.policy.applied` называет `archive_enabled: false` с `archive_unavailable_reason`, а очистка под `prod` блокируется с `reason=archive_unavailable`.
+
+База журнала — своё подключение, отдельное от подключений платформы. С отдельной базой журнала права на неё выдаются отдельно: роли приложения — `deploy/sql/audit-schema-grants.sql` на этой базе, роли очистки — тот же запуск с `-v maintenance_user=<роль очистки>`. Задайте `audit-db-url` (и при необходимости секрет с учётными данными), чтобы вынести журнал в отдельную физическую базу; схему в ней ведёт changelog журнала (`db/changelog/audit/`) — на экземпляре с включённым Liquibase, от владельца этой базы (см. [База журнала](../../docs/user-guide/operations/activity-journal.md#база-журнала)).
+
 ## Наблюдение
 
 ```sh

@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.adapters.rest.StrayAsyncDispatchInterceptor;
 import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyInterceptor;
+import ru.hgd.sdlc.application.auth.port.in.ApiKeyAuthentication;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
@@ -23,7 +24,7 @@ import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.time.Instant;
-import java.util.Optional;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -58,6 +59,14 @@ class OidcEnabledSecurityTest {
     @MockBean
     private OidcUserResolver oidcUserResolver;
 
+    @MockBean
+    private org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder;
+
+    @MockBean
+    private ru.hgd.sdlc.adapters.http.auth.ProviderLoginJournal loginJournal;
+
+    private static final String TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzZXNzaW9uLXVzZXIifQ.c2lnbmF0dXJl";
+
     private final MockMvc mockMvc;
 
     @Autowired
@@ -71,7 +80,7 @@ class OidcEnabledSecurityTest {
     // всем CLI/external-адаптерам.
     @Test
     void apiKeyRequestPassesWhenOidcEnabled() throws Exception {
-        given(apiKeyQueryUseCase.authenticateApiKey(anyString())).willReturn(Optional.of(apiKey()));
+        given(apiKeyQueryUseCase.checkApiKey(anyString())).willReturn(ApiKeyAuthentication.authenticated(apiKey()));
         mockMvc.perform(get("/api/external/v1/echo").header("Authorization", "ApiKey hgd_test"))
                 .andExpect(status().isOk())
                 .andExpect(content().string("echo"));
@@ -79,7 +88,8 @@ class OidcEnabledSecurityTest {
 
     @Test
     void invalidApiKeyStillRejectedWhenOidcEnabled() throws Exception {
-        given(apiKeyQueryUseCase.authenticateApiKey(anyString())).willReturn(Optional.empty());
+        given(apiKeyQueryUseCase.checkApiKey(anyString()))
+                .willReturn(ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.UNKNOWN));
         mockMvc.perform(get("/api/external/v1/echo").header("Authorization", "ApiKey hgd_bad"))
                 .andExpect(status().isUnauthorized());
     }
@@ -88,7 +98,8 @@ class OidcEnabledSecurityTest {
     // и должна аутентифицироваться, как и без OIDC.
     @Test
     void opaqueBearerSessionPassesWhenOidcEnabled() throws Exception {
-        given(authQueryUseCase.authenticate(anyString())).willReturn(sessionUser());
+        given(authQueryUseCase.authenticateSession(anyString()))
+                .willReturn(new AuthQueryUseCase.AuthenticatedSession(sessionUser(), null));
         mockMvc.perform(get("/api/protected").header("Authorization", "Bearer 4e1e8654-3805-4397-b88d-dc250a894dbf"))
                 .andExpect(status().isOk())
                 .andExpect(content().string("protected"));
@@ -104,9 +115,45 @@ class OidcEnabledSecurityTest {
                 .enabled(false)
                 .createdAt(Instant.now())
                 .build();
-        given(authQueryUseCase.authenticate(anyString())).willReturn(disabled);
+        given(authQueryUseCase.authenticateSession(anyString()))
+                .willReturn(new AuthQueryUseCase.AuthenticatedSession(disabled, null));
         mockMvc.perform(get("/api/protected").header("Authorization", "Bearer 4e1e8654-3805-4397-b88d-dc250a894dbf"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    // Каждый запрос с валидным JWT фильтр спрашивает у порта входа через провайдера (его реализует
+    // журнал действий), первый ли это запрос с токеном, и вход пишет только первым из них — после обработки запроса, с настоящим кодом ответа (см. OidcLoginJournalTest).
+    @Test
+    void firstRequestWithAJwtIsJournaledAsALoginOncePerToken() throws Exception {
+        org.springframework.security.oauth2.jwt.Jwt jwt = new org.springframework.security.oauth2.jwt.Jwt(
+                TOKEN, Instant.now().minusSeconds(60), Instant.now().plusSeconds(600),
+                Map.of("alg", "RS256"), Map.of("sub", "session-user"));
+        given(jwtDecoder.decode(TOKEN)).willReturn(jwt);
+        User user = sessionUser();
+        given(oidcUserResolver.resolve(jwt)).willReturn(user);
+        given(loginJournal.firstRequest(jwt)).willReturn(true, false);
+
+        mockMvc.perform(get("/api/protected").header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/protected").header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isOk());
+
+        // фильтр спрашивает журнал о каждом аутентифицированном запросе; вход записан один раз
+        org.mockito.Mockito.verify(loginJournal, org.mockito.Mockito.times(2)).firstRequest(jwt);
+        org.mockito.Mockito.verify(loginJournal).loggedIn(
+                org.mockito.ArgumentMatchers.eq(user), org.mockito.ArgumentMatchers.eq(jwt),
+                org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    void rejectedJwtIsNotJournaledAsALogin() throws Exception {
+        given(jwtDecoder.decode(TOKEN)).willThrow(new org.springframework.security.oauth2.jwt.JwtException("expired"));
+
+        mockMvc.perform(get("/api/protected").header("Authorization", "Bearer " + TOKEN))
+                .andExpect(status().isUnauthorized());
+
+        org.mockito.Mockito.verifyNoInteractions(loginJournal);
     }
 
     private static ApiKeyEntity apiKey() {

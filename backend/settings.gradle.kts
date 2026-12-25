@@ -1,6 +1,6 @@
 rootProject.name = "human-guided-sdlc"
 include(":database-schema", ":runtime-composition", ":control-plane", ":worker", ":standalone", ":event-stream", ":modules:scheduling", ":modules:scheduling:receiver", ":shared-kernel", ":modules:identity", ":modules:projects", ":modules:integrations", ":modules:catalog", ":modules:catalog:authoring")
-include(":modules:notifications-api", ":modules:notifications", ":modules:analytics-api", ":modules:analytics", ":modules:analytics-metrics")
+include(":modules:user-audit-api", ":modules:user-audit", ":modules:notifications-api", ":modules:notifications", ":modules:analytics-api", ":modules:analytics", ":modules:analytics-metrics")
 include(":modules:evaluation")
 include(":modules:assistant")
 include(":modules:orchestration:execution")

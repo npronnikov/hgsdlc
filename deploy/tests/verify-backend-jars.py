@@ -24,6 +24,20 @@ CHANGELOGS = {
     "155-idempotency-actor-user-id.sql",
     "156-benchmark-report-revision.sql",
 }
+# The activity journal keeps its own schema in the journal module: db/changelog/audit/** lives in
+# user-audit-<version>.jar and nowhere else; every other changelog stays in database-schema-<version>.jar.
+AUDIT_CHANGELOGS = {
+    "db/changelog/audit/db.changelog-audit.yaml",
+    "db/changelog/audit/001-audit-schema.sql",
+    "db/changelog/audit/002-user-activity-events.sql",
+    "db/changelog/audit/003-user-activity-event-contract.sql",
+    "db/changelog/audit/004-user-activity-job-lease.sql",
+    "db/changelog/audit/006-move-to-audit-schema.sql",
+    "db/changelog/audit/007-user-activity-event-refs.sql",
+    "db/changelog/audit/008-user-activity-event-refs-backfill.yaml",
+    "db/changelog/audit/009-user-activity-quarantine.sql",
+}
+AUDIT_PREFIX = "db/changelog/audit/"
 EVENT_STREAM_IMPLEMENTATION = {
     "eventstream/RunEventFeed.class",
     "eventstream/BoundedSseHub.class",
@@ -189,7 +203,7 @@ def verify_no_fixtures(path, files):
     require(not retired, f"{path}: retired execution types {sorted(retired)}")
 
 
-def inspect(path, launcher, title, spa=False):
+def inspect(path, launcher, title, spa=False, journal=True):
     with ZipFile(path) as archive:
         manifest = dict(
             line.split(": ", 1)
@@ -224,7 +238,12 @@ def inspect(path, launcher, title, spa=False):
         libraries = {}
         composition = f"runtime-composition-{version}.jar"
         database_schema = f"database-schema-{version}.jar"
+        user_activity = f"user-audit-{version}.jar"
+        user_activity_api = f"user-audit-api-{version}.jar"
+        # Database resources of the two jars that own a changelog: the platform schema and the journal schema.
         schema_resources = {}
+        schema_changelogs = set()
+        schema_includes = {}
         for name in paths:
             if not (name.startswith(LIBRARIES) and name.endswith(".jar")):
                 continue
@@ -240,24 +259,61 @@ def inspect(path, launcher, title, spa=False):
                 verify_no_fixtures(f"{path}/{library}", files)
                 require(not APP_RESOURCES & files, f"{path}: duplicate app resources in {library}")
                 changelogs = {entry for entry in files if entry.startswith("db/changelog/") and not entry.endswith("/")}
+                audit_changelogs = {entry for entry in changelogs if entry.startswith(AUDIT_PREFIX)}
                 if library == database_schema:
                     require(not any(entry.endswith(".class") for entry in files), f"{path}: classes in {database_schema}")
+                    require(not audit_changelogs, f"{path}: activity journal changelogs in {database_schema}")
                     missing = {f"db/changelog/{entry}" for entry in CHANGELOGS} - files
                     require(not missing, f"{path}: {database_schema} is missing {sorted(missing)}")
-                    for entry in changelogs:
-                        if entry.endswith((".yaml", ".yml")):
-                            includes = set(findall(
-                                r"^\s*file:\s*(db/changelog/[^\s]+)", dependency.read(entry).decode(), flags=MULTILINE))
-                            require(includes <= changelogs,
-                                    f"{path}: {entry} includes missing changelogs {sorted(includes - changelogs)}")
-                    schema_resources = {entry: sha256(dependency.read(entry)).hexdigest()
-                                        for entry in files if entry.startswith("db/") and not entry.endswith("/")}
+                elif library == user_activity:
+                    # The journal owns its schema: audit/** lives in this jar only, and no other changelog lives here.
+                    require(changelogs == audit_changelogs, f"{path}: database changelogs outside {AUDIT_PREFIX} in "
+                                                            f"{library}: {sorted(changelogs - audit_changelogs)}")
+                    missing = AUDIT_CHANGELOGS - files
+                    require(not missing, f"{path}: {library} is missing {sorted(missing)}")
+                    # список миграций журнала полный: новая миграция попадает в JAR только вместе с записью здесь
+                    unlisted = audit_changelogs - AUDIT_CHANGELOGS
+                    require(not unlisted, f"{path}: {library} carries changelogs missing from AUDIT_CHANGELOGS: "
+                                          f"{sorted(unlisted)}")
                 else:
                     require(not changelogs, f"{path}: database changelogs in {library}")
+                if not journal:
+                    # The Worker ships no journal module and no journal changelogs (audit/** lives in
+                    # user-audit only, which is absent here).
+                    require(library not in (user_activity, user_activity_api),
+                            f"{path}: activity journal library present in the Worker: {library}")
+                    require(not audit_changelogs, f"{path}: activity journal changelogs in the Worker: {library}")
+                if library in (database_schema, user_activity):
+                    schema_changelogs |= changelogs
+                    for entry in changelogs:
+                        if entry.endswith((".yaml", ".yml")):
+                            schema_includes[entry] = set(findall(
+                                r"^\s*file:\s*(db/changelog/[^\s]+)", dependency.read(entry).decode(), flags=MULTILINE))
+                    schema_resources.update({entry: sha256(dependency.read(entry)).hexdigest()
+                                             for entry in files if entry.startswith("db/") and not entry.endswith("/")})
                 libraries[library] = project_classes(files)
         require(composition in libraries, f"{path}: missing {composition}")
         require(f"core-{version}.jar" not in libraries, f"{path}: transitional core library")
         require(database_schema in libraries and schema_resources, f"{path}: missing {database_schema}")
+        if journal:
+            require(user_activity in libraries, f"{path}: missing {user_activity}")
+            require(user_activity_api in libraries, f"{path}: missing {user_activity_api}")
+        else:
+            # The Worker gets no journal module: neither journal library, nor journal changelogs or resources.
+            require(not ({user_activity, user_activity_api} & libraries.keys()),
+                    f"{path}: activity journal libraries present in the Worker: "
+                    f"{sorted({user_activity, user_activity_api} & libraries.keys())}")
+            require(not any(entry.startswith(AUDIT_PREFIX) for entry in schema_resources),
+                    f"{path}: activity journal resources present in the Worker")
+        if not journal:
+            # Includes of a schema changelog are resolved against the schema jars of this role.
+            require(not any(entry.startswith(AUDIT_PREFIX) for entry in schema_includes),
+                    f"{path}: activity journal changelog includes in the Worker")
+        # Includes of a schema changelog are resolved against both schema jars: a changelog of one may include
+        # a changelog of the other.
+        for entry, includes in schema_includes.items():
+            require(includes <= schema_changelogs,
+                    f"{path}: {entry} includes missing changelogs {sorted(includes - schema_changelogs)}")
         for monitoring_class in WORKER_MONITORING_API_CLASSES:
             owners = {library for library, classes in libraries.items() if monitoring_class in classes}
             require(monitoring_class not in own and owners == {f"orchestration-api-{version}.jar"},
@@ -310,7 +366,10 @@ evaluation_name = f"evaluation-{version}.jar"
 evaluation_workflow_name = f"evaluation-workflow-{version}.jar"
 evaluation_execution_name = f"evaluation-execution-{version}.jar"
 assistant_name = f"assistant-{version}.jar"
-shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name, evaluation_name, evaluation_workflow_name, assistant_name}
+user_activity_name = f"user-audit-{version}.jar"
+user_activity_api_name = f"user-audit-api-{version}.jar"
+shared_domain_libraries |= {identity_name, projects_name, integrations_name, catalog_name, evaluation_name, evaluation_workflow_name, assistant_name,
+                            user_activity_name, user_activity_api_name}
 require(({control_plane_name, worker_name, event_stream_name, scheduling_name, scheduler_dependency, analytics_name, authoring_name, execution_name, evaluation_execution_name}
          | shared_domain_libraries) <= standalone_libraries.keys(), f"{standalone_path}: role libraries")
 composition_classes = standalone_libraries[composition_name]
@@ -394,9 +453,20 @@ for path, launcher, title, own_classes, foreign_classes in (
     (args.control_plane, "ApiApplication", "hgsdlc-control-plane", control_plane_classes, worker_classes),
     (args.worker, "WorkerApplication", "hgsdlc-worker", worker_classes, control_plane_classes),
 ):
-    packaged_version, own, dependencies, schema_resources = inspect(path, launcher, title)
+    is_worker = path == args.worker
+    packaged_version, own, dependencies, schema_resources = inspect(path, launcher, title, journal=not is_worker)
     require(packaged_version == version, f"{path}: version differs from {standalone_path}")
-    require(schema_resources == standalone_schema, f"{path}: database schema resources differ from {standalone_path}")
+    journal_resources = {entry for entry in standalone_schema if entry.startswith(AUDIT_PREFIX)}
+    if is_worker:
+        # The Worker carries the platform schema only: everything else must match the standalone JAR.
+        require(journal_resources, f"{standalone_path}: no activity journal resources found")
+        platform_resources = {entry: digest for entry, digest in schema_resources.items()
+                         if not entry.startswith(AUDIT_PREFIX)}
+        require(platform_resources == {entry: digest for entry, digest in standalone_schema.items()
+                                        if not entry.startswith(AUDIT_PREFIX)},
+                f"{path}: Worker database schema resources differ from {standalone_path} without the journal")
+    else:
+        require(schema_resources == standalone_schema, f"{path}: database schema resources differ from {standalone_path}")
     packaged = own.union(*dependencies.values())
     foreign = packaged & foreign_classes
     require(not foreign, f"{path}: foreign role classes {sorted(foreign)}")
@@ -405,6 +475,11 @@ for path, launcher, title, own_classes, foreign_classes in (
     require(not ({control_plane_name, worker_name} & dependencies.keys()), f"{path}: nested role library")
     require(dependencies[composition_name] == composition_classes, f"{path}: runtime composition classes differ")
     for library in shared_domain_libraries:
+        if is_worker and library in (user_activity_name, user_activity_api_name):
+            # The Worker gets no journal module.
+            require(library not in dependencies and not packaged & standalone_libraries[library],
+                    f"{path}: activity journal library present in Worker: {library}")
+            continue
         require(dependencies.get(library) == standalone_libraries[library], f"{path}: {library} differs")
     if path == args.control_plane:
         require(evaluation_execution_name not in dependencies and not packaged & evaluation_execution_classes,

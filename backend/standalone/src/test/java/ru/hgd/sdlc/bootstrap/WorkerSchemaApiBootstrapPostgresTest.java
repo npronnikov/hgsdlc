@@ -7,6 +7,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,7 +22,7 @@ import static ru.hgd.sdlc.bootstrap.WorkerSchemaBootstrapTest.prepareInterrupted
 @Testcontainers(disabledWithoutDocker = true)
 class WorkerSchemaApiBootstrapPostgresTest {
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> POSTGRES = TestPostgres.database();
 
     @Test
     void runtimeRefusesUnmigratedDatabaseWhenLiquibaseIsDisabled() {

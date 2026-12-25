@@ -30,6 +30,7 @@ import ru.hgd.sdlc.application.execution.result.GateChatModelInfoResult;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.result.GateChatSessionInfoResult;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -71,7 +72,7 @@ class GateConversationOwnerHttpTest {
     private static final String DONE = "{\"type\":\"done\",\"data\":{\"stop_reason\":\"end_turn\"}}";
 
     @Container
-    static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> DATABASE = TestPostgres.migratedDatabase();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {

@@ -52,7 +52,7 @@ set +a
 ## Тесты
 
 ```bash
-# Стандартный набор backend; выполнить полностью перед PR
+# Стандартный набор backend; выполнить полностью перед PR (Docker не нужен; PostgreSQL-набор с контейнером — postgresTest ниже)
 (cd backend && ./gradlew test)
 
 # Один тест-класс
@@ -63,6 +63,10 @@ set +a
 
 # PostgreSQL migration tests (отдельная задача, нужен Docker)
 (cd backend && ./gradlew :standalone:postgresMigrationTest)
+
+# PostgreSQL-тесты с контейнером: роли, split HTTP, планировщик, события (нужен Docker; в `test` их нет,
+# список классов — postgresTests в backend/build.gradle.kts)
+(cd backend && ./gradlew postgresTest)
 
 # Обновить regression snapshots при намеренном изменении API-контракта
 (cd backend && ./gradlew :standalone:test --tests "ru.hgd.sdlc.runtime.RuntimeBaselineSnapshotTest" -Druntime.snapshot.update=true)

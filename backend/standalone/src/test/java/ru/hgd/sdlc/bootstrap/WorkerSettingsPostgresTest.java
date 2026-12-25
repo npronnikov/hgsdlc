@@ -44,6 +44,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.net.URI;
 import java.time.Duration;
@@ -81,7 +82,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(WorkerSettingsPostgresTest.SnapshotFixture.class)
 class WorkerSettingsPostgresTest {
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> POSTGRES = TestPostgres.migratedDatabase();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {

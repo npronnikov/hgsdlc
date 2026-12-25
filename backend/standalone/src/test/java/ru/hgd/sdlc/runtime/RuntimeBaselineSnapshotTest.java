@@ -18,7 +18,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.annotation.DirtiesContext;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import org.springframework.test.web.servlet.MvcResult;
@@ -34,7 +33,6 @@ import ru.hgd.sdlc.runtime.support.RuntimeSnapshotAssertions;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
     private String token;

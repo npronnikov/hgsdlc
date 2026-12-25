@@ -4,7 +4,7 @@ import { ConfigProvider, Spin } from 'antd';
 import { useAuth } from '@shared/auth/AuthContext';
 import type { PermissionKey } from '@shared/auth/types';
 import { AccessDenied } from './AccessDenied';
-import { hasPermission } from './roleModel';
+import { hasPermission, landingPath } from './roleModel';
 import { PermissionVisibilityContext, usePermissionVisibility } from './PermissionVisibility';
 import { PermissionModalProvider } from './PermissionModal';
 
@@ -60,4 +60,10 @@ export function RequireRunList({ children }: { children: ReactNode }): ReactNode
 
 export function RequireBenchmark({ children }: { children: ReactNode }): ReactNode {
   return <RequirePermission permission="benchmark">{children}</RequirePermission>;
+}
+
+/** Стартовая страница: аудитор попадает в журнал действий, остальные — в обзор. */
+export function LandingRedirect(): ReactNode {
+  const { user } = useAuth();
+  return <Navigate to={landingPath(user)} replace />;
 }

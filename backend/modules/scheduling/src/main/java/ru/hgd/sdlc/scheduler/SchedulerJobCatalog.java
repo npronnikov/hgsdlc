@@ -47,6 +47,9 @@ public final class SchedulerJobCatalog {
                 timing::externalGatePollInterval);
         cron(SchedulerJobName.ASSISTANT_CHAT_EXPIRY, SchedulerTimingDefaults.ASSISTANT_CHAT_EXPIRY);
         cron(SchedulerJobName.SYSTEM_DATA_PRUNE, SchedulerTimingDefaults.SYSTEM_DATA_PRUNE);
+        // расписание обслуживания журнала действий задаётся настройкой развертывания
+        cron(SchedulerJobName.USER_ACTIVITY_CLEANUP,
+                environment.resolveRequiredPlaceholders(SchedulerTimingDefaults.USER_ACTIVITY_CLEANUP));
         definitions.put(SchedulerJobName.RUN_RETENTION_PURGE, new SchedulerJobDefinition() {
             @Override public SchedulerJobName name() { return SchedulerJobName.RUN_RETENTION_PURGE; }
             @Override public Timing timing() { return Timing.cron(retentionCron.cron(), cronZone()); }

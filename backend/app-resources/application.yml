@@ -16,6 +16,11 @@ spring:
     import: classpath:scm-defaults.properties
   application:
     name: human-guided-sdlc
+  autoconfigure:
+    # Адаптеры журнала в Kafka собираются вручную (UserActivityStoreConfig) и только по настройкам
+    # user-audit.kafka.*. Штатная автоконфигурация создала бы KafkaTemplate в каждом контексте —
+    # даже там, где Kafka не используется.
+    exclude: org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
   # StreamingResponseBody (assistant NDJSON/SSE) runs as an async MVC request;
   # without this the container default (30s) kills every turn slower than 30s.
   # Must stay above the assistant turn timeout (default 600s) or slow turns are
@@ -97,6 +102,46 @@ auth:
     jit-provision:
       # Создавать пользователя при первом входе с неизвестным (issuer, subject)
       enabled: true
+
+
+# Журнал действий пользователей (user-audit.*). Дефолты и имена переменных окружения задаёт модуль
+# журнала (AuditUserActivityProperties): Spring Boot сопоставляет USER_AUDIT_* с ключами сам.
+# Kafka журнала — стандартные ключи Spring Kafka под user-audit.kafka.* (переменные USER_AUDIT_KAFKA_*).
+# Здесь остаются только ключи, без которых переменная не доходит до свойства: записи карты events.<тип>.*
+# и мосты к переменным базы журнала (USER_AUDIT_DB_*).
+user-audit:
+  # Это дефолты: в рантайме значение перекрывается ключом
+  # audit.user_activity.events.<тип>.enabled | .retention_days из system_settings.
+  events:
+    auth:               { enabled: true,  retention-days: 365 }
+    user-mutation:       { enabled: true,  retention-days: 365 }
+    assistant:          { enabled: true,  retention-days: 365 }
+    user-view:           { enabled: true,  retention-days: 365 }
+    admin:               { enabled: true,  retention-days: 365 }
+    export:              { enabled: true,  retention-days: 365 }
+    api-key-used:        { enabled: true,  retention-days: 365 }
+    system:              { enabled: true,  retention-days: 365 }
+  # База журнала действий — своё подключение, отдельное от подключений платформы. По умолчанию это
+  # та же база (схема audit); заданный адрес переносит журнал на отдельную физическую базу. Пока
+  # учётные данные и драйвер не заданы, берутся от базы платформы (DB_USERNAME, DB_PASSWORD).
+  store:
+    url: ${USER_AUDIT_DB_URL:}
+    username: ${USER_AUDIT_DB_USERNAME:}
+    password: ${USER_AUDIT_DB_PASSWORD:}
+    driver-class-name: ${USER_AUDIT_DB_DRIVER_CLASS_NAME:}
+    # Роль очистки журнала: той же базой удаляет строки учётная запись, которой это дано (роль приложения не удаляет).
+    # Пусто — очистка идёт ролью приложения.
+    maintenance-url: ${USER_AUDIT_DB_MAINTENANCE_URL:}
+    maintenance-username: ${USER_AUDIT_DB_MAINTENANCE_USERNAME:}
+    maintenance-password: ${USER_AUDIT_DB_MAINTENANCE_PASSWORD:}
+    maximum-pool-size: ${USER_AUDIT_DB_POOL_MAX_SIZE:8}
+    connection-timeout-millis: ${USER_AUDIT_DB_CONNECTION_TIMEOUT_MS:5000}
+    # Предел одного запроса записи к базе журнала; запрос дольше обрывается ошибкой и попадает в очередь повтора.
+    query-timeout-millis: ${USER_AUDIT_DB_QUERY_TIMEOUT_MS:5000}
+    # Предел запроса читателя (страница, поиск, подсчёт); дольше страница журнала отвечает «журнал недоступен».
+    read-timeout-millis: ${USER_AUDIT_DB_READ_TIMEOUT_MS:30000}
+    # Предел фоновой работы (очистка): агрегаты читают всю таблицу журнала.
+    maintenance-timeout-millis: ${USER_AUDIT_DB_MAINTENANCE_TIMEOUT_MS:900000}
 
 logging:
   file:

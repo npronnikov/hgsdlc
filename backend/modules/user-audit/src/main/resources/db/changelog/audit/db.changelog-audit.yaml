@@ -1,0 +1,17 @@
+databaseChangeLog:
+  - include:
+      file: db/changelog/audit/001-audit-schema.sql
+  - include:
+      file: db/changelog/audit/002-user-activity-events.sql
+  - include:
+      file: db/changelog/audit/003-user-activity-event-contract.sql
+  - include:
+      file: db/changelog/audit/004-user-activity-job-lease.sql
+  - include:
+      file: db/changelog/audit/006-move-to-audit-schema.sql
+  - include:
+      file: db/changelog/audit/007-user-activity-event-refs.sql
+  - include:
+      file: db/changelog/audit/008-user-activity-event-refs-backfill.yaml
+  - include:
+      file: db/changelog/audit/009-user-activity-quarantine.sql

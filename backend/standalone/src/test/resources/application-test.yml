@@ -25,6 +25,11 @@ auth:
       display-name: Admin
       password: admin
       global-role: ADMIN
+    # чтение журнала в тестах: контекст и данные событий открыты только аудитору
+    - username: auditor
+      display-name: Auditor
+      password: auditor
+      global-role: AUDITOR
 
 catalog:
   seed:
@@ -45,6 +50,19 @@ runtime:
   external-gate:
     # Только для изолированных тестовых БД; не использовать для реальных секретов.
     secret-store-encryption-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+# Политика журнала по умолчанию (дефолты AuditUserActivityProperties модуля журнала) — обязательные категории,
+# минимальный срок и просмотры. Тесты, проверяющие переключатели категорий, работают на пустой политике; политику
+# по умолчанию проверяет DefaultJournalPolicyIntegrationTest со своим контекстом.
+user-audit:
+  mandatory-categories: ""
+  min-retention-days: 0
+  # метка запуска писателя — по одному файлу на узел; в одном JVM тестов узлов с одним именем много,
+  # тесты, которым метка нужна, задают свой каталог
+  state-dir: ""
+  events:
+    user-view:
+      enabled: false
 
 # Прогон тестов не нуждается в INFO-шуме приложения (runtime_event, liquibase,
 # hibernate): синхронный лог на каждый чих — это заметные секунды на сьют

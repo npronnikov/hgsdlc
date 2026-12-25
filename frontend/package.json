@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "eslint src",
+    "lint": "eslint src --cache",
     "check:unused": "node scripts/check-unused.mjs"
   },
   "dependencies": {

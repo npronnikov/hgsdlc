@@ -151,6 +151,11 @@ public class OidcUserResolver {
         }
     }
 
+    /** Глобальная роль этого токена берётся из его ролевых клеймов, даже если они пусты. */
+    public boolean roleFromToken(Jwt jwt) {
+        return extractTokenRoles(jwt, properties.getOidc()).claimsPresent();
+    }
+
     /**
      * Роли из клеймов + факт наличия ролевых клеймов. Служебные роли отфильтрованы
      * по ignored-role-patterns. claimsPresent=false — ни один из настроенных

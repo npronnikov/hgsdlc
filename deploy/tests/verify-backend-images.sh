@@ -51,11 +51,14 @@ for target in control-plane-runtime worker-runtime runtime; do
   checksum="$(sha256sum < "$jar_path")"
   printf '%s image_id=%s app_jar_sha256=%s\n' "$target" "$image_id" "${checksum%% *}"
 
+  # Every image ships exactly one application JAR under /app: no side-car JAR and no loose classes. The
+  # journal consumer (hgsdlc-journal-consumer.jar) is a separate process that no image builds or needs.
+  files="$(docker run --rm --pull=never --network none --entrypoint find "$image_id" /app \
+    \( -name '*.jar' -o -name '*.class' \) -print)"
+  [[ "$files" == /app/app.jar ]] || fail "$target expected only /app/app.jar among JARs and classes, found '$files'"
+
   case "$target" in
     control-plane-runtime)
-      files="$(docker run --rm --pull=never --network none --entrypoint find "$image_id" /app \
-        \( -name '*.jar' -o -name '*.class' \) -print)"
-      [[ "$files" == /app/app.jar ]] || fail "control-plane-runtime expected only /app/app.jar among JARs and classes, found '$files'"
       docker run --rm --pull=never --network none --entrypoint sh "$image_id" -ec '
         test "$HGSDLC_APPLICATION_ROLE" = api
         test ! -e /app/backend-entrypoint.sh
@@ -68,6 +71,14 @@ for target in control-plane-runtime worker-runtime runtime; do
       ;;
     worker-runtime)
       worker_image_id="$image_id"
+      # The Worker carries no activity journal module and no journal consumer: neither as a nested
+      # library of its JAR nor as a file in the image. Any match is printed before the failure.
+      docker run --rm --pull=never --network none --entrypoint sh "$image_id" -ec '
+        test "$HGSDLC_APPLICATION_ROLE" = worker
+        if unzip -Z1 /app/app.jar | grep -E "^BOOT-INF/lib/(user-audit|hgsdlc-journal)"; then
+          exit 1
+        fi
+      ' || fail 'worker-runtime includes an activity journal library or the journal consumer'
       ;;
     runtime)
       standalone_image_id="$image_id"

@@ -5,6 +5,7 @@ import { configureNotifications, message, registerNotificationApi } from './noti
 import { render, waitFor } from '@testing-library/react';
 import { MermaidBlock } from './MermaidBlock';
 import { i18n } from '@shared/i18n';
+import { ApiRequestError } from '@shared/api/request';
 import { toRussianError } from '@shared/lib/errorMessages';
 
 const notificationSpies = vi.hoisted(() => ({
@@ -198,6 +199,40 @@ describe('notifications adapter', () => {
       message: 'Error',
       description: 'Failed to save Flow (2):\n• Duplicate node ID: a\n• Unreachable node: b',
       style: { whiteSpace: 'pre-line' },
+    });
+  });
+
+  it('names a refusal with a known server code in the language of the interface, not with the server text', async () => {
+    // ответ 503 GlobalExceptionHandler.handleJournalUnavailable: текст сервера — английский и с кодом
+    const refusal = new ApiRequestError(
+      'audit_journal_unavailable: The activity journal is unavailable and cannot be read. Try again later.',
+      'audit_journal_unavailable', [], 503,
+    );
+    const previousLanguage = i18n.language;
+    try {
+      await i18n.changeLanguage('ru');
+      message.errorFrom(refusal, 'Не удалось изменить настройки журнала действий');
+      expect(notificationSpies.staticError).toHaveBeenLastCalledWith({
+        message: 'Ошибка',
+        description: 'Не удалось изменить настройки журнала действий: Журнал действий недоступен и не читается. Повторите попытку позже.',
+      });
+      await i18n.changeLanguage('en');
+      message.errorFrom(refusal, 'Failed to save the user');
+      expect(notificationSpies.staticError).toHaveBeenLastCalledWith({
+        message: 'Error',
+        description: 'Failed to save the user: The activity journal is unavailable and cannot be read. Try again later.',
+      });
+    } finally {
+      await i18n.changeLanguage(previousLanguage);
+    }
+  });
+
+  it('keeps the code and the text of the server for a refusal it has no phrase for', () => {
+    message.errorFrom(new ApiRequestError('conflict: Run is already stopping', 'conflict', [], 409), 'Failed to cancel run');
+
+    expect(notificationSpies.staticError).toHaveBeenLastCalledWith({
+      message: 'Error',
+      description: 'Failed to cancel run: conflict: Run is already stopping',
     });
   });
 

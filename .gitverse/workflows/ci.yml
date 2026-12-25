@@ -7,7 +7,8 @@ name: CI
 # джобы ничего не ставят и не скачивают. Персистентные тома раннера: /root/.gradle
 # (мультибилд-кэш + wrapper + зависимости) и /root/.npm.
 # Профиль раннер задаёт сам, через runner.envs: java ставит HGSDLC_TEST_FORKS и HGSDLC_TEST_HEAP
-# (см. configureBackendTest), e2e — E2E_WORKERS=4.
+# (см. configureBackendTest), e2e — E2E_WORKERS=4. Тестовые джобы зовут gradlew с --no-parallel: настройки
+# из backend/gradle.properties (org.gradle.parallel, форки по памяти машины) рассчитаны на рабочую станцию.
 # Цель: юнит-гейты PR ≤ 5 минут; e2e — параллельный хвост (workers, см. playwright.config).
 on:
   push:
@@ -79,14 +80,15 @@ jobs:
 
       # Отчёт Gradle не заливаем артефактом: фейлы с трейсами и так печатаются
       # в лог джобы, а HTML-дубликаты исчерпали storage-квоту GitVerse (2026-10-24).
-      # Классы PostgreSQL gate идут отдельной джобой ниже; здесь они не повторяются
-      # (WorkerSplitOwnerHttpPostgresTest один ждёт 6 минут на реальных таймерах).
+      # Классы, которым нужен контейнер PostgreSQL, идут отдельной джобой ниже (задача postgresTest):
+      # здесь их нет, и прогон от Docker не зависит. В начале задачи печатается строка
+      # «Test forks of …»: число форков, куча и размер кэша контекстов Spring.
       - name: Test
         shell: bash
         run: |
           supervisor="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
           chmod +x "$supervisor"
-          ./gradlew test -PskipPostgresGateTests --no-daemon --stacktrace --build-cache -Dhgsdlc.process-supervisor.path="$supervisor"
+          ./gradlew test --no-daemon --no-parallel --stacktrace --build-cache -Dhgsdlc.process-supervisor.path="$supervisor"
 
   # Метка docker — Linux self-hosted runner с полным CI-образом (docker CLI с buildx уже
   # внутри); демон хоста доступен через /var/run/docker.sock, который act_runner монтирует
@@ -126,21 +128,21 @@ jobs:
           name: linux-process-supervisor
           path: native/process-supervisor/target/release
 
+      # postgresTest — все классы, поднимающие контейнер PostgreSQL (список postgresTests в корневой сборке);
+      # в задаче test их нет. Шестнадцать из них — gate — сверяются по отчётам ниже.
       - name: Run PostgreSQL migrations, roles, split HTTP, Scheduler and events tests
         run: |
           docker version --format '{{.Server.Version}}'
           supervisor="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
           chmod +x "$supervisor"
-          ./gradlew --no-daemon --stacktrace --build-cache \
+          ./gradlew --no-daemon --no-parallel --stacktrace --build-cache \
             -Dhgsdlc.process-supervisor.path="$supervisor" \
-            :standalone:postgresMigrationTest --rerun \
-            :standalone:test --rerun --tests '*.WorkerSplitOwnerHttpPostgresTest' \
-              --tests '*.OwnedExternalGateCallbackPostgresTest' --tests '*.RunScheduleSchedulerPostgresTest' \
-              --tests '*.WorkerModelCatalogPostgresTest' --tests '*.OwnedRunStopPostgresTest' \
-            :control-plane:test --rerun --tests '*.ApiRolePostgresTest' \
-            :worker:test --rerun --tests '*.WorkerRolePostgresTest' \
-            :modules:scheduling:test --rerun --tests '*.SchedulerJournalPostgresTest' --tests '*.SchedulerRecoveryPostgresTest' \
-            :event-stream:test --rerun --tests '*.PostgresNotificationReceiverTest'
+            :standalone:postgresTest --rerun :control-plane:postgresTest --rerun :worker:postgresTest --rerun \
+            :modules:scheduling:postgresTest --rerun :event-stream:postgresTest --rerun \
+            :modules:notifications:postgresTest --rerun :modules:analytics:postgresTest --rerun \
+            :modules:orchestration:postgresTest --rerun :runtime-composition:postgresTest --rerun \
+            :modules:user-audit:postgresTest --rerun \
+            :standalone:postgresMigrationTest --rerun
 
           python3 - <<'PY'
           from pathlib import Path
@@ -154,16 +156,18 @@ jobs:
               (migrations, 'AiClarificationMigrationPostgresTest'),
               (migrations, 'RunExecutionColumnCleanupPostgresTest'),
               (migrations, 'ClusterConfigurationMigrationPostgresTest'),
-              ('standalone/build/test-results/test', 'WorkerSplitOwnerHttpPostgresTest'),
-              ('standalone/build/test-results/test', 'OwnedExternalGateCallbackPostgresTest'),
-              ('standalone/build/test-results/test', 'RunScheduleSchedulerPostgresTest'),
-              ('standalone/build/test-results/test', 'WorkerModelCatalogPostgresTest'),
-              ('standalone/build/test-results/test', 'OwnedRunStopPostgresTest'),
-              ('control-plane/build/test-results/test', 'ApiRolePostgresTest'),
-              ('worker/build/test-results/test', 'WorkerRolePostgresTest'),
-              ('modules/scheduling/build/test-results/test', 'SchedulerJournalPostgresTest'),
-              ('modules/scheduling/build/test-results/test', 'SchedulerRecoveryPostgresTest'),
-              ('event-stream/build/test-results/test', 'PostgresNotificationReceiverTest'),
+              ('standalone/build/test-results/postgresTest', 'WorkerSplitOwnerHttpPostgresTest'),
+              ('standalone/build/test-results/postgresTest', 'OwnedExternalGateCallbackPostgresTest'),
+              ('standalone/build/test-results/postgresTest', 'RunScheduleSchedulerPostgresTest'),
+              ('standalone/build/test-results/postgresTest', 'WorkerModelCatalogPostgresTest'),
+              ('standalone/build/test-results/postgresTest', 'OwnedRunStopPostgresTest'),
+              ('control-plane/build/test-results/postgresTest', 'ApiRolePostgresTest'),
+              ('worker/build/test-results/postgresTest', 'WorkerRolePostgresTest'),
+              ('modules/scheduling/build/test-results/postgresTest', 'SchedulerJournalPostgresTest'),
+              ('modules/scheduling/build/test-results/postgresTest', 'SchedulerRecoveryPostgresTest'),
+              ('event-stream/build/test-results/postgresTest', 'PostgresNotificationReceiverTest'),
+              ('modules/user-audit/build/test-results/postgresTest', 'UserActivityMigrationPostgresTest'),
+              ('modules/user-audit/build/test-results/postgresTest', 'UserActivityWriterPostgresTest'),
           )
           executed = 0
           for directory, name in suites:
@@ -281,7 +285,7 @@ jobs:
           for test_class in "${worker_classes[@]}"; do
             worker_filters+=(--tests "*$test_class")
           done
-          ./gradlew -PskipFrontend=true --no-daemon --stacktrace --build-cache \
+          ./gradlew -PskipFrontend=true --no-daemon --no-parallel --stacktrace --build-cache \
             -Dhgsdlc.process-supervisor.path="$HGSDLC_TEST_SUPERVISOR_BINARY" \
             -Dhgsdlc.test.native-postgres.url="jdbc:postgresql://127.0.0.1:$pg_port/s7" \
             -Dhgsdlc.test.native-postgres.username=s7 \
@@ -315,7 +319,7 @@ jobs:
 
           runuser -u postgres -- "$pg_bin/createdb" -h "$pg_work" -p "$pg_port" -U s7 s7_fence
           fence_volume=$(mktemp -d "$pg_work/fence.XXXXXXXX")
-          ./gradlew -PskipFrontend=true --no-daemon --stacktrace --build-cache \
+          ./gradlew -PskipFrontend=true --no-daemon --no-parallel --stacktrace --build-cache \
             -Dhgsdlc.process-supervisor.path="$HGSDLC_TEST_SUPERVISOR_BINARY" \
             -Dhgsdlc.test.native-postgres.url="jdbc:postgresql://127.0.0.1:$pg_port/s7_fence" \
             -Dhgsdlc.test.native-postgres.username=s7 \

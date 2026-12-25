@@ -5,3 +5,7 @@ dist-ssr
 .vite
 coverage
 .DS_Store
+
+# Инкрементальные кэши локальных проверок (tsc --incremental, eslint --cache).
+tsconfig.tsbuildinfo
+.eslintcache

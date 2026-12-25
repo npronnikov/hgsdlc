@@ -17,6 +17,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.nio.file.Path;
 import java.sql.Timestamp;
@@ -36,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 })
 class AssistantCleanupProducerPostgresTest {
     @Container
-    static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> DATABASE = TestPostgres.migratedDatabase();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
