@@ -187,7 +187,7 @@ class ResourceVersionConflictJournalIntegrationTest {
                 .andExpect(status().isOk()).andReturn()).path("publish_commit_message_is_default").asBoolean()).isTrue();
         awaitCount(UserActivityType.USER_MUTATION, 0);
 
-        // версия в теле — только сведение для журнала: без неё и с любой другой сохранение проходит
+        // сохранение версию не требует: без неё и с любой другой проходит; поле resource_version маршруту неизвестно
         mockMvc.perform(json(put(templates), adminToken).content(objectMapper.writeValueAsString(withVersion(body, 1L))))
                 .andExpect(status().isOk());
         mockMvc.perform(json(put(templates), adminToken).content(objectMapper.writeValueAsString(withVersion(body, null))))
@@ -211,14 +211,14 @@ class ResourceVersionConflictJournalIntegrationTest {
             // текст шаблона — содержимое: в журнале только факт сохранения
             assertThat(textOf(event)).doesNotContain("${run.id}");
         }
-        // версия, которую назвало тело, — факт тела; сохранение без версии её не называет.
+        // у шаблонов нет понятия версии: событие сохранения её не называет — поле тела журнал не выдумывает.
         // Тело — содержимое шаблонов: ни текста, ни разницы, ни версии ответа в событии нет
         List<Long> sentVersions = new java.util.ArrayList<>();
         for (UserActivityEventEntity event : saved) {
             sentVersions.add(detailsOf(event).path("expected_resource_version").asLong(-1L));
         }
         sentVersions.sort(null);
-        assertThat(sentVersions).containsExactly(-1L, 1L, 1L);
+        assertThat(sentVersions).containsExactly(-1L, -1L, -1L);
         for (UserActivityEventEntity event : saved) {
             assertThat(detailsOf(event).has("changes")).isFalse();
             assertThat(detailsOf(event).has("version")).isFalse();

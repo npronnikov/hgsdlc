@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, message } from '@shared/index';
-import { listUserActivitySettings, updateUserActivityCategory } from '../api';
+import { listUserActivitySettings, updateUserActivityCategory } from '../../api';
 import type { ActivityCategorySettings } from '@domains/activity';
 import { UserActivitySettingsSection } from './UserActivitySettingsSection';
 
@@ -9,7 +9,7 @@ vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
   return { ...actual, apiRequest: vi.fn() };
 });
-vi.mock('../api', () => ({
+vi.mock('../../api', () => ({
   listUserActivitySettings: vi.fn(),
   updateUserActivityCategory: vi.fn(),
 }));

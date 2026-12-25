@@ -16,7 +16,7 @@ ALTER TABLE audit.user_activity_events ALTER COLUMN seq SET DEFAULT nextval('aud
 -- details были текстом — становятся jsonb, пустые — пустым объектом
 ALTER TABLE audit.user_activity_events ADD COLUMN stored_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP;
 UPDATE audit.user_activity_events SET stored_at = occurred_at;
-ALTER TABLE audit.user_activity_events ALTER COLUMN details_json TYPE JSONB USING COALESCE(details_json, '{}'::jsonb);
+ALTER TABLE audit.user_activity_events ALTER COLUMN details_json TYPE JSONB USING COALESCE(NULLIF(details_json, ''), '{}')::jsonb;
 ALTER TABLE audit.user_activity_events ALTER COLUMN details_json SET DEFAULT '{}'::jsonb;
 ALTER TABLE audit.user_activity_events ALTER COLUMN details_json SET NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_uae_stored ON audit.user_activity_events (event_type, stored_at);

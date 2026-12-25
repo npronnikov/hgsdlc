@@ -5,6 +5,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.adapters.http.auth.AuthEventCoalescer;
 import ru.hgd.sdlc.adapters.http.useractivity.ServletRequestContextAdapter;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
 import ru.hgd.sdlc.application.useractivity.service.AttemptedLogin;
 import ru.hgd.sdlc.application.useractivity.service.AuthActivity;
@@ -17,11 +18,11 @@ import java.util.Map;
 /**
  * Вход, отклонённый до службы входа, — неудачная попытка входа в журнале действий. До службы, которая
  * пишет неудачные попытки, такой запрос не доходит (пустой логин или пароль, неразбираемое тело), и
- * попытка не оставляла бы следа. Журнал тело не читает: годится только логин, который связывание успело
- * собрать; пароль не читается никогда. Введённый логин журнал хранит в том же виде, что и служба входа:
- * целиком, только если он называет учётную запись, — и это говорит вызвавшая сторона: учётные записи
- * журнал здесь не читает. Заполненный логин при пустом пароле — типичный случай, когда пароль ввели
- * в поле логина: от такого текста журнал хранит только диапазон длины, без первой буквы.
+ * попытка не оставляла бы следа. Все факты события решает здесь журнал: называет ли введённый логин
+ * учётную запись (тогда он хранится целиком, как у службы входа), каким текстом его хранить иначе.
+ * Пароль журнал только сравнивает с логином и смотрит, заполнено ли поле; в память журнала он не попадает.
+ * Заполненный логин при пустом пароле — типичный случай, когда пароль ввели в поле логина: от такого
+ * текста журнал хранит только диапазон длины, без первой буквы.
  * <p>
  * Класс живёт в модуле журнала, а вызывает его совет обработчиков исключений контроллера входа роли API.
  */
@@ -38,21 +39,26 @@ public final class LoginFailureJournal {
     private final ServletRequestContextAdapter contextAdapter;
     /** null — слияние повторов не собрано в этом контексте, каждое событие пишется отдельно. */
     private final AuthEventCoalescer coalescer;
+    /** null — учётные записи в этом контексте не читаются: всякий введённый логин считается без учётной записи. */
+    private final UserRepository users;
 
     /** Для сборки контекстом: писателя или слияния повторов в урезанном контексте может не быть. */
     @Autowired
     public LoginFailureJournal(ObjectProvider<UserActivityRecorder> recorder,
                                ObjectProvider<ServletRequestContextAdapter> contextAdapter,
-                               ObjectProvider<AuthEventCoalescer> coalescer) {
-        this(recorder.getIfAvailable(), contextAdapter.getIfAvailable(), coalescer.getIfAvailable());
+                               ObjectProvider<AuthEventCoalescer> coalescer,
+                               ObjectProvider<UserRepository> users) {
+        this(recorder.getIfAvailable(), contextAdapter.getIfAvailable(), coalescer.getIfAvailable(),
+                users.getIfAvailable());
     }
 
     /** Ручная сборка: null — зависимости в этом контексте нет. */
     public LoginFailureJournal(UserActivityRecorder recorder, ServletRequestContextAdapter contextAdapter,
-                               AuthEventCoalescer coalescer) {
+                               AuthEventCoalescer coalescer, UserRepository users) {
         this.recorder = recorder;
         this.contextAdapter = contextAdapter;
         this.coalescer = coalescer;
+        this.users = users;
     }
 
     /**
@@ -67,21 +73,19 @@ public final class LoginFailureJournal {
      * Пишет отклонённый запрос входа как неудачную попытку: событие строится здесь же, повторы с одного
      * адреса сливаются в окно, как у прочих отказов аутентификации.
      *
-     * @param request       отклонённый запрос: адрес, агент и маршрут уходят в контекст события
-     * @param status        код состояния ответа клиенту
-     * @param username      логин из отклонённого тела, если связывание его собрало; null — логина нет
-     * @param accountExists называет ли введённый логин существующую учётную запись; решает вызвавшая
-     *                      сторона — журнал читает учётные записи только там, где это разрешено
-     * @param message       текст ошибки — тот же, что в ответе клиенту
+     * @param request     отклонённый запрос: адрес, агент и маршрут уходят в контекст события
+     * @param status      код состояния ответа клиенту
+     * @param rawLogin    логин из отклонённого тела, как его собрало связывание; null — логина нет
+     * @param rawPassword пароль того же тела: только сравнивается с логином и показывает, заполнено ли поле
      */
-    public void loginRejected(HttpServletRequest request, int status, String username, boolean accountExists,
-                              String message) {
+    public void loginRejected(HttpServletRequest request, int status, String rawLogin, String rawPassword) {
         if (recorder == null) {
             return;
         }
+        boolean accountExists = accountExists(rawLogin);
         // как у всякого неудачного входа: логин, который пытались предъявить, и ничего из пароля;
         // в поле логина по ошибке вводят пароль — текст без учётной записи хранится сокращённо
-        String attempted = AttemptedLogin.journalForm(username, null, accountExists);
+        String attempted = AttemptedLogin.journalForm(rawLogin, rawPassword, accountExists);
         UserActivityRecord event = UserActivityRecord.builder()
                 .type(UserActivityType.LOGIN_FAILED)
                 .action(AuthActivity.LOGIN)
@@ -103,5 +107,20 @@ public final class LoginFailureJournal {
         // отправителю: с одного адреса они сливаются в окно с числом повторов
         String address = event.getContext() == null ? "" : String.valueOf(event.getContext().ip());
         coalescer.offer("login-rejected|" + address + "|" + VALIDATION_ERROR + "|" + attempted, event);
+    }
+
+    /**
+     * Есть ли учётная запись с таким логином. Если проверить нельзя, считается, что её нет:
+     * сокращённый логин в журнале лучше возможного пароля в нём.
+     */
+    private boolean accountExists(String username) {
+        if (users == null || username == null || username.isBlank()) {
+            return false;
+        }
+        try {
+            return users.findByUsername(username).isPresent();
+        } catch (RuntimeException lookupFailure) {
+            return false;
+        }
     }
 }

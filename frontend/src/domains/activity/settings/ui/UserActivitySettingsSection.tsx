@@ -16,7 +16,7 @@ import {
   activityCategoryLabel,
   activityCategoryLock,
   type ActivityCategorySettings,
-} from '@domains/activity';
+} from '../../model';
 import { useUserActivitySettings } from '../hooks';
 
 const MIN_RETENTION_DAYS = 1;

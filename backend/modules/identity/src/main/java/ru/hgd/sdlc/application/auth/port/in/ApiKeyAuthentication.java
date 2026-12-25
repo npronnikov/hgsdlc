@@ -10,17 +10,6 @@ public record ApiKeyAuthentication(ApiKeyEntity key, Rejection rejection) {
     /** Приставка, с которой начинается каждый выданный ключ. */
     public static final String TOKEN_PREFIX = "hgd_";
 
-    /**
-     * По форме это ключ: с приставкой и секретом не короче того, по которому ключ ищется в базе.
-     * Так отличают опечатку от попытки со значением, похожим на ключ.
-     */
-    public static boolean wellFormed(String presented) {
-        if (presented == null || !presented.startsWith(TOKEN_PREFIX)) {
-            return false;
-        }
-        return presented.length() - TOKEN_PREFIX.length() >= PREFIX_HEX_LENGTH;
-    }
-
     /** Длина части секрета, по которой ключ ищется в базе. */
     public static final int PREFIX_HEX_LENGTH = 8;
 

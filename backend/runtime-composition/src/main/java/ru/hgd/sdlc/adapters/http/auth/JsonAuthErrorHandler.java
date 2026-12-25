@@ -66,10 +66,8 @@ public final class JsonAuthErrorHandler implements AuthenticationEntryPoint, Acc
         log.debug("auth_unauthorized method={} uri={}", request.getMethod(), request.getRequestURI());
         // ответ 401 не доходит до перехватчика MVC, а событие истёкшей сессии уже несёт идентификатор запроса
         response.setHeader(RequestId.HEADER, RequestId.of(request));
-        // учётных данных не предъявляли — запрос анонимен: одно слитое событие на адрес и маршрут за окно.
-        // Предъявленные и отвергнутые записал фильтр аутентификации; схему, которую приложение не разбирает,
-        // предъявить нельзя — такой запрос тоже анонимен
-        if (journal != null && !recognizedScheme(request.getHeader("Authorization"))) {
+        // запрос без входа — событие журнала; записан ли он уже фильтром аутентификации, решает сам журнал
+        if (journal != null) {
             journal.unauthenticated(request, HttpStatus.UNAUTHORIZED.value());
         }
         write(response, HttpStatus.UNAUTHORIZED,
@@ -86,8 +84,8 @@ public final class JsonAuthErrorHandler implements AuthenticationEntryPoint, Acc
         log.warn("auth_forbidden method={} uri={}", request.getMethod(), request.getRequestURI());
         // роль не подошла под адрес — попытка обращения без прав попадает в журнал действий
         if (accessDeniedJournal != null) {
-            accessDeniedJournal.recordDenied(request, HttpStatus.FORBIDDEN.value(),
-                    denialOf(request.getRequestURI()), requiredRoleOf(request.getRequestURI()));
+            accessDeniedJournal.recordDenied(request, HttpStatus.FORBIDDEN.value(), null,
+                    requiredRoleOf(request.getRequestURI()));
         }
         write(response, HttpStatus.FORBIDDEN,
                 ApiError.of("forbidden", "Access Denied"));
@@ -101,9 +99,6 @@ public final class JsonAuthErrorHandler implements AuthenticationEntryPoint, Acc
     public static final String SCHEDULER_PATH = "/internal/scheduler/";
     /** Роль, которой не хватило на маршрут, закрытый для всех: так журнал пишет это прямо, а не пустым ключом. */
     private static final String REQUIRED_ROLE_DENY_ALL = "none (deny-all route)";
-    private static final String EXTERNAL_API_DENIAL = "Access denied: an API key is required";
-    private static final String ANALYTICS_DENIAL =
-            "Access denied: platform operator or team membership is required";
 
     /**
      * Матчитер не сообщает, какое правило отказало: оно известно только по адресу запроса.
@@ -120,21 +115,6 @@ public final class JsonAuthErrorHandler implements AuthenticationEntryPoint, Acc
             return REQUIRED_ROLE_DENY_ALL;
         }
         return null;
-    }
-
-    /** Заголовок в схеме, которую разбирают фильтры аутентификации: её отказ они и записывают. */
-    private static boolean recognizedScheme(String credentials) {
-        return credentials != null && (credentials.startsWith("Bearer ") || credentials.startsWith("ApiKey "));
-    }
-
-    private static String denialOf(String path) {
-        if (path.startsWith(EXTERNAL_API_PATH)) {
-            return EXTERNAL_API_DENIAL;
-        }
-        if (path.startsWith(ANALYTICS_PATH)) {
-            return ANALYTICS_DENIAL;
-        }
-        return "Access denied";
     }
 
     private void write(HttpServletResponse response, HttpStatus status, ApiError body) throws IOException {

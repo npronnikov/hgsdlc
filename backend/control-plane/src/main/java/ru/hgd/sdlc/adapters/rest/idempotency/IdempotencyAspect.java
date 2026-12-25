@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestMarks;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -23,8 +24,6 @@ import java.util.UUID;
 @Aspect
 public class IdempotencyAspect {
     private static final String DELEGATED_RECEIPT = IdempotencyAspect.class.getName() + ".delegatedReceipt";
-    /** Признак на запросе: на ключ команды уже есть сохранённый ответ, шлюз вернёт его без выполнения. */
-    static final String ATTRIBUTE_REPLAYED = IdempotencyInterceptor.class.getName() + ".replayed";
 
     private final IdempotencyService idempotencyService;
     /** Хранилище квитанций может отсутствовать в усечённых контекстах: тогда повтор остаётся непомеченным. */
@@ -33,11 +32,6 @@ public class IdempotencyAspect {
     public IdempotencyAspect(IdempotencyService idempotencyService, ObjectProvider<IdempotencyRepository> receipts) {
         this.idempotencyService = idempotencyService;
         this.receipts = receipts;
-    }
-
-    /** Команда этого запроса — повтор: ответ на её ключ уже был сохранён ранее. */
-    public static boolean replayed(HttpServletRequest request) {
-        return request.getAttribute(ATTRIBUTE_REPLAYED) == Boolean.TRUE;
     }
 
     @Around("@annotation(idempotent)")
@@ -86,7 +80,7 @@ public class IdempotencyAspect {
                 boolean sameRequest = receipt.hash().equals(record.getRequestHash())
                         && receipt.actorUserId().equals(record.getActorUserId());
                 if (sameRequest && record.getCompletedAt() != null) {
-                    request.setAttribute(ATTRIBUTE_REPLAYED, Boolean.TRUE);
+                    request.setAttribute(ActivityRequestMarks.REPLAYED, Boolean.TRUE);
                 }
             });
         } catch (RuntimeException storeFailure) {

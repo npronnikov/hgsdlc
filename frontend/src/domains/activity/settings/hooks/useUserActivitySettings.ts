@@ -7,12 +7,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
-import type { ActivityCategorySettings } from '@domains/activity';
-import {
-  listUserActivitySettings,
-  updateUserActivityCategory,
-  type UpdateUserActivityCategoryPatch,
-} from '../api';
+import type { ActivityCategorySettings } from '../../model';
+import { listUserActivitySettings, updateUserActivityCategory, type UpdateUserActivityCategoryPatch } from '../../api';
 
 export interface UseUserActivitySettingsResult {
   items: ActivityCategorySettings[];

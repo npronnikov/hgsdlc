@@ -417,7 +417,8 @@ class ArchitectureTest {
      */
     private static final Set<String> JOURNAL_READERS = Set.of(
             "ru.hgd.sdlc.adapters.rest.useractivity.UserActivityHttpInterceptor",
-            "ru.hgd.sdlc.adapters.rest.auth.LoginFailureAdvice",
+            // логин отклонённого до службы входа: журнал сам узнаёт, называет ли тот учётную запись
+            "ru.hgd.sdlc.adapters.rest.auth.LoginFailureJournal",
             "ru.hgd.sdlc.application.useractivity.service.DefaultUserActivityRecorder",
             // признак повтора команды: идемпотентный совет контрольной плоскости читает квитанции, журнал читает только признак
             "ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyAspect");

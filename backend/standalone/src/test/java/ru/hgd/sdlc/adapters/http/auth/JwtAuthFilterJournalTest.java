@@ -221,7 +221,7 @@ class JwtAuthFilterJournalTest {
         when(resolver.resolve(any())).thenReturn(user);
         when(resolver.roleFromToken(any())).thenReturn(true);
         ProviderLoginJournal loginJournal = new ProviderLoginJournalAdapter(new DefaultOidcLoginJournal(recorder),
-                new ServletRequestContextAdapter(new AuditUserActivityProperties()));
+                new ServletRequestContextAdapter(new AuditUserActivityProperties()), resolver);
         String token = signed(signingKey, Instant.now().minus(Duration.ofSeconds(60)), Instant.now().plus(Duration.ofSeconds(600)), ISSUER, "user-1");
         JwtAuthFilter filter = new JwtAuthFilter(NimbusJwtDecoder.withPublicKey(publicKey(signingKey)).build(), resolver,
                 new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules()), loginJournal, journal);

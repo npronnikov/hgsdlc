@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.http.auth;
 
+import org.springframework.security.oauth2.jwt.JwtException;
 import lombok.RequiredArgsConstructor;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -140,17 +141,18 @@ public final class AuthJournal implements AuthEventJournal {
      * Код ответа — настоящий: на открытом маршруте отказавший ключ не меняет ответ (200), и это видно.
      */
     public void apiKeyRejected(HttpServletRequest request, int status, String presented, ApiKey key,
-                               KeyRejection rejection) {
+                               String rejection) {
         if (!isEnabled()) {
             return;
         }
         try {
-            boolean malformed = rejection == KeyRejection.MALFORMED;
+            ApiKeyAuthentication.Rejection reason = rejectionOf(rejection);
+            boolean malformed = reason == ApiKeyAuthentication.Rejection.MALFORMED;
             // отпечаток, а не сама строка: предъявленное значение в памяти фильтра не хранится
             // отпечаток предъявленной строки стоит и у известного ключа: удалённый ключ следующая попытка
             // найдёт среди неизвестных — и узнается по отпечатку
             String fingerprint = CredentialFingerprint.key(presented);
-            String errorCode = errorCodeOf(key, rejection);
+            String errorCode = errorCodeOf(key, reason);
             ActivityRequestContext context = contextAdapter.of(request, status);
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("path", path(request));
@@ -192,7 +194,7 @@ public final class AuthJournal implements AuthEventJournal {
             details.put("path", path(request));
             details.put("reason", WRONG_SCHEME);
             details.put("key_fingerprint", fingerprint);
-            details.put("presented_format", ApiKeyAuthentication.wellFormed(presented) ? "well_formed" : "malformed");
+            details.put("presented_format", wellFormed(presented) ? "well_formed" : "malformed");
             if (status < 400) {
                 details.put("public_route", true);
             }
@@ -218,7 +220,8 @@ public final class AuthJournal implements AuthEventJournal {
 
     /** Токен подписан неверно, просрочен или не того издателя: событие входа с кодом причины и отпечатком токена. */
     @Override
-    public void providerTokenRejected(HttpServletRequest request, int status, String token, JwtRejection rejection) {
+    public void providerTokenRejected(HttpServletRequest request, int status, String token, RuntimeException decoderFailure) {
+        JwtRejection rejection = decoderFailure instanceof JwtException jwt ? JwtRejections.of(jwt) : JwtRejection.LOGIN_DISABLED;
         if (!journalsRejection(request)) {
             return;
         }
@@ -315,7 +318,8 @@ public final class AuthJournal implements AuthEventJournal {
      */
     @Override
     public void unauthenticated(HttpServletRequest request, int status) {
-        if (!journalsRejection(request)) {
+        // предъявленные учётные данные записаны отказом фильтра аутентификации — второй строки нет
+        if (recognizedScheme(request.getHeader("Authorization")) || !journalsRejection(request)) {
             return;
         }
         try {
@@ -362,12 +366,32 @@ public final class AuthJournal implements AuthEventJournal {
         return String.valueOf(request.getRequestURI());
     }
 
-    private static String errorCodeOf(ApiKey key, KeyRejection rejection) {
+    private static String errorCodeOf(ApiKey key, ApiKeyAuthentication.Rejection rejection) {
         return switch (rejection) {
             case MALFORMED, UNKNOWN -> "invalid_api_key";
             case INACTIVE -> key != null && key.revoked() ? "api_key_revoked" : "api_key_expired";
             case MISMATCH -> "api_key_mismatch";
         };
+    }
+
+    /** Имя причины отказа — константа результата проверки ключа; незнакомое имя читается как «ключ неизвестен». */
+    private static ApiKeyAuthentication.Rejection rejectionOf(String name) {
+        try {
+            return ApiKeyAuthentication.Rejection.valueOf(name);
+        } catch (IllegalArgumentException | NullPointerException unknown) {
+            return ApiKeyAuthentication.Rejection.UNKNOWN;
+        }
+    }
+
+    /** По форме это ключ: с приставкой и секретом не короче того, по которому ключ ищется в базе. */
+    private static boolean wellFormed(String presented) {
+        return presented != null && presented.startsWith(ApiKeyAuthentication.TOKEN_PREFIX)
+                && presented.length() - ApiKeyAuthentication.TOKEN_PREFIX.length() >= ApiKeyAuthentication.PREFIX_HEX_LENGTH;
+    }
+
+    /** Заголовок в схеме, которую разбирают фильтры аутентификации: её отказ они и записали. */
+    private static boolean recognizedScheme(String credentials) {
+        return credentials != null && (credentials.startsWith("Bearer ") || credentials.startsWith("ApiKey "));
     }
 
     private static void logFailure(RuntimeException auditFailure) {

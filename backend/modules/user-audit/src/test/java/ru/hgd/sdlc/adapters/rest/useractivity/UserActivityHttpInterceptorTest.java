@@ -49,6 +49,7 @@ import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
 import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestContextPort;
+import ru.hgd.sdlc.application.useractivity.port.out.ActivityRequestMarks;
 import ru.hgd.sdlc.application.useractivity.service.ActivityDetailsSanitizer;
 import ru.hgd.sdlc.application.useractivity.service.DefaultActivityDetailsSanitizer;
 import ru.hgd.sdlc.application.useractivity.service.DefaultUserActivityRecorder;
@@ -102,7 +103,7 @@ class UserActivityHttpInterceptorTest {
     /** Ключ идемпотентности команды, на который запрос отвечает сохранённым ответом. */
     private static final String STORED_KEY = "7f000000-0000-4000-8000-000000000001";
     /** Признак повтора на запросе: его ставит идемпотентный совет контрольной плоскости. */
-    private static final String REPLAYED = "ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyInterceptor.replayed";
+    private static final String REPLAYED = ActivityRequestMarks.REPLAYED;
 
     private final UserActivityRecorder recorder = mock(UserActivityRecorder.class);
 

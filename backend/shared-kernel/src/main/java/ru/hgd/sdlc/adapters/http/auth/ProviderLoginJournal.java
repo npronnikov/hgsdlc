@@ -21,9 +21,7 @@ public interface ProviderLoginJournal {
      * Событие входа — после обработки запроса, с настоящим кодом ответа: первый запрос с токеном
      * мог получить и 403, и 404, а не только 200.
      *
-     * @param user          вошедший — пользователь домена identity; тип не назван, чтобы ядро не зависело от identity
-     * @param roleFromToken глобальная роль взята из клеймов токена; false — у токена ролевых клеймов нет
-     *                      и действует роль из базы
+     * @param user вошедший — пользователь домена identity; тип не назван, чтобы ядро не зависело от identity
      */
-    void loggedIn(Object user, Jwt jwt, boolean roleFromToken, HttpServletRequest request, int status);
+    void loggedIn(Object user, Jwt jwt, HttpServletRequest request, int status);
 }

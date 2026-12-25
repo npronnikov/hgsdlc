@@ -51,6 +51,20 @@ class AuditMetricsTest {
         registry.close();
     }
 
+    /** Датчики наблюдают за состоянием слабо: после сборки мусора значения очереди остаются числами, а не NaN. */
+    @Test
+    void queueGaugesSurviveGarbageCollection() {
+        int[] queue = {3, 100};
+        long[] oldest = {7};
+        metrics.queue(() -> queue[0], () -> queue[1], () -> oldest[0]);
+        for (int round = 0; round < 3; round++) {
+            System.gc();
+        }
+        assertThat(registry.get("audit_queue_size").gauge().value()).isEqualTo(3);
+        assertThat(registry.get("audit_queue_capacity").gauge().value()).isEqualTo(100);
+        assertThat(registry.get("audit_oldest_pending_seconds").gauge().value()).isEqualTo(7);
+    }
+
     /** Писатель: переполнение буфера, очередь с её пределом, отказ приёмника, повтор и записанные события. */
     @Test
     void writerCountsQueueLossRetriesAndDelivery() throws Exception {

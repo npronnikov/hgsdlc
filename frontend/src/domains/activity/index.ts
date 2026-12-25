@@ -1,6 +1,6 @@
 /**
  * Домен activity — журнал действий пользователей (/user-activity).
- * Структура: api/model/hooks/ui; сеть — только в api/.
+ * Структура: api/model/hooks/ui; настройки журнала — settings/{api,hooks,ui}; сеть — только в слоях api/.
  */
 
 export { UserActivityPage } from './ui';
@@ -14,6 +14,7 @@ export {
   listUserActivity,
   type ListUserActivityOptions,
 } from './api';
+export { UserActivitySettingsSection } from './settings/ui';
 export type {
   ActivityAuthMethod,
   ActivityCategoryKey,

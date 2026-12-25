@@ -131,7 +131,7 @@ public class TokenAuthFilter extends OncePerRequestFilter {
                     && request.getAttribute(REJECTION_RECORDED) == null) {
                 request.setAttribute(REJECTION_RECORDED, Boolean.TRUE);
                 String bearer = request.getHeader("Authorization").substring("Bearer ".length());
-                journal.providerTokenRejected(request, response.getStatus(), bearer.strip(), JwtRejection.LOGIN_DISABLED);
+                journal.providerTokenRejected(request, response.getStatus(), bearer.strip(), null);
             }
         }
     }

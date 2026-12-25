@@ -50,7 +50,8 @@ class DeniedAccessIsJournaledTest {
 
         assertThat(response.getStatus()).isEqualTo(403);
         assertThat(response.getContentAsString()).contains("Access Denied");
-        verify(accessDenied).recordDenied(any(), eq(403), eq("Access denied"), isNull());
+        // текст отказа журнал не хранит: обработчик передаёт только роль, которой не хватило
+        verify(accessDenied).recordDenied(any(), eq(403), isNull(), isNull());
     }
 
     @Test
@@ -62,8 +63,7 @@ class DeniedAccessIsJournaledTest {
                 .handle(externalApi, response, new AccessDeniedException("Access Denied"));
 
         // матчитер не сообщает, какое правило отказало: оно известно по адресу запроса
-        verify(accessDenied).recordDenied(eq(externalApi), eq(403), eq("Access denied: an API key is required"),
-                eq("API_KEY"));
+        verify(accessDenied).recordDenied(eq(externalApi), eq(403), isNull(), eq("API_KEY"));
         assertThat(response.getHeader("X-Request-Id")).isNotBlank();
     }
 
@@ -176,7 +176,7 @@ class DeniedAccessIsJournaledTest {
         new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), accessDenied)
                 .handle(console, new MockHttpServletResponse(), new AccessDeniedException("Access Denied"));
 
-        verify(accessDenied).recordDenied(eq(console), eq(403), eq("Access denied"), eq("none (deny-all route)"));
+        verify(accessDenied).recordDenied(eq(console), eq(403), isNull(), eq("none (deny-all route)"));
     }
 
     /** Обработчик с журналом запросов без входа; журнал доступен тесту, чтобы закрыть окна слияния. */

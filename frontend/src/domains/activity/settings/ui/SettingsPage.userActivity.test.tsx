@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { SettingsPage } from './SettingsPage';
+import { SettingsPage } from '@domains/platform/settings';
 
 const auth = vi.hoisted(() => ({
   user: { roles: ['TEAM_MEMBER'], permissions: { settings_edit: false } } as { roles: string[]; permissions: Record<string, boolean> },
@@ -16,7 +16,7 @@ vi.mock('@shared/index', async () => {
   };
 });
 
-vi.mock('../hooks', () => ({
+vi.mock('@domains/platform/settings/hooks', () => ({
   useSettings: () => ({
     loading: false,
     saving: false,
@@ -31,11 +31,11 @@ vi.mock('../hooks', () => ({
   }),
 }));
 
-vi.mock('./ServerStateSection', () => ({
+vi.mock('@domains/platform/settings/ui/ServerStateSection', () => ({
   ServerStateSection: () => <div data-testid="monitoring-panel">monitoring</div>,
 }));
 
-vi.mock('./UserActivitySettingsSection', () => ({
+vi.mock('@domains/activity', () => ({
   UserActivitySettingsSection: () => <div data-testid="journal-settings-panel">event types and retention</div>,
 }));
 
@@ -62,6 +62,13 @@ describe('SettingsPage: journal settings are for the administrator only', () => 
     auth.user = { roles: ['AUDITOR'], permissions: { user_activity_view: true } };
     renderAt('/settings?section=user-activity');
     expect(screen.queryByTestId('journal-settings-panel')).toBeNull();
+  });
+
+  it('does not list them for a non-administrator who holds the user-management permission', () => {
+    auth.user = { roles: ['TEAM_MEMBER'], permissions: { users_manage: true, settings_edit: true } };
+    renderAt('/settings?section=user-activity');
+    expect(screen.queryByTestId('journal-settings-panel')).toBeNull();
+    expect(screen.queryByText(JOURNAL_SETTINGS)).toBeNull();
   });
 
   it('lists them for the administrator ahead of the fixed tail of the settings menu', () => {

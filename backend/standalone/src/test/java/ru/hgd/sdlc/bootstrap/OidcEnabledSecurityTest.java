@@ -140,10 +140,10 @@ class OidcEnabledSecurityTest {
 
         // фильтр спрашивает журнал о каждом аутентифицированном запросе; вход записан один раз
         org.mockito.Mockito.verify(loginJournal, org.mockito.Mockito.times(2)).firstRequest(jwt);
+        // источник роли (клеймы токена или база) журнал узнаёт у распознавателя сам — фильтр его не передаёт
         org.mockito.Mockito.verify(loginJournal).loggedIn(
                 org.mockito.ArgumentMatchers.eq(user), org.mockito.ArgumentMatchers.eq(jwt),
-                org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.anyInt());
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt());
     }
 
     @Test

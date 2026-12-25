@@ -101,7 +101,6 @@ export class ApiRequestError extends Error {
   }
 }
 
-
 function envelopeError(payload: ApiErrorEnvelope, statusText: string, status: number): ApiRequestError {
   const code = payload?.error?.code;
   const message = payload?.error?.message || statusText;

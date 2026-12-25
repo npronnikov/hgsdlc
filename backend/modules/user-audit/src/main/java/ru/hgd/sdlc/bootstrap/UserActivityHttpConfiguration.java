@@ -19,6 +19,7 @@ import ru.hgd.sdlc.adapters.http.auth.ProviderLoginJournal;
 import ru.hgd.sdlc.adapters.http.auth.ProviderLoginJournalAdapter;
 import ru.hgd.sdlc.application.auth.oidc.DefaultOidcLoginJournal;
 import ru.hgd.sdlc.application.auth.oidc.OidcLoginJournal;
+import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
 import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 
@@ -76,8 +77,9 @@ public class UserActivityHttpConfiguration {
 
     /** Порт входа через провайдера для JWT-фильтра общей сборки ролей: тот не знает журнала и типа пользователя. */
     @Bean
-    public ProviderLoginJournal providerLoginJournal(OidcLoginJournal loginJournal, ServletRequestContextAdapter contextAdapter) {
-        return new ProviderLoginJournalAdapter(loginJournal, contextAdapter);
+    public ProviderLoginJournal providerLoginJournal(OidcLoginJournal loginJournal, ServletRequestContextAdapter contextAdapter,
+                                                     ObjectProvider<OidcUserResolver> userResolver) {
+        return new ProviderLoginJournalAdapter(loginJournal, contextAdapter, userResolver.getIfAvailable());
     }
 
     /** Чей запрос отклонён: только актёр, установленный фильтрами этого же запроса; базу не читает. */

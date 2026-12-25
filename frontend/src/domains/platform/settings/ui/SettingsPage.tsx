@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   canEditSettings,
-  canManageUsers,
+  isAdmin,
   getMonacoThemeName,
   canEditMcpSettings,
   useAuth,
@@ -26,7 +26,7 @@ import { ApiKeysSection } from './ApiKeysSection';
 import { useWorkerSelection } from '../hooks/useWorkerSelection';
 import { WorkerDetails } from './WorkerDetails';
 import { WorkersTable } from './WorkersTable';
-import { UserActivitySettingsSection } from './UserActivitySettingsSection';
+import { UserActivitySettingsSection } from '@domains/activity';
 import { SettingSection } from './SettingSection';
 import { CatalogSettingsSection } from './CatalogSettingsSection';
 import { GitSettingsSection } from './GitSettingsSection';
@@ -45,7 +45,7 @@ export function SettingsPage(): JSX.Element {
   const requestedSection = searchParams.get('section');
   // Настройки журнала действий — только администратор: остальным раздел закрыт и в API.
   // Раздел берётся по доступному списку, а не по запрошенному: иначе раздел видно тем, кому он закрыт.
-  const sections = canManageUsers(user)
+  const sections = isAdmin(user)
     ? SETTINGS_SECTIONS
     : SETTINGS_SECTIONS.filter(({ key }) => key !== 'user-activity');
   const sectionMeta = sections.find(({ key }) => key === requestedSection) ?? sections[0];

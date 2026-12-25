@@ -73,13 +73,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             jwt = jwtDecoder.decode(token);
             user = userResolver.resolve(jwt);
         } catch (JwtException e) {
-            // сообщение декодера собрано из знаков неподписанного токена: в журнал приложения и в журнал
-            // действий идёт только причина отказа; предъявленный, но отвергнутый токен след оставляет
-            JwtRejection rejection = JwtRejections.of(e);
-            // в журнал приложения и событий — только код причины: текст декодера собран из знаков предъявленного токена
-            log.warn("JWT rejected: {} ({})", rejection.code(), e.getClass().getSimpleName());
+            // текст декодера собран из знаков предъявленного токена: в журнал приложения идёт только тип отказа,
+            // а в журнал действий — причина, которую выбирает сам журнал по исключению
+            log.warn("JWT rejected: {}", e.getClass().getSimpleName());
             if (journal != null) {
-                journal.providerTokenRejected(request, HttpServletResponse.SC_UNAUTHORIZED, token, rejection);
+                journal.providerTokenRejected(request, HttpServletResponse.SC_UNAUTHORIZED, token, e);
             }
             writeUnauthorized(request, response);
             return;
@@ -111,7 +109,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             // событие входа — после обработки запроса, с настоящим кодом ответа: первый запрос с токеном
             // мог получить и 403, и 404, а не только 200
             if (firstRequestOfTheToken) {
-                loginJournal.loggedIn(user, jwt, userResolver.roleFromToken(jwt), request, response.getStatus());
+                loginJournal.loggedIn(user, jwt, request, response.getStatus());
             }
         }
     }

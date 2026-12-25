@@ -10,7 +10,7 @@ dependencies {
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.17.1")
     implementation("org.yaml:snakeyaml")
     // След способа входа, идентификатор запроса и порт событий аутентификации объявлены в сигнатурах с сервлетным
-    // запросом; в runtime сервлетный API даёт роль, а типы декодера токенов нужны только для разбора его отказов
+    // запросом; в runtime сервлетный API даёт роль, а тип токена провайдера входит в сигнатуры порта входа
     compileOnly("jakarta.servlet:jakarta.servlet-api")
     compileOnly("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
     testImplementation("org.springframework.boot:spring-boot-starter-test")

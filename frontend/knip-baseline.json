@@ -75,7 +75,6 @@
     "src/shared/lib/ACTIVE_RUN_STATUSES.ts | types | ActiveRunStatus",
     "src/shared/lib/format.ts | exports | formatDate",
     "src/shared/lib/format.ts | exports | formatDateOnly",
-    "src/shared/rbac/roleModel.ts | exports | isAdmin",
     "src/shared/rbac/roleModel.ts | types | MaybeUser",
     "src/shared/testids/testids.ts | types | TestIds"
   ],
@@ -173,7 +172,6 @@
     "src/shared/lib/ACTIVE_RUN_STATUSES.ts | types | ActiveRunStatus",
     "src/shared/lib/format.ts | exports | formatDate",
     "src/shared/lib/format.ts | exports | formatDateOnly",
-    "src/shared/rbac/roleModel.ts | exports | isAdmin",
     "src/shared/rbac/roleModel.ts | types | MaybeUser",
     "src/shared/testids/testids.ts | types | TestIds"
   ]

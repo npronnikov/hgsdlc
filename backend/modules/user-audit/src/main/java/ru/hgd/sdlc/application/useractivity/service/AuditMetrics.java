@@ -10,11 +10,14 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
+import java.util.function.ToDoubleFunction;
 
 /**
  * Метрики журнала действий в Micrometer. Без реестра метрик (роль без Actuator) — без операции.
@@ -50,6 +53,7 @@ public class AuditMetrics {
     /** Счётчики и таймеры регистрируются один раз на сочетание меток; значений меток — конечное множество. */
     private final Map<String, Counter> counters = new ConcurrentHashMap<>();
     private final Map<String, Timer> timers = new ConcurrentHashMap<>();
+    private final List<Object> gaugeStates = new CopyOnWriteArrayList<>();
 
     /** Без реестра метрик: всё остаётся без операции. */
     public AuditMetrics() {
@@ -146,9 +150,18 @@ public class AuditMetrics {
         if (registry == null) {
             return;
         }
-        Gauge.builder(QUEUE_SIZE, pending, supplier -> supplier.getAsInt()).register(registry);
-        Gauge.builder(QUEUE_CAPACITY, capacity, supplier -> supplier.getAsInt()).register(registry);
-        Gauge.builder(OLDEST_PENDING_SECONDS, oldestPendingSeconds, supplier -> supplier.getAsLong()).register(registry);
+        gauge(QUEUE_SIZE, pending, IntSupplier::getAsInt);
+        gauge(QUEUE_CAPACITY, capacity, IntSupplier::getAsInt);
+        gauge(OLDEST_PENDING_SECONDS, oldestPendingSeconds, LongSupplier::getAsLong);
+    }
+
+    /**
+     * Датчик наблюдает за состоянием через слабую ссылку: без сильной состояние собирается сборщиком мусора,
+     * и метрика читается как NaN — состояния держит журнал.
+     */
+    private <T> void gauge(String name, T state, ToDoubleFunction<T> value) {
+        gaugeStates.add(state);
+        Gauge.builder(name, state, value).register(registry);
     }
 
     private Counter counter(String name, String tag, String value) {

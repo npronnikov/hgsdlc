@@ -1,7 +1,7 @@
 /**
  * Журнал действий пользователей: страница журнала, сводка, выгрузка
  * и включение записи типов.
- * Единственное место в домене, где ходят в сеть.
+ * Сетью домен ходит только в своём слое api: чтение журнала, экспорт и настройки журнала.
  */
 import { apiRequest, apiRequestBlobResponse } from '@shared/index';
 import { ACTIVITY_PAGE_SIZE, buildActivityQuery } from '../model';
@@ -81,10 +81,20 @@ export async function exportUserActivityCsv(filters: ActivityFilters): Promise<C
   };
 }
 
-/** Включение типа журнала — тот же маршрут, которым пользуется раздел настроек журнала. */
+/** Настройки журнала — включение и срок хранения на каждый тип; раздел настроек журнала пользуется теми же маршрутами. */
+export interface UpdateUserActivityCategoryPatch {
+  enabled?: boolean;
+  retention_days?: number;
+  [key: string]: unknown;
+}
+
+export function listUserActivitySettings(): Promise<ActivityCategorySettings[]> {
+  return apiRequest<ActivityCategorySettings[]>('/settings/user-activity');
+}
+
 export function updateUserActivityCategory(
-  category: ActivityCategoryKey,
-  patch: { enabled: boolean },
+  category: ActivityCategoryKey | string,
+  patch: UpdateUserActivityCategoryPatch,
 ): Promise<ActivityCategorySettings> {
   return apiRequest<ActivityCategorySettings>(`/settings/user-activity/${encodeURIComponent(category)}`, {
     method: 'PATCH',

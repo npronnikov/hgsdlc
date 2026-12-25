@@ -87,21 +87,25 @@ class UserActivityMigrationPostgresTest {
         var jdbc = new JdbcTemplate(dataSource);
         migrate(dataSource);
         long rowsBefore = jdbc.queryForObject("SELECT count(*) FROM audit.user_activity_events", Long.class);
+        // тесты класса делят один контейнер и расходуют последовательность: курсор берётся заведомо свободный
+        long cursor = jdbc.queryForObject("SELECT coalesce(max(seq), 0) FROM audit.user_activity_events", Long.class) + 1_000;
         UUID taken = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO audit.user_activity_events(id, seq, occurred_at, user_id, username_snapshot, event_type, action, result)
-                VALUES (?, 7, now(), 'alice', 'Alice', 'LOGIN', 'auth.login', 'SUCCESS')
-                """, taken);
-        assertThat(jdbc.queryForObject("SELECT seq FROM audit.user_activity_events WHERE id = ?", Long.class, taken)).isEqualTo(7L);
+                VALUES (?, ?, now(), 'alice', 'Alice', 'LOGIN', 'auth.login', 'SUCCESS')
+                """, taken, cursor);
+        assertThat(jdbc.queryForObject("SELECT seq FROM audit.user_activity_events WHERE id = ?", Long.class, taken)).isEqualTo(cursor);
 
-        // второй запуск того же сценария/восстановление из бэкапа не должно молча создавать второй курсор «7»
+        // второй запуск того же сценария/восстановление из бэкапа не должно молча создавать второй курсор с тем же номером
         assertThatThrownBy(() -> jdbc.update("""
                 INSERT INTO audit.user_activity_events(id, seq, occurred_at, user_id, username_snapshot, event_type, action, result)
-                VALUES (?, 7, now(), 'bob', 'Bob', 'LOGIN', 'auth.login', 'SUCCESS')
-                """, UUID.randomUUID()))
+                VALUES (?, ?, now(), 'bob', 'Bob', 'LOGIN', 'auth.login', 'SUCCESS')
+                """, UUID.randomUUID(), cursor))
                 .isInstanceOf(DuplicateKeyException.class);
-        // оба теста делят один контейнер: сравниваем с числом строк до неудачной вставки
+        // сравниваем с числом строк до неудачной вставки
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit.user_activity_events", Long.class)).isEqualTo(rowsBefore + 1);
+        // строка с явно заданным номером не остаётся в общей базе: следующие тесты берут номера из последовательности
+        jdbc.update("DELETE FROM audit.user_activity_events WHERE id = ?", taken);
     }
 
     /** Адаптер записи в базу — тот же, что работает на площадке и в отдельном сервисе аудита. */
@@ -291,7 +295,7 @@ class UserActivityMigrationPostgresTest {
             assertThat(jdbc.queryForList("SELECT schemaname || '.' || tablename FROM pg_tables"
                     + " WHERE schemaname NOT IN ('pg_catalog', 'information_schema')", String.class))
                     .containsExactlyInAnyOrder("audit.user_activity_events", "audit.user_activity_job_lease",
-                            "audit.user_activity_event_refs",
+                            "audit.user_activity_event_refs", "audit.user_activity_quarantine",
                             "public.audit_databasechangelog", "public.audit_databasechangelog_lock");
 
             JournalStores.Fresh store = JournalStores.of(audit);
@@ -438,15 +442,18 @@ class UserActivityMigrationPostgresTest {
                 WHERE grantee = ? AND table_schema = 'audit' AND table_name = 'user_activity_event_refs'
                 ORDER BY 1
                 """, String.class, role)).containsExactly("INSERT", "SELECT");
+        // удалить строку роль приложения не может: удаляет только роль очистки
         assertThat(ownerJdbc.queryForList("""
                 SELECT privilege_type FROM information_schema.role_table_grants
                 WHERE grantee = ? AND table_schema = 'audit' AND table_name = 'user_activity_events'
                 ORDER BY 1
-                """, String.class, role)).containsExactly("DELETE", "INSERT", "SELECT");
-        assertThat(ownerJdbc.queryForObject("""
-                SELECT count(*) FROM information_schema.usage_privileges
-                WHERE grantee = ? AND object_schema = 'audit'
-                """, Integer.class, role)).isEqualTo(1);
+                """, String.class, role)).containsExactly("INSERT", "SELECT");
+        // пользоваться последовательностями журнал даёт обе: номера событий и записи карантина
+        assertThat(ownerJdbc.queryForList("""
+                SELECT object_name FROM information_schema.usage_privileges
+                WHERE grantee = ? AND object_schema = 'audit' AND privilege_type = 'USAGE'
+                ORDER BY 1
+                """, String.class, role)).containsExactly("user_activity_event_seq", "user_activity_quarantine_id_seq");
 
         // повторный запуск (после миграций — вручную, как велит руководство) проходит без ошибок и ничего не ломает
         var second = POSTGRES.execInContainer("env", "POSTGRES_APP_USER=" + role, "POSTGRES_APP_PASSWORD=app-secret",
@@ -511,7 +518,8 @@ class UserActivityMigrationPostgresTest {
                     GROUP BY table_name ORDER BY table_name
                     """, String.class, APP_ROLE)).containsExactly(
                     "user_activity_event_refs: INSERT,SELECT",
-                    "user_activity_events: INSERT,SELECT", "user_activity_job_lease: SELECT,UPDATE");
+                    "user_activity_events: INSERT,SELECT", "user_activity_job_lease: SELECT,UPDATE",
+                    "user_activity_quarantine: INSERT,SELECT");
             // записанное событие учётная запись приложения не правит
             assertThatThrownBy(() -> applicationJdbc.update("UPDATE audit.user_activity_events SET user_id = 'mallory' WHERE id = ?", written))
                     .rootCause().hasMessageContaining("permission denied");
@@ -574,7 +582,7 @@ class UserActivityMigrationPostgresTest {
             UUID moved = UUID.randomUUID();
             jdbc.update("INSERT INTO audit.user_activity_events (id, occurred_at, user_id, username_snapshot, event_type, action,"
                     + " entity_type, entity_id, result, details_json, schema_version)"
-                    + " VALUES (?, now(), 'alice', 'Alice', 'ADMIN_ROLE_CHANGED', 'teams.member_moved', 'user', ?, 'SUCCESS', ?, 1)",
+                    + " VALUES (?, now(), 'alice', 'Alice', 'ADMIN_ROLE_CHANGED', 'teams.member_moved', 'user', ?, 'SUCCESS', ?::jsonb, 1)",
                     moved, moved.toString(), "{\"team_id\":{\"old\":\"" + previousTeam + "\",\"new\":\"" + team + "\"}}");
             String indexBefore = jdbc.queryForObject(
                     "SELECT indexdef FROM pg_indexes WHERE schemaname = 'audit' AND indexname = 'ux_uae_seq'", String.class);

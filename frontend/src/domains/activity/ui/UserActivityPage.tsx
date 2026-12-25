@@ -28,7 +28,7 @@ import {
 import dayjs, { type Dayjs } from 'dayjs';
 import { CloseOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { HeaderActionsPortal } from '@app/shell';
-import { TESTIDS, canManageUsers, useAuth } from '@shared/index';
+import { TESTIDS, isAdmin, useAuth } from '@shared/index';
 import { useActivityActors, useUserActivity } from '../hooks';
 import {
   ACTIVITY_EVENT_TYPES,
@@ -174,7 +174,8 @@ export function UserActivityPage(): JSX.Element {
     }));
   }, [actors, pickedActor, filters.user]);
 
-  const canConfigure = canManageUsers(user);
+  // настройки журнала сервер отдаёт только администратору
+  const canConfigure = isAdmin(user);
   // таблица журнала может не читаться: тогда сводка приходит с counts_available: false и без счётчиков,
   // а то, что всё же придёт с таким флагом, числом не показывается
   const countsKnown = summary?.counts_available !== false;

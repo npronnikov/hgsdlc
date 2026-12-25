@@ -9,7 +9,6 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 import ru.hgd.sdlc.adapters.http.auth.AuthEventJournal.ApiKey;
-import ru.hgd.sdlc.adapters.http.auth.AuthEventJournal.KeyRejection;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyAuthentication;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
@@ -78,7 +77,8 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                 return;
             }
             if (check != null && !check.authenticated()) {
-                journal.apiKeyRejected(request, status, rawToken, journalKey(check.key()), keyRejection(check));
+                // причина отказа уходит именем своей константы: перечисление знает только identity
+                journal.apiKeyRejected(request, status, rawToken, journalKey(check.key()), check.rejection().name());
             } else if (check != null) {
                 journal.apiKeyAuthenticated(request, status, journalKey(check.key()));
             }
@@ -92,9 +92,5 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private static ApiKey journalKey(ApiKeyEntity key) {
         return key == null ? null
                 : new ApiKey(key.getId(), key.getName(), key.getCreatedBy(), key.getRevokedAt() != null);
-    }
-
-    private static KeyRejection keyRejection(ApiKeyAuthentication check) {
-        return KeyRejection.valueOf(check.rejection().name());
     }
 }
