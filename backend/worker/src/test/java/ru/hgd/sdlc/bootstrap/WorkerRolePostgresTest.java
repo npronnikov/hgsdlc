@@ -28,6 +28,8 @@ import ru.hgd.sdlc.application.shared.secret.SecretStorePort;
 import ru.hgd.sdlc.application.auth.SessionTokenHasher;
 import ru.hgd.sdlc.application.auth.port.in.AuthSessionCleanup;
 import ru.hgd.sdlc.bootstrap.scheduling.JobRegistry;
+import ru.hgd.sdlc.adapters.http.auth.AuthenticationEvents;
+import ru.hgd.sdlc.adapters.http.auth.SecurityChainExtension;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerObservabilityController;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
@@ -158,7 +160,9 @@ class WorkerRolePostgresTest {
                 "--hgsdlc.worker.workspace-root=" + root,
                 "--hgsdlc.worker.workspace-volume-id=" + volume,
                 "--hgsdlc.worker.execution-profile-key=role-test",
-                "--hgsdlc.worker.endpoint=" + endpoint);
+                "--hgsdlc.worker.endpoint=" + endpoint,
+                // база журнала действий недоступна: у worker её нет, и на его запуск это не влияет
+                "--user-audit.store.url=jdbc:postgresql://127.0.0.1:1/unreachable");
         try (var context = (ServletWebServerApplicationContext) application.getApplicationContext()) {
             var session = context.getBean(WorkerRegistrationSession.class);
             var registry = context.getBean(WorkerRegistryRepository.class);
@@ -197,6 +201,12 @@ class WorkerRolePostgresTest {
             assertThat(context.getBean(JobRegistry.class).registrations()).extracting(registration -> registration.job().name())
                     .containsExactlyInAnyOrder("acp-deferred-cleanup", "mcp-diagnostic-cleanup",
                             "server-metric-sample", "worker-heartbeat", "worker-run-queue", "workspace-cleanup-queue");
+            // журнала действий в роли worker нет при работающем планировщике: очистка журнала описана в общем
+            // каталоге задач, но её обработчик здесь не зарегистрирован; у общей security-цепочки нет ни
+            // слушателя событий аутентификации, ни расширений журнала
+            assertThat(SchedulerJobName.USER_ACTIVITY_CLEANUP).isNotNull();
+            assertThat(context.getBeanProvider(AuthenticationEvents.class).getIfAvailable()).isNull();
+            assertThat(context.getBeanProvider(SecurityChainExtension.class).getIfAvailable()).isNull();
             assertThat(context.getBean(LocalWorkerObservability.class)).isNotNull();
             assertThat(context.getBean(WorkerObservabilityController.class)).isNotNull();
             assertThat(context.getBean(ServerMetricSamplerJob.class)).isNotNull();

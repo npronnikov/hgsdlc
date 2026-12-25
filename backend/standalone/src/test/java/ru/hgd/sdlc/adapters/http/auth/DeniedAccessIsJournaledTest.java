@@ -34,6 +34,8 @@ import static org.mockito.Mockito.verify;
 class DeniedAccessIsJournaledTest {
 
     private final AccessDeniedRecorder accessDenied = mock(AccessDeniedRecorder.class);
+    /** Слушатель порта цепочки — журнал без рекордера: отказы в доступе видны мок-рекордеру, остальное не пишется. */
+    private final AuthenticationEvents denied = new AuthJournal(null, null, null, accessDenied, null);
 
     @AfterEach
     void clearSecurity() {
@@ -44,7 +46,7 @@ class DeniedAccessIsJournaledTest {
     void roleDeniedByTheSecurityChainIsJournaledWithAStableReason() throws Exception {
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), accessDenied)
+        new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), denied)
                 .handle(new MockHttpServletRequest("DELETE", "/api/admin/users/1"), response,
                         new AccessDeniedException("Not allowed"));
 
@@ -59,7 +61,7 @@ class DeniedAccessIsJournaledTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockHttpServletRequest externalApi = new MockHttpServletRequest("POST", "/api/external/v1/runs/launch");
 
-        new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), accessDenied)
+        new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), denied)
                 .handle(externalApi, response, new AccessDeniedException("Access Denied"));
 
         // матчитер не сообщает, какое правило отказало: оно известно по адресу запроса
@@ -173,7 +175,7 @@ class DeniedAccessIsJournaledTest {
     void denyAllRouteNamesItselfInTheDenial() throws Exception {
         MockHttpServletRequest console = new MockHttpServletRequest("GET", "/h2-console/login.do");
 
-        new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), accessDenied)
+        new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), denied)
                 .handle(console, new MockHttpServletResponse(), new AccessDeniedException("Access Denied"));
 
         verify(accessDenied).recordDenied(eq(console), eq(403), isNull(), eq("none (deny-all route)"));
@@ -182,9 +184,9 @@ class DeniedAccessIsJournaledTest {
     /** Обработчик с журналом запросов без входа; журнал доступен тесту, чтобы закрыть окна слияния. */
     private JsonAuthErrorHandler handler(UserActivityRecorder recorder) {
         AuthJournal journal = new AuthJournal(recorder, new ServletRequestContextAdapter(new AuditUserActivityProperties()),
-                new AuthEventCoalescer(60, recorder::record));
+                new AuthEventCoalescer(60, recorder::record), accessDenied, null);
         handlerJournal = journal;
-        return new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), accessDenied, journal);
+        return new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), journal);
     }
 
     private AuthJournal handlerJournal;
@@ -193,7 +195,7 @@ class DeniedAccessIsJournaledTest {
     void missingAuthenticationIsNotAJournalEvent() throws Exception {
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), accessDenied)
+        new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), denied)
                 .commence(new MockHttpServletRequest("GET", "/api/projects"), response, null);
 
         assertThat(response.getStatus()).isEqualTo(401);
@@ -205,7 +207,7 @@ class DeniedAccessIsJournaledTest {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/auth/me");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), accessDenied)
+        new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules(), denied)
                 .commence(request, response, null);
 
         // ответ 401 пишется здесь, минуя перехватчик MVC: идентификатор — тот же, что у события истёкшей сессии

@@ -37,13 +37,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private final JwtDecoder jwtDecoder;
     private final OidcUserResolver userResolver;
     private final JsonAuthErrorHandler errorHandler;
-    private final ProviderLoginJournal loginJournal;
-    /** Журнал отклонённых токенов; null — журнал в этом контексте не ведётся (роль без журнала). */
-    private final AuthEventJournal journal;
+    /** Слушатель событий аутентификации; null — в этой роли его нет (журнал действий не собран). */
+    private final AuthenticationEvents events;
 
-    public JwtAuthFilter(JwtDecoder jwtDecoder, OidcUserResolver userResolver, JsonAuthErrorHandler errorHandler,
-                         ProviderLoginJournal loginJournal) {
-        this(jwtDecoder, userResolver, errorHandler, loginJournal, null);
+    public JwtAuthFilter(JwtDecoder jwtDecoder, OidcUserResolver userResolver, JsonAuthErrorHandler errorHandler) {
+        this(jwtDecoder, userResolver, errorHandler, null);
     }
 
     @Override
@@ -76,8 +74,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             // текст декодера собран из знаков предъявленного токена: в журнал приложения идёт только тип отказа,
             // а в журнал действий — причина, которую выбирает сам журнал по исключению
             log.warn("JWT rejected: {}", e.getClass().getSimpleName());
-            if (journal != null) {
-                journal.providerTokenRejected(request, HttpServletResponse.SC_UNAUTHORIZED, token, e);
+            if (events != null) {
+                events.providerTokenRejected(request, HttpServletResponse.SC_UNAUTHORIZED, token, e);
             }
             writeUnauthorized(request, response);
             return;
@@ -99,17 +97,20 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 new UsernamePasswordAuthenticationToken(user, token, authorities);
         authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
         SecurityContextHolder.getContext().setAuthentication(authentication);
-        AuthenticationTrace.mark(request, AuthenticationTrace.OIDC, null);
-        // токен запоминается до обработки запроса: параллельные запросы интерфейса после входа
-        // не оставляют вторую строку входа
-        boolean firstRequestOfTheToken = loginJournal != null && loginJournal.firstRequest(jwt);
+        boolean firstRequestOfTheToken = false;
+        if (events != null) {
+            events.recognized(request, AuthenticationEvents.OIDC, null);
+            // токен запоминается до обработки запроса: параллельные запросы интерфейса после входа
+            // не оставляют вторую строку входа
+            firstRequestOfTheToken = events.firstRequest(jwt);
+        }
         try {
             filterChain.doFilter(request, response);
         } finally {
             // событие входа — после обработки запроса, с настоящим кодом ответа: первый запрос с токеном
             // мог получить и 403, и 404, а не только 200
             if (firstRequestOfTheToken) {
-                loginJournal.loggedIn(user, jwt, request, response.getStatus());
+                events.loggedIn(user, jwt, request, response.getStatus());
             }
         }
     }

@@ -39,6 +39,16 @@ AUDIT_CHANGELOGS = {
     "db/changelog/audit/010-user-activity-quarantine-payload-bytes.sql",
 }
 AUDIT_PREFIX = "db/changelog/audit/"
+AUTH = PACKAGE + "adapters/http/auth/"
+# The two ports through which the shared security chain reaches the activity journal; they live in shared-kernel,
+# and every role ships them — the Worker without a listener.
+KERNEL_PORTS = {AUTH + name + ".class" for name in ("AuthenticationEvents", "SecurityChainExtension")}
+# Journal ports and handlers behind them: classes of the journal module and of no other library.
+JOURNAL_HANDLERS = {AUTH + name + ".class" for name in (
+    "AccessDeniedJournal", "ProviderLoginJournal", "AuthenticationTrace", "AuthJournal", "AuthEventCoalescer",
+    "AuditorScopeFilter", "CredentialIdentifier", "CredentialFingerprint")} | {
+    PACKAGE + "adapters/http/useractivity/" + name + ".class"
+    for name in ("AccessDeniedRecorder", "AppLogStreamAccessFilter", "ServletRequestContextAdapter")}
 EVENT_STREAM_IMPLEMENTATION = {
     "eventstream/RunEventFeed.class",
     "eventstream/BoundedSseHub.class",
@@ -492,6 +502,9 @@ for path, launcher, title, own_classes, foreign_classes in (
         require(dependencies.get(event_stream_name) == event_stream_classes, f"{path}: event stream classes differ")
         require(dependencies[scheduling_name] == standalone_libraries[scheduling_name], f"{path}: scheduling classes differ")
         require(scheduler_dependency in dependencies, f"{path}: missing db-scheduler")
+        # The journal module owns its ports and handlers: the security chain reaches them only through the
+        # two kernel ports.
+        require(JOURNAL_HANDLERS <= dependencies.get(user_activity_name, set()), f"{path}: journal ports outside the journal module")
     else:
         require(dependencies.get(evaluation_execution_name) == evaluation_execution_classes, f"{path}: evaluation execution classes differ")
         require(dependencies.get(execution_name) == execution_classes, f"{path}: orchestration execution classes differ")
@@ -501,6 +514,17 @@ for path, launcher, title, own_classes, foreign_classes in (
         require(not packaged & event_stream_classes, f"{path}: unexpected event stream classes")
         require(scheduling_name not in dependencies and scheduler_dependency not in dependencies,
                 f"{path}: control-plane scheduler engine present in worker")
+        # The Worker keeps the shared description of the journal cleanup job — its name and timing belong to the
+        # scheduler receiver — but carries no part of the journal in any nested library: neither the handlers
+        # behind the kernel ports nor the journal ports themselves. The chain reaches the journal only through
+        # the two kernel ports, which the Worker ships without a listener.
+        require(PACKAGE + "application/scheduling/SchedulerJobName.class" in dependencies.get(scheduler_receiver_name, set()),
+                f"{path}: shared description of the journal cleanup job is missing")
+        journal_handlers = {entry for entry in packaged
+                            if entry.startswith(PACKAGE + "adapters/http/useractivity/") or entry in JOURNAL_HANDLERS}
+        require(not journal_handlers, f"{path}: activity journal handlers in the Worker: "
+                f"{sorted(journal_handlers)[:5]}")
+        require(KERNEL_PORTS <= dependencies.get(shared_kernel_name, set()), f"{path}: kernel ports of the security chain are missing")
     for library, classes in dependencies.items():
         if library not in {composition_name, scheduling_name, event_stream_name, analytics_name, authoring_name, execution_name, evaluation_execution_name} | shared_domain_libraries:
             require(not classes, f"{path}: unexpected application classes in {library}")

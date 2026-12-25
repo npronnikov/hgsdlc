@@ -17,8 +17,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
-import ru.hgd.sdlc.adapters.http.auth.AuthEventJournal;
-import ru.hgd.sdlc.adapters.http.auth.ProviderLoginJournal;
+import ru.hgd.sdlc.adapters.http.auth.AuthenticationEvents;
 import ru.hgd.sdlc.adapters.http.auth.JsonAuthErrorHandler;
 import ru.hgd.sdlc.adapters.http.auth.JwtAuthFilter;
 import ru.hgd.sdlc.application.auth.AuthProperties;
@@ -62,11 +61,9 @@ public class OidcAuthConfig {
             JwtDecoder jwtDecoder,
             OidcUserResolver userResolver,
             JsonAuthErrorHandler errorHandler,
-            ObjectProvider<ProviderLoginJournal> loginJournal,
-            ObjectProvider<AuthEventJournal> authJournal
+            ObjectProvider<AuthenticationEvents> events
     ) {
-        return new JwtAuthFilter(jwtDecoder, userResolver, errorHandler, loginJournal.getIfAvailable(),
-                authJournal.getIfAvailable());
+        return new JwtAuthFilter(jwtDecoder, userResolver, errorHandler, events.getIfAvailable());
     }
 
     private static OAuth2TokenValidator<Jwt> tokenValidator(AuthProperties.OidcProperties oidc) {

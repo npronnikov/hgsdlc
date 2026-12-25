@@ -27,8 +27,8 @@ public class TokenAuthFilter extends OncePerRequestFilter {
     }
 
     private final AuthQueryUseCase authQueryUseCase;
-    /** Журнал отклонённых токенов; null — журнал в этом контексте не ведётся (роль без журнала). */
-    private final AuthEventJournal journal;
+    /** Слушатель событий аутентификации; null — в этой роли его нет (журнал действий не собран). */
+    private final AuthenticationEvents events;
     /** Включён ли вход по токену внешнего провайдера: тогда JWT-подобный носитель разбирает его фильтр выше по цепочке. */
     private final boolean providerLogin;
 
@@ -36,14 +36,14 @@ public class TokenAuthFilter extends OncePerRequestFilter {
         this(authQueryUseCase, null, false);
     }
 
-    public TokenAuthFilter(AuthQueryUseCase authQueryUseCase, AuthEventJournal journal) {
-        this(authQueryUseCase, journal, false);
+    public TokenAuthFilter(AuthQueryUseCase authQueryUseCase, AuthenticationEvents events) {
+        this(authQueryUseCase, events, false);
     }
 
-    /** Журнал и признак входа через провайдера вместе — так фильтр собирает конфигурация цепочки. */
-    public TokenAuthFilter(AuthQueryUseCase authQueryUseCase, AuthEventJournal journal, boolean providerLogin) {
+    /** Слушатель и признак входа через провайдера вместе — так фильтр собирает конфигурация цепочки. */
+    public TokenAuthFilter(AuthQueryUseCase authQueryUseCase, AuthenticationEvents events, boolean providerLogin) {
         this.authQueryUseCase = authQueryUseCase;
-        this.journal = journal;
+        this.events = events;
         this.providerLogin = providerLogin;
     }
 
@@ -84,7 +84,9 @@ public class TokenAuthFilter extends OncePerRequestFilter {
             // Disabled уже после выдачи сессии: disable убивает сессии сервисом,
             // это — защита на случай гонки/сессий, выданных до изменений
             if (user != null && user.isEnabled()) {
-                AuthenticationTrace.mark(request, AuthenticationTrace.SESSION, session.sessionId());
+                if (events != null) {
+                    events.recognized(request, AuthenticationEvents.SESSION, session.sessionId());
+                }
                 List<SimpleGrantedAuthority> authorities = user.getEffectiveRoles().stream()
                         .map(role -> new SimpleGrantedAuthority("ROLE_" + role.name()))
                         .toList();
@@ -92,7 +94,7 @@ public class TokenAuthFilter extends OncePerRequestFilter {
                         new UsernamePasswordAuthenticationToken(user, null, authorities);
                 authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
                 SecurityContextHolder.getContext().setAuthentication(authentication);
-            } else if (journal != null && !AuthSchemes.isApiKeyInBearerScheme(token.strip())) {
+            } else if (events != null && !AuthSchemes.isApiKeyInBearerScheme(token.strip())) {
                 // ключ API в схеме Bearer записывает фильтр ключей — той же строкой, а не «неизвестным токеном»
                 rejected = rejection(token, session, user);
             }
@@ -107,10 +109,10 @@ public class TokenAuthFilter extends OncePerRequestFilter {
                 int status = response.getStatus();
                 if (rejected.disabledAccount() != null) {
                     User disabled = rejected.disabledAccount();
-                    journal.sessionOfDisabledAccount(request, status, disabled.getUsername(),
+                    events.sessionOfDisabledAccount(request, status, disabled.getUsername(),
                             disabled.getDisplayName(), rejected.sessionId());
                 } else {
-                    journal.sessionTokenRejected(request, status, rejected.token());
+                    events.sessionTokenRejected(request, status, rejected.token());
                 }
             }
         }
@@ -127,11 +129,11 @@ public class TokenAuthFilter extends OncePerRequestFilter {
         } finally {
             // цепочка не аутентифицировала запрос таким носителем — тогда он и вправду отвергнут;
             // при диспетчеризации ошибки фильтр проходит запрос ещё раз: отказ записывается один раз
-            if (journal != null && SecurityContextHolder.getContext().getAuthentication() == null
+            if (events != null && SecurityContextHolder.getContext().getAuthentication() == null
                     && request.getAttribute(REJECTION_RECORDED) == null) {
                 request.setAttribute(REJECTION_RECORDED, Boolean.TRUE);
                 String bearer = request.getHeader("Authorization").substring("Bearer ".length());
-                journal.providerTokenRejected(request, response.getStatus(), bearer.strip(), null);
+                events.providerTokenRejected(request, response.getStatus(), bearer.strip(), null);
             }
         }
     }

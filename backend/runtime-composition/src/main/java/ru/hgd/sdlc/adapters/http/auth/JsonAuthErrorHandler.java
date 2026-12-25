@@ -11,8 +11,6 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.access.AccessDeniedHandler;
-import ru.hgd.sdlc.adapters.http.auth.AccessDeniedJournal;
-import ru.hgd.sdlc.adapters.http.auth.AuthEventJournal;
 import ru.hgd.sdlc.adapters.http.RequestId;
 import ru.hgd.sdlc.adapters.http.ApiError;
 import ru.hgd.sdlc.application.authz.IdentityAuthorization;
@@ -29,34 +27,27 @@ import java.io.IOException;
  * «Servlet.service() threw exception» с полным стектрейсом на каждый обрыв стрима/SSE.
  * Прямая запись в ответ ERROR-dispatch не порождает вовсе.
  * <p>
- * Журнал действий для обработчика — необязательный порт: в роли без журнала бина нет, ответы те же.
+ * Слушатель событий цепочки для обработчика — необязательный порт: в роли без него (worker) бина нет,
+ * ответы те же.
  * <p>
- * Оба ответа оставляют след в журнале действий: 403 — отказ тому, кто вошёл; 401 без предъявленных
- * учётных данных — анонимное событие, слитое с повторами. 401 с отвергнутыми учётными данными записан
- * фильтрами аутентификации — второй строки об одном запросе не будет.
+ * Оба ответа сообщаются слушателю: 403 — отказ тому, кто вошёл; 401 без предъявленных учётных данных —
+ * анонимное событие, слитое с повторами. 401 с отвергнутыми учётными данными записан фильтрами
+ * аутентификации — второго события об одном запросе не будет.
  */
 public final class JsonAuthErrorHandler implements AuthenticationEntryPoint, AccessDeniedHandler {
     private static final Logger log = LoggerFactory.getLogger(JsonAuthErrorHandler.class);
 
     private final ObjectMapper objectMapper;
-    /** Запись отказов в доступе; null — журнал в этой роли не ведётся. */
-    private final AccessDeniedJournal accessDeniedJournal;
-    /** Журнал запросов без учётных данных; null — журнал в этом контексте не ведётся. */
-    private final AuthEventJournal journal;
+    /** Слушатель событий цепочки; null — в этой роли его нет. */
+    private final AuthenticationEvents events;
 
     public JsonAuthErrorHandler(ObjectMapper objectMapper) {
-        this(objectMapper, null, null);
+        this(objectMapper, null);
     }
 
-    public JsonAuthErrorHandler(ObjectMapper objectMapper, AccessDeniedJournal accessDeniedJournal,
-                                AuthEventJournal journal) {
+    public JsonAuthErrorHandler(ObjectMapper objectMapper, AuthenticationEvents events) {
         this.objectMapper = objectMapper;
-        this.accessDeniedJournal = accessDeniedJournal;
-        this.journal = journal;
-    }
-
-    public JsonAuthErrorHandler(ObjectMapper objectMapper, AccessDeniedJournal accessDeniedJournal) {
-        this(objectMapper, accessDeniedJournal, null);
+        this.events = events;
     }
 
     @Override
@@ -66,9 +57,9 @@ public final class JsonAuthErrorHandler implements AuthenticationEntryPoint, Acc
         log.debug("auth_unauthorized method={} uri={}", request.getMethod(), request.getRequestURI());
         // ответ 401 не доходит до перехватчика MVC, а событие истёкшей сессии уже несёт идентификатор запроса
         response.setHeader(RequestId.HEADER, RequestId.of(request));
-        // запрос без входа — событие журнала; записан ли он уже фильтром аутентификации, решает сам журнал
-        if (journal != null) {
-            journal.unauthenticated(request, HttpStatus.UNAUTHORIZED.value());
+        // запрос без входа — событие; записан ли он уже фильтром аутентификации, решает слушающий
+        if (events != null) {
+            events.unauthenticated(request, HttpStatus.UNAUTHORIZED.value());
         }
         write(response, HttpStatus.UNAUTHORIZED,
                 ApiError.of("unauthorized", "Authentication is required"));
@@ -82,10 +73,9 @@ public final class JsonAuthErrorHandler implements AuthenticationEntryPoint, Acc
         // 403 на уровне filter chain (роль не подходит под матчер URL) — редко и почти всегда
         // сигнал о рассинхроне ролей/роутинга: одна строка WARN без стектрейса.
         log.warn("auth_forbidden method={} uri={}", request.getMethod(), request.getRequestURI());
-        // роль не подошла под адрес — попытка обращения без прав попадает в журнал действий
-        if (accessDeniedJournal != null) {
-            accessDeniedJournal.recordDenied(request, HttpStatus.FORBIDDEN.value(), null,
-                    requiredRoleOf(request.getRequestURI()));
+        // роль не подошла под адрес — попытка обращения без прав сообщается слушателю
+        if (events != null) {
+            events.accessDenied(request, HttpStatus.FORBIDDEN.value(), null, requiredRoleOf(request.getRequestURI()));
         }
         write(response, HttpStatus.FORBIDDEN,
                 ApiError.of("forbidden", "Access Denied"));

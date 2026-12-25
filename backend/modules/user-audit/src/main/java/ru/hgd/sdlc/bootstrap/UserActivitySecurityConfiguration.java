@@ -12,6 +12,7 @@ import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.security.web.firewall.CompositeRequestRejectedHandler;
 import org.springframework.security.web.firewall.ObservationMarkingRequestRejectedHandler;
 import ru.hgd.sdlc.adapters.http.auth.AuditorScopeFilter;
+import ru.hgd.sdlc.adapters.http.auth.SecurityChainExtension;
 import ru.hgd.sdlc.adapters.http.useractivity.AccessDeniedRecorder;
 import ru.hgd.sdlc.adapters.http.useractivity.ApiRequestRejectedHandler;
 import ru.hgd.sdlc.adapters.http.useractivity.AppLogStreamAccessFilter;
@@ -19,12 +20,14 @@ import ru.hgd.sdlc.adapters.http.useractivity.ContainerRejectionJournalValve;
 import ru.hgd.sdlc.adapters.http.useractivity.RequestRejectedRecorder;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 
+import java.util.List;
+
 /**
  * Фильтры журнала действий в security-цепочке. Собираются отдельно от {@code SecurityConfig}:
  * им нужен конкретный сервис авторизации, а конфигурация цепочки работает через порт авторизации
  * ({@code AuthorizeUseCase}). Импортируется только сборкой API ({@code ApiModuleConfiguration}):
- * {@code SecurityConfig} берёт оба фильтра по имени как необязательные, и в роли без журнала
- * (worker) их в цепочке нет.
+ * {@code SecurityConfig} берёт расширение цепочки типом, а не по имени, и в роли без журнала
+ * (worker) его в цепочке нет.
  */
 @Configuration(proxyBeanMethods = false)
 public class UserActivitySecurityConfiguration {
@@ -61,5 +64,12 @@ public class UserActivitySecurityConfiguration {
     public AppLogStreamAccessFilter appLogStreamAccessFilter(AuthorizationService authorization,
                                                              ObjectProvider<AccessDeniedRecorder> accessDeniedRecorder) {
         return new AppLogStreamAccessFilter(authorization, accessDeniedRecorder.getIfAvailable());
+    }
+
+    /** Оба фильтра — одно расширение цепочки: она берёт его типом и вставляет целиком, одного без другого не бывает. */
+    @Bean
+    public SecurityChainExtension journalSecurityFilters(AuditorScopeFilter auditorScope,
+                                                          AppLogStreamAccessFilter appLogStreamAccess) {
+        return () -> List.of(auditorScope, appLogStreamAccess);
     }
 }

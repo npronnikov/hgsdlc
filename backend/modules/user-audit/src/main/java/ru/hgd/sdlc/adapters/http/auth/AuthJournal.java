@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.adapters.http.auth;
 
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtException;
-import lombok.RequiredArgsConstructor;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,15 +25,16 @@ import java.util.UUID;
  * собирается одинаково, повторы сливаются по окну, ошибка журнала никогда не касается ответа клиенту.
  * Код ответа берётся настоящий — событие уходит в журнал после обработки запроса.
  * <p>
- * Реализует порт, по которому security-цепочка пишет события, не зная журнала: без журнала
- * (роль без него) фильтры собираются с null вместо этого бина.
+ * Реализует общий порт security-цепочки {@link AuthenticationEvents}: цепочка сообщает ему обо всём,
+ * что видит при установлении личности, не зная журнала. Без журнала (роль worker) слушателя у порта
+ * нет, и фильтры собираются с null. Отказы в доступе на уровне цепочки и вход по токену провайдера
+ * журнал передаёт своим же точкам записи — контракты между классами журнала, не общие порты.
  * <p>
  * Предъявленное значение (ключ, токен) в событии заменено отпечатком. События отклонённых учётных
  * данных — те же {@code LOGIN_FAILED}, что и неудачный вход по паролю: подбор и повторное
  * использование отозванного не должны проходить бесследно.
  */
-@RequiredArgsConstructor
-public final class AuthJournal implements AuthEventJournal {
+public final class AuthJournal implements AuthenticationEvents {
 
     private static final Logger log = LoggerFactory.getLogger(AuthJournal.class);
 
@@ -48,11 +49,55 @@ public final class AuthJournal implements AuthEventJournal {
     private final ServletRequestContextAdapter contextAdapter;
     /** null — повторы не сливаются, каждое событие пишется отдельно. */
     private final AuthEventCoalescer coalescer;
+    /** null — отказы в доступе на уровне цепочки этому журналу не видны (ручная сборка). */
+    private final AccessDeniedJournal denied;
+    /** null — вход по токену внешнего провайдера этому журналу не виден (ручная сборка). */
+    private final ProviderLoginJournal providerLogin;
+
+    public AuthJournal(UserActivityRecorder recorder, ServletRequestContextAdapter contextAdapter,
+                       AuthEventCoalescer coalescer) {
+        this(recorder, contextAdapter, coalescer, null, null);
+    }
+
+    public AuthJournal(UserActivityRecorder recorder, ServletRequestContextAdapter contextAdapter,
+                       AuthEventCoalescer coalescer, AccessDeniedJournal denied, ProviderLoginJournal providerLogin) {
+        this.recorder = recorder;
+        this.contextAdapter = contextAdapter;
+        this.coalescer = coalescer;
+        this.denied = denied;
+        this.providerLogin = providerLogin;
+    }
 
     /** Журнал в этом контексте не собран (урезанные security-конфигурации) — ничего не пишем. */
-    @Override
     public boolean isEnabled() {
         return recorder != null && contextAdapter != null;
+    }
+
+    // ---------- то, что журнал передаёт своим же точкам записи ----------
+
+    /** Способ входа запроса: след в атрибутах запроса, его берёт в контекст каждое событие журнала. */
+    @Override
+    public void recognized(HttpServletRequest request, String method, UUID sessionId) {
+        AuthenticationTrace.mark(request, method, sessionId);
+    }
+
+    @Override
+    public void accessDenied(HttpServletRequest request, int status, String reason, String requiredRole) {
+        if (denied != null) {
+            denied.recordDenied(request, status, reason, requiredRole);
+        }
+    }
+
+    @Override
+    public boolean firstRequest(Jwt jwt) {
+        return providerLogin != null && providerLogin.firstRequest(jwt);
+    }
+
+    @Override
+    public void loggedIn(Object user, Jwt jwt, HttpServletRequest request, int status) {
+        if (providerLogin != null) {
+            providerLogin.loggedIn(user, jwt, request, status);
+        }
     }
 
     /**
@@ -140,6 +185,7 @@ public final class AuthJournal implements AuthEventJournal {
      * (известный ключ — по идентификатору, неизвестный — по отпечатку предъявленной строки) и по адресу.
      * Код ответа — настоящий: на открытом маршруте отказавший ключ не меняет ответ (200), и это видно.
      */
+    @Override
     public void apiKeyRejected(HttpServletRequest request, int status, String presented, ApiKey key,
                                String rejection) {
         if (!isEnabled()) {
@@ -282,6 +328,7 @@ public final class AuthJournal implements AuthEventJournal {
      * Сессия выдана до того, как учётную запись отключили, а строка сессии осталась: токен узнают и
      * называют чей он. Это и есть признак ещё действующей попытки пользоваться отозванным доступом.
      */
+    @Override
     public void sessionOfDisabledAccount(HttpServletRequest request, int status, String username,
                                           String displayName, UUID sessionId) {
         if (!journalsRejection(request)) {

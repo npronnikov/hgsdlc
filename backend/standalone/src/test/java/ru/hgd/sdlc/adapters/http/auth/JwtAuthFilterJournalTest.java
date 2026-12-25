@@ -224,7 +224,7 @@ class JwtAuthFilterJournalTest {
                 new ServletRequestContextAdapter(new AuditUserActivityProperties()), resolver);
         String token = signed(signingKey, Instant.now().minus(Duration.ofSeconds(60)), Instant.now().plus(Duration.ofSeconds(600)), ISSUER, "user-1");
         JwtAuthFilter filter = new JwtAuthFilter(NimbusJwtDecoder.withPublicKey(publicKey(signingKey)).build(), resolver,
-                new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules()), loginJournal, journal);
+                new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules()), journal(loginJournal));
 
         assertThat(pass(filter, "Bearer " + token, 202)).isEqualTo(202);
         assertThat(pass(filter, "Bearer " + token, 204)).isEqualTo(204);
@@ -241,12 +241,18 @@ class JwtAuthFilterJournalTest {
 
     private JwtAuthFilter filter(JwtDecoder decoder) {
         return new JwtAuthFilter(decoder, resolver, new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules()),
-                null, journal);
+                journal);
     }
 
     private JwtAuthFilter filter(JwtDecoder decoder, ProviderLoginJournal loginJournal) {
         return new JwtAuthFilter(decoder, resolver, new JsonAuthErrorHandler(new ObjectMapper().findAndRegisterModules()),
-                loginJournal, journal);
+                journal(loginJournal));
+    }
+
+    /** Тот же журнал, которому виден и вход по токену провайдера. */
+    private AuthJournal journal(ProviderLoginJournal loginJournal) {
+        return new AuthJournal(recorder, new ServletRequestContextAdapter(new AuditUserActivityProperties()),
+                new AuthEventCoalescer(60, recorder::record), null, loginJournal);
     }
 
     /** 401 — прежний ответ отклонённому токену, в общем конверте ошибок API. */

@@ -9,6 +9,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import ru.hgd.sdlc.adapters.http.auth.AuthenticationEvents;
+import ru.hgd.sdlc.adapters.http.auth.SecurityChainExtension;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
@@ -47,7 +49,9 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = WorkerApplication.class, properties = {
-        "hgsdlc.application.role=worker", "hgsdlc.worker.cleanup-enabled=false", "HGSDLC_WORKER_CLEANUP_ENABLED=false"
+        "hgsdlc.application.role=worker", "hgsdlc.worker.cleanup-enabled=false", "HGSDLC_WORKER_CLEANUP_ENABLED=false",
+        // база журнала действий недоступна: у worker её нет, и на запуск это не влияет
+        "user-audit.store.url=jdbc:postgresql://127.0.0.1:1/unreachable"
 })
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
@@ -59,6 +63,13 @@ class WorkerRoleContextTest {
     @Autowired
     @Qualifier("requestMappingHandlerMapping")
     RequestMappingHandlerMapping mappings;
+
+    /** Журнала действий в роли worker нет и без планировщика: у общей security-цепочки ни слушателя, ни расширений журнала. */
+    @Test
+    void workerChainCarriesNoJournalListenerAndNoJournalFilters() {
+        assertThat(context.getBeanProvider(AuthenticationEvents.class).getIfAvailable()).isNull();
+        assertThat(context.getBeanProvider(SecurityChainExtension.class).getIfAvailable()).isNull();
+    }
 
     @Test
     void splitWorkerDoesNotRunGlobalStartupRecovery() {

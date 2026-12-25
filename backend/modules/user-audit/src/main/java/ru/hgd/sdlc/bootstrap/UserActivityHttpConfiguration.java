@@ -57,12 +57,19 @@ public class UserActivityHttpConfiguration {
         };
     }
 
-    /** Журнал не ведётся (урезанные security-конфигурации тестов): фильтры собираются, ничего не записывая. */
+    /**
+     * Единственный слушатель общего порта security-цепочки ({@code AuthenticationEvents}) — журнал:
+     * отказы в доступе и вход по токену провайдера он передаёт своим же точкам записи.
+     * Журнал не ведётся (урезанные security-конфигурации тестов): фильтры собираются, ничего не записывая.
+     */
     @Bean
     public AuthJournal authJournal(ObjectProvider<UserActivityRecorder> recorder,
                                    ObjectProvider<ServletRequestContextAdapter> contextAdapter,
-                                   AuthEventCoalescer coalescer) {
-        return new AuthJournal(recorder.getIfAvailable(), contextAdapter.getIfAvailable(), coalescer);
+                                   AuthEventCoalescer coalescer,
+                                   ObjectProvider<AccessDeniedRecorder> accessDenied,
+                                   ObjectProvider<ProviderLoginJournal> providerLogin) {
+        return new AuthJournal(recorder.getIfAvailable(), contextAdapter.getIfAvailable(), coalescer,
+                accessDenied.getIfAvailable(), providerLogin.getIfAvailable());
     }
 
     /**
@@ -75,7 +82,7 @@ public class UserActivityHttpConfiguration {
         return new DefaultOidcLoginJournal(recorder, CredentialFingerprint::token, CredentialFingerprint::subject);
     }
 
-    /** Порт входа через провайдера для JWT-фильтра общей сборки ролей: тот не знает журнала и типа пользователя. */
+    /** Контракт входа через провайдера для слушателя общего порта цепочки: тот не знает журнала и типа пользователя. */
     @Bean
     public ProviderLoginJournal providerLoginJournal(OidcLoginJournal loginJournal, ServletRequestContextAdapter contextAdapter,
                                                      ObjectProvider<OidcUserResolver> userResolver) {

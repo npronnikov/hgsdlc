@@ -8,7 +8,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
-import ru.hgd.sdlc.adapters.http.auth.AuthEventJournal.ApiKey;
+import ru.hgd.sdlc.adapters.http.auth.AuthenticationEvents.ApiKey;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyAuthentication;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
@@ -22,17 +22,12 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private static final String BEARER_SCHEME = "Bearer ";
 
     private final ApiKeyQueryUseCase apiKeyQueryUseCase;
-    /** Журнал событий аутентификации; null — журнал в этой роли не ведётся. */
-    private final AuthEventJournal journal;
+    /** Слушатель событий аутентификации; null — в этой роли его нет (журнал действий не собран). */
+    private final AuthenticationEvents events;
 
-    public ApiKeyAuthFilter(ApiKeyQueryUseCase apiKeyQueryUseCase, AuthEventJournal journal) {
+    public ApiKeyAuthFilter(ApiKeyQueryUseCase apiKeyQueryUseCase, AuthenticationEvents events) {
         this.apiKeyQueryUseCase = apiKeyQueryUseCase;
-        this.journal = journal;
-    }
-
-    /** Журнал фильтра; null — журнал в этой роли не ведётся. */
-    AuthEventJournal journal() {
-        return journal;
+        this.events = events;
     }
 
     @Override
@@ -54,15 +49,17 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                         List.of(new SimpleGrantedAuthority("ROLE_API_KEY"))
                 );
                 SecurityContextHolder.getContext().setAuthentication(auth);
-                // у запроса по ключу нет сессии: в журнал идёт идентификатор самого ключа
-                AuthenticationTrace.mark(request, AuthenticationTrace.API_KEY, key.getId());
-            } else {
+                // у запроса по ключу нет сессии: слушателю идёт идентификатор самого ключа
+                if (events != null) {
+                    events.recognized(request, AuthenticationEvents.API_KEY, key.getId());
+                }
+            } else if (events != null) {
                 // способ входа, который предъявили, виден и у отказа
-                AuthenticationTrace.mark(request, AuthenticationTrace.API_KEY,
+                events.recognized(request, AuthenticationEvents.API_KEY,
                         check.key() == null ? null : check.key().getId());
             }
         } else if (header != null && header.startsWith(BEARER_SCHEME)) {
-            // ключ в чужой схеме фильтр не проверяет и сессией он не является — но журналу виден
+            // ключ в чужой схеме фильтр не проверяет и сессией он не является — но слушателю виден
             String bearer = header.substring(BEARER_SCHEME.length()).strip();
             if (AuthSchemes.isApiKeyInBearerScheme(bearer)) {
                 keyInBearerScheme = bearer;
@@ -73,23 +70,23 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         } finally {
             // код ответа известен только после обработки запроса — событие пишет настоящий
             int status = response.getStatus();
-            if (journal == null) {
+            if (events == null) {
                 return;
             }
             if (check != null && !check.authenticated()) {
                 // причина отказа уходит именем своей константы: перечисление знает только identity
-                journal.apiKeyRejected(request, status, rawToken, journalKey(check.key()), check.rejection().name());
+                events.apiKeyRejected(request, status, rawToken, eventsKey(check.key()), check.rejection().name());
             } else if (check != null) {
-                journal.apiKeyAuthenticated(request, status, journalKey(check.key()));
+                events.apiKeyAuthenticated(request, status, eventsKey(check.key()));
             }
             if (keyInBearerScheme != null) {
-                journal.apiKeyInBearerScheme(request, status, keyInBearerScheme);
+                events.apiKeyInBearerScheme(request, status, keyInBearerScheme);
             }
         }
     }
 
-    /** Факты ключа для журнала; null — ключ неизвестен. */
-    private static ApiKey journalKey(ApiKeyEntity key) {
+    /** Факты ключа для слушателя; null — ключ неизвестен. */
+    private static ApiKey eventsKey(ApiKeyEntity key) {
         return key == null ? null
                 : new ApiKey(key.getId(), key.getName(), key.getCreatedBy(), key.getRevokedAt() != null);
     }

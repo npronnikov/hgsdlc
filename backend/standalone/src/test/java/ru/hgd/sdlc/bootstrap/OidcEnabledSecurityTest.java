@@ -14,6 +14,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import ru.hgd.sdlc.adapters.http.auth.AuthenticationEvents;
 import ru.hgd.sdlc.adapters.rest.StrayAsyncDispatchInterceptor;
 import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyInterceptor;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyAuthentication;
@@ -62,8 +63,9 @@ class OidcEnabledSecurityTest {
     @MockBean
     private org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder;
 
+    /** Слушатель общего порта цепочки (его реализует журнал действий): в этой урезанной сборке его место — мок. */
     @MockBean
-    private ru.hgd.sdlc.adapters.http.auth.ProviderLoginJournal loginJournal;
+    private AuthenticationEvents events;
 
     private static final String TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzZXNzaW9uLXVzZXIifQ.c2lnbmF0dXJl";
 
@@ -121,8 +123,9 @@ class OidcEnabledSecurityTest {
                 .andExpect(status().isUnauthorized());
     }
 
-    // Каждый запрос с валидным JWT фильтр спрашивает у порта входа через провайдера (его реализует
-    // журнал действий), первый ли это запрос с токеном, и вход пишет только первым из них — после обработки запроса, с настоящим кодом ответа (см. OidcLoginJournalTest).
+    // Каждый запрос с валидным JWT фильтр сообщает слушателю порта (его реализует журнал действий)
+    // и спрашивает, первый ли это запрос с токеном; вход сообщает только первым из них — после обработки
+    // запроса, с настоящим кодом ответа (см. OidcLoginJournalTest).
     @Test
     void firstRequestWithAJwtIsJournaledAsALoginOncePerToken() throws Exception {
         org.springframework.security.oauth2.jwt.Jwt jwt = new org.springframework.security.oauth2.jwt.Jwt(
@@ -131,19 +134,23 @@ class OidcEnabledSecurityTest {
         given(jwtDecoder.decode(TOKEN)).willReturn(jwt);
         User user = sessionUser();
         given(oidcUserResolver.resolve(jwt)).willReturn(user);
-        given(loginJournal.firstRequest(jwt)).willReturn(true, false);
+        given(events.firstRequest(jwt)).willReturn(true, false);
 
         mockMvc.perform(get("/api/protected").header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isOk());
         mockMvc.perform(get("/api/protected").header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isOk());
 
-        // фильтр спрашивает журнал о каждом аутентифицированном запросе; вход записан один раз
-        org.mockito.Mockito.verify(loginJournal, org.mockito.Mockito.times(2)).firstRequest(jwt);
+        // фильтр спрашивает о каждом аутентифицированном запросе; вход сообщён один раз
+        org.mockito.Mockito.verify(events, org.mockito.Mockito.times(2)).firstRequest(jwt);
         // источник роли (клеймы токена или база) журнал узнаёт у распознавателя сам — фильтр его не передаёт
-        org.mockito.Mockito.verify(loginJournal).loggedIn(
+        org.mockito.Mockito.verify(events).loggedIn(
                 org.mockito.ArgumentMatchers.eq(user), org.mockito.ArgumentMatchers.eq(jwt),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt());
+        // способ входа цепочка тоже сообщает: по одному разу на запрос
+        org.mockito.Mockito.verify(events, org.mockito.Mockito.times(2))
+                .recognized(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(AuthenticationEvents.OIDC),
+                        org.mockito.ArgumentMatchers.isNull());
     }
 
     @Test
@@ -153,7 +160,14 @@ class OidcEnabledSecurityTest {
         mockMvc.perform(get("/api/protected").header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isUnauthorized());
 
-        org.mockito.Mockito.verifyNoInteractions(loginJournal);
+        // одна попытка — одно сообщение об отклонённом токене; входом оно не становится
+        org.mockito.Mockito.verify(events).providerTokenRejected(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(401),
+                org.mockito.ArgumentMatchers.eq(TOKEN), org.mockito.ArgumentMatchers.any(RuntimeException.class));
+        org.mockito.Mockito.verify(events, org.mockito.Mockito.never()).firstRequest(org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(events, org.mockito.Mockito.never())
+                .loggedIn(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyInt());
     }
 
     private static ApiKeyEntity apiKey() {

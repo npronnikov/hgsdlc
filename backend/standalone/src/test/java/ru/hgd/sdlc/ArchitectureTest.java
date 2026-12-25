@@ -446,6 +446,22 @@ class ArchitectureTest {
     }
 
     /**
+     * Общая цепочка безопасности — ядро и общая сборка ролей — знает журнал действий только по двум портам
+     * ядра: сообщениям об аутентификации и расширению цепочки. Ни типов журнала, ни его обработчиков вне
+     * модулей журнала: worker, где журнала нет, получает ту же цепочку без единой ссылки на него.
+     */
+    @Test
+    void sharedSecurityChainDoesNotDependOnTheJournal() {
+        Set<String> chain = Set.of(
+                moduleOrigin(existing("ru.hgd.sdlc.adapters.http.auth.AuthenticationEvents")),
+                moduleOrigin(existing(RuntimeCompositionConfiguration.class.getName())));
+
+        noClasses().that(insideModules(chain))
+                .should().dependOnClassesThat(insideModules(journalModules()))
+                .check(CLASSES);
+    }
+
+    /**
      * Внутренние порты журнала — контракты между его же классами, бизнес-код их не знает: порт архива,
      * приёмник событий, порты целостности, аренды работы и транзакции соединяют службы журнала с адаптерами
      * его хранилища — в хранилище журнала пишет и читает он сам. Порт чтения {@code UserActivityRepository} внутренним не
@@ -470,9 +486,13 @@ class ArchitectureTest {
             "ru.hgd.sdlc.adapters.http.useractivity.ActivityResponseFacts", "ru.hgd.sdlc.adapters.http.useractivity.ClientAddressResolver",
             "ru.hgd.sdlc.adapters.http.useractivity.IpLiterals", "ru.hgd.sdlc.adapters.http.useractivity.RequestRejectedRecorder",
             "ru.hgd.sdlc.adapters.http.useractivity.ServletRequestContextAdapter",
-            // след способа входа и разбор отказов декодера (AuthenticationTrace, JwtRejection, JwtRejections)
-            // теперь в shared-kernel: их оставляет и читает без журнала цепочка безопасности
             "ru.hgd.sdlc.adapters.http.useractivity.UserActivityRoutes",
+            // порт отказа в доступе, контракт входа через провайдера и след способа входа — классы журнала:
+            // общая цепочка безопасности знает о нём только порты ядра AuthenticationEvents и SecurityChainExtension
+            "ru.hgd.sdlc.adapters.http.auth.AccessDeniedJournal", "ru.hgd.sdlc.adapters.http.auth.ProviderLoginJournal",
+            "ru.hgd.sdlc.adapters.http.auth.AuthenticationTrace",
+            // разбор отказов декодера (JwtRejection, JwtRejections) — тоже классы журнала
+            "ru.hgd.sdlc.adapters.http.auth.JwtRejection", "ru.hgd.sdlc.adapters.http.auth.JwtRejections",
             "ru.hgd.sdlc.adapters.http.auth.AuthEventCoalescer", "ru.hgd.sdlc.adapters.http.auth.AuthJournal",
             "ru.hgd.sdlc.adapters.http.auth.CredentialFingerprint", "ru.hgd.sdlc.adapters.http.auth.CredentialIdentifier",
             "ru.hgd.sdlc.adapters.http.auth.AuditorScopeFilter",
