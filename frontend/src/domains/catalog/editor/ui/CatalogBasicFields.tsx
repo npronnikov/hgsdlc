@@ -23,7 +23,6 @@ const CODING_AGENT_OPTIONS = [
   { value: 'gigacode', label: 'gigacode' },
   { value: 'claude', label: 'claude' },
   { value: 'codex', label: 'codex' },
-  { value: 'opencode', label: 'opencode' },
 ];
 
 const PLATFORM_OPTIONS = [

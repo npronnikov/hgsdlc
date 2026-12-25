@@ -65,9 +65,8 @@ Runtime всегда пишет root-файл, определяемый `AgentRu
 | `qwen` | `QWEN.md` |
 | `gigacode` | `GIGACODE.md` |
 | `codex` | `AGENTS.md` |
-| `opencode` | `AGENTS.md` |
 
-Системная секция перечисляет `AGENTS.md` (Codex/OpenCode), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри каждого выбранного repository alias. Repo-local files не перезаписываются bootstrap-логикой.
+Системная секция перечисляет `AGENTS.md` (Codex), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри каждого выбранного repository alias. Repo-local files не перезаписываются bootstrap-логикой.
 
 ---
 

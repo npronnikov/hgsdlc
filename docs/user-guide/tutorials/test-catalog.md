@@ -16,7 +16,6 @@
 | Claude | `claude` |
 | GigaCode | `gigacode` |
 | Codex | `codex` |
-| OpenCode | `opencode` |
 
 Например, для runtime `codex` используйте repository URL каталога и ref/branch `codex`.
 

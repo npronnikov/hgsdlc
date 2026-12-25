@@ -64,7 +64,7 @@
 
 **Flow** — декларативный YAML-сценарий: граф нод, описывающий что должен делать агент и где нужна проверка человека. Это центральная сущность системы — «программа» для агента.
 
-**Project Rules** — Markdown bootstrap template проекта. Runtime создаёт файл, который реально читает агент (`AGENTS.md` для Codex/OpenCode, `CLAUDE.md` для Claude, `QWEN.md` для Qwen, `GIGACODE.md` для Gigacode), вставляет туда template и добавляет неизменяемую секцию repository rules для выбранных репозиториев run. Это не часть Flow YAML.
+**Project Rules** — Markdown bootstrap template проекта. Runtime создаёт файл, который реально читает агент (`AGENTS.md` для Codex, `CLAUDE.md` для Claude, `QWEN.md` для Qwen, `GIGACODE.md` для Gigacode), вставляет туда template и добавляет неизменяемую секцию repository rules для выбранных репозиториев run. Это не часть Flow YAML.
 
 **Skill** — Markdown-документ с инструкцией для конкретной задачи. Например: «как строить C4-диаграммы», «как писать unit-тесты в этом проекте». Подключается к отдельной ноде.
 
@@ -205,7 +205,7 @@ Flow — это не просто «список шагов». Это спосо
 - в `NodeExecutionEntity` сохраняются `requested_model` и `effective_model`; причина выбора/отката модели записывается в audit payload;
 - executor получает уже разрешённую доступную модель из snapshot; legacy-run без `model_resolution_json` продолжает поддерживаться.
 
-Launch-команда в `Settings -> Runtime` запускает **ACP server**, например `qwen --acp`, `opencode acp` или `npx -y @agentclientprotocol/codex-acp`. Model выбирается внутри ACP session, а не через placeholder launch-команды.
+Launch-команда в `Settings -> Runtime` запускает **ACP server**, например `qwen --acp` или `npx -y @agentclientprotocol/codex-acp`. Model выбирается внутри ACP session, а не через placeholder launch-команды.
 
 #### MCP servers для AI-ноды
 
@@ -448,7 +448,7 @@ stateDiagram-v2
 
 ### Project Rules — bootstrap правил проекта
 
-Project Rules — это Markdown bootstrap template проекта. Runtime создаёт root rules file выбранного coding agent (`AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md`; OpenCode и Codex оба используют `AGENTS.md`), добавляет пользовательский template и системную секцию со ссылками на rule-файлы выбранных репозиториев. Template задаёт **общие ограничения и соглашения**: архитектурные паттерны, требования к безопасности, стиль кода, обязательные команды проверки.
+Project Rules — это Markdown bootstrap template проекта. Runtime создаёт root rules file выбранного coding agent (`AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md`), добавляет пользовательский template и системную секцию со ссылками на rule-файлы выбранных репозиториев. Template задаёт **общие ограничения и соглашения**: архитектурные паттерны, требования к безопасности, стиль кода, обязательные команды проверки.
 
 **Данные Project Rules:**
 
@@ -458,7 +458,7 @@ Project Rules — это Markdown bootstrap template проекта. Runtime с�
 | selected repositories run | Да | Определяют системную repository rules section |
 | coding agent run | Да | Определяет root rules file: `AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md` |
 
-Как связывается с runtime: не через Flow YAML, а через секцию Rules на `/projects/:projectId/settings` (старый маршрут `/projects/:projectId/rules` перенаправляет туда). Пользователь редактирует только bootstrap template. Runtime всегда добавляет неизменяемую секцию repository rules, которая перечисляет `AGENTS.md` (Codex/OpenCode), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри выбранных репозиториев конкретного run.
+Как связывается с runtime: не через Flow YAML, а через секцию Rules на `/projects/:projectId/settings` (старый маршрут `/projects/:projectId/rules` перенаправляет туда). Пользователь редактирует только bootstrap template. Runtime всегда добавляет неизменяемую секцию repository rules, которая перечисляет `AGENTS.md` (Codex), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри выбранных репозиториев конкретного run.
 
 ### Skill — инструкция для конкретной задачи
 
@@ -510,7 +510,7 @@ title: Моё описание
 description: |
   Что делает этот flow.
 status: published                # draft | published
-coding_agent: qwen               # qwen | claude | gigacode | codex | opencode
+coding_agent: qwen               # qwen | claude | gigacode | codex
 multirepository: false           # true → project paths обязаны быть alias:path
 response_schema: {}              # Опциональная JSON Schema результата flow
 
@@ -763,7 +763,7 @@ C4Context
 
     System(hgsdlc, "Human Guided SDLC", "Управляемый рантайм для AI coding-агентов.\nВерсионирует flow/skill/subagent, materialize project rules,\nобеспечивает человеческий контроль и аудит.")
 
-    System_Ext(agent, "ACP Coding Agent", "ACP server выбранного coding agent\n(Claude Code / Qwen / Gigacode / Codex / OpenCode)")
+    System_Ext(agent, "ACP Coding Agent", "ACP server выбранного coding agent\n(Claude Code / Qwen / Gigacode / Codex)")
     System_Ext(gitWorkspace, "Git Repositories", "Один или несколько Git-репозиториев проекта.\nОтдельные workspace, branches и publish state.")
     System_Ext(mcp, "MCP Servers", "Инструменты и данные, подключаемые\nк конкретным AI-нодам.")
     System_Ext(catalogRepo, "catalog-repo", "Git-каталог с опубликованными\nYAML-артефактами (flow/skill/subagent)")
@@ -836,12 +836,6 @@ Orchestration владеет состоянием Run, реестром и оч�
 
 Runtime не парсит бизнес-ответ агента напрямую из обычного terminal stdout. ACP notifications пишутся в node log, итог шага читается из `step-summary.json`, а provider-specific token usage capture дополняет run/node metadata. Один и тот же ACP process используется для AI nodes и Ask Agent в gate, пока не истечёт соответствующий idle timeout.
 
-### OpenCode runtime
-
-Для `coding_agent=opencode` runtime использует общий ACP execution path и запускает агент командой `opencode acp`. На runtime host должен быть установлен `opencode` CLI и доступен в `PATH`.
-
-OpenCode читает root rules file `AGENTS.md`, поэтому отдельный `OPENCODE.md` не создаётся. Skills materialize в `.opencode/skills/<canonical_name>/SKILL.md`, subagents — в `.opencode/agents/<subagent_id>.md`. Если включён Agent Settings JSON, runtime пишет OpenCode config в `opencode.json` в project root, а не в `.opencode/settings.json`.
-
 ### Codex runtime
 
 Для `coding_agent=codex` runtime использует тот же общий ACP execution path, что и другие ACP-совместимые агенты. Runtime запускает настроенную ACP server command, например `npx -y @agentclientprotocol/codex-acp`, а prompt, model selection, session creation/resume и cancellation передаёт через ACP.
@@ -850,7 +844,7 @@ OpenCode читает root rules file `AGENTS.md`, поэтому отдельн
 
 Codex-specific часть ограничивается provider conventions:
 
-- Codex читает root rules file `AGENTS.md`; runtime materialize этот файл так же, как для OpenCode.
+- Codex читает root rules file `AGENTS.md`.
 - Skills и subagents materialize в provider-specific директории, если они поддержаны выбранной Codex ACP-интеграцией.
 - Возможности вроде `loadSession`, `shared_run_session`, model switching и cancellation должны описываться как capability выбранного ACP server, а не как отдельная ветка `if codex`.
 
@@ -991,7 +985,7 @@ AiNodeExecutionService.execute()
   │       a. RunRepositoryWorkspaceService → готовит workspace каждого repository alias
   │       b. bootstrap rules → пишет AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md в working root
   │          audit: bootstrap_rules_materialized
-  │       c. agent settings json → пишет .<agent>/settings.json или opencode.json для OpenCode (если включено)
+  │       c. agent settings json → пишет .<agent>/settings.json (если включено)
   │          audit: agent_settings_json_materialized
   │
   ├─ 4. McpWorkspaceMaterializer.materialize()
@@ -1004,7 +998,7 @@ AiNodeExecutionService.execute()
   │       b. subagent_refs ноды → пишет .<agent>/agents/* или эквивалентную директорию провайдера
   │          audit: subagents_materialized
   │       c. AgentPromptBuilder.build(AgentInput) → итоговый промпт
-  │       Реализации: Claude / Qwen / Gigacode / Codex / OpenCode CodingAgentPort
+  │       Реализации: Claude / Qwen / Gigacode / Codex CodingAgentPort
   │
   ├─ 6. AcpRuntimePort.executeNodeTurn()
   │       AcpProcessManager.ensureRunProcess()
@@ -1152,7 +1146,7 @@ catalog-repo/
 
 ```
 <workspace_root>/runs/<run_id>/             ← run root / ACP working directory
-├── AGENTS.md                               ← root rules для Codex/OpenCode
+├── AGENTS.md                               ← root rules для Codex
 ├── main/                                   ← Run Repository alias=main
 │   ├── .git/
 │   └── <project source code>
@@ -1165,13 +1159,6 @@ catalog-repo/
 │   │       └── SKILL.md
 │   └── agents/
 │       └── reviewer.toml
-├── opencode.json                           ← OpenCode project config, если включён settings JSON
-├── .opencode/
-│   ├── skills/
-│   │   └── restore-c4-architecture@1.0/
-│   │       └── SKILL.md
-│   └── agents/
-│       └── reviewer.md
 ├── .hgsdlc/
 │   └── nodes/
 │       └── <nodeId>/
@@ -1299,9 +1286,6 @@ classDiagram
     class CodexCodingAgentStrategy {
         +materializeWorkspace(MaterializationRequest) AgentInvocationContext
     }
-    class OpenCodeCodingAgentStrategy {
-        +materializeWorkspace(MaterializationRequest) AgentInvocationContext
-    }
 
     RunEntity "1" --> "*" NodeExecutionEntity : runId
     RunEntity "1" --> "*" RunRepositoryEntity : repositories
@@ -1317,7 +1301,6 @@ classDiagram
     QwenCodingAgentStrategy --|> CodingAgentPort
     GigacodeCodingAgentStrategy --|> CodingAgentPort
     CodexCodingAgentStrategy --|> CodingAgentPort
-    OpenCodeCodingAgentStrategy --|> CodingAgentPort
 ```
 
 ### Управление транзакциями и идемпотентностью
@@ -1388,7 +1371,7 @@ classDiagram
 
     class CodingAgentPort {
         +AgentInvocationContext materializeWorkspace(MaterializationRequest)
-        note: Claude / Qwen / Gigacode / Codex / OpenCode реализации
+        note: Claude / Qwen / Gigacode / Codex реализации
     }
 
     class AcpRuntimePort {

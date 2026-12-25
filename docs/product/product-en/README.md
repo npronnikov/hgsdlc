@@ -82,7 +82,7 @@ The [project README](../../../README.md) describes the installation methods. Cho
 - [Locally from source](../../user-guide/getting-started/local-installation.md) — backend and frontend run on your machine, with PostgreSQL in Docker. The main path for exploring and developing the platform.
 - [Production Docker Compose](../../user-guide/getting-started/docker-installation.md) — deploy PostgreSQL, backend, and frontend on a single Linux VM.
 
-**The current backend Docker image installs only Qwen CLI.** The runtime supports Claude, GigaCode, Codex, and OpenCode when their CLI or ACP adapter is installed locally. The repository does not provide ready-made container images for those agents.
+**The current backend Docker image installs only Qwen CLI.** The runtime supports Claude, GigaCode, and Codex when their CLI or ACP adapter is installed locally. The repository does not provide ready-made container images for those agents.
 
 After installation and startup:
 
@@ -101,7 +101,6 @@ For a short walkthrough within this handbook, see [your first project and Flow](
 | Claude | `claude` | Yes | No |
 | GigaCode | `gigacode` | Yes | No |
 | Codex | `codex` | Yes | No |
-| OpenCode | `opencode` | Yes | No |
 
 Flows, Skills, Subagents, and the test catalog branch must match the selected **Runtime ID**. Install and authenticate the CLI or ACP adapter on the machine running the backend; see the [connection instructions](../../user-guide/getting-started/coding-agents.md).
 

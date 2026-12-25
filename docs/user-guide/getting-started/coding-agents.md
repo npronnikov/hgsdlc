@@ -10,7 +10,6 @@ HG SDLC запускает агентов как дочерние ACP-проце
 | Claude Code | `claude` | `npx -y @agentclientprotocol/claude-agent-acp` | `CLAUDE.md` | `.claude/settings.json` | Установите `@agentclientprotocol/claude-agent-acp` на хосте или в своём образе worker. [Claude ACP bridge](https://github.com/agentclientprotocol/claude-agent-acp) |
 | GigaCode | `gigacode` | `gigacode --acp` | `GIGACODE.md` | `.gigacode/settings.json` | Установите CLI из дистрибутива вашей организации. В образ worker добавьте дистрибутив с `cli.js`. |
 | Codex | `codex` | `npx -y @agentclientprotocol/codex-acp` | `AGENTS.md` | `.codex/settings.json` | Установите `@agentclientprotocol/codex-acp`. Npm-пакет включает совместимый Codex CLI. Чтобы выбрать собственный бинарник, задайте `CODEX_PATH`. [Codex ACP bridge](https://github.com/agentclientprotocol/codex-acp#installation) |
-| OpenCode | `opencode` | `opencode acp` | `AGENTS.md` | `opencode.json` | Установите версию CLI с поддержкой ACP. Для OpenCode 2 npm-пакет называется `@opencode/cli`. Перед запуском AI-нод проверьте совместимость сборки по разделу ниже. [Установка OpenCode](https://opencode.ai/docs/) · [OpenCode ACP](https://opencode.ai/docs/cli/acp/) |
 
 ## Настройка
 
@@ -43,7 +42,7 @@ USER app
 docker build -t hgsdlc-worker-v2/worker-runtime:codex agent-image/
 ```
 
-Для Claude Code замените пакет на `@agentclientprotocol/claude-agent-acp` с закреплённой версией. Для OpenCode установите выбранную совместимую поставку CLI. Для GigaCode положите распакованный дистрибутив в `agent-image/gigacode/`. В Dockerfile замените шаг установки npm-пакета следующими строками.
+Для Claude Code замените пакет на `@agentclientprotocol/claude-agent-acp` с закреплённой версией. Для GigaCode положите распакованный дистрибутив в `agent-image/gigacode/`. В Dockerfile замените шаг установки npm-пакета следующими строками.
 
 ```dockerfile
 COPY gigacode/ /opt/gigacode/
@@ -58,14 +57,13 @@ RUN printf '%s\n' '#!/bin/sh' 'exec node /opt/gigacode/cli.js "$@"' > /usr/local
 
 Для AI-нод требуется совместимый механизм ожидания дочерней работы. Qwen/GigaCode
 должны поддерживать `qwen/status/session/tasks` v1; Claude bridge — версию не ниже
-0.59.0; Codex bridge — не ниже 2.6.0. OpenCode должен объявлять capability
-`opencode/child-session-updates`: одних метаданных дочерних сессий недостаточно.
+0.59.0; Codex bridge — не ниже 2.6.0.
 Несовместимая интеграция возвращает `ACP_COMPLETION_UNSUPPORTED` до отправки задачи.
-В журнале приёмки есть реальные прогоны Qwen 0.21.1 и Codex CLI 0.146.0 с `codex-acp` 2.6.0. Для каждого нового образа проверьте фактически запущенный CLI, ACP `initialize`, preflight модели и тестовый Run. Claude Code, GigaCode и OpenCode имеют протокольные тесты. Их выбранные поставки требуют прогона с реальной моделью. [Контракт ACP runtime](../../spec/execution/acp_runtime.md#ai-completion-acp-v1)
+В журнале приёмки есть реальные прогоны Qwen 0.21.1 и Codex CLI 0.146.0 с `codex-acp` 2.6.0. Для каждого нового образа проверьте фактически запущенный CLI, ACP `initialize`, preflight модели и тестовый Run. Claude Code и GigaCode имеют протокольные тесты. Их выбранные поставки требуют прогона с реальной моделью. [Контракт ACP runtime](../../spec/execution/acp_runtime.md#ai-completion-acp-v1)
 
 ## Авторизация и секреты
 
-На хосте задайте авторизацию в окружении backend или в личном конфигурационном файле агента. В контейнерах передавайте профиль и ключи только воркеру, через файлы с ограниченными правами, Docker Compose secrets или Kubernetes Secret. Для Qwen штатный путь профиля в образе `/home/app/.qwen/settings.json`. Для Claude Code подходит `ANTHROPIC_API_KEY`, если используется Anthropic API. Codex, GigaCode и OpenCode используют авторизацию выбранной поставки и провайдера. Храните реальные значения вне Git и слоёв образа.
+На хосте задайте авторизацию в окружении backend или в личном конфигурационном файле агента. В контейнерах передавайте профиль и ключи только воркеру, через файлы с ограниченными правами, Docker Compose secrets или Kubernetes Secret. Для Qwen штатный путь профиля в образе `/home/app/.qwen/settings.json`. Для Claude Code подходит `ANTHROPIC_API_KEY`, если используется Anthropic API. Codex и GigaCode используют авторизацию выбранной поставки и провайдера. Храните реальные значения вне Git и слоёв образа.
 
 ## Файлы сессий агента
 
@@ -77,9 +75,6 @@ RUN printf '%s\n' '#!/bin/sh' 'exec node /opt/gigacode/cli.js "$@"' > /usr/local
 | Claude Code | `CLAUDE_CONFIG_DIR` задаёт каталог конфигурации и истории. Укажите в окружении worker папку на постоянном томе с доступом на запись. [Claude Code](https://code.claude.com/docs/en/settings) |
 | GigaCode | Путь зависит от дистрибутива. В тестовом профиле с отдельным `HOME` создайте сессию, проверьте, где CLI записала историю, и подключите этот каталог к постоянному тому. Если поставка сохраняет историю в своём `HOME`, можно смонтировать отдельный постоянный `HOME` для этого процесса. |
 | Codex | `AcpProcessLauncher` задаёт `CODEX_HOME=<workspace>/.codex-home` и берёт исходный `auth.json` из профиля JVM. Для текущей версии сохраняйте workspace контекста целиком. [Launcher](../../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessLauncher.java#L159) · [Codex](https://developers.openai.com/codex/config-advanced) |
-| OpenCode | `XDG_DATA_HOME` задаёт базу для `opencode/`. Храните на томе весь каталог данных выбранной инсталляции, включая файлы SQLite. Он может содержать сохранённые credentials. [Хранилище OpenCode](https://opencode.ai/docs/cli/providers#storage) |
-
-В локальной пробе OpenCode 1.18.3 создал пустую сессию в `opencode/opencode.db` под заданным `XDG_DATA_HOME` и загрузил её по тому же ID после замены процесса. В ответе `initialize` у этой версии отсутствует `opencode/child-session-updates`, необходимый для AI-нод платформы. [Проверка совместимости](../../spec/execution/acp_runtime.md#ai-completion-acp-v1)
 
 Перед запуском нового хостового профиля Qwen можно выбрать отдельный каталог для платформы.
 

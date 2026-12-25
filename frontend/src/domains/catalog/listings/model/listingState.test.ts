@@ -125,6 +125,6 @@ describe('constants (дословный порт source)', () => {
     expect(LIFECYCLE_STATUS_ACTIVE).toBe('active');
   });
   it('DEFAULT_CODING_AGENTS', () => {
-    expect([...DEFAULT_CODING_AGENTS]).toEqual(['claude', 'qwen', 'gigacode', 'codex', 'opencode']);
+    expect([...DEFAULT_CODING_AGENTS]).toEqual(['claude', 'qwen', 'gigacode', 'codex']);
   });
 });

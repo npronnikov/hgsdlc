@@ -88,7 +88,6 @@ Ask Agent, chat and model discovery retain their own turn policies.
 | Qwen / GigaCode | Poll `qwen/status/session/tasks`; require completed tasks and successful `_qwencode/end_turn` for background result processing | Status snapshot v1 is probed before model work; real Qwen 0.21.1 tested |
 | Claude | Bridge holds the v1 prompt through subagents and parent continuation; do not advertise `backgroundSubagents` | `claude-agent-acp` name and version >= 0.59.0 |
 | Codex | Negotiate `subagents: {}`, track standard nested `subagent_update` states, then finalize the parent in the same session | `codex-acp` name and version >= 2.6.0 |
-| OpenCode | Negotiate child status extension, retain updates after the response, then submit finalization to the same native session | `OpenCode` name and agent capability `_meta["opencode/child-session-updates"]: true` |
 
 Real checks cover Qwen 0.21.1 and Codex CLI 0.146.0 with codex-acp 2.6.0;
 the remaining rows describe implemented protocol paths without real-provider

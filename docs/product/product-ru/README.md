@@ -81,7 +81,7 @@ HG SDLC не заменяет качественную постановку за
 - [Локально из исходников](../../user-guide/getting-started/local-installation.md) — backend и frontend работают на вашей машине, PostgreSQL — в Docker. Основной путь для знакомства и разработки.
 - [Production Docker Compose](../../user-guide/getting-started/docker-installation.md) — развёртывание PostgreSQL, backend и frontend на одной Linux VM.
 
-**Текущий backend Docker image устанавливает только Qwen CLI.** Claude, GigaCode, Codex и OpenCode поддерживаются средой выполнения при локальной установке соответствующего CLI или ACP adapter. Готовых контейнерных образов для них в репозитории нет.
+**Текущий backend Docker image устанавливает только Qwen CLI.** Claude, GigaCode и Codex поддерживаются средой выполнения при локальной установке соответствующего CLI или ACP adapter. Готовых контейнерных образов для них в репозитории нет.
 
 После установки и запуска:
 
@@ -100,7 +100,6 @@ HG SDLC не заменяет качественную постановку за
 | Claude | `claude` | Да | Нет |
 | GigaCode | `gigacode` | Да | Нет |
 | Codex | `codex` | Да | Нет |
-| OpenCode | `opencode` | Да | Нет |
 
 Сценарии, навыки, субагенты и ветка тестового каталога должны соответствовать выбранному **идентификатору среды выполнения**. CLI или ACP adapter устанавливают и авторизуют на машине, где работает backend; [порядок подключения](../../user-guide/getting-started/coding-agents.md).
 

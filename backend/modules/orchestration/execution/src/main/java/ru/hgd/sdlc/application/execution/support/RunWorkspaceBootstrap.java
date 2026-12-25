@@ -395,9 +395,7 @@ public class RunWorkspaceBootstrap {
         if ("qwen".equals(codingAgent) || "gigacode".equals(codingAgent)) {
             settingsJson = McpWorkspaceMaterializer.withoutWorkspaceServers(objectMapper, settingsJson);
         }
-        Path settingsJsonPath = "opencode".equals(codingAgent)
-                ? projectRoot.resolve("opencode.json")
-                : projectRoot.resolve("." + codingAgent).resolve("settings.json");
+        Path settingsJsonPath = projectRoot.resolve("." + codingAgent).resolve("settings.json");
         workspaceFs.createDirectories(settingsJsonPath.getParent());
         write.accept(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
         return settingsJsonPath;

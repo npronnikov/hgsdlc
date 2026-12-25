@@ -59,9 +59,9 @@ describe('McpDiagnosticsPanel', () => {
     expect(screen.getByText(failure.error)).toBeInTheDocument();
   });
 
-  it('shows that the selected OpenCode agent is unsupported', async () => {
+  it('shows that the selected agent is unsupported', async () => {
     await i18next.changeLanguage('ru');
-    render(<McpDiagnosticsPanel result={{ success: false, agent: 'opencode', stage: 'UNSUPPORTED' }} />);
+    render(<McpDiagnosticsPanel result={{ success: false, agent: 'unknown', stage: 'UNSUPPORTED' }} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Проверка не поддерживается');
   });
 });

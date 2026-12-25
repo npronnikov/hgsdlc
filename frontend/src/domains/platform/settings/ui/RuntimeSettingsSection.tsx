@@ -85,7 +85,6 @@ export function RuntimeSettingsSection({
                 { value: 'gigacode', label: 'gigacode' },
                 { value: 'claude', label: 'claude' },
                 { value: 'codex', label: 'codex' },
-                { value: 'opencode', label: 'opencode' },
               ]}
             />
           </Form.Item>

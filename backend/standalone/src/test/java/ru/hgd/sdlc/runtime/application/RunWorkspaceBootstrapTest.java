@@ -90,54 +90,6 @@ class RunWorkspaceBootstrapTest {
         Assertions.assertFalse(Files.exists(settingsPath));
     }
 
-    @Test
-    void materializeAgentSettingsJsonWritesOpenCodeProjectConfig() throws Exception {
-        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(agentSettings.isRuntimeAgentSettingsJsonEnabled("opencode")).thenReturn(true);
-        Mockito.when(agentSettings.getRuntimeAgentSettingsJson("opencode")).thenReturn("{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n");
-        AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
-
-        WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
-        RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
-                Mockito.mock(WorkBranchService.class),
-                agentSettings,
-                workspaceFs,
-                workspacePort,
-                Mockito.mock(ProjectRepository.class),
-                auditTxService,
-                new JsonPayloads(new ObjectMapper()),
-                new ObjectMapper(),
-                new RunWorkspacePaths(tempDir::toString, workspaceFs),
-                Mockito.mock(RunRepositoryWorkspaceService.class),
-                Mockito.mock(RunRepositoryRepository.class),
-                new RepositoryRulesBootstrapSection()
-        );
-
-        Path projectRoot = tempDir.resolve("opencode-project");
-        Files.createDirectories(projectRoot);
-        RunEntity run = RunEntity.builder()
-                .id(UUID.randomUUID())
-                .flowSnapshotJson("{\"coding_agent\":\"opencode\"}")
-                .build();
-
-        bootstrap.materializeAgentSettingsJson(run, projectRoot);
-
-        Path opencodeConfigPath = projectRoot.resolve("opencode.json");
-        Assertions.assertTrue(Files.exists(opencodeConfigPath));
-        Assertions.assertEquals("{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n", Files.readString(opencodeConfigPath));
-        Assertions.assertFalse(Files.exists(projectRoot.resolve(".opencode/settings.json")));
-        Mockito.verify(auditTxService).appendAudit(
-                Mockito.eq(run.getId()),
-                Mockito.isNull(),
-                Mockito.isNull(),
-                Mockito.eq("agent_settings_json_materialized"),
-                Mockito.eq(ActorType.SYSTEM),
-                Mockito.eq("runtime"),
-                Mockito.argThat(payload -> ((java.util.Map<?, ?>) payload).get("path").toString().endsWith("opencode.json"))
-        );
-    }
-
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"qwen", "gigacode"})
     void runtimeTemplateDoesNotWriteWorkspaceMcpServers(String agent) throws Exception {

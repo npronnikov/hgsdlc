@@ -331,10 +331,10 @@ class AiNodeExecutionServiceTest {
     }
 
     @Test
-    void ownedPreparationResolvesOpenCodeStrategyWhenRuntimeAndFlowMatch() throws Exception {
-        CodingAgentPort openCodePort = Mockito.mock(CodingAgentPort.class);
-        Mockito.when(openCodePort.codingAgent()).thenReturn("opencode");
-        AiNodeExecutionService openCodeService = new AiNodeExecutionService(
+    void ownedPreparationResolvesClaudeStrategyWhenRuntimeAndFlowMatch() throws Exception {
+        CodingAgentPort claudePort = Mockito.mock(CodingAgentPort.class);
+        Mockito.when(claudePort.codingAgent()).thenReturn("claude");
+        AiNodeExecutionService claudeService = new AiNodeExecutionService(
                 instructionTemplateRenderer,
                 stepContextResolver,
                 nodeExecutionSupportService,
@@ -350,18 +350,18 @@ class AiNodeExecutionServiceTest {
                 tokenUsageCaptureService,
                 runWorkspaceBootstrap,
                 mcpWorkspaceMaterializer,
-                List.of(codingAgentPort, openCodePort),
+                List.of(codingAgentPort, claudePort),
                 transitions,
                 processes,
                 starter,
                 clarification
         );
-        openCodeService.setClarificationSupport(Mockito.mock(AiClarificationPaths.class), null);
+        claudeService.setClarificationSupport(Mockito.mock(AiClarificationPaths.class), null);
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .flowSnapshotJson("{\"coding_agent\":\"opencode\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .flowSnapshotJson("{\"coding_agent\":\"claude\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
                 .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
                 .status(RunStatus.RUNNING)
                 .build();
@@ -385,21 +385,21 @@ class AiNodeExecutionServiceTest {
         Mockito.when(nodeExecutionSupportService.resolveExecutionContext(run, node)).thenReturn(List.of());
         Mockito.when(nodeExecutionRepository.findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
                 runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
-        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("opencode");
+        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("claude");
         Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(Path.of("/tmp/project-root"));
         Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(Path.of("/tmp/run-root"));
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run-root"));
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-root"));
-        Mockito.when(openCodePort.materializeWorkspace(Mockito.any()))
+        Mockito.when(claudePort.materializeWorkspace(Mockito.any()))
                 .thenThrow(new CodingAgentException("TEST_STOP", "stop after strategy selection"));
 
         NodeFailureException ex = Assertions.assertThrows(
                 NodeFailureException.class,
-                () -> openCodeService.prepareOwnedTurn(run, node, execution)
+                () -> claudeService.prepareOwnedTurn(run, node, execution)
         );
 
         Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
-        Mockito.verify(openCodePort).materializeWorkspace(Mockito.any());
+        Mockito.verify(claudePort).materializeWorkspace(Mockito.any());
         Mockito.verify(codingAgentPort, Mockito.never()).materializeWorkspace(Mockito.any());
     }
 

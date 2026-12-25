@@ -12,8 +12,8 @@ REQUIRED: `id`, `version`, `canonical_name`, `title`, `start_node_id`, `failure_
 Опционально: `description`, `status`, `multirepository` (default `false`), `fail_on_missing_declared_output`, `fail_on_missing_expected_mutation`, `response_schema`.
 - `version` — строка (число нормализуется к строке). `canonical_name` обычно вида `id@version`.
 - `start_node_id` — любая нода; `failure_node_id` — ОБЯЗАТЕЛЬНО `terminal`.
-- `coding_agent` (`qwen | gigacode | claude | codex | opencode`) НЕ хранится в теле YAML-флоу и отсутствует в схеме — он задаётся в форме создания и требуется при сохранении. Не советуй прописать его в YAML. Если он уже в теле (импорт) — Save молча перезапишет значением из формы, чистить не нужно.
-- Project Rules проекта рантайм сам подмешивает каждому AI-запуску как файл правил (`claude`→`CLAUDE.md`, `qwen`→`QWEN.md`, `gigacode`→`GIGACODE.md`, `codex`/`opencode`→`AGENTS.md`) — конвенции проекта уже в промпте агента, не дублируй их в instruction.
+- `coding_agent` (`qwen | gigacode | claude | codex`) НЕ хранится в теле YAML-флоу и отсутствует в схеме — он задаётся в форме создания и требуется при сохранении. Не советуй прописать его в YAML. Если он уже в теле (импорт) — Save молча перезапишет значением из формы, чистить не нужно.
+- Project Rules проекта рантайм сам подмешивает каждому AI-запуску как файл правил (`claude`→`CLAUDE.md`, `qwen`→`QWEN.md`, `gigacode`→`GIGACODE.md`, `codex`→`AGENTS.md`) — конвенции проекта уже в промпте агента, не дублируй их в instruction.
 - Guards (оба default `true`): `fail_on_missing_declared_output: true` + required-артефакт не создан → нода падает `NODE_VALIDATION_FAILED`; `fail_on_missing_expected_mutation: false` → только audit-запись, run идёт дальше. Рабочая пара ai-флоу: output строгий / мутации мягкие (область изменений непредсказуема).
 - `failure_node_id` может указывать на тот же terminal, что и успешное завершение, — статус run определяет тип перехода, не нода.
 

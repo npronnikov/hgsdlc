@@ -12,7 +12,7 @@ description: "Просматривать, авторствовать и публ
 - Все обязательные поля (`*`) должны быть заполнены перед сохранением: Coding agent, Name, skillId, Description, Team code, Scope, Platform, Skill kind.
 - skillId — это каноническое имя, оно фиксируется после первого сохранения — проверьте написание/регистр перед сохранением; переименования afterward нет.
 - Допустимы только валидные enum-значения:
-  - agent ∈ {qwen, gigacode, claude, codex, opencode}
+  - agent ∈ {qwen, gigacode, claude, codex}
   - platform ∈ {FRONT, BACK, DATA}
   - kind ∈ {analysis, code, review, refactor, qa, ops, plan}
 - SKILL.md = YAML-фронтматтер, обрамлённый `---`, плюс Markdown-тело. Используйте источник/превью в Monaco (синхронная прокрутка), чтобы проверить рендеринг.

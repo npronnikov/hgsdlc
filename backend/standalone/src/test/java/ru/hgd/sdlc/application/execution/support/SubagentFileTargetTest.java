@@ -6,8 +6,8 @@ import org.junit.jupiter.api.Test;
 class SubagentFileTargetTest {
 
     @Test
-    void opencodeSubagentsUseMarkdownDefinitions() {
-        Assertions.assertEquals("reviewer.md", SubagentFileTarget.fileNameFor("opencode", "reviewer"));
+    void claudeSubagentsUseMarkdownDefinitions() {
+        Assertions.assertEquals("reviewer.md", SubagentFileTarget.fileNameFor("claude", "reviewer"));
     }
 
     @Test

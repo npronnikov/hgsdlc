@@ -30,7 +30,7 @@ export const PAGE_LIMIT_DEFAULT = 12;
 export const LIFECYCLE_STATUS_ACTIVE = 'active';
 
 /** Дефолтный набор agентов в фильтре (source: DEFAULT_CODING_AGENTS). */
-export const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode', 'codex', 'opencode'] as const;
+export const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode', 'codex'] as const;
 
 // Re-export scope-фильтра (consumers — useCatalogList / CatalogToolbar — берут отсюда).
 export {

@@ -21,7 +21,7 @@ Runtime settings влияют на все новые запуски. Измен�
 | `prompt_language` | Язык runtime prompt |
 | `run_events_enabled` | Обновление запусков в реальном времени (SSE), по умолчанию выключено |
 
-Стандартные пути settings: `.qwen/settings.json`, `.claude/settings.json`, `.gigacode/settings.json`, `.codex/settings.json`; для OpenCode — `opencode.json`.
+Стандартные пути settings: `.qwen/settings.json`, `.claude/settings.json`, `.gigacode/settings.json`, `.codex/settings.json`.
 
 ## Обновление Run Console
 
@@ -115,7 +115,6 @@ API импортирует содержимое каталога из Git в Б�
 | Claude | `npx -y @agentclientprotocol/claude-agent-acp` |
 | GigaCode | `gigacode --acp` |
 | Codex | `npx -y @agentclientprotocol/codex-acp` |
-| OpenCode | `opencode acp` |
 
 CLI должен быть установлен и авторизован в среде `standalone` или worker. [Подключение coding agent](../getting-started/coding-agents.md)
 

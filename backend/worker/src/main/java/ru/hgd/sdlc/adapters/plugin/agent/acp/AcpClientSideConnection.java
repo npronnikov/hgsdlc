@@ -31,7 +31,6 @@ import java.util.stream.Stream;
 
 public class AcpClientSideConnection implements AutoCloseable {
     private static final int PROTOCOL_VERSION = 1;
-    private static final String OPENCODE_CHILD_UPDATES = "opencode/child-session-updates";
 
     private final ObjectMapper objectMapper;
     private final Path workspaceRoot;
@@ -98,8 +97,7 @@ public class AcpClientSideConnection implements AutoCloseable {
                         "session/requestCredentialsRefresh", params -> {
                             throw new AcpRuntimeException("AGENT_AUTH_REQUIRED", "Agent requires authentication");
                         }) : Map.of("session/update", this::handleSessionUpdate,
-                        "_qwencode/end_turn", this::handleBackgroundEndTurn,
-                        "opencode/session/child_update", this::handleOpenCodeChildUpdate), diagnostic
+                        "_qwencode/end_turn", this::handleBackgroundEndTurn), diagnostic
         );
         client.failureSignal().thenAccept(error -> {
             TurnScope scope = activeTurn.get();
@@ -114,8 +112,7 @@ public class AcpClientSideConnection implements AutoCloseable {
         InitializeResult result = await(client.call("initialize", new InitializeParams(
                 PROTOCOL_VERSION,
                 new ClientCapabilities(diagnostic ? null : new FsCapability(true, true), false,
-                        "codex".equals(codingAgent) ? Map.of() : null,
-                        "opencode".equals(codingAgent) ? Map.of(OPENCODE_CHILD_UPDATES, true) : null),
+                        "codex".equals(codingAgent) ? Map.of() : null),
                 new ClientInfo("hgsdlc-backend", "0.1.0")
         ), InitializeResult.class, timeout));
         if (result.protocolVersion() != PROTOCOL_VERSION) {
@@ -586,43 +583,8 @@ public class AcpClientSideConnection implements AutoCloseable {
         if (scope != null && scope.completion() != null) scope.completion().notificationEnd(params);
     }
 
-    private void handleOpenCodeChildUpdate(JsonNode params) {
-        if (!"opencode".equals(codingAgent)) return;
-        synchronized (activityLock) {
-            String root = params.path("rootSessionId").asText();
-            AcpCompletionBarrier activity = sessionActivities.get(root);
-            if (activity == null) return;
-            String parent = params.path("parentSessionId").asText();
-            String child = params.path("childSessionId").asText();
-            if (!activity.owns(parent) || child.isBlank()) {
-                activity.fail(AcpCompletionBarrier.error("OBSERVATION_LOST", "Invalid OpenCode child association"));
-                return;
-            }
-            var association = objectMapper.createObjectNode();
-            association.put("sessionUpdate", "subagent_update");
-            association.put("sessionId", child);
-            if ("status".equals(params.path("type").asText()) && !replaying) {
-                String status = params.path("status").asText();
-                var state = association.putObject("state");
-                switch (status) {
-                    case "created", "running" -> state.put("state", "running");
-                    case "completed" -> { state.put("state", "idle"); state.put("stopReason", "end_turn"); }
-                    case "failed", "interrupted" -> { state.put("state", "idle"); state.put("stopReason", status); }
-                    default -> state.put("state", "unknown");
-                }
-            }
-            activity.update(parent, association);
-            if ("update".equals(params.path("type").asText())) {
-                var notification = objectMapper.createObjectNode();
-                notification.put("sessionId", child);
-                notification.set("update", params.path("update"));
-                dispatchSessionUpdate(notification);
-            }
-        }
-    }
-
     private boolean observesChildren() {
-        return "codex".equals(codingAgent) || "opencode".equals(codingAgent);
+        return "codex".equals(codingAgent);
     }
 
     private boolean qwenFamily() {
@@ -642,8 +604,6 @@ public class AcpClientSideConnection implements AutoCloseable {
         String version = agentInfo == null ? "" : agentInfo.path("version").asText();
         if ("claude".equals(codingAgent) && name.contains("claude") && versionAtLeast(version, 0, 59, 0)) return;
         if ("codex".equals(codingAgent) && name.contains("codex") && versionAtLeast(version, 2, 6, 0)) return;
-        if ("opencode".equals(codingAgent) && "OpenCode".equalsIgnoreCase(name) && agentCapabilities != null
-                && agentCapabilities.path("_meta").path(OPENCODE_CHILD_UPDATES).asBoolean()) return;
         throw AcpCompletionBarrier.error("UNSUPPORTED", "No verified AI completion contract for " + codingAgent
                 + " (" + name + " " + version + "). Upgrade to a supported ACP bridge.");
     }
@@ -723,8 +683,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-    record ClientCapabilities(FsCapability fs, boolean terminal, Map<String, Object> subagents,
-                              @JsonProperty("_meta") Map<String, Object> meta) {
+    record ClientCapabilities(FsCapability fs, boolean terminal, Map<String, Object> subagents) {
     }
 
     record FsCapability(boolean readTextFile, boolean writeTextFile) {

@@ -29,7 +29,6 @@ export const PROJECT_RULES_TEMPLATE_OPTIONS: ProjectRulesTemplateOption[] = [
   { key: 'qwen', labelKey: 'projectSettings.bootstrapTemplateQwen', agentName: 'Qwen' },
   { key: 'gigacode', labelKey: 'projectSettings.bootstrapTemplateGigacode', agentName: 'Gigacode' },
   { key: 'codex', labelKey: 'projectSettings.bootstrapTemplateCodex', agentName: 'Codex' },
-  { key: 'opencode', labelKey: 'projectSettings.bootstrapTemplateOpencode', agentName: 'OpenCode' },
 ];
 
 export interface UseProjectRulesResult {

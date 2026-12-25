@@ -30,7 +30,6 @@ export function defaultAgentLaunchCommand(agent: string | null | undefined): str
   if (n === 'claude') return 'npx -y @agentclientprotocol/claude-agent-acp';
   if (n === 'gigacode') return 'gigacode --acp';
   if (n === 'codex') return 'npx -y @agentclientprotocol/codex-acp';
-  if (n === 'opencode') return 'opencode acp';
   return 'qwen --acp';
 }
 
@@ -64,7 +63,6 @@ export function defaultAgentSettingsJsonTemplate(agent: string | null | undefine
   if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';
   if (n === 'gigacode') return '{\n  "agent": "gigacode",\n  "approval_mode": "auto-edit",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
   if (n === 'codex') return '{\n  "env": {\n    "OPENAI_API_KEY": "${OPENAI_API_KEY}",\n    "CODEX_MODEL": "o4-mini"\n  }\n}\n';
-  if (n === 'opencode') return '{\n  "$schema": "https://opencode.ai/config.json",\n  "permission": {\n    "edit": "allow",\n    "bash": "allow",\n    "skill": {\n      "*": "allow"\n    }\n  }\n}\n';
   return '{\n  "agent": "qwen",\n  "approval_mode": "yolo",\n  "channel": "CI",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
 }
 

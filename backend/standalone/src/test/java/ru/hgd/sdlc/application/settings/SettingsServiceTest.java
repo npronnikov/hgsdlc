@@ -68,10 +68,6 @@ class SettingsServiceTest {
                 "gigacode --acp",
                 service.getRuntimeAgentLaunchCommand("gigacode")
         );
-        Assertions.assertEquals(
-                "opencode acp",
-                service.getRuntimeAgentLaunchCommand("opencode")
-        );
     }
 
     @Test

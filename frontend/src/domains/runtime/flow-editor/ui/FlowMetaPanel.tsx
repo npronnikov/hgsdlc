@@ -160,7 +160,6 @@ export function FlowMetaPanel({ editor }: FlowEditorPanelProps): JSX.Element {
                 { value: 'gigacode', label: 'gigacode' },
                 { value: 'claude', label: 'claude' },
                 { value: 'codex', label: 'codex' },
-                { value: 'opencode', label: 'opencode' },
               ]}
               placeholder={t('flowEditor.phSelectCodingAgent')}
               title={t('flowEditor.tipCodingAgent')}

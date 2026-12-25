@@ -44,7 +44,6 @@ export const RESERVED_REPOSITORY_ALIASES = new Set([
   '.git',
   '.hgsdlc',
   '.codex',
-  '.opencode',
   '.claude',
   '.qwen',
   '.gigacode',

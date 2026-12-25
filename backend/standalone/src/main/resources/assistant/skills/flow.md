@@ -25,7 +25,7 @@ description: "Каталог и редактор флоу — контекст �
 
 ## Создание флоу
 - Новый флоу начинается с `/flows/create` (mode=create). В левой панели «Flow settings» обязательные поля помечены `*`: Coding agent, Name, Flow ID, Team code, Scope, Platform, Start node, Failure node.
-- Coding agent: `qwen | gigacode | claude | codex | opencode` — задаётся в форме создания (НЕ в теле YAML) и требуется при сохранении.
+- Coding agent: `qwen | gigacode | claude | codex` — задаётся в форме создания (НЕ в теле YAML) и требуется при сохранении.
 - Flow ID становится `canonical_name` и БЛОКИРУЕТСЯ после первого save (меняется только в create). Выбирай стабильный kebab-id; переименовать нельзя.
 - Platform: `FRONT | BACK | DATA`. Scope: `organization` (публикация через PR-запрос) | `team` (прямая). Team code — команда-владелец.
 - Start node — любая нода. Failure node — ОБЯЗАТЕЛЬНО `terminal` (неявный сток unrecoverable-ошибок).
