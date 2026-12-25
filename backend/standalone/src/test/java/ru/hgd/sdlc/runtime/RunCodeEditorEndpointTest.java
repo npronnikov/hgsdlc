@@ -18,6 +18,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -361,29 +363,31 @@ class RunCodeEditorEndpointTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isBadRequest());
     }
 
-    @Test
-    void htmlPreviewResourcesCannotFollowSymlinksOrReadGitMetadata() throws Exception {
+    @ParameterizedTest(name = "outsideWorkspace={0}")
+    @ValueSource(booleans = {true, false})
+    void htmlPreviewResourcesCannotFollowSymlinksOrReadGitMetadata(boolean outsideWorkspace) throws Exception {
         Path repo = repo();
         String baseSha = initRepoWithChanges(repo);
-        Path outside = Files.createDirectories(tempDir.resolve("outside-preview"));
-        Files.writeString(outside.resolve("secret.css"), "confidential", StandardCharsets.UTF_8);
-        Files.writeString(outside.resolve("secret.html"), "<h1>confidential</h1>", StandardCharsets.UTF_8);
-        Files.createSymbolicLink(repo.resolve("escape.css"), outside.resolve("secret.css"));
-        Files.createSymbolicLink(repo.resolve("escape.html"), outside.resolve("secret.html"));
-        Files.createSymbolicLink(repo.resolve("escape-dir"), outside);
+        Path target = Files.createDirectories((outsideWorkspace ? tempDir : repo).resolve("preview"));
+        Files.writeString(target.resolve("secret.css"), "confidential", StandardCharsets.UTF_8);
+        Files.writeString(target.resolve("secret.html"), "<h1>confidential</h1>", StandardCharsets.UTF_8);
+        Files.createSymbolicLink(repo.resolve("escape.css"), target.resolve("secret.css"));
+        Files.createSymbolicLink(repo.resolve("escape.html"), target.resolve("secret.html"));
+        Files.createSymbolicLink(repo.resolve("escape-dir"), target);
         RunEntity run = createRun(baseSha);
 
+        var expectedStatus = outsideWorkspace ? status().isNotFound() : status().isBadRequest();
         for (String path : java.util.List.of("main/escape.css", "main/escape-dir/secret.css")) {
             mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
                             .param("path", path)
                             .header("Authorization", "Bearer " + authToken))
-                    .andExpect(status().isBadRequest());
+                    .andExpect(expectedStatus);
         }
         for (String endpoint : java.util.List.of("file", "diff")) {
             mockMvc.perform(get("/api/runs/{runId}/" + endpoint, run.getId())
                             .param("path", "main/escape.html")
                             .header("Authorization", "Bearer " + authToken))
-                    .andExpect(status().isBadRequest());
+                    .andExpect(expectedStatus);
         }
         mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
                         .param("path", "main/.git/config")
