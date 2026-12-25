@@ -45,7 +45,8 @@ class AuditStoreConfigurationTest {
                     "audit-003-event-contract:EXECUTED", "audit-004-job-lease:EXECUTED",
                     "audit-006-move-h2:MARK_RAN",
                     "audit-007-seq-unique-constraint-h2:EXECUTED", "audit-007-event-refs:EXECUTED",
-                    "audit-008-event-refs-backfill:EXECUTED", "audit-009-quarantine:EXECUTED");
+                    "audit-008-event-refs-backfill:EXECUTED", "audit-009-quarantine:EXECUTED",
+                    "audit-010-quarantine-payload-bytes-h2:EXECUTED");
             // пул журнала невелик по умолчанию: писатель, очистка и читатели страницы
             assertThat(store.pool().getMaximumPoolSize()).isEqualTo(8);
         }
@@ -274,7 +275,8 @@ class AuditStoreConfigurationTest {
                     "audit-003-event-contract:MARK_RAN", "audit-004-job-lease:MARK_RAN",
                     "audit-006-move-h2:EXECUTED",
                     "audit-007-seq-unique-constraint-h2:EXECUTED", "audit-007-event-refs:EXECUTED",
-                    "audit-008-event-refs-backfill:EXECUTED", "audit-009-quarantine:EXECUTED");
+                    "audit-008-event-refs-backfill:EXECUTED", "audit-009-quarantine:EXECUTED",
+                    "audit-010-quarantine-payload-bytes-h2:EXECUTED");
             // номер новой строки продолжает перенесённые, а не начинается заново
             JournalStores.of(store.dataSource()).store().append(List.of(event("carol")));
             assertThat(store.jdbc().queryForList("SELECT user_id FROM audit.user_activity_events ORDER BY seq", String.class))
@@ -302,7 +304,8 @@ class AuditStoreConfigurationTest {
                     "audit-003-event-contract:MARK_RAN", "audit-004-job-lease:MARK_RAN",
                     "audit-006-move-h2:MARK_RAN",
                     "audit-007-seq-unique-constraint-h2:MARK_RAN", "audit-007-event-refs:MARK_RAN",
-                    "audit-008-event-refs-backfill:EXECUTED", "audit-009-quarantine:MARK_RAN");
+                    "audit-008-event-refs-backfill:EXECUTED", "audit-009-quarantine:MARK_RAN",
+                    "audit-010-quarantine-payload-bytes-h2:MARK_RAN");
         }
     }
 
@@ -333,7 +336,8 @@ class AuditStoreConfigurationTest {
         }
 
         try (AuditStore store = opened(new AuditStoreProperties(), platform.properties(), migrationsOn())) {
-            assertThat(history(store.jdbc())).contains("audit-007-event-refs:MARK_RAN", "audit-008-event-refs-backfill:EXECUTED", "audit-009-quarantine:MARK_RAN");
+            assertThat(history(store.jdbc())).contains("audit-007-event-refs:MARK_RAN", "audit-008-event-refs-backfill:EXECUTED", "audit-009-quarantine:MARK_RAN",
+                    "audit-010-quarantine-payload-bytes-h2:MARK_RAN");
             assertThat(refsOf(store.jdbc(), moved)).containsExactlyInAnyOrderElementsOf(movedRefs);
             // moved: объект, две команды и сессия; plain: объект и сессия; carol: объект
             assertThat(store.jdbc().queryForObject("SELECT count(*) FROM audit.user_activity_event_refs", Long.class)).isEqualTo(7L);

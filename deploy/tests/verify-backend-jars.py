@@ -36,6 +36,7 @@ AUDIT_CHANGELOGS = {
     "db/changelog/audit/007-user-activity-event-refs.sql",
     "db/changelog/audit/008-user-activity-event-refs-backfill.yaml",
     "db/changelog/audit/009-user-activity-quarantine.sql",
+    "db/changelog/audit/010-user-activity-quarantine-payload-bytes.sql",
 }
 AUDIT_PREFIX = "db/changelog/audit/"
 EVENT_STREAM_IMPLEMENTATION = {

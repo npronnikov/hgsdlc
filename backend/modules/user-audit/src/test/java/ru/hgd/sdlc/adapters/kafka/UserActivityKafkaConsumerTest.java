@@ -7,17 +7,17 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.mockito.ArgumentCaptor;
-import ru.hgd.sdlc.application.useractivity.config.AuditJournalDefaults;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityEvent;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityEventJson;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityEventSink;
+import ru.hgd.sdlc.application.useractivity.port.out.UserActivityEventSink.RejectedBatchException;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityQuarantinePort;
 import ru.hgd.sdlc.application.useractivity.service.ActivityDetailsSanitizer;
 import ru.hgd.sdlc.application.useractivity.service.DefaultActivityDetailsSanitizer;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,9 +29,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 // Исключения нет — значит контейнер подтверждает смещение батча: отвергнутая запись не перепоставляется.
@@ -41,12 +41,12 @@ class UserActivityKafkaConsumerTest {
     private final UserActivityEventSink store = mock(UserActivityEventSink.class);
     private final UserActivityQuarantinePort quarantine = mock(UserActivityQuarantinePort.class);
     private final UserActivityKafkaConsumer consumer =
-            new UserActivityKafkaConsumer(store, quarantine, new DefaultActivityDetailsSanitizer(new ObjectMapper()), "reader-1");
+            new UserActivityKafkaConsumer(store, quarantine, new DefaultActivityDetailsSanitizer(new ObjectMapper()));
 
     @Test
     void recordOfUnsupportedSchemaVersionIsQuarantinedAndTheOffsetAdvances() {
         String valid = event(UUID.randomUUID(), "alice");
-        List<ConsumerRecord<String, String>> records = List.of(
+        List<ConsumerRecord<String, byte[]>> records = List.of(
                 versioned(10, 9, valid), versioned(11, null, valid), versioned(12, "not-a-number", valid),
                 record(13, valid));
 
@@ -60,12 +60,12 @@ class UserActivityKafkaConsumerTest {
 
     @Test
     void unknownTypeOrResultNeverReachesTheTable() {
-        List<ConsumerRecord<String, String>> records = List.of(
+        List<ConsumerRecord<String, byte[]>> records = List.of(
                 record(10, with("event_type", "SOMETHING_NEW")),
                 record(11, with("result", "MAYBE")),
                 record(12, event(UUID.randomUUID(), "alice").replaceFirst("\"action\":\"project.marker\",", "")),
                 record(13, "not json"),
-                record(14, null));
+                record(14, (String) null));
 
         assertThatCode(() -> consumer.onBatch(records)).doesNotThrowAnyException();
 
@@ -73,7 +73,8 @@ class UserActivityKafkaConsumerTest {
                 "user_activity_event_unknown_value", "user_activity_event_unknown_value",
                 "user_activity_event_missing_field", "user_activity_event_malformed", "user_activity_event_empty");
         // тело сохранено как есть: по нему видно, что именно не принято
-        assertThat(quarantined().get(2).payload()).contains("\"user_id\":\"alice\"").doesNotContain("\"action\"");
+        assertThat(body(quarantined().get(2))).contains("\"user_id\":\"alice\"").doesNotContain("\"action\"");
+        assertThat(quarantined().get(4).payload()).isEmpty();
         verifyNoInteractions(store);
     }
 
@@ -114,7 +115,7 @@ class UserActivityKafkaConsumerTest {
         // сбой там, где его не ждут: маскировка упала не-контрактным исключением
         ActivityDetailsSanitizer exploding = mock(ActivityDetailsSanitizer.class);
         when(exploding.sanitizeValue(any())).thenThrow(new NullPointerException("boom hunter2-secret-value"));
-        UserActivityKafkaConsumer reader = new UserActivityKafkaConsumer(store, quarantine, exploding, "reader-1");
+        UserActivityKafkaConsumer reader = new UserActivityKafkaConsumer(store, quarantine, exploding);
 
         assertThatCode(() -> reader.onBatch(List.of(record(10, event(UUID.randomUUID(), "mallory")))))
                 .doesNotThrowAnyException();
@@ -125,9 +126,22 @@ class UserActivityKafkaConsumerTest {
             assertThat(rejected.offset()).isEqualTo(10L);
             assertThat(rejected.partition()).isZero();
             assertThat(rejected.topic()).isEqualTo("user-activity-events");
-            assertThat(rejected.payload()).contains("mallory");
+            assertThat(body(rejected)).contains("mallory");
         });
         verifyNoInteractions(store);
+    }
+
+    // код причины не длиннее столбца: более длинный база отвергла бы, и карантин не записан
+    @Test
+    void quarantineReasonIsCutToTheColumnWidth() {
+        ActivityDetailsSanitizer exploding = mock(ActivityDetailsSanitizer.class);
+        when(exploding.sanitizeValue(any())).thenThrow(new IllegalArgumentException("x".repeat(80)));
+        UserActivityKafkaConsumer reader = new UserActivityKafkaConsumer(store, quarantine, exploding);
+
+        reader.onBatch(List.of(record(10, event(UUID.randomUUID(), "mallory"))));
+
+        assertThat(quarantined()).singleElement()
+                .satisfies(rejected -> assertThat(rejected.reason()).hasSize(64).isEqualTo("x".repeat(64)));
     }
 
     @Test
@@ -153,107 +167,128 @@ class UserActivityKafkaConsumerTest {
         verifyNoInteractions(quarantine);
     }
 
-    // запись, которую база отвергает всегда, не блокирует топик: после нескольких попыток она пропускается с отчётом о потере
+    // база недоступна: каждая доставка батча — исключение контейнеру, сколько бы их ни было. Запись не
+    // пишется по одной и не пропускается, даже если база принимает другие записи: вывод о потере по одним
+    // отказам записи терял корректное событие, как только база возвращалась к следующему обращению
     @Test
-    void recordTheStoreAlwaysRejectsIsSkippedWithALossReportAfterBoundedAttempts(CapturedOutput output) {
-        UserActivityEvent good = contract(UUID.randomUUID(), "alice");
-        UserActivityEvent poison = contract(UUID.randomUUID(), "mallory");
-        UserActivityEvent last = contract(UUID.randomUUID(), "bob");
-        doThrow(new IllegalStateException("User activity store rejected the batch: null character not permitted\nINSERT INTO ..."))
-                .when(store).append(org.mockito.ArgumentMatchers.argThat(events ->
-                        events.stream().anyMatch(event -> poison.id().equals(event.id()))));
-        // журналом читателя служит тот же мок: отчёты о потере он принимает
-        List<UserActivityEvent> reports = new ArrayList<>();
-        org.mockito.Mockito.doAnswer(invocation -> {
-            reports.addAll(invocation.getArgument(0));
-            return null;
-        }).when(store).append(org.mockito.ArgumentMatchers.argThat(events ->
-                "audit.delivery_lost".equals(events.get(0).action())));
-        List<ConsumerRecord<String, String>> records = List.of(record(10, UserActivityEventJson.write(good)),
-                record(11, UserActivityEventJson.write(poison)), record(12, UserActivityEventJson.write(last)));
+    void unavailableStoreIsNeverGivenUpOn(CapturedOutput output) {
+        UserActivityEvent first = contract(UUID.randomUUID(), "alice");
+        UserActivityEvent second = contract(UUID.randomUUID(), "bob");
+        List<UserActivityEvent> batch = List.of(first, second);
+        doThrow(new IllegalStateException("database unavailable")).when(store).append(batch);
 
-        // первые попытки батч не записан целиком и будет прочитан снова
-        assertThatThrownBy(() -> consumer.onBatch(records)).hasMessageContaining("null character not permitted");
-        assertThatThrownBy(() -> consumer.onBatch(records)).hasMessageContaining("null character not permitted");
-        consumer.onBatch(records);
+        // десятая по счёту доставка всё ещё читается заново
+        for (int delivery = 0; delivery < 10; delivery++) {
+            assertThatThrownBy(() -> consumer.onBatch(List.of(
+                    record(10, UserActivityEventJson.write(first)), record(11, UserActivityEventJson.write(second)))))
+                    .hasMessage("database unavailable");
+        }
 
-        // годные записи записаны, отвергнутая — пропущена, о потере говорит строка журнала читателя
-        verify(store).append(List.of(good));
-        verify(store).append(List.of(last));
-        assertThat(reports).hasSize(1);
-        UserActivityEvent report = reports.get(0);
-        assertThat(report.eventType()).isEqualTo("AUDIT_DELIVERY_FAILED");
-        assertThat(report.action()).isEqualTo("audit.delivery_lost");
-        assertThat(report.userId()).isEqualTo("system");
-        assertThat(report.result()).isEqualTo("FAILURE");
-        assertThat(report.errorCode()).isEqualTo("events_lost");
-        assertThat(report.sourceNode()).isEqualTo("reader-1");
-        assertThat(report.details()).containsEntry("topic", "user-activity-events").containsEntry("partition", 0)
-                .containsEntry("offset", 11L).containsEntry("lost_events", 1);
-        // тело отвергнутой записи в отчёт не попадает, текст причины — одна строка
-        assertThat(report.errorMessage()).isEqualTo("User activity store rejected the batch: null character not permitted");
-        assertThat(report.details()).doesNotContainKey("mallory");
-        assertThat(output).contains("user_activity_kafka_record_skipped topic=user-activity-events partition=0 offset=11");
+        // одна попытка на доставку — самим батчем: без ручных повторов и без записи по одной
+        verify(store, org.mockito.Mockito.times(10)).append(batch);
+        verifyNoMoreInteractions(store);
+        assertThat(output).doesNotContain("user_activity_kafka_record_quarantined");
         verifyNoInteractions(quarantine);
     }
 
-    // недоступная база — не отравленная запись: пока журнал не принимает отчёт о потере, ничего не пропускается
+    // база вернулась сразу после неудачной попытки: следующая доставка записывает события ровно один раз
     @Test
-    void unavailableStoreIsNeverSkipped(CapturedOutput output) {
-        doThrow(new IllegalStateException("database unavailable")).when(store).append(any());
-        List<ConsumerRecord<String, String>> records = List.of(
-                record(10, event(UUID.randomUUID(), "alice")));
-
-        for (int attempt = 0; attempt < AuditJournalDefaults.Kafka.WHOLE_BATCH_ATTEMPTS * 3; attempt++) {
-            assertThatThrownBy(() -> consumer.onBatch(records)).hasMessage("database unavailable");
-        }
-
-        assertThat(output).doesNotContain("user_activity_kafka_record_skipped");
-    }
-
-    // сбой исчерпан, но журнал так и не принял отчёт: батч будет прочитан снова, пропущенных записей нет
-    @Test
-    void recordIsSkippedOnlyOnceItsLossReportIsInTheJournal() {
-        UserActivityEvent poison = contract(UUID.randomUUID(), "mallory");
-        doThrow(new IllegalStateException("rejected")).when(store).append(org.mockito.ArgumentMatchers.argThat(
-                events -> events.stream().anyMatch(event -> poison.id().equals(event.id()))));
-        // отчёт о потере база пока не принимает
-        doThrow(new IllegalStateException("database unavailable")).when(store).append(org.mockito.ArgumentMatchers.argThat(
-                events -> "audit.delivery_lost".equals(events.get(0).action())));
-        List<ConsumerRecord<String, String>> records = List.of(record(10, UserActivityEventJson.write(poison)));
-
-        assertThatThrownBy(() -> consumer.onBatch(records)).hasMessage("rejected");
-        assertThatThrownBy(() -> consumer.onBatch(records)).hasMessage("rejected");
-        assertThatThrownBy(() -> consumer.onBatch(records)).hasMessage("rejected");
-        // каждый новый проход: запись отвергнута, отчёт не принят — батч читается снова
-        assertThatThrownBy(() -> consumer.onBatch(records)).hasMessage("rejected");
-
-        // журнал принял отчёт: запись пропускается, и тот же батч больше не возвращается
-        org.mockito.Mockito.doNothing().when(store).append(org.mockito.ArgumentMatchers.argThat(
-                events -> "audit.delivery_lost".equals(events.get(0).action())));
-        consumer.onBatch(records);
-        // отчёт предлагался журналу на каждом проходе, начиная с третьей попытки батча
-        verify(store, org.mockito.Mockito.times(3)).append(org.mockito.ArgumentMatchers.argThat(
-                events -> "audit.delivery_lost".equals(events.get(0).action())));
-    }
-
-    // батч, который в конце концов записался целиком, сбрасывает счёт неудач
-    @Test
-    void batchThatSucceedsLaterResetsTheFailureCount() {
+    void storeRecoveredAfterAFailedAttemptDeliversTheEventsExactlyOnce() {
         UserActivityEvent first = contract(UUID.randomUUID(), "alice");
-        List<ConsumerRecord<String, String>> records = List.of(record(10, UserActivityEventJson.write(first)));
-        doThrow(new IllegalStateException("database unavailable")).when(store).append(List.of(first));
+        UserActivityEvent second = contract(UUID.randomUUID(), "bob");
+        List<UserActivityEvent> batch = List.of(first, second);
+        doThrow(new IllegalStateException("database unavailable")).when(store).append(batch);
+        List<ConsumerRecord<String, byte[]>> records = List.of(
+                record(10, UserActivityEventJson.write(first)), record(11, UserActivityEventJson.write(second)));
+
         assertThatThrownBy(() -> consumer.onBatch(records)).hasMessage("database unavailable");
+        org.mockito.Mockito.doNothing().when(store).append(batch);
+        assertThatCode(() -> consumer.onBatch(records)).doesNotThrowAnyException();
+
+        verify(store, org.mockito.Mockito.times(2)).append(batch);
+        verifyNoMoreInteractions(store);
+        verifyNoInteractions(quarantine);
+    }
+
+    // база отвергла батч по содержимому: записи пишутся по одной, отвергнутая уходит в карантин — целиком,
+    // с телом и кодом причины, — а соседние записываются
+    @Test
+    void contentRejectedRecordIsQuarantinedAndTheRestIsWritten(CapturedOutput output) {
+        UserActivityEvent good = contract(UUID.randomUUID(), "alice");
+        UserActivityEvent poison = contract(UUID.randomUUID(), "mallory");
+        UserActivityEvent last = contract(UUID.randomUUID(), "bob");
+        doThrow(new RejectedBatchException("User activity store rejected the batch: value too long\nINSERT INTO ...",
+                new SQLException("value too long for type character varying(64)", "22001")))
+                .when(store).append(org.mockito.ArgumentMatchers.argThat(events ->
+                        events.size() > 1 || events.get(0).equals(poison)));
+        List<ConsumerRecord<String, byte[]>> records = List.of(
+                record(10, UserActivityEventJson.write(good)), record(11, UserActivityEventJson.write(poison)),
+                record(12, UserActivityEventJson.write(last)));
+
+        assertThatCode(() -> consumer.onBatch(records)).doesNotThrowAnyException();
+
+        verify(store, org.mockito.Mockito.times(1)).append(List.of(good, poison, last));
+        verify(store).append(List.of(good));
+        verify(store).append(List.of(poison));
+        verify(store).append(List.of(last));
+        verifyNoMoreInteractions(store);
+        assertThat(quarantined()).singleElement().satisfies(rejected -> {
+            assertThat(rejected.offset()).isEqualTo(11L);
+            // код причины — класс исключения и состояние SQL, без текста базы: в нём бывает значение записи
+            assertThat(rejected.reason()).isEqualTo("RejectedBatchException SQLState 22001");
+            assertThat(body(rejected)).isEqualTo(UserActivityEventJson.write(poison));
+        });
+        assertThat(output).contains("user_activity_kafka_record_quarantined topic=user-activity-events partition=0"
+                + " offset=11 reason=RejectedBatchException SQLState 22001");
+    }
+
+    // в теле записи нулевой знак: PostgreSQL не хранит его в тексте, и прежде карантин не принимал такую
+    // запись, останавливая читателя. Тело хранится байтами — как пришло, — а следующая запись пишется
+    @Test
+    void recordWithANulByteIsQuarantinedAndTheNextOneIsWritten() {
+        byte[] damaged = UserActivityEventJson.write(contract(UUID.randomUUID(), "alice"))
+                .replaceFirst("\"alice\"", "\"al\u0000ce\"").getBytes(StandardCharsets.UTF_8);
+        UserActivityEvent next = contract(UUID.randomUUID(), "bob");
+
+        assertThatCode(() -> consumer.onBatch(List.of(
+                record(10, damaged), record(11, UserActivityEventJson.write(next))))).doesNotThrowAnyException();
+
+        assertThat(quarantined()).singleElement().satisfies(rejected -> {
+            assertThat(rejected.reason()).isEqualTo("user_activity_event_malformed");
+            assertThat(rejected.payload()).containsExactly(damaged);
+        });
+        verify(store).append(List.of(next));
+        verifyNoMoreInteractions(store);
+    }
+
+    // в записи по одной карантин не записан: смещение не подтверждается, иначе отвергнутая запись потеряна
+    @Test
+    void quarantineFailureInsideTheSeparatePassKeepsTheOffsetUncommitted() {
+        doThrow(new RejectedBatchException("rejected", null)).when(store).append(any());
+        doThrow(new IllegalStateException("database unavailable")).when(quarantine).quarantine(any());
+
+        assertThatThrownBy(() -> consumer.onBatch(List.of(record(10, event(UUID.randomUUID(), "mallory")))))
+                .hasMessage("database unavailable");
+    }
+
+    // в записи по одной база стала недоступна: это не отказ по содержимому — исключение контейнеру,
+    // а уже отвергнутая базой запись успела уйти в карантин
+    @Test
+    void storeGoingAwayInsideTheSeparatePassIsNotMistakenForContent() {
+        UserActivityEvent good = contract(UUID.randomUUID(), "alice");
+        UserActivityEvent poison = contract(UUID.randomUUID(), "mallory");
+        UserActivityEvent last = contract(UUID.randomUUID(), "bob");
+        doThrow(new RejectedBatchException("rejected", null)).when(store).append(org.mockito.ArgumentMatchers.argThat(
+                events -> events.size() > 1 || events.get(0).equals(poison)));
+        doThrow(new IllegalStateException("database unavailable")).when(store).append(List.of(last));
+        List<ConsumerRecord<String, byte[]>> records = List.of(
+                record(10, UserActivityEventJson.write(good)), record(11, UserActivityEventJson.write(poison)),
+                record(12, UserActivityEventJson.write(last)));
+
         assertThatThrownBy(() -> consumer.onBatch(records)).hasMessage("database unavailable");
 
-        org.mockito.Mockito.doNothing().when(store).append(List.of(first));
-        consumer.onBatch(records);
-        // снова два сбоя подряд: батч ещё не проверяется по одной записи
-        org.mockito.Mockito.doThrow(new IllegalStateException("database unavailable")).when(store).append(List.of(first));
-        assertThatThrownBy(() -> consumer.onBatch(records)).hasMessage("database unavailable");
-        assertThatThrownBy(() -> consumer.onBatch(records)).hasMessage("database unavailable");
-        verify(store, never()).append(org.mockito.ArgumentMatchers.argThat(
-                events -> "audit.delivery_lost".equals(events.get(0).action())));
+        assertThat(quarantined()).extracting(UserActivityQuarantinePort.Rejected::offset).containsExactly(11L);
+        verify(store).append(List.of(good));
     }
 
     @Test
@@ -271,14 +306,28 @@ class UserActivityKafkaConsumerTest {
         return captured.getAllValues();
     }
 
+    /** Тело отвергнутой записи текстом — каким оно пришло в топике. */
+    private static String body(UserActivityQuarantinePort.Rejected rejected) {
+        return new String(rejected.payload(), StandardCharsets.UTF_8);
+    }
+
     /** Запись с заголовком версии схемы, каким её кладёт в топик адаптер записи. */
-    private static ConsumerRecord<String, String> record(long offset, String value) {
+    private static ConsumerRecord<String, byte[]> record(long offset, String value) {
         return versioned(offset, UserActivityEvent.SCHEMA_VERSION, value);
     }
 
+    /** То же для тела, заданного байтами: такое в топик кладёт не адаптер записи. */
+    private static ConsumerRecord<String, byte[]> record(long offset, byte[] value) {
+        ConsumerRecord<String, byte[]> record = new ConsumerRecord<>("user-activity-events", 0, offset, "key", value);
+        record.headers().add(KafkaUserActivitySink.SCHEMA_VERSION_HEADER,
+                Integer.toString(UserActivityEvent.SCHEMA_VERSION).getBytes(StandardCharsets.UTF_8));
+        return record;
+    }
+
     /** Заголовок версии: число — как его ставит адаптер записи, иное — чужая запись, null — без заголовка. */
-    private static ConsumerRecord<String, String> versioned(long offset, Object version, String value) {
-        ConsumerRecord<String, String> record = new ConsumerRecord<>("user-activity-events", 0, offset, "key", value);
+    private static ConsumerRecord<String, byte[]> versioned(long offset, Object version, String value) {
+        ConsumerRecord<String, byte[]> record = new ConsumerRecord<>("user-activity-events", 0, offset, "key",
+                value == null ? null : value.getBytes(StandardCharsets.UTF_8));
         if (version != null) {
             record.headers().add(KafkaUserActivitySink.SCHEMA_VERSION_HEADER,
                     version.toString().getBytes(StandardCharsets.UTF_8));

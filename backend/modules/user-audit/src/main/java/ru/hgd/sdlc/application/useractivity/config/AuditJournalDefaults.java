@@ -206,14 +206,8 @@ public final class AuditJournalDefaults {
         private Kafka() {
         }
 
-        /** Сколько раз один и тот же батч может не записаться целиком, прежде чем записи пишутся по одной. */
-        public static final int WHOLE_BATCH_ATTEMPTS = 3;
-        /** Сколько раз одна запись пишется отдельно, прежде чем база считается отвергнувшей её. */
-        public static final int SINGLE_RECORD_ATTEMPTS = 3;
         /** Таймаут отправки батча, если для отправителя не задан свой. */
         public static final Duration DEFAULT_SEND_TIMEOUT = Duration.ofSeconds(30);
-        /** Предел длины сообщения об ошибке в строке журнала приложения о неотправленной записи. */
-        public static final int LOG_ERROR_MESSAGE_LENGTH = 500;
     }
 
     /** Журнал входа по токену внешнего провайдера. */

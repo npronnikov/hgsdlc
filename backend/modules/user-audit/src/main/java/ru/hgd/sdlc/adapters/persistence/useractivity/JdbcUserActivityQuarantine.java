@@ -5,7 +5,10 @@ import ru.hgd.sdlc.application.useractivity.port.out.UserActivityQuarantinePort;
 
 import java.time.OffsetDateTime;
 
-/** Карантин в базе журнала: {@code audit.user_activity_quarantine}; роль приложения имеет на неё только INSERT и SELECT. */
+/**
+ * Карантин в базе журнала: {@code audit.user_activity_quarantine}; роль приложения имеет на неё только INSERT и SELECT.
+ * Тело отвергнутой записи хранится байтами — как оно пришло в топик.
+ */
 public final class JdbcUserActivityQuarantine implements UserActivityQuarantinePort {
 
     static final String INSERT_SQL = """

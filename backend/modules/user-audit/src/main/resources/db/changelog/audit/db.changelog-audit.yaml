@@ -15,3 +15,5 @@ databaseChangeLog:
       file: db/changelog/audit/008-user-activity-event-refs-backfill.yaml
   - include:
       file: db/changelog/audit/009-user-activity-quarantine.sql
+  - include:
+      file: db/changelog/audit/010-user-activity-quarantine-payload-bytes.sql

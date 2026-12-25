@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
 import org.springframework.context.annotation.Bean;
@@ -16,7 +17,6 @@ import ru.hgd.sdlc.adapters.kafka.UserActivityKafkaConsumer;
 import ru.hgd.sdlc.adapters.persistence.useractivity.AuditStore;
 import ru.hgd.sdlc.adapters.persistence.useractivity.JdbcUserActivityQuarantine;
 import ru.hgd.sdlc.adapters.persistence.useractivity.JdbcUserActivityStore;
-import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityQuarantinePort;
 import ru.hgd.sdlc.application.useractivity.service.ActivityDetailsSanitizer;
 import ru.hgd.sdlc.application.useractivity.service.DefaultActivityDetailsSanitizer;
@@ -61,7 +61,7 @@ public class UserActivityKafkaConsumerConfig {
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.BATCH);
         factory.setAutoStartup(kafkaProperties.getListener().isAutoStartup());
         // база недоступна — батч повторяется с растущей паузой, но не пропускается; запись неверной схемы
-        // не доходит сюда: она уходит в карантин и смещение подтверждается (UserActivityKafkaConsumer)
+        // и отвергнутая базой по содержимому уходят в карантин, и смещение подтверждается (UserActivityKafkaConsumer)
         ExponentialBackOff backOff = new ExponentialBackOff(1_000L, 2.0);
         backOff.setMaxInterval(60_000L);
         factory.setCommonErrorHandler(new DefaultErrorHandler(backOff));
@@ -71,16 +71,16 @@ public class UserActivityKafkaConsumerConfig {
     @Bean
     public UserActivityKafkaConsumer userActivityKafkaConsumer(
             @org.springframework.beans.factory.annotation.Qualifier("journalConsumerStore") JdbcUserActivityStore store,
-                                                               UserActivityQuarantinePort quarantine,
-                                                               ActivityDetailsSanitizer sanitizer,
-                                                               AuditUserActivityProperties auditProperties) {
-        return new UserActivityKafkaConsumer(store, quarantine, sanitizer, auditProperties.getSourceNode());
+            UserActivityQuarantinePort quarantine,
+            ActivityDetailsSanitizer sanitizer) {
+        return new UserActivityKafkaConsumer(store, quarantine, sanitizer);
     }
 
     static Map<String, Object> consumerProperties(KafkaProperties kafkaProperties) {
         Map<String, Object> properties = new HashMap<>(kafkaProperties.buildConsumerProperties(null));
         properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
-        properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+        // тело читается байтами: карантин хранит его как есть, каким оно пришло в топик
+        properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class);
         // смещение подтверждается после записи батча в базу; непрочитанное не теряется
         properties.putIfAbsent(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         properties.putIfAbsent(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
