@@ -53,14 +53,17 @@ public class GateCommandController {
     @GetMapping("/runs/{runId}/gates")
     public List<RuntimeController.GateSummaryResponse> listGates(@PathVariable UUID runId,
             @AuthenticationPrincipal User user) {
-        authorization.requireRunViewSnapshot(runId, user);
-        return gateReads.findGatesWithChatViews(runId).stream().map(mapper::toGateSummaryResponse).toList();
+        var run = authorization.requireRunViewSnapshot(runId, user);
+        return gateReads.findGatesWithChatViews(runId).stream()
+                .map(item -> new ru.hgd.sdlc.application.execution.result.RuntimeViews.GateChatView(
+                        authorization.visibleGate(item.gate(), run, user), item.chatConversationId(), item.chatTitle()))
+                .map(mapper::toGateSummaryResponse).toList();
     }
 
     @GetMapping("/runs/{runId}/gates/current")
     public RuntimeController.GateSummaryResponse currentGate(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorization.requireRunViewSnapshot(runId, user);
-        return gateReads.findCurrentGateView(runId).map(mapper::toGateSummaryResponse).orElse(null);
+        var run = authorization.requireRunViewSnapshot(runId, user);
+        return gateReads.findCurrentGateView(runId).map(gate -> authorization.visibleGate(gate, run, user)).map(mapper::toGateSummaryResponse).orElse(null);
     }
 
     @GetMapping("/gates/inbox")

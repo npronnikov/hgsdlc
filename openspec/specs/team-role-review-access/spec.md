@@ -109,11 +109,20 @@ ADMIN и FLOW_CONFIGURATOR SHALL выполнять assignee-действия т
 - **WHEN** gate находится в REVIEW_IN_PROGRESS и оператор отправляет прямой Approve либо Rework
 - **THEN** API возвращает `409`, а gate продолжает ждать reviewer-слоты
 
+### Requirement: Product owner gate visibility
+
+Для PRODUCT_OWNER сервер SHALL разрешать открытие Gate по роли assignee, текущему слоту ревью, списку allowed_roles для human_input или адресату AI-уточнения. В ходе ревью assignee сохраняет доступ к своему Gate. Для чужого Gate сервер SHALL возвращать только сводку с can_open=false и waiting_roles без payload и ссылки на чат. Прямые запросы деталей, обсуждений, изменений, diff и чата SHALL получать 403.
+
+#### Scenario: Product owner waits for developer approval
+- **WHEN** Run своей команды ожидает решения DEV
+- **THEN** владелец продукта видит «Требуется согласование разработчика» без кнопки открытия Gate
+- **AND** при переходе к следующей фазе консоль обновляет доступные действия и ожидаемые роли
+
 ### Requirement: Read access and server-derived permissions
 
-Любой пользователь с правом просмотра run SHALL читать review state, историю решений и комментарии, включая закрытый gate и завершённый run. Backend SHALL выдавать permissions текущего пользователя по тем же правилам, что проверяются при mutation; изменение клиентских flags SHALL NOT расширять права. Все новые approval-действия SHALL проверять доступ к соответствующему run.
+Пользователь с правом просмотра run и доступом к Gate SHALL читать review state, историю решений и комментарии, включая закрытый gate и завершённый run. Backend SHALL выдавать permissions текущего пользователя по тем же правилам, что проверяются при mutation; изменение клиентских flags SHALL NOT расширять права. Все новые approval-действия SHALL проверять доступ к соответствующему run.
 
-Активный пользователь с правом просмотра run SHALL читать список изменений и diff поддерживаемого human approval независимо от assignee-роли. Это право SHALL одинаково действовать для существующих записей ноды через `type: human_approval` и через `node_kind: human_approval`, в том числе в snapshots уже запущенных run с поддерживаемым approval-контрактом. Чтение SHALL NOT требовать добавления TEAM_MEMBER пользователю либо изменения YAML/snapshot. Доступ к коду SHALL NOT обходить ограничения команды, активности аккаунта или поддерживаемого approval-контракта и SHALL NOT расширять права mutation. Самостоятельный human_input SHALL сохранять существующую проверку `allowed_roles`.
+Активный пользователь с правом просмотра run и доступом к Gate SHALL читать список изменений и diff поддерживаемого human approval независимо от assignee-роли. Это право SHALL одинаково действовать для существующих записей ноды через `type: human_approval` и через `node_kind: human_approval`, в том числе в snapshots уже запущенных run с поддерживаемым approval-контрактом. Чтение SHALL NOT требовать добавления TEAM_MEMBER пользователю либо изменения YAML/snapshot. Доступ к коду SHALL NOT обходить ограничения команды, активности аккаунта или поддерживаемого approval-контракта и SHALL NOT расширять права mutation. Самостоятельный human_input SHALL сохранять существующую проверку `allowed_roles`.
 
 #### Scenario: Read-only participant opens completed review
 - **WHEN** доступный участник без assignee/reviewer прав открывает закрытый gate

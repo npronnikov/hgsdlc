@@ -22,11 +22,11 @@ public class RoleCatalogService {
         List<RoleCatalogResult.Descriptor> roles = new ArrayList<>();
         for (GlobalRole role : GlobalRole.values()) {
             roles.add(new RoleCatalogResult.Descriptor(role.name(), "global", role.label(russian),
-                    role.color(), role.category()));
+                    role.color(), role.category(), role.label(russian)));
         }
         for (TeamRole role : TeamRole.values()) {
             roles.add(new RoleCatalogResult.Descriptor(role.name(), "team", role.label(russian),
-                    role.color(), role.category()));
+                    role.color(), role.category(), role.approvalLabel(russian)));
         }
         List<String> globalRoles = Arrays.stream(GlobalRole.values()).map(Enum::name).toList();
         List<String> teamRoles = Arrays.stream(TeamRole.values()).map(Enum::name).toList();

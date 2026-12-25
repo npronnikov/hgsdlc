@@ -75,6 +75,7 @@ export interface GatePayload {
 
 /** Сам гейт. */
 export interface Gate {
+  can_open?: boolean;
   gate_id: string;
   gate_kind?: string;
   status?: string;

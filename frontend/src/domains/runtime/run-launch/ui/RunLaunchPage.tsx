@@ -203,7 +203,7 @@ export function RunLaunchPage(): JSX.Element {
   };
 
   const launchShortcutFromForm = (event: React.KeyboardEvent<HTMLFormElement>): void => {
-    if (event.nativeEvent.isComposing || nameModalOpen || !canSendLaunch || (!retryAvailable && !canUseForm())) {
+    if (event.repeat || event.nativeEvent.isComposing || nameModalOpen || !canSendLaunch || (!retryAvailable && !canUseForm())) {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) event.preventDefault();
       return;
     }

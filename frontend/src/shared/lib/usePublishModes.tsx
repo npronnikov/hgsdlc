@@ -5,7 +5,7 @@ import { apiRequest } from '@shared/api/request';
 
 /**
  * Перенос frontend/src/hooks/usePublishModes.js. 4 потребителя v1:
- * RunLaunch, FlowDebugger, ProductPipelineMvp, SubagentEditor. Контракт 1:1.
+ * RunLaunch, FlowDebugger, SubagentEditor. Контракт 1:1.
  *
  * NB: импортирует apiRequest напрямую. Для shared-хука это допустимо: он не принадлежит
  * домену, а оркестрирует произвольный GET /settings/publish-modes (configuration

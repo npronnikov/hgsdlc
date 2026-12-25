@@ -47,7 +47,7 @@ Publication and failure snapshots across multiple repositories can partially suc
 
 [Benchmark](capabilities/benchmarks/benchmarking.md) is available to platform operators at `/benchmark` inside the installed application and is hidden from the main menu. Its results depend on the selected tasks, models, and evaluation method.
 
-**The product owner interface is experimental.** It focuses on the task, progress, results, and human decisions and is an initial step from SDLC toward PDLC. Its launch form is available at `/product-pipeline`; the documented [roles and launch conditions](capabilities/execution/run-launch.md) still apply.
+Product owners use Simple Mode to launch tasks from shared profiles and view their team’s Runs. [Launching a Flow](capabilities/execution/run-launch.md).
 
 ## Development directions
 

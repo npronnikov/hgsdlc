@@ -4,6 +4,7 @@ import {
   afterEach, beforeEach, describe, expect, it, vi,
 } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import i18next from 'i18next';
 import type { ComponentType, JSX } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -646,6 +647,47 @@ describe('RunDetailView takeover navigation', () => {
     expect(screen.queryByTestId('external-gate-retry-dispatch')).toBeNull();
     rerender(page(true));
     expect(screen.getByTestId('external-gate-retry-dispatch')).toBeEnabled();
+  });
+
+  it('uses the Russian disjunction when one of the eligible assignees can approve', async () => {
+    const language = i18next.language;
+    await i18next.changeLanguage('ru');
+    try {
+      const roles = ['участника команды', 'разработчика', 'тестировщика', 'системного аналитика'];
+      vi.mocked(useAuth).mockReturnValue({
+        user: { permissions: { run_list: true, product_launch: true, run_console: false } },
+        roleCatalog: { roles: roles.map((approvalLabel, index) => ({ id: String(index), approvalLabel })) },
+      } as ReturnType<typeof useAuth>);
+      vi.mocked(apiRequest).mockImplementation(async path => path === '/runs/run-1' ? {
+        ...buildRunResponse(), status: 'waiting_gate',
+        current_gate: { gate_id: 'g1', gate_kind: 'human_approval', status: 'awaiting_assignee_decision',
+          can_open: false, waiting_roles: ['0', '1', '2', '3'] },
+      } : []);
+      render(<MemoryRouter initialEntries={['/run-console?runId=run-1']}><RunConsolePage /></MemoryRouter>);
+      expect(await screen.findByTestId('simple-gate-waiting')).toHaveTextContent(
+        'Требуется согласование участника команды, разработчика, тестировщика или системного аналитика',
+      );
+    } finally {
+      await i18next.changeLanguage(language);
+    }
+  });
+
+  it('shows the remaining approvers without opening a gate assigned to another role', async () => {
+    vi.mocked(useAuth).mockReturnValue({
+      user: { permissions: { run_list: true, product_launch: true, run_console: false } },
+      roleCatalog: { roles: [{ id: 'dev', label: 'Developer' }, { id: 'qa', label: 'Tester' }] },
+    } as ReturnType<typeof useAuth>);
+    vi.mocked(apiRequest).mockImplementation(async path => {
+      if (path === '/runs/run-1') return {
+        ...buildRunResponse(), status: 'waiting_gate',
+        current_gate: { gate_id: 'g1', gate_kind: 'human_approval', status: 'review_in_progress', can_open: false, waiting_roles: ['dev', 'qa'] },
+      };
+      return [];
+    });
+    render(<MemoryRouter initialEntries={['/run-console?runId=run-1&view=classic']}><RunConsolePage /></MemoryRouter>);
+    expect(await screen.findByTestId('simple-gate-waiting')).toHaveTextContent('Approval required from Developer and Tester');
+    expect(screen.queryByTestId('simple-toggle-gate')).toBeNull();
+    expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path.includes('/gates/g1/'))).toBe(false);
   });
 
   it('does not request the external check or journal while Simple is hidden', async () => {

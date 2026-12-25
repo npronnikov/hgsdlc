@@ -17,8 +17,12 @@ public final class RunFlowSnapshot {
     }
 
     public static FlowModel parse(ObjectMapper objectMapper, RunEntity run) {
+        return parse(objectMapper, run.getFlowSnapshotJson());
+    }
+
+    public static FlowModel parse(ObjectMapper objectMapper, String snapshot) {
         try {
-            return objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
+            return objectMapper.readValue(snapshot, FlowModel.class);
         } catch (JsonProcessingException ex) {
             throw new ValidationException("Invalid run flow_snapshot_json");
         }

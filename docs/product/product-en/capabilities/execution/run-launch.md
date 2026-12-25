@@ -18,13 +18,13 @@ Choose a task, project, and Flow — HG SDLC creates a separate Run. It stores t
 | Launch source | Who can use it |
 | --- | --- |
 | Run Console | `ADMIN`, `FLOW_CONFIGURATOR`, and `TEAM_MEMBER`/`DEV`/`QA`/`SA` within their team |
-| Product owner interface (experimental) | `ADMIN`, `FLOW_CONFIGURATOR`, and `PRODUCT_OWNER` within their team |
+| Simple Mode with a shared launch profile | `PRODUCT_OWNER` within their team |
 | Schedule | The scheduler, on behalf of the user or policy that configured the schedule |
 | External API | An external system with an API key |
 | Benchmark | A platform operator |
 | Flow Debug | `ADMIN`, `FLOW_CONFIGURATOR` |
 
-The product owner interface is experimental and simplified. It focuses on the task, progress, results, and human decisions; technical graph configuration remains in the Flow editor.
+Product owners use Simple Mode to launch and view Runs.
 
 ## Before you begin
 
@@ -44,13 +44,13 @@ The following steps apply to the technical launch form for `ADMIN`, `FLOW_CONFIG
 6. Launch the process. HG SDLC validates permissions, dependencies, and parameters, stores them in the Run, and prepares the working directories.
 7. Go to Run Console to monitor the steps and respond to approval requests.
 
-## Launching through the product owner interface
+## Launching as a product owner
 
-1. Select your team’s project and a prepared Flow, and describe the task.
-2. Before launching, confirm that approval gates requiring a product owner’s response use `assignee: PRODUCT_OWNER`; human input gates still include `PRODUCT_OWNER` in `allowed_roles`.
-3. Start the workflow and follow its results and requests for human participation.
+1. Open Run Launch, describe the task, and choose a project in your team.
+2. Choose a launch profile shared with product owners. Check the Flow, repository, branch, publication mode, and Gate mode in the summary.
+3. Select the send arrow or press Ctrl/Cmd+Enter. The Run opens in Simple Mode.
 
-The product owner interface fixes `gate_mode=require_po_gates_only` and `publish_mode=branch`: this form does not offer review at every Human Gate or PR publication. Approval gates whose effective assignee is not PRODUCT_OWNER pass automatically, even when PO is a reviewer. Human input gates without PRODUCT_OWNER in `allowed_roles` also pass automatically. A Human Gate in the graph does not guarantee a pause. If every Human Gate needs a response, an authorized user must use the technical launch form with `require_all_gates`.
+With `require_all_gates`, the Run waits for all required responses. Product owners can open their assigned Gates, including reviews assigned to them during the review phase. For other Gates, the console identifies the role that needs to respond, for example “Approval required from Developer”. With `require_po_gates_only`, the Run skips approvals assigned to other roles. With `skip_all_gates`, it skips all Gates.
 
 Manual and scheduled launches freeze approval assignee/reviewer roles from the selected Flow version; neither assigns the launching user personally. Update and publish approval YAML manually before launch: `allowed_roles` is rejected for human approval, and old runs/snapshots are not converted. Finish or cancel old active runs before rollout. Human input keeps its own `allowed_roles` contract.
 
@@ -70,7 +70,7 @@ Manual and scheduled launches freeze approval assignee/reviewer roles from the s
 
 ## Where to find it
 
-- In the application: `/run-launch`, `/product-pipeline`, and the “Rerun” action in Run Console.
+- In the application: `/run-launch`, and the “Rerun” action in Run Console.
 
 ## Further reading
 

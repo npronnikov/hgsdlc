@@ -46,7 +46,7 @@ class AuthorizationServiceTest {
 
     private AuthorizationService service() {
         return new AuthorizationService(projectRepository, runRepository, auditEventRepository,
-                gateRepository, scheduleRepository, teamRepository, projectPolicy());
+                gateRepository, scheduleRepository, teamRepository, projectPolicy(), org.mockito.Mockito.mock(ru.hgd.sdlc.application.authz.GateVisibility.class));
     }
 
     private ProjectAuthorization projectPolicy() {
@@ -142,7 +142,7 @@ class AuthorizationServiceTest {
                 gateRepository,
                 scheduleRepository,
                 teamRepository,
-                projectPolicy()
+                projectPolicy(), org.mockito.Mockito.mock(ru.hgd.sdlc.application.authz.GateVisibility.class)
         );
         UUID projectIdOne = UUID.randomUUID();
         UUID projectIdTwo = UUID.randomUUID();

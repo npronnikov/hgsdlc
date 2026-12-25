@@ -253,7 +253,7 @@ export function useGateRun({ runId, gateId, active = true, onResolved }: UseGate
       const currentGate = current?.gate_id === gateId ? current
         : loadedInput ?? (await loadRunGates(runId, signal)).find((item) => item.gate_id === gateId);
       if (isStaleResponse()) return;
-      if (!currentGate) throw new Error(t('gate.gateNotFound'));
+      if (!currentGate || currentGate.can_open === false) throw new Error(t('gate.gateNotFound'));
       setRun(runData);
       setReadInvalidated(false);
       if (currentGate.gate_kind === 'human_input' && !['awaiting_input', 'failed_validation'].includes(currentGate.status || '')) {

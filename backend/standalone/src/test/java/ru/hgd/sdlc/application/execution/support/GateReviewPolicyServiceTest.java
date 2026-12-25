@@ -46,7 +46,7 @@ class GateReviewPolicyServiceTest {
     void setUp() {
         run = RunEntity.builder().id(runId).projectId(projectId).build();
         team = Team.builder().id(teamId).status(TeamStatus.ACTIVE).build();
-        var authorization = new AuthorizationService(projects, runs, audits, gates, schedules, teams, mock(ProjectAccess.class));
+        var authorization = new AuthorizationService(projects, runs, audits, gates, schedules, teams, mock(ProjectAccess.class), org.mockito.Mockito.mock(ru.hgd.sdlc.application.authz.GateVisibility.class));
         var benchmark = new ru.hgd.sdlc.application.benchmark.BenchGatePolicyService(jdbc);
         var executions = mock(ExecutionNodeExecutionRepository.class);
         var mapper = new ObjectMapper();

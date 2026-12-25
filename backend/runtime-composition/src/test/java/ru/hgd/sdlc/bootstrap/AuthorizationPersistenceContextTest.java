@@ -8,6 +8,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.GateVisibility;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -75,7 +76,7 @@ class AuthorizationPersistenceContextTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @Import({RuntimePersistenceConfiguration.class, AuthorizationService.class})
+    @Import({RuntimePersistenceConfiguration.class, AuthorizationService.class, GateVisibility.class})
     static class TestApplication {
     }
 }

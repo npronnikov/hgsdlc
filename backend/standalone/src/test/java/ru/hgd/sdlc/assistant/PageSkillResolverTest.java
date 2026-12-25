@@ -43,7 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PageSkillResolverTest {
 
     /** NON-underscore {@code .md} skills minus the one admin-only stem (app-logs). */
-    private static final int EXPECTED_COMMON_SKILL_COUNT = 27;
+    private static final int EXPECTED_COMMON_SKILL_COUNT = 26;
 
     private static final Set<String> RUN_STEMS = Set.of(
             "run", "run-status-triage", "run-node-error-codes",

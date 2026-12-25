@@ -21,7 +21,6 @@ public enum AssistantScreen {
     SUBAGENT_EDITOR,
     REQUESTS,
     BENCHMARK,
-    PRODUCT_PIPELINE,
     RUN_LAUNCH,
     SCHEDULE,
     RUN_CONSOLE,

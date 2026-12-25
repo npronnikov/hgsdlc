@@ -11,6 +11,7 @@
     "created_by" : "test",
     "current_gate" : {
       "assignee_role" : "TEAM_MEMBER",
+      "can_open" : true,
       "chat_conversation_id" : null,
       "chat_title" : null,
       "closed_at" : null,
@@ -61,7 +62,8 @@
       },
       "resource_version" : 0,
       "run_id" : "<uuid>",
-      "status" : "awaiting_assignee_decision"
+      "status" : "awaiting_assignee_decision",
+      "waiting_roles" : [ ]
     },
     "current_node_id" : "review-change",
     "debug_mode" : false,

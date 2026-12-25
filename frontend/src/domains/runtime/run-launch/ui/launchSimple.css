@@ -80,7 +80,7 @@
   border-color: var(--primary);
 }
 .launch-compact .launch-picks > .run-launch-section-title,
-.launch-compact .run-launch-project-overrides > :not(.run-launch-project-row),
+.launch-compact .run-launch-project-overrides:not(.ant-select) > :not(.run-launch-project-row),
 .launch-compact .run-launch-project-row > :not(.run-launch-project-item) { display: none; }
 .launch-attachments { order: -2; }
 .launch-compact .run-launch-project-overrides { order: -1; flex: 1 1 0; }

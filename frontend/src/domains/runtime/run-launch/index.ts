@@ -4,7 +4,7 @@
  * Композитор < 200 строк; секции < 250 каждая; apiRequest только в api/.
  */
 
-export { RunLaunchPage } from './ui';
+export { RunLaunchEntry as RunLaunchPage } from './ui/RunLaunchEntry';
 export { useRunLaunch, type UseRunLaunchResult, type RepositoryOption } from './hooks';
 export { useRunModelPreflight } from './hooks/useRunModelPreflight';
 export { useMcpPreflight, type UseMcpPreflightResult } from './hooks/useMcpPreflight';

@@ -335,7 +335,6 @@ describe('deriveAssistantScreen (pure)', () => {
     ['/subagents', AssistantScreen.Subagents],
     ['/subagent-editor', AssistantScreen.SubagentEditor],
     ['/requests', AssistantScreen.Requests],
-    ['/product-pipeline', AssistantScreen.ProductPipeline],
     ['/run-launch', AssistantScreen.RunLaunch],
     ['/schedule', AssistantScreen.Schedule],
     ['/run-console', AssistantScreen.RunConsole],
@@ -811,11 +810,11 @@ describe('routeMeta ↔ ROUTE_SCREEN_MAP parity (#23)', () => {
  * least makes any FE-side rename/removal an explicit, visible break.
  */
 describe('AssistantScreen enum is stable', () => {
-  it('exposes the canonical 29 values (UNKNOWN included)', () => {
+  it('exposes the canonical 28 values (UNKNOWN included)', () => {
     const expected = [
       'OVERVIEW', 'ANALYTICS', 'PROJECTS', 'PROJECT_SETTINGS', 'AUTONOMY', 'FLOWS',
       'FLOW_EDITOR', 'FLOW_DEBUG', 'SKILLS', 'SKILL_EDITOR', 'SUBAGENTS',
-      'SUBAGENT_EDITOR', 'REQUESTS', 'BENCHMARK', 'PRODUCT_PIPELINE', 'RUN_LAUNCH',
+      'SUBAGENT_EDITOR', 'REQUESTS', 'BENCHMARK', 'RUN_LAUNCH',
       'SCHEDULE', 'RUN_CONSOLE', 'GATES_INBOX', 'HUMAN_GATE', 'AUDIT_RUNTIME',
       'AUDIT_AGENT', 'AUDIT_REVIEW', 'PROMPT_PACKAGE', 'ARTIFACTS',
       'DELTA_SUMMARY', 'SETTINGS', 'USERS',

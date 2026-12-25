@@ -97,6 +97,23 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
                 .openedAt(Instant.now()).build());
     }
 
+    @Test void productOwnerSeesWaitingRoleButCannotReadAnotherRolesGate() throws Exception {
+        useTypeOnlyDeveloperApproval();
+
+        var summary = data(mockMvc.perform(get("/api/runs/{id}", run.getId())
+                .header("Authorization", "Bearer " + poToken)).andReturn()).path("current_gate");
+        assertFalse(summary.required("can_open").asBoolean());
+        assertEquals("DEV", summary.required("waiting_roles").get(0).asText());
+        assertTrue(summary.path("payload").isNull());
+        for (String endpoint : List.of("review", "review-comments")) {
+            assertEquals(403, read(poToken, endpoint).getResponse().getStatus(), endpoint);
+        }
+        for (String endpoint : List.of("changes", "diff", "chat")) {
+            assertEquals(403, readGateCode(poToken, endpoint).getResponse().getStatus(), endpoint);
+        }
+        assertEquals(200, read(qaToken, "review").getResponse().getStatus());
+    }
+
     @Test void selectedGateReadUsesSnakeCasePermissionsAndSnapshotReviewers() throws Exception {
         var state = read(qaToken, "review");
         assertEquals(200, state.getResponse().getStatus());

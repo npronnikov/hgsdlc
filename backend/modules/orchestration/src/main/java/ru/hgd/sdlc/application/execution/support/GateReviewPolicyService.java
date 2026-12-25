@@ -59,6 +59,9 @@ public class GateReviewPolicyService {
         }
         var node = decisions.requireNode(decisions.parseFlowSnapshot(run), gate.getNodeId());
         boolean view = allowed(() -> decisions.enforceGateReadRole(node, actor));
+        if (!view && actor.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+            throw new ForbiddenException("Gate is assigned to another role");
+        }
         boolean submit = allowed(() -> {
             requireInputAction(gate, run, node, actor);
             decisions.validateSubmitInputGateState(gate, gate.getResourceVersion());
@@ -203,6 +206,9 @@ public class GateReviewPolicyService {
         requireReadAccess(run.getId(), actor);
         if (!Objects.equals(gate.getRunId(), run.getId())) {
             throw new NotFoundException("Gate does not belong to this run");
+        }
+        if (actor.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+            authorization.requireGateRespond(gate.getId(), actor);
         }
         if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
             var node = decisions.requireNode(decisions.parseFlowSnapshot(run), gate.getNodeId());

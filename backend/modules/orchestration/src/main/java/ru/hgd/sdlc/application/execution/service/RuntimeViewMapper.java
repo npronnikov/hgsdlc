@@ -47,7 +47,7 @@ public final class RuntimeViewMapper {
                 entity.getId(), entity.getRunId(), entity.getNodeExecutionId(), entity.getNodeId(),
                 entity.getGateKind(), entity.getStatus(), entity.getAssigneeRole(), entity.getPayloadJson(),
                 entity.getClarificationTurn(), entity.getOpenedAt(), entity.getClosedAt(),
-                entity.getResourceVersion());
+                entity.getResourceVersion(), true, java.util.List.of());
     }
 
     public static NodeView node(NodeExecutionEntity entity) {

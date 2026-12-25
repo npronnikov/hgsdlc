@@ -144,14 +144,7 @@ export function buildRepositoryLaunchPayload({
     }
     return payload;
   }
-  // Product-pipeline (POST /projects/:id/runs) передаёт только flow/project/aliases и
-  // НЕ передаёт repositoryAliasMapping. По v1-контракту (ProductPipelineMvp.jsx:616-623,
-  // commit dd3e14f1 «constrain product owner launches») product-pipeline ВСЕГДА шлёт
-  // хардкод repository_aliases:[firstAlias] без repository_alias_mapping, даже для
-  // multirepo-flow. RunLaunch/Schedule всегда явно передают repositoryAliasMapping
-  // (определённый объект, возможно пустой) — для них сохраняем полную multirepo-сборку
-  // с mapping. Поэтому отсутствие repositoryAliasMapping (= undefined) однозначно
-  // маркирует constrained product-owner launch.
+  // Legacy calls without an alias mapping supply the repository list directly.
   if (repositoryAliasMapping === undefined) {
     return selectedAliases.length > 0 ? { repository_aliases: selectedAliases } : {};
   }

@@ -79,7 +79,6 @@ vi.mock('@domains/project', () => ({
   ProjectsPage: page('Projects page'),
   ProjectSettingsPage: page('Project settings page'),
   UsersPage: page('Users page'),
-  ProductPipelinePage: page('Product pipeline page'),
 }));
 vi.mock('@domains/platform', () => ({ SettingsPage: page('Settings page') }));
 
@@ -208,7 +207,7 @@ describe('Catalog access RBAC (v2 guards)', () => {
       renderAt(path);
       expect(await screen.findByText(label)).toBeInTheDocument();
     });
-    it.each(['/product-pipeline', '/users', '/skills/create', '/benchmark'])('denies %s', (path) => {
+    it.each(['/users', '/skills/create', '/benchmark'])('denies %s', (path) => {
       setUser([role]);
       const { container } = renderAt(path);
       expectAccessDenied(container);

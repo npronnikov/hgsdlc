@@ -16,7 +16,7 @@ function readView(key: string): RunView {
   }
 }
 
-export function useRunViewPreference(username: string | undefined) {
+export function useRunViewPreference(username: string | undefined, allowClassic = true) {
   const key = `hgsdlc.run-view.${username ?? ''}`;
   const [stored, setStored] = useState(() => ({ key, mode: readView(key) }));
   if (stored.key !== key) setStored({ key, mode: readView(key) });
@@ -24,8 +24,9 @@ export function useRunViewPreference(username: string | undefined) {
   const { pathname } = useLocation();
   const [params, setParams] = useSearchParams();
   const detail = pathname === '/run-console' && params.get('runId');
-  const mode = detail ? resolveRunView(params.get('view'), stored.mode) : stored.mode;
+  const mode = !allowClassic ? 'simple' : detail ? resolveRunView(params.get('view'), stored.mode) : stored.mode;
   const toggle = () => {
+    if (!allowClassic) return;
     const next = mode === 'simple' ? 'classic' : 'simple';
     setStored({ key, mode: next });
     try {

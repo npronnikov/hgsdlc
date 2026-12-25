@@ -1,9 +1,9 @@
-import { Navigate, Route, Routes, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useParams, useSearchParams } from 'react-router-dom';
 import { lazyWithRetry } from '@shared/lib/lazyWithRetry';
 import {
   RequireAuth,
   RequirePermission,
-  RequireProductLaunch,
+  RequireRunLaunch,
   RequireRunConsole,
   RequireRunList,
   RequireBenchmark,
@@ -15,6 +15,12 @@ import { FirstRunSetupEntry } from '@domains/platform/first-run';
 // только в чанки тех страниц, которые их используют). Паритет с v1, где все
 // 25 страниц были обёрнуты React.lazy (App.jsx:21-48). Lazy-обёртка над barrel
 // re-export: Rollup при lazy создаёт отдельный чанк на каждый named import.
+function LegacyRunRedirect() {
+  const [params] = useSearchParams();
+  const runId = params.get('runId');
+  return <Navigate replace to={runId ? '/run-console?runId=' + encodeURIComponent(runId) : '/run-launch'} />;
+}
+
 const LoginPage = lazyWithRetry(() => import('@domains/auth').then((m) => ({ default: m.LoginPage })));
 const OidcCallbackPage = lazyWithRetry(() => import('@domains/auth').then((m) => ({ default: m.OidcCallbackPage })));
 const OverviewPage = lazyWithRetry(() => import('@domains/overview').then((m) => ({ default: m.OverviewPage })));
@@ -40,7 +46,7 @@ const HumanGatePage = lazyWithRetry(() => import('@domains/runtime').then((m) =>
 const ProjectsPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.ProjectsPage })));
 const ProjectSettingsPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.ProjectSettingsPage })));
 const UsersPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.UsersPage })));
-const ProductPipelinePage = lazyWithRetry(() => import('@domains/project').then((m) => ({ default: m.ProductPipelinePage })));
+
 const AnalyticsPage = lazyWithRetry(() => import('@domains/analytics').then((m) => ({ default: m.AnalyticsPage })));
 const FirstRunSetupPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.FirstRunSetupPage })));
 const SettingsPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.SettingsPage })));
@@ -188,9 +194,9 @@ export function AppRoutes(): JSX.Element {
         <Route
           path="run-launch"
           element={
-            <RequireRunConsole>
+            <RequireRunLaunch>
               <RunLaunchPage />
-            </RequireRunConsole>
+            </RequireRunLaunch>
           }
         />
         <Route
@@ -221,14 +227,7 @@ export function AppRoutes(): JSX.Element {
         <Route path="prompt-package" element={<PromptPackagePage />} />
         <Route path="artifacts" element={<ArtifactsPage />} />
         <Route path="delta-summary" element={<DeltaSummaryPage />} />
-        <Route
-          path="product-pipeline"
-          element={
-            <RequireProductLaunch>
-              <ProductPipelinePage />
-            </RequireProductLaunch>
-          }
-        />
+        <Route path="product-pipeline" element={<LegacyRunRedirect />} />
         <Route
           path="flow-debug"
           element={

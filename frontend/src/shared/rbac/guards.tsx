@@ -46,8 +46,10 @@ export function RequirePermission({ permission, children }: { permission: Permis
   </>;
 }
 
-export function RequireProductLaunch({ children }: { children: ReactNode }): ReactNode {
-  return <RequirePermission permission="product_launch">{children}</RequirePermission>;
+export function RequireRunLaunch({ children }: { children: ReactNode }): ReactNode {
+  const { user } = useAuth();
+  const permission = hasPermission(user, 'run_console') ? 'run_console' : 'product_launch';
+  return <RequirePermission permission={permission}>{children}</RequirePermission>;
 }
 
 export function RequireRunConsole({ children }: { children: ReactNode }): ReactNode {

@@ -31,7 +31,7 @@ export function buildGateRows(gates: RunGateSummary[], currentGateId: string | n
   const rows: GateRow[] = [];
   const seen = new Set<string>();
   for (const g of gates) {
-    if (g.gate_kind === 'ai_clarification') {
+    if (g.can_open === false || g.gate_kind === 'ai_clarification') {
       seen.add(g.gate_id);
       continue;
     }

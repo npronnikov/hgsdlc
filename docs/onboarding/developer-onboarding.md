@@ -664,7 +664,7 @@ idempotent: true
 
 | Канал | Кто использует | Особенности |
 |-------|----------------|-------------|
-| **Product Pipeline / Idea to Dev** | `ADMIN`, `FLOW_CONFIGURATOR`, `PRODUCT_OWNER` | Product-oriented UI: проект, flow, repositories и запрос без доступа к operator console |
+| **Simple Mode** | `PRODUCT_OWNER` | Запуск по открытой конфигурации и просмотр Run своей команды |
 | **Run Launch / Run Console** | `ADMIN`, `FLOW_CONFIGURATOR`, `TEAM_MEMBER` | Полный operator UI: session/gate/publish modes, branches, env, hooks, debug |
 | **External API** | API key | `POST /api/external/v1/runs/launch`, project allow-list и обязательный `Idempotency-Key` |
 | **Schedule** | Platform operator или `TEAM_MEMBER` своей команды | Cron + timezone, overlap strategy и snapshot repository selection/mapping/branch overrides |
@@ -1526,9 +1526,9 @@ External endpoint создаёт тот же `CreateRunCommand`, что и UI, �
 - Ручной запуск вне расписания доступен через UI
 - Snapshot расписания включает repository aliases/mapping, flow repository, branch overrides, env, hooks и режимы публикации/gates/sessions
 
-### Product Pipeline / Idea to Dev
+### Simple Mode для владельца продукта
 
-`/product-pipeline` — упрощённый product-oriented launch path. Backend `/api/product-pipeline/flows` отдаёт только опубликованные, активные и совместимые с текущим runtime agent flow. Пользователь выбирает проект, flow, repositories и формулирует запрос; дальше создаётся обычный run с `launch_source=product_ui`. Этот экран не является отдельным движком и не обходит Flow validation или authorization.
+На `/run-launch` владелец продукта выбирает проект и открытую ему конфигурацию. Сервер проверяет версию профиля и создаёт Run с `launch_source=product_ui`. На `/run-console` доступен только Simple Mode. Для чужого Gate API возвращает `can_open=false` и `waiting_roles`. Ссылки `/product-pipeline` перенаправляются на общую форму или консоль по `runId`.
 
 ### Project Autonomy
 

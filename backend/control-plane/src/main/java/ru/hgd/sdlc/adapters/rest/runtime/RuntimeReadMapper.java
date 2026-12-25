@@ -141,7 +141,7 @@ public class RuntimeReadMapper {
         if (gate == null) {
             return null;
         }
-        var payload = gate.gateKind() == GateKind.AI_CLARIFICATION ? new GatePayloadView(null, null)
+        var payload = !gate.canOpen() || gate.gateKind() == GateKind.AI_CLARIFICATION ? new GatePayloadView(null, null)
                 : publicGatePayload(gate.payloadJson());
         return new RuntimeController.GateSummaryResponse(
                 gate.id(),
@@ -155,9 +155,11 @@ public class RuntimeReadMapper {
                 gate.openedAt(),
                 gate.closedAt(),
                 gate.resourceVersion(),
-                chatConversationId,
-                chatTitle,
-                payload.latestCommandId()
+                gate.canOpen() ? chatConversationId : null,
+                gate.canOpen() ? chatTitle : null,
+                payload.latestCommandId(),
+                gate.canOpen(),
+                gate.waitingRoles()
         );
     }
 

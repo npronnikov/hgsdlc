@@ -49,7 +49,6 @@ public class RunScopePageContextResolver implements PageContextResolver {
         return screen == AssistantScreen.REQUESTS
                 || screen == AssistantScreen.SCHEDULE
                 || screen == AssistantScreen.GATES_INBOX
-                || screen == AssistantScreen.PRODUCT_PIPELINE
                 || screen == AssistantScreen.RUN_LAUNCH;
     }
 
@@ -59,7 +58,7 @@ public class RunScopePageContextResolver implements PageContextResolver {
             case REQUESTS -> requests(user);
             case SCHEDULE -> scheduleList(user);
             case GATES_INBOX -> gatesInbox(user);
-            case PRODUCT_PIPELINE, RUN_LAUNCH -> launchComposer(user);
+            case RUN_LAUNCH -> launchComposer(user);
             default -> List.of();
         };
     }

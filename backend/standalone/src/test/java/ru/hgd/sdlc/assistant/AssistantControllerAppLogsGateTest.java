@@ -73,7 +73,7 @@ class AssistantControllerAppLogsGateTest {
                 mock(ExecutionGateInstanceRepository.class),
                 mock(ExecutionRunScheduleRepository.class),
                 mock(TeamRepository.class),
-                mock(ProjectAccess.class));
+                mock(ProjectAccess.class), org.mockito.Mockito.mock(ru.hgd.sdlc.application.authz.GateVisibility.class));
         var turns = new AssistantTurnExecution(port, chatService, streamHandler, authorizationService::canViewAppLogs,
                 mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
         var owner = new AssistantConversationAccess.OwnerAddress(

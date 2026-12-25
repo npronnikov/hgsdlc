@@ -91,3 +91,11 @@ export function setProductOwnerProfileAccess(projectId: string, profileId: strin
     { method: 'PUT', body: JSON.stringify(payload) },
   );
 }
+
+export function startProfileRun(profile: ProjectLaunchProfile, task: string, headers: Record<string, string>) {
+  return apiRequest<{ run_id: string }>(`/projects/${profile.project_id}/launch-profiles/${profile.id}/runs`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ feature_request: task, expected_resource_version: profile.resource_version }),
+  });
+}

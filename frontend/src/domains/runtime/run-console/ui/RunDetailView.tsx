@@ -221,12 +221,14 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
     await reload({ silent: true });
   }, [reload]);
 
-  const notificationGateId = run?.current_gate?.gate_id;
+  const gateAllowed = run?.current_gate?.can_open !== false
+    && (canOperate || (run?.current_gate?.can_open === true && !run.current_gate.event_payload_pending));
+  const notificationGateId = gateAllowed ? run?.current_gate?.gate_id : undefined;
   const clarificationGateId = run?.current_gate?.gate_kind === 'ai_clarification'
     ? run.current_gate.gate_id : run?.queued_reason === 'ai_clarification' ? run.queued_gate_id : null;
   const displayedGateId = run?.current_gate?.gate_id ?? clarificationGateId ?? null;
   const gateOpen = !!displayedGateId && ['waiting_gate', 'human_takeover', 'queued'].includes(run?.status);
-  const simplePanel = selection?.gateId === displayedGateId ? selection?.panel : null;
+  const simplePanel = selection?.gateId === displayedGateId && (!gateOpen || gateAllowed) ? selection?.panel : null;
   // Keep editors alive after first use so switching views preserves local drafts.
   const [editorVisited, setEditorVisited] = useState(false);
   useLayoutEffect(() => {
@@ -237,7 +239,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
   useLayoutEffect(() => {
     setSelection(null);
     setMountedGateId(null);
-  }, [displayedGateId, runId]);
+  }, [displayedGateId, runId, gateAllowed]);
   useLayoutEffect(() => {
     if (showGate && displayedGateId) setMountedGateId(displayedGateId);
   }, [showGate, displayedGateId]);
@@ -273,7 +275,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
     };
     const gate = run?.current_gate;
     const gateId = gate?.gate_id;
-    if (!runId || !gateId) {
+    if (!runId || !gateId || !notificationGateId) {
       return invalidateNotification;
     }
     const gateNotificationKey = `${runId}:${gateId}`;
@@ -468,7 +470,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
   useLayoutEffect(() => { if (!run) setGateDrafts({}); }, [run]);
   const [gateFullscreen, setGateFullscreen] = useState(false);
   useRunAssistant(runId, !!run,
-    run?.current_gate?.gate_kind === 'ai_clarification' ? null : run?.current_gate?.gate_id ?? null,
+    run?.current_gate?.gate_kind === 'ai_clarification' ? null : notificationGateId ?? null,
     revoke, simple && gateFullscreen);
   if (!run) {
     return <Card loading={loading}>{!loading && <Alert showIcon type="error"
@@ -582,7 +584,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
 
   const onRunAction: MenuProps['onClick'] = ({ key }) => performAction(key);
   const showCode = simple ? simplePanel === 'code' && !isRunCleared : centerTab === 'code';
-  const mountGate = showGate || (mountedGateId && mountedGateId === displayedGateId);
+  const mountGate = gateAllowed && (showGate || (mountedGateId && mountedGateId === displayedGateId));
   const openCode = () => simple ? setSimplePanel('code') : setCenterTab('code');
 
   return (
@@ -613,7 +615,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
         <ClosedGateDraft key={id} runId={runId} gateId={id} draft={draft} save={saveDraft} />
       ))}
       {(simple || visited) && <SimpleRun canOperate={canOperate} onFullscreenChange={setGateFullscreen} active={simple} run={run} nodes={nodes} project={projectName} onDenied={onReadError}
-        diagnosis={diagnosis} nodesStale={nodesStale} staleSince={staleSince} gate={gateOpen} attach={attach} code={simplePanel === 'code' && !isRunCleared}
+        diagnosis={diagnosis} nodesStale={nodesStale} staleSince={staleSince} gate={gateOpen} gateAllowed={gateAllowed} attach={attach} code={simplePanel === 'code' && !isRunCleared}
         gateVisible={gateOpen && simplePanel === 'gate'} toggleGate={() => setSimplePanel(showGate ? null : 'gate')}
         toggleCode={() => setSimplePanel(showCode ? null : 'code')} primary={primary} editorAvailable={editorVisited && !isRunCleared} onAction={performAction} />}
       {createPortal(<>
@@ -629,7 +631,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
           <RunCodeEditor
             runId={runId}
             runStatus={run.status}
-            runConsole={{ active: showCode, gateId: run.current_gate?.gate_id }}
+            runConsole={{ active: showCode, gateId: notificationGateId }}
             takeoverMode={canOperate && !isRunCleared && !run.current_gate?.event_payload_pending
               ? run.current_gate?.payload?.takeover_mode : null}
           />

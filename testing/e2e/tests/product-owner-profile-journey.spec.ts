@@ -10,7 +10,7 @@ interface LaunchProfile {
   product_owner_repository_alias: string | null;
 }
 
-test('Product Owner launches only a shared Launch Profile from the product UI', async ({ browser, request }) => {
+test('Product Owner launches only a shared Launch Profile in Simple Mode', async ({ browser, request }) => {
   test.setTimeout(120_000);
   const world = new World(request);
   const tag = randomUUID().slice(0, 8);
@@ -78,22 +78,32 @@ test('Product Owner launches only a shared Launch Profile from the product UI', 
   try {
     const page = await context.newPage();
     await page.goto('/#/product-pipeline');
-    await chooseAntSelectOption(page, page.locator('.vp-select-shell-project .ant-select'), `PO project ${tag}`);
-    await chooseAntSelectOption(page, page.locator('.vp-select-shell-flow .ant-select'), profileName);
-    await page.locator('.vp-entry-input').fill(`Review release readiness for ${tag}`);
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
-    const confirmation = page.getByRole('dialog');
-    await expect(confirmation).toContainText(profileName);
-    await expect(confirmation).toContainText('main');
+    await expect(page).toHaveURL(/run-launch/);
+    await expect(page.getByTestId('launch-parameters')).toHaveCount(0);
+    await chooseAntSelectOption(page, page.getByTestId('launch-project'), `PO project ${tag}`);
+    await chooseAntSelectOption(page, page.locator('.run-launch-profile-search'), profileName);
+    await page.locator('#run-launch-feature-request').fill(`Review release readiness for ${tag}`);
+    await expect(page.locator('.launch-summary')).toContainText('main');
     const launchResponse = page.waitForResponse((response) => response.url().includes(`/launch-profiles/${profile.id}/runs`)
       && response.request().method() === 'POST');
-    await confirmation.getByRole('button', { name: 'Run' }).click();
+    await page.getByTestId('launch-run').click();
     const launched = await launchResponse;
     expect(launched.ok(), await launched.text()).toBe(true);
     world.runId = ((await launched.json()) as { data?: { run_id?: string } }).data?.run_id ?? null;
     expect(world.runId).toBeTruthy();
     await world.waitForGate('human_input', 60_000);
     await expect(page).toHaveURL(new RegExp(`runId=${world.runId}`));
+    await page.goto(`/#/run-console?runId=${world.runId}&view=classic`);
+    await expect(page.getByTestId('simple-toggle-gate')).toBeVisible();
+    await expect(page.getByTestId('toggle-run-view')).toHaveCount(0);
+    await world.advanceToApprovalGate();
+    await expect(page.getByTestId('simple-gate-waiting')).toContainText('Approval required from');
+    await expect(page.getByTestId('simple-toggle-gate')).toHaveCount(0);
+    const approvalId = (await world.getRun()).current_gate!.gate_id;
+    const review = await request.get(`/api/runtime/gates/${approvalId}/review`, {
+      headers: world.authHeaders(poToken),
+    });
+    expect(review.status()).toBe(403);
   } finally {
     await context.close();
     if (world.runId) await world.cancelRun();

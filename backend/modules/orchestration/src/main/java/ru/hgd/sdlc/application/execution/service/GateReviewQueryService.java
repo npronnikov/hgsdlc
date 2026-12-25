@@ -74,6 +74,7 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     }
 
     private GateReviewReadResult buildReview(GateInstanceEntity gate, RunEntity run, User actor) {
+        policy.requireDiscussionRead(gate, run, actor);
         UUID gateId = gate.getId();
         approvalContract.requireRun(run);
         approvalContract.requireGate(gate);

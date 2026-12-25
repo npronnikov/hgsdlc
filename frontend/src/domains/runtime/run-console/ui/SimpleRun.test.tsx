@@ -15,12 +15,12 @@ vi.mock('@domains/runtime/run-detail', async importOriginal => ({
 
 type SimpleProps = React.ComponentProps<typeof SimpleRun>;
 
-function view(status: string, patch: RunLike = {}, diagnosis?: SimpleProps['diagnosis'], gateVisible = false, nodes: SimpleProps['nodes'] = []) {
+function view(status: string, patch: RunLike = {}, diagnosis?: SimpleProps['diagnosis'], gateVisible = false, nodes: SimpleProps['nodes'] = [], canOperate = true) {
   const run = { run_id: 'private-id', feature_request: 'Generate CSV', flow_canonical_name: 'csv-flow',
     worker_id: 'private-worker', model_resolution: { selected_model: 'private-model' },
     current_gate: status === 'waiting_gate' ? { gate_id: 'first' } : null,
     status, ...patch };
-  return <MemoryRouter><SimpleRun active run={run} project="Order service" nodes={nodes}
+  return <MemoryRouter><SimpleRun active canOperate={canOperate} run={run} project="Order service" nodes={nodes}
     gate={!!run.current_gate} gateVisible={gateVisible} toggleGate={vi.fn()} attach={vi.fn()} code={false} toggleCode={vi.fn()} onAction={vi.fn()}
     diagnosis={diagnosis} /></MemoryRouter>;
 }
@@ -54,6 +54,24 @@ describe('Simple run summary', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Collapse list' }));
     rerender(steps(8, 'completed'));
     expect(visible()).toEqual(['Four', 'Five', 'Six', 'Seven', 'Eight']);
+  });
+
+  it('starts agent logs collapsed for a product owner and lets them reveal the output', async () => {
+    vi.mocked(readSnapshot).mockResolvedValue({ content: 'Agent output', lines: 1, offset: 12, running: false });
+    const step = (kind: string) => <ThemeModeProvider>
+      {view('running', { current_node_id: kind }, undefined, false, [
+        { node_execution_id: kind, node_id: kind, node_kind: kind, status: 'running', attempt_no: 1 },
+      ], false)}
+    </ThemeModeProvider>;
+    const { rerender } = render(step('ai'));
+    expect(await screen.findByText('Log lines · 1')).toBeVisible();
+    expect(screen.queryByTestId('simple-line')).toBeNull();
+    rerender(step('command'));
+    expect(await screen.findByText('Agent output')).toBeVisible();
+    rerender(step('ai'));
+    expect(screen.queryByTestId('simple-line')).toBeNull();
+    fireEvent.click(screen.getByTestId('simple-tail'));
+    expect(await screen.findByText('Agent output')).toBeVisible();
   });
 
   it('keeps the log collapsed across attempts and only shows the new output on reopening', async () => {

@@ -17,6 +17,19 @@ function openView(path = '/run-launch') {
   });
 }
 
+it('forces Simple Mode when the account cannot use the classic view', () => {
+  localStorage.setItem('hgsdlc.run-view.a', 'classic');
+  const view = renderHook(() => useRunViewPreference('a', false), {
+    wrapper: ({ children }) => <MemoryRouter initialEntries={['/run-console?runId=7&view=classic']}>
+      {children}
+    </MemoryRouter>,
+  });
+  expect(view.result.current.mode).toBe('simple');
+  act(view.result.current.toggle);
+  expect(view.result.current.mode).toBe('simple');
+  expect(localStorage.getItem('hgsdlc.run-view.a')).toBe('classic');
+});
+
 it('opens simple first, restores choices per username and ignores invalid settings', () => {
   localStorage.setItem('hgsdlc.run-view.a', 'invalid');
   const view = openView();

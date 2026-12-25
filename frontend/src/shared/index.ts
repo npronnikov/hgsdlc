@@ -20,7 +20,7 @@ export type { RoleCatalog, RoleDescriptor, PermissionKey } from '@shared/auth/ty
 export {
   RequireAuth,
   RequirePermission,
-  RequireProductLaunch,
+  RequireRunLaunch,
   RequireRunConsole,
   RequireRunList,
   RequireBenchmark,

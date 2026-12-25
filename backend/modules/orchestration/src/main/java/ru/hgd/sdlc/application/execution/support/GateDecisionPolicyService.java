@@ -320,7 +320,7 @@ public class GateDecisionPolicyService {
         }
     }
 
-    private List<String> resolveAllowedRoles(NodeModel node) {
+    public static List<String> resolveAllowedRoles(NodeModel node) {
         List<String> configured = node.getAllowedRoles() == null ? List.of() : node.getAllowedRoles();
         List<String> normalized = configured.stream()
                 .filter(role -> role != null && !role.isBlank())

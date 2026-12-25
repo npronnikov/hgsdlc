@@ -99,7 +99,7 @@ export interface RunLike {
   acp_process_pid?: string | number;
   repositories?: RunRepositoryLike[];
   flow_snapshot?: { nodes?: Array<Record<string, unknown>>; start_node_id?: string } | null;
-  current_gate?: { gate_id?: string; gate_kind?: string; node_id?: string; payload?: AnyRecord } | null;
+  current_gate?: { status?: string; can_open?: boolean; waiting_roles?: string[]; event_payload_pending?: boolean; gate_id?: string; gate_kind?: string; node_id?: string; payload?: AnyRecord } | null;
   retryable_node_error_codes?: unknown[];
   [key: string]: unknown;
 }

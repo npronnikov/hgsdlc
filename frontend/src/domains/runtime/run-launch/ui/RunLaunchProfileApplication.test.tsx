@@ -4,6 +4,7 @@ import { Form, Input } from 'antd';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProfileLaunch } from './RunLaunchEntry';
 import { RunLaunchPage } from './RunLaunchPage';
 import type { UseRunLaunchResult } from '../hooks';
 import type { ProjectLaunchProfile } from '../model/launchProfileTypes';
@@ -111,6 +112,39 @@ describe('launch profile application with the real form state', () => {
     mocks.flows.mockResolvedValue([flow]);
     mocks.details.mockReset().mockResolvedValue(flow);
     mocks.list.mockReset().mockResolvedValue([profile('first'), profile('other-project', PROJECT_B), profile('missing-flow', PROJECT_B, 'removed@1.0')]);
+  });
+
+  it.each(['click', 'Cmd+Enter', 'Ctrl+Enter'])('submits the shared profile and task via %s', async shortcut => {
+    const shared = { ...profile('shared'), shared_with_product_owner: true,
+      product_owner_repository_alias: 'main', resource_version: 7 };
+    mocks.listProject.mockResolvedValue([profile('private'), shared]);
+    mocks.loadModes.mockResolvedValue({ run_id: 'started' });
+    render(<MemoryRouter initialEntries={['/run-launch?projectId=' + PROJECT_A]}>
+      <ProfileLaunch />
+    </MemoryRouter>);
+    await waitFor(() => expect(document.querySelector('.run-launch-profile-search.ant-select-disabled')).toBeNull());
+    await choose('shared');
+    expect(screen.queryByText('private')).toBeNull();
+    expect(screen.queryByTestId('launch-parameters')).toBeNull();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Describe a change' } });
+    const button = screen.getByTestId('launch-run');
+    if (shortcut === 'click') {
+      fireEvent.click(button);
+    } else {
+      const field = screen.getByRole('textbox');
+      fireEvent.keyDown(field, { key: 'Enter' });
+      expect(mocks.loadModes).not.toHaveBeenCalled();
+      const keys = { key: 'Enter', metaKey: shortcut === 'Cmd+Enter', ctrlKey: shortcut === 'Ctrl+Enter' };
+      fireEvent.keyDown(field, keys);
+      fireEvent.keyDown(field, { ...keys, repeat: true });
+    }
+    await waitFor(() => expect(mocks.loadModes).toHaveBeenCalledTimes(1));
+    expect(mocks.loadModes).toHaveBeenCalledWith(
+      `/projects/${PROJECT_A}/launch-profiles/shared/runs`, expect.objectContaining({
+        method: 'POST', headers: { 'Idempotency-Key': expect.any(String) },
+        body: JSON.stringify({ feature_request: 'Describe a change', expected_resource_version: 7 }),
+      }),
+    );
   });
 
   it.each(['simple', 'classic'] as const)('leaves an inaccessible linked project unset in %s mode', async mode => {

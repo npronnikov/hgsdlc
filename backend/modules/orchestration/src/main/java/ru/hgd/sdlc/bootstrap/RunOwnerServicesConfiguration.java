@@ -4,6 +4,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.persistence.execution.events.RunPrObservationReaderImpl;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.authz.GateVisibility;
 import ru.hgd.sdlc.application.execution.service.RunFileEditService;
 import ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService;
 import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
@@ -19,7 +20,7 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 
 @Configuration(proxyBeanMethods = false)
-@Import({AuthorizationService.class, RunWorkspaceQueryService.class, RunOwnerDataQueryService.class,
+@Import({AuthorizationService.class, GateVisibility.class, RunWorkspaceQueryService.class, RunOwnerDataQueryService.class,
         RunFileEditService.class, RunUserFilePreparation.class, WorkerPlacementService.class, GateAssigneePolicy.class,
         HumanApprovalContract.class, JsonPayloads.class, DebugContinuationGuard.class, DebugPublishStopGuard.class,
         CurrentRunLineService.class, RunWorkflowLockService.class, WorkerOperatorDrain.class, RunPrObservationReaderImpl.class})

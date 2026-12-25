@@ -10,7 +10,7 @@ describe('gate routes', () => {
   });
   it('selects run surfaces using capabilities only', () => {
     expect(routes.getRunDetailPath({ roles: ['PRODUCT_OWNER'], permissions: { run_console: true, product_launch: true } }, 'r1')).toBe('/run-console?runId=r1');
-    expect(routes.getRunDetailPath({ roles: ['UNRECOGNIZED'], permissions: { run_console: false, product_launch: true } }, 'r1')).toBe('/product-pipeline?runId=r1');
+    expect(routes.getRunDetailPath({ roles: ['UNRECOGNIZED'], permissions: { run_console: false, product_launch: true } }, 'r1')).toBe('/run-console?runId=r1');
     expect(routes.getRunDetailPath({ roles: ['PRODUCT_OWNER'] }, 'r1')).toBe('/run-console?runId=r1');
   });
 });

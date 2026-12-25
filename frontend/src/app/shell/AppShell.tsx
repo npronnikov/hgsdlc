@@ -5,7 +5,6 @@ import {
   AlignLeftOutlined,
   AppstoreOutlined,
   BarChartOutlined,
-  BulbOutlined,
   CalendarOutlined,
   DeploymentUnitOutlined,
   ExperimentOutlined,
@@ -79,14 +78,11 @@ interface NavT {
 
 export function buildNavItems(user: PermissionHaver, t: NavT): NavGroup[] {
   const execution: NavItem[] = [];
-  if (canUseRunConsole(user)) {
+  if (canUseRunConsole(user) || canUseProductLaunch(user)) {
     execution.push({ key: '/run-launch', icon: <PlayCircleOutlined />, label: t('nav.runLaunch') });
   }
   if (canUseRunList(user)) {
     execution.push({ key: '/run-console', icon: <DeploymentUnitOutlined />, label: t('nav.runs') });
-  }
-  if (canUseProductLaunch(user)) {
-    execution.push({ key: '/product-pipeline', icon: <BulbOutlined />, label: t('nav.ideaToDev') });
   }
   if (canUseRunConsole(user)) {
     execution.push({ key: '/schedule', icon: <CalendarOutlined />, label: t('nav.scheduleRun') });
@@ -137,8 +133,8 @@ export function AppShell(): JSX.Element {
   const clarificationRoute = useMatch('/gate-clarification');
   const confirmLogout: ShellOutletContext['confirmLogout'] = useRef(null);
   const { user, logout, refreshUser, permissionsLoading, permissionsError } = useAuth();
-  const runView = useRunViewPreference(user?.username);
-  const showRunView = canUseRunConsole(user) || (canUseRunList(user) && !canUseProductLaunch(user));
+  const showRunView = canUseRunConsole(user);
+  const runView = useRunViewPreference(user?.username, showRunView);
   const { isDark, toggleMode } = useThemeMode();
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(true);

@@ -6,7 +6,7 @@ import { FileTextOutlined, SafetyOutlined, StopOutlined, CodeOutlined, ReloadOut
 import { publication, CopyOutput, ExternalGatePanel, RunElapsed, usePrStates, type RunLike } from '@domains/runtime/run-detail';
 import { resolveRunType, formatDate, displayUserName } from '@domains/runtime/lib';
 import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
-import { formatStatusLabel } from '@shared/index';
+import { formatStatusLabel, useAuth } from '@shared/index';
 import type { useDiagnosis } from '../hooks/useSimpleRun';
 import { cause, confirmedCause, doneSteps, failureLine, lengthFailure, nodeTitle, type Attempt, type RunAction } from '../model/simpleRun';
 import { SimpleLog, type LogView } from './SimpleLog';
@@ -25,6 +25,7 @@ interface Props {
   diagnosis: ReturnType<typeof useDiagnosis>;
   staleSince?: number;
   gate: boolean;
+  gateAllowed?: boolean;
   gateVisible: boolean;
   toggleGate: () => void;
   attach: (el: HTMLDivElement | null) => void;
@@ -35,6 +36,22 @@ interface Props {
   onAction: (key: string) => void;
   canOperate?: boolean;
   onDenied?: (error: unknown) => void;
+}
+
+function WaitingGate({ gate }: { gate: RunLike['current_gate'] }) {
+  const { t, i18n } = useTranslation();
+  const { roleCatalog } = useAuth();
+  const labels = (gate?.waiting_roles ?? []).map(id => {
+    const role = roleCatalog?.roles.find(item => item.id === id);
+    return role?.approvalLabel ?? role?.label ?? id;
+  });
+  const roles = new Intl.ListFormat(i18n.language, {
+    type: gate?.status === 'review_in_progress' ? 'conjunction' : 'disjunction',
+  }).format(labels);
+  if (!roles) return null;
+  const message = gate?.gate_kind === 'human_input' ? 'simpleRun.inputFrom'
+    : gate?.gate_kind === 'ai_clarification' ? 'simpleRun.clarifyFrom' : 'simpleRun.approvalFrom';
+  return <span data-testid="simple-gate-waiting">{t(message, { roles })}</span>;
 }
 
 function Task({ run, project }: Pick<Props, 'run' | 'project'>) {
@@ -177,7 +194,7 @@ export function SimpleRun(props: Props) {
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const [large, setLarge] = useState(false);
-  const [logView, setLogView] = useState<LogView>('tail');
+  const [logView, setLogView] = useState<LogView>();
   const [showAllSteps, setShowAllSteps] = useState(false);
   const stepsId = useId();
   const gateId = run.current_gate?.gate_id ?? run.queued_gate_id;
@@ -227,6 +244,8 @@ export function SimpleRun(props: Props) {
   const status = run.status || '';
   const current = props.nodesStale ? undefined : nodes.filter(n => n.current_line !== false && n.node_id === run.current_node_id)
     .sort((a, b) => (b.attempt_no ?? 0) - (a.attempt_no ?? 0))[0];
+  const agentLog = current?.node_kind?.toLowerCase() === 'ai';
+  const defaultLogView = agentLog && props.canOperate === false ? 'hidden' : 'tail';
   const done = doneSteps(run, nodes);
   const earlierCount = Math.max(0, done.length - RECENT_STEPS);
   const firstStep = showAllSteps ? 0 : earlierCount;
@@ -257,7 +276,8 @@ export function SimpleRun(props: Props) {
   const completed = status === 'completed';
   const canShowCode = !run.cleared_at && (showPublication || takeover || props.editorAvailable);
   const tone = gate ? 'gate' : completed ? 'success' : status === 'cancelled' ? 'neutral' : 'active';
-  const gateButtons = gate && <div className="simple-row simple-gate-actions">
+  const blocked = props.gateAllowed === false || run.current_gate?.can_open === false;
+  const gateButtons = gate && !blocked && <div className="simple-row simple-gate-actions">
     {!large && <Button data-testid="simple-toggle-gate" type={props.gateVisible ? 'default' : 'primary'}
       aria-expanded={props.gateVisible} onClick={props.toggleGate}>
       {t(props.gateVisible ? 'simpleRun.closeGate' : 'simpleRun.openGate')}
@@ -295,7 +315,9 @@ export function SimpleRun(props: Props) {
                 <div className="simple-row simple-kicker">
                   {gate ? <SafetyOutlined /> : completed ? <CheckCircleFilled />
                     : status === 'cancelled' ? <StopOutlined /> : <LoadingOutlined />}
-                  {gate ? gateLabel : completed ? t('simpleRun.result') : t('simpleRun.progress')}
+                  {gate && blocked && run.current_gate?.waiting_roles?.length
+                    ? <WaitingGate gate={run.current_gate} />
+                    : gate ? gateLabel : completed ? t('simpleRun.result') : t('simpleRun.progress')}
                   {status === 'running' && current && ' · ' + t('simpleRun.attempt', { number: current.attempt_no })}
                 </div>
                 <h2>{title}</h2>
@@ -313,7 +335,7 @@ export function SimpleRun(props: Props) {
             {status === 'running' && current?.node_execution_id && ['running', 'created'].includes(current.status || '') &&
               ['command', 'ai'].includes(current.node_kind?.toLowerCase() || '') &&
               <SimpleLog key={current.node_execution_id} run={run.run_id!} attempt={current.node_execution_id} onDenied={props.onDenied}
-                ai={current.node_kind?.toLowerCase() === 'ai'} active={active} view={logView} onViewChange={setLogView} />}
+                ai={agentLog} active={active} view={logView ?? defaultLogView} onViewChange={setLogView} />}
           </section>
           {status === 'waiting_external_gate' && current?.node_execution_id &&
             <ExternalGatePanel canOperate={props.canOperate} onReadError={props.onDenied} visible={active} copyLog runId={run.run_id} nodeExecutionId={current.node_execution_id} active={active} />}

@@ -39,7 +39,8 @@ public final class RuntimeViews {
 
     public record GateView(UUID id, UUID runId, UUID nodeExecutionId, String nodeId, GateKind gateKind,
                            GateStatus status, String assigneeRole, String payloadJson, Integer clarificationTurn,
-                           Instant openedAt, Instant closedAt, long resourceVersion) {}
+                           Instant openedAt, Instant closedAt, long resourceVersion,
+                           boolean canOpen, List<String> waitingRoles) {}
 
     public record NodeView(UUID id, UUID runId, String nodeId, String nodeKind, int attemptNo, Boolean currentLine,
                            NodeExecutionStatus status, Instant startedAt, Instant finishedAt, String errorCode,

@@ -10,7 +10,7 @@ export function useGateClarificationHistory(runId: string, executionId: string, 
     const controller = new AbortController();
     void loadRunGates(runId, controller.signal).then((items) => {
       if (controller.signal.aborted) return;
-      setGates(items.filter((gate) => gate.gate_kind === 'ai_clarification' && gate.node_execution_id === executionId));
+      setGates(items.filter((gate) => gate.can_open !== false && gate.gate_kind === 'ai_clarification' && gate.node_execution_id === executionId));
       setError(null);
     }).catch((cause) => {
       if (!controller.signal.aborted) setError(cause as Error);

@@ -27,6 +27,7 @@ export interface RoleDescriptor {
   id: string;
   scope: 'global' | 'team';
   label: string;
+  approvalLabel?: string;
   color?: string;
   category: string;
 }

@@ -296,9 +296,9 @@ function FeatureRequestControl(props: FeatureRequestControlProps): JSX.Element {
 /** Композер «задачи»: описание (feature_request) + приложенные файлы. Живёт в
  *  блоке «Задача» (TaskSection); здесь определён, потому что контролы и
  *  валидатор user_files — часть этого же контракта запуска. */
-export function FeatureRequestComposer({ vm, compact }: ParamsSectionProps & { compact?: boolean }): JSX.Element {
+export function FeatureRequestComposer({ compact }: { vm?: UseRunLaunchResult; compact?: boolean }): JSX.Element {
   const { t } = useTranslation();
-  const prevUserFiles = (Form.useWatch('prev_user_files', vm.form) as string[] | undefined) || [];
+  const prevUserFiles = (Form.useWatch('prev_user_files', Form.useFormInstance()) as string[] | undefined) || [];
   return (
     <>
       <Form.Item

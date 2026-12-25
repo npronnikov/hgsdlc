@@ -60,7 +60,7 @@ public class RuntimeController {
         List<RepositoryView> repositories = executionQueryUseCase.findRepositoryViews(runId);
         return mapper.toRunResponseWithFlowSnapshot(
                 run,
-                currentGate,
+                authorizationService.visibleGate(currentGate, run, user),
                 team.teamId(),
                 team.teamName(),
                 repositories,
@@ -234,7 +234,7 @@ public class RuntimeController {
                     List<RepositoryView> repositories = repositoriesByRunId.getOrDefault(run.id(), List.of());
                     return mapper.toRunResponse(
                             run,
-                            currentGateByRunId.get(run.id()),
+                            authorizationService.visibleGate(currentGateByRunId.get(run.id()), run, user),
                             team.teamId(),
                             team.teamName(),
                             repositories,
@@ -496,7 +496,9 @@ public class RuntimeController {
             @JsonProperty("chat_conversation_id") UUID chatConversationId,
             @JsonProperty("chat_title") String chatTitle,
             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-            @JsonProperty("latest_command_id") UUID latestCommandId
+            @JsonProperty("latest_command_id") UUID latestCommandId,
+            @JsonProperty("can_open") boolean canOpen,
+            @JsonProperty("waiting_roles") List<String> waitingRoles
     ) {}
 
     public record ArtifactResponse(

@@ -24,7 +24,7 @@ class AutonomyAnalyticsContextTest {
         var projects = mock(ProjectRepository.class);
         when(projects.findById(projectId)).thenReturn(Optional.of(Project.builder().id(projectId).teamId(teamId).build()));
         var projectAccess = new ProjectAuthorization(projects, null);
-        var authorization = new AuthorizationService(projects, null, null, null, null, null, projectAccess);
+        var authorization = new AuthorizationService(projects, null, null, null, null, null, projectAccess, org.mockito.Mockito.mock(ru.hgd.sdlc.application.authz.GateVisibility.class));
         var member = User.builder().id(UUID.randomUUID()).teamRole(TeamRole.TEAM_MEMBER).teamId(UUID.randomUUID()).enabled(true).build();
         var query = mock(ProjectAutonomyQueryUseCase.class);
         when(query.getAutonomy(new GetProjectAutonomyQuery(projectId, "7d")))

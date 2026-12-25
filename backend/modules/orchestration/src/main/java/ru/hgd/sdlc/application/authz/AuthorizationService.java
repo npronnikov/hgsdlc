@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.authz;
 
 import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
@@ -45,10 +46,12 @@ public class AuthorizationService implements RunAccess {
     private final ExecutionRunScheduleRepository scheduleRepository;
     private final TeamIdentityQueries teamRepository;
     private final ProjectAccess projectAccess;
+    private final GateVisibility gateVisibility;
 
     public AuthorizationService(ProjectQueries projectRepository, ExecutionRunRepository runRepository,
             ExecutionAuditEventRepository auditEventRepository, ExecutionGateInstanceRepository gateRepository,
-            ExecutionRunScheduleRepository scheduleRepository, TeamIdentityQueries teamRepository, ProjectAccess projectAccess) {
+            ExecutionRunScheduleRepository scheduleRepository, TeamIdentityQueries teamRepository, ProjectAccess projectAccess,
+            GateVisibility gateVisibility) {
         this.projectRepository = projectRepository;
         this.runRepository = runRepository;
         this.auditEventRepository = auditEventRepository;
@@ -56,6 +59,7 @@ public class AuthorizationService implements RunAccess {
         this.scheduleRepository = scheduleRepository;
         this.teamRepository = teamRepository;
         this.projectAccess = projectAccess;
+        this.gateVisibility = gateVisibility;
     }
 
     @Override
@@ -188,8 +192,23 @@ public class AuthorizationService implements RunAccess {
             return gateRepository.findById(gateId)
                     .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         }
-        return gateRepository.findByIdAndProjectTeamId(gateId, requireTeamId(user))
+        var gate = gateRepository.findByIdAndProjectTeamId(gateId, requireTeamId(user))
                 .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+        if (user.hasTeamRole(TeamRole.PRODUCT_OWNER) && !visibleGate(
+                RuntimeViewMapper.gate(gate), requireRunViewSnapshot(gate.getRunId(), user), user).canOpen()) {
+            throw new ForbiddenException("Gate is assigned to another role");
+        }
+        return gate;
+    }
+
+    public GateView visibleGate(GateView gate, RunView run, User user) {
+        if (gate == null || !user.hasTeamRole(TeamRole.PRODUCT_OWNER) || isPlatformOperator(user)) {
+            return gate;
+        }
+        if (!gate.runId().equals(run.id())) {
+            throw new NotFoundException("Gate does not belong to this run");
+        }
+        return gateVisibility.forProductOwner(gate, run, user);
     }
 
     public RunScheduleEntity requireScheduleOperate(UUID scheduleId, User user) {

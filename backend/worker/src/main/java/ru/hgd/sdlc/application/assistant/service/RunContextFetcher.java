@@ -199,6 +199,9 @@ public class RunContextFetcher {
         // working-context line must not degrade to gate=none for a paused run.
         try {
             runReads.findCurrentGateView(runId).ifPresent(gate -> {
+                if (user.hasTeamRole(ru.hgd.sdlc.domain.auth.TeamRole.PRODUCT_OWNER)) {
+                    authorizationService.requireGateRespondSnapshot(gate.id(), user);
+                }
                 gateByRun.put(runId, gate);
                 PageDataFence.appendBlock(blocks, "GATE", String.valueOf(gate.id()), gateJson(gate), budget, dedup);
             });

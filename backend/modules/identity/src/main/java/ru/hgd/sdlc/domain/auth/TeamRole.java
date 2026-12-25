@@ -19,6 +19,17 @@ public enum TeamRole {
         this.category = category;
     }
 
+    public String approvalLabel(boolean russian) {
+        if (!russian) return enLabel;
+        return switch (this) {
+            case PRODUCT_OWNER -> "владельца продукта";
+            case DEV -> "разработчика";
+            case QA -> "тестировщика";
+            case SA -> "системного аналитика";
+            case TEAM_MEMBER -> "участника команды";
+        };
+    }
+
     public String label(boolean russian) { return russian ? ruLabel : enLabel; }
     public String color() { return color; }
     public String category() { return category; }

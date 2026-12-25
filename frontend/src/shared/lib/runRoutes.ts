@@ -1,4 +1,4 @@
-import { canUseRunConsole, canUseProductLaunch, type PermissionHaver } from '@shared/rbac/roleModel';
+import { type PermissionHaver } from '@shared/rbac/roleModel';
 /**
  * Построители путей к рантайм-страницам. Перенесено из frontend/src/auth/roleModel.js
  * (getRunsListPath / getRunDetailPath) — это path-builders, не RBAC-функции,
@@ -34,13 +34,11 @@ export function getRunsListPath(params: Params = {}): string {
   return buildPath('/run-console', params);
 }
 
-/** Console capability takes priority when both run surfaces are available. */
 export function getRunDetailPath(
-  user: PermissionHaver,
+  _user: PermissionHaver,
   runId: string,
   params: Params = {},
 ): string {
-  const path = canUseRunConsole(user) ? '/run-console'
-    : canUseProductLaunch(user) ? '/product-pipeline' : '/run-console';
+  const path = '/run-console';
   return buildPath(path, { ...params, runId });
 }

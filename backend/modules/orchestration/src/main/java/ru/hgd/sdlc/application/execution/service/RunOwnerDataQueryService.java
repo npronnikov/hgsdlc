@@ -92,6 +92,9 @@ public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
         var gate = gates.findById(gateId)
                 .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         var run = authorizationService.requireRunView(gate.getRunId(), user);
+        if (user.hasTeamRole(ru.hgd.sdlc.domain.auth.TeamRole.PRODUCT_OWNER)) {
+            authorizationService.requireGateRespond(gateId, user);
+        }
         if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) {
             approvalContract.requireRun(run);
             approvalContract.requireGate(gate);
