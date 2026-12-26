@@ -332,7 +332,7 @@ docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml up -d
 docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml ps --filter status=running
 ```
 
-Проверьте шесть работающих контейнеров и две записи `READY` с разными адресами в `run_workers`. После пересоздания API удалите файл одноразового пароля. Сессии Qwen сохраняются на workspace в `.qwen-runtime/worker-1` и `.qwen-runtime/worker-2`.
+Проверьте шесть работающих контейнеров и две записи `READY` с разными адресами в `run_workers`. После пересоздания API удалите файл одноразового пароля. Для каждого Run воркер задаёт Qwen каталог `.qwen/runtime` внутри рабочего каталога запуска. При замене контейнера сохраните том и абсолютный путь к рабочему каталогу. [Файлы сессий агентов](coding-agents.md#файлы-сессий-агента)
 
 Профиль Compose задаёт `-Xmx2g` для JVM каждого worker. Для своего стенда укажите `HGSDLC_WORKER_JAVA_OPTS` в env-файле. Для пересборки только образа worker с той же ревизией приложения можно задать отдельный `HGSDLC_WORKER_IMAGE_TAG`. Лимиты ACP, Assistant и бенчмарков задаются в разделе «Лимиты на один воркер». JVM сборок и тестов используют память отдельно от heap приложения.
 

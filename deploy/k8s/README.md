@@ -123,7 +123,7 @@ bash deploy/install-local.sh kubernetes /path/to/private-state --with-test-tools
 
 Флаг включает callback URL у API и worker, запускает MCP-сервер и Jenkins-эмуляторы polling и callback. Для подключения интеграций к проектам, повторного запуска и остановки используйте [инструкцию тестовых сервисов](../k8s-tools/README.md).
 
-Qwen пишет сессии в `/tmp/workspace/.qwen-runtime/<pod-name>` на постоянном workspace PVC. При замене Pod с тем же именем используйте прежний том, каталог и абсолютный cwd. Для других агентов путь задаётся отдельно. [Файлы сессий агентов](../../docs/user-guide/getting-started/coding-agents.md#файлы-сессий-агента)
+Для каждого Run воркер задаёт Qwen каталог `.qwen/runtime` внутри рабочего каталога запуска. При замене контейнера сохраните том и абсолютный путь к рабочему каталогу. [Файлы сессий агентов](../../docs/user-guide/getting-started/coding-agents.md#файлы-сессий-агента)
 
 Локальный профиль задаёт `-Xmx2g` для JVM каждого worker. Лимиты ACP, Assistant и бенчмарков задаются в разделе «Лимиты на один воркер». Все Pod на одном узле Docker Desktop делят его ресурсы. Учитывайте память для процессов агентов, сборок и тестов отдельно от heap приложения.
 
