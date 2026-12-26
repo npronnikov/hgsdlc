@@ -5,13 +5,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.adapters.persistence.useractivity.JdbcUserActivityStore;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityEvent;
@@ -31,8 +34,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -62,6 +63,19 @@ class UserActivitySchemaVersionIntegrationTest {
     private UserActivityWriter writer;
     @Autowired
     private UserActivityRepository activityRepository;
+    @Autowired
+    private RequestMappingHandlerAdapter handlerAdapter;
+    @Autowired
+    @Qualifier("applicationTaskExecutor")
+    private AsyncTaskExecutor applicationTaskExecutor;
+    /** Потоковые ответы: тело пишет нить, запущенная после выхода нити запроса из цепочки фильтров. */
+    private StreamingResponses streaming;
+
+    @BeforeEach
+    void streamingResponses() {
+        streaming = StreamingResponses.install(handlerAdapter, applicationTaskExecutor);
+    }
+
 
     @BeforeEach
     void clearJournal() throws InterruptedException {
@@ -102,11 +116,9 @@ class UserActivitySchemaVersionIntegrationTest {
         assertThat(row(items, "auth.login").path("schema_version").asInt()).isEqualTo(UserActivityEvent.SCHEMA_VERSION);
 
         // выгрузка потоковая: тело собирается, пока пишется поток ответа — ждём его окончания
-        MvcResult opened = mockMvc.perform(get("/api/user-activity/export?types=LOGIN")
-                        .header("Authorization", "Bearer " + auditor))
-                .andExpect(request().asyncStarted()).andReturn();
-        opened.getAsyncResult(30_000L);
-        mockMvc.perform(asyncDispatch(opened)).andExpect(status().isOk());
+        MvcResult opened = streaming.open(mockMvc, get("/api/user-activity/export?types=LOGIN")
+                .header("Authorization", "Bearer " + auditor));
+        streaming.write(mockMvc, opened);
         String csv = opened.getResponse().getContentAsString(StandardCharsets.UTF_8);
         List<String> lines = csv.lines().skip(1).toList();
         assertThat(lines).hasSize(3);

@@ -8,7 +8,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
@@ -16,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.application.auth.SessionTokenHasher;
 import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
@@ -94,6 +97,19 @@ class UserActivityJournalIntegrationTest {
     private AuditUserActivityProperties properties;
     @Autowired
     private UserActivityWriter writer;
+    @Autowired
+    private RequestMappingHandlerAdapter handlerAdapter;
+    @Autowired
+    @Qualifier("applicationTaskExecutor")
+    private AsyncTaskExecutor applicationTaskExecutor;
+    /** Потоковые ответы: тело пишет нить, запущенная после выхода нити запроса из цепочки фильтров. */
+    private StreamingResponses streaming;
+
+    @BeforeEach
+    void streamingResponses() {
+        streaming = StreamingResponses.install(handlerAdapter, applicationTaskExecutor);
+    }
+
 
     /** Граница номеров строк на начало теста: ждущие помощники считают только строки с большим номером. */
     private long seqFloor;
@@ -858,10 +874,8 @@ class UserActivityJournalIntegrationTest {
         for (int i = 0; i < params.length; i += 2) {
             request = request.param(params[i], params[i + 1]);
         }
-        MvcResult opened = mockMvc.perform(request).andExpect(request().asyncStarted()).andReturn();
-        opened.getAsyncResult(30_000L);
-        // завершаем асинхронный цикл запроса, как в настоящем контейнере
-        mockMvc.perform(asyncDispatch(opened)).andExpect(status().isOk());
+        MvcResult opened = streaming.open(mockMvc, request);
+        streaming.write(mockMvc, opened);
         return opened;
     }
 

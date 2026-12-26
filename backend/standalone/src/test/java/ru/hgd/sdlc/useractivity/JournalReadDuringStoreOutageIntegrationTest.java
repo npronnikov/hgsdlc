@@ -3,15 +3,19 @@ package ru.hgd.sdlc.useractivity;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository.UserActivityEventFilter;
@@ -25,7 +29,6 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -57,6 +60,19 @@ class JournalReadDuringStoreOutageIntegrationTest {
 
     @Autowired
     private FaultyJournalStore store;
+    @Autowired
+    private RequestMappingHandlerAdapter handlerAdapter;
+    @Autowired
+    @Qualifier("applicationTaskExecutor")
+    private AsyncTaskExecutor applicationTaskExecutor;
+    /** Потоковые ответы: тело пишет нить, запущенная после выхода нити запроса из цепочки фильтров. */
+    private StreamingResponses streaming;
+
+    @BeforeEach
+    void streamingResponses() {
+        streaming = StreamingResponses.install(handlerAdapter, applicationTaskExecutor);
+    }
+
 
     @AfterEach
     void storeAcceptsEventsAgain() {
@@ -90,11 +106,9 @@ class JournalReadDuringStoreOutageIntegrationTest {
         assertThat(cards.get("lost_writes").asLong()).isZero();
 
         // выгрузка потоковая: событие о ней ставится в очередь после последней строки
-        MvcResult opened = mockMvc.perform(get("/api/user-activity/export").header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(content().contentTypeCompatibleWith("text/csv")).andReturn();
-        opened.getAsyncResult(30_000L);
-        mockMvc.perform(asyncDispatch(opened)).andExpect(status().isOk());
+        MvcResult opened = streaming.open(mockMvc, get("/api/user-activity/export").header("Authorization", "Bearer " + token),
+                status().isOk(), content().contentTypeCompatibleWith("text/csv"));
+        streaming.write(mockMvc, opened);
         long expected = waiting + 2;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AWAIT_TIMEOUT_SECONDS);
         while (writer.pendingCount() < expected && System.nanoTime() < deadline) {

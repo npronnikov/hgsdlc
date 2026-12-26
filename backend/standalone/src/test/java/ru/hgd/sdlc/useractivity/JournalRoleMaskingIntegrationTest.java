@@ -2,14 +2,18 @@ package ru.hgd.sdlc.useractivity;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
@@ -29,7 +33,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -67,6 +70,19 @@ class JournalRoleMaskingIntegrationTest {
     private UserActivityRepository activityRepository;
     @Autowired
     private UserActivityWriter writer;
+    @Autowired
+    private RequestMappingHandlerAdapter handlerAdapter;
+    @Autowired
+    @Qualifier("applicationTaskExecutor")
+    private AsyncTaskExecutor applicationTaskExecutor;
+    /** Потоковые ответы: тело пишет нить, запущенная после выхода нити запроса из цепочки фильтров. */
+    private StreamingResponses streaming;
+
+    @BeforeEach
+    void streamingResponses() {
+        streaming = StreamingResponses.install(handlerAdapter, applicationTaskExecutor);
+    }
+
 
     @Test
     void administratorSeesTheFactOfAnEventAndTheAuditorSeesTheWholeOfIt() throws Exception {
@@ -281,10 +297,8 @@ class JournalRoleMaskingIntegrationTest {
         for (int i = 0; i < params.length; i += 2) {
             request = request.param(params[i], params[i + 1]);
         }
-        MvcResult opened = mockMvc.perform(request).andExpect(status().isOk())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
-        opened.getAsyncResult(30_000L);
-        mockMvc.perform(asyncDispatch(opened)).andExpect(status().isOk());
+        MvcResult opened = streaming.open(mockMvc, request, status().isOk());
+        streaming.write(mockMvc, opened);
         return opened;
     }
 
