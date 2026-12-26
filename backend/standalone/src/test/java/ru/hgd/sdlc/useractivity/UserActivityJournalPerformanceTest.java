@@ -116,8 +116,9 @@ class UserActivityJournalPerformanceTest {
     private static final int PAGE_SIZE = 50;
     private static final UUID PROJECT = UUID.fromString("22222222-2222-2222-2222-222222222222");
     private static final String SCHEDULE = "5e9635bc-9431-4c58-9a56-000000000001";
-    private static final User ADMIN = User.builder().id(UUID.randomUUID()).username("perf-admin")
-            .displayName("Performance Admin").enabled(true).globalRole(GlobalRole.ADMIN).build();
+    /** Отбор по пользователю, сущности и поиском закрыт администратору: журнал с ними читает аудитор — целыми строками. */
+    private static final User AUDITOR = User.builder().id(UUID.randomUUID()).username("perf-auditor")
+            .displayName("Performance Auditor").enabled(true).globalRole(GlobalRole.AUDITOR).build();
 
     @Container
     static final PostgreSQLContainer<?> AUDIT_DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -326,12 +327,12 @@ class UserActivityJournalPerformanceTest {
 
     private void measureReads(String name, UserActivityQuery query) {
         for (int i = 0; i < READ_WARMUP; i++) {
-            queryService.list(query, ADMIN);
+            queryService.list(query, AUDITOR);
         }
         long[] samples = new long[READ_SAMPLES];
         for (int i = 0; i < READ_SAMPLES; i++) {
             long start = System.nanoTime();
-            assertThat(queryService.list(query, ADMIN).items()).isNotEmpty();
+            assertThat(queryService.list(query, AUDITOR).items()).isNotEmpty();
             samples[i] = System.nanoTime() - start;
         }
         measure(name, percentile(samples, 95) / 1e6);
