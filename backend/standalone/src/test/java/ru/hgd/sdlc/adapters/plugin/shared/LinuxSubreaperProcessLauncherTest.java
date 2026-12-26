@@ -67,6 +67,19 @@ class LinuxSubreaperProcessLauncherTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "HGSDLC_ENV_CANARY", matches = "synthetic-only")
+    void helperAndSelfCheckWithJvmCanary() throws Exception {
+        assertTrue("synthetic-only".equals(System.getenv("HGSDLC_ENV_CANARY")));
+        var request = prepare("exit");
+        var process = launcher.spawn(ticket, request);
+        assertTrue(process.waitFor(5, TimeUnit.SECONDS));
+        assertEquals(37, process.exitValue());
+        assertTrue(Files.exists(workspace.resolve("booted")));
+        assertTrue(Map.of("HGSDLC_SUPERVISOR_CHECK_DIRECTORY", workspace.toString()).equals(
+                LinuxSubreaperProcessLauncher.selfCheckCommand(workspace.resolve("helper"), workspace).environment()));
+    }
+
+    @Test
     void selfCheckUsesAndCleansItsOwnDirectoryUnderTheControlRoot() throws Exception {
         var executable = selfCheckFixture("");
 
@@ -233,7 +246,9 @@ class LinuxSubreaperProcessLauncherTest {
     void confirmsDetachedWriterCleanupWithTheRealNativeBinary() throws Exception {
         open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")));
         var command = List.of("/bin/sh", "-c",
-                "setsid /bin/sh -c 'echo $$ > writer; exec sleep 60' & "
+                "test -z \"${HGSDLC_ENV_CANARY+x}${HGSDLC_SUPERVISOR_NONCE+x}\" || exit 41; "
+                        + "test -n \"$HGSDLC_PROCESS_LAUNCH_ID\" || exit 42; "
+                        + "setsid /bin/sh -c 'echo $$ > writer; exec sleep 60' & "
                         + "while [ ! -s writer ]; do sleep 0.02; done; printf native; exit 37");
         var request = new ProcessExecutionRequest(ticket.runId(), command, workspace,
                 Map.of(), 0, null, ticket.stderrPath(), false);
@@ -352,6 +367,8 @@ class LinuxSubreaperProcessLauncherTest {
                 #!/bin/sh
                 set -eu
                 test "$1" = self-check
+                test -z "${HGSDLC_SUPERVISOR_NONCE+x}${HGSDLC_PROCESS_LAUNCH_ID+x}"
+                test -z "${CODEX_API_KEY+x}${ANTHROPIC_API_KEY+x}"
                 touch "$HGSDLC_SUPERVISOR_CHECK_DIRECTORY/a" "$HGSDLC_SUPERVISOR_CHECK_DIRECTORY/b"
                 printf '%s' "$HGSDLC_SUPERVISOR_CHECK_DIRECTORY" > "${0%/*}/probe-directory"
                 """ + tail);

@@ -15,6 +15,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 public final class SupervisorProtocolFixture {
     public static void main(String[] args) throws Exception {
+        if (System.getenv("HGSDLC_ENV_CANARY") != null) System.exit(41);
         if (args[0].equals("self-check")) {
             return;
         }
@@ -24,6 +25,7 @@ public final class SupervisorProtocolFixture {
         }
         String scenario = System.getenv("HGSDLC_TEST_SUPERVISOR_SCENARIO");
         String nonce = System.getenv("HGSDLC_SUPERVISOR_NONCE");
+        if (nonce == null || nonce.isEmpty()) System.exit(42);
         long pid = ProcessHandle.current().pid();
         try (var socket = SocketChannel.open(StandardProtocolFamily.UNIX)) {
             socket.connect(UnixDomainSocketAddress.of(args[4]));

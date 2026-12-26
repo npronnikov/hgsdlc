@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.adapters.plugin.shared.ChildProcessEnvironment;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
@@ -114,8 +115,8 @@ public class AcpProcessLauncher {
         AcpClientSideConnection connection = null;
         Instant startedAt = null;
         try {
-            ProcessBuilder builder = prepareProcess(command, workspaceRoot, contextId);
             String agent = TextUtil.normalize(codingAgent);
+            ProcessBuilder builder = prepareProcess(command, workspaceRoot, contextId, agent);
             Supplier<Map<String, Object>> sessionMeta = null;
             if (!run) {
                 materializeTransientSettings(agent, workspaceRoot);
@@ -163,9 +164,27 @@ public class AcpProcessLauncher {
         return new ProcessBuilder(ProcessShells.bashCommand(command));
     }
 
-    private ProcessBuilder prepareProcess(String command, Path workspaceRoot, UUID contextId) throws IOException {
+    Map<String, String> hostEnvironment() {
+        return System.getenv();
+    }
+
+    private ProcessBuilder prepareProcess(String command, Path workspaceRoot, UUID contextId, String agent) throws IOException {
         Files.createDirectories(workspaceRoot);
         ProcessBuilder builder = newProcessBuilder(command);
+        var host = hostEnvironment();
+        var environment = ChildProcessEnvironment.base(host);
+        if (!profile.usesProfile() && agent != null) {
+            switch (agent) {
+                case "codex" -> ChildProcessEnvironment.copyDirectory(host, environment, "CODEX_HOME");
+                case "claude" -> {
+                    ChildProcessEnvironment.copyDirectory(host, environment, "CLAUDE_CONFIG_DIR");
+                    ChildProcessEnvironment.copyDirectory(host, environment, "CLAUDE_SECURESTORAGE_CONFIG_DIR");
+                }
+                case "qwen" -> ChildProcessEnvironment.copyDirectory(host, environment, "QWEN_HOME");
+                case "gigacode" -> ChildProcessEnvironment.copyDirectory(host, environment, "GIGACODE_HOME");
+            }
+        }
+        ChildProcessEnvironment.install(builder, environment);
         builder.directory(workspaceRoot.toFile());
         builder.environment().put("HGSDLC_ACP_RUN_ID", contextId.toString());
         builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
@@ -210,11 +229,14 @@ public class AcpProcessLauncher {
             Map<String, String> overrides) throws IOException {
         UUID contextId = UUID.randomUUID();
         try (var writer = enterWriter(contextId)) {
-            var builder = prepareProcess(workerProcesses == null ? diagnosticJob(command) : command,
-                    workspaceRoot, contextId);
             String agent = TextUtil.normalize(codingAgent);
+            var builder = prepareProcess(workerProcesses == null ? diagnosticJob(command) : command,
+                    workspaceRoot, contextId, agent);
+            if ("gigacode".equals(agent) && builder.environment().containsKey("GIGACODE_HOME")) {
+                builder.environment().put("QWEN_HOME", builder.environment().get("GIGACODE_HOME"));
+            }
             builder.environment().putAll(overrides);
-            if ("claude".equals(agent) && !builder.environment().containsKey("CLAUDE_CONFIG_DIR")) {
+            if ("claude".equals(agent) && !overrides.containsKey("CLAUDE_CONFIG_DIR")) {
                 var isolated = storageDirectory(workspaceRoot, ".claude-diagnostic").toString();
                 builder.environment().put("CLAUDE_CONFIG_DIR", isolated);
                 builder.environment().put("CLAUDE_SECURESTORAGE_CONFIG_DIR", isolated);
@@ -616,7 +638,7 @@ public class AcpProcessLauncher {
         if (configuredHome != null) {
             return Path.of(configuredHome);
         }
-        return Path.of(System.getProperty("user.home")).resolve(".codex");
+        return Path.of(environment.getOrDefault("HOME", System.getProperty("user.home"))).resolve(".codex");
     }
 
     private List<ProcessHandle> captureProcessTree(ProcessHandle handle) {

@@ -131,6 +131,7 @@ LABEL org.opencontainers.image.revision="${HGSDLC_BUILD_COMMIT}"
 LABEL org.hgsdlc.auth-initialization="explicit-v1"
 LABEL org.hgsdlc.ai-clarification="v1"
 
+ENV HGSDLC_IMAGE_RUNTIME=true
 ENV HOME=/home/app
 ENV SPRING_PROFILES_ACTIVE=prod
 
@@ -193,6 +194,7 @@ COPY --from=process-supervisor-builder --chown=0:0 --chmod=0555 \
 COPY --from=process-supervisor-builder --chown=0:0 \
     /out/licenses/ /usr/local/share/licenses/hgsdlc-process-supervisor/
 
+ENV HGSDLC_IMAGE_RUNTIME=true
 ENV HOME=/home/app
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport"
 USER app

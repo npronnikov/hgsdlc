@@ -64,6 +64,9 @@ class AgentMcpDiagnosticsAdapterTest {
         var launcher = spy(new AcpProcessLauncher(null, json, profile));
         String script = """
                 #!/bin/bash
+                [[ -z ${HGSDLC_ENV_CANARY+x} ]] || exit 41
+                [[ "$*" != *fixture-chosen* && "$*" != *worker-credential* ]] || exit 42
+                [[ "$CODEX_HOME" != "$PWD" && "$CODEX_HOME" != "$PWD"/.codex-home/* ]] || exit 43
                 touch ../started
                 if [[ -f "$CODEX_HOME/auth.json" && "$(<"$CODEX_HOME/auth.json")" == *personal* ]]; then
                     echo personal > ../source
@@ -78,9 +81,11 @@ class AgentMcpDiagnosticsAdapterTest {
         when(settings.getRuntimeAgentLaunchCommand("codex")).thenReturn(cli.toString());
         when(probe.diagnose(any())).thenAnswer(call -> {
             AgentMcpProbe.Request request = call.getArgument(0);
-            var started = request.start(Map.of("CODEX_HOME", home.toString(), "CODEX_API_KEY", "worker"));
+            var started = request.start(Map.of("CODEX_HOME", home.toString(), "CODEX_API_KEY", "worker-credential"));
             assertFalse(started.command().contains("fixture-chosen"));
-            assertFalse(started.command().contains("worker"));
+            assertFalse(started.process().info().arguments().stream().flatMap(java.util.Arrays::stream)
+                    .anyMatch(value -> value.contains("fixture-chosen") || value.contains("worker-credential")));
+            assertFalse(started.command().contains("worker-credential"));
             assertTrue(started.process().waitFor(3, TimeUnit.SECONDS));
             assertEquals(0, started.process().exitValue());
             return McpDiagnosticResult.connected();
@@ -144,7 +149,7 @@ class AgentMcpDiagnosticsAdapterTest {
             return McpDiagnosticResult.connected();
         });
         var result = diagnose(Duration.ofSeconds(5), "codex-acp");
-        assertEquals(temp.resolve("runtime-workspace"), root.get().getParent());
+        assertTrue(Files.isSameFile(temp.resolve("runtime-workspace"), root.get().getParent()));
         assertTrue(Files.isDirectory(root.get().getParent()));
         assertEquals("codex", result.agent());
         assertTrue(result.success());

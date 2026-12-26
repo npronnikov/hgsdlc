@@ -44,7 +44,6 @@ import static ru.hgd.sdlc.adapters.plugin.shared.SupervisorControlChannel.after;
 import static ru.hgd.sdlc.adapters.plugin.shared.SupervisorControlChannel.remaining;
 
 public final class LinuxSubreaperProcessLauncher implements ManagedProcessController.PlatformProcessGroups {
-    private static final String NONCE_ENV = "HGSDLC_SUPERVISOR_NONCE";
     private static final String CHECK_DIRECTORY_ENV = "HGSDLC_SUPERVISOR_CHECK_DIRECTORY";
     private static final Duration CHECK_TIMEOUT = Duration.ofSeconds(4);
     private static final Duration CHECK_FORCE_WAIT = Duration.ofMillis(200);
@@ -112,12 +111,16 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         }
     }
 
-    private static void runSelfCheckProcess(Path executable, Path directory) throws IOException, InterruptedException {
+    static ProcessBuilder selfCheckCommand(Path executable, Path directory) {
         var builder = new ProcessBuilder(executable.toString(), "self-check")
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD);
-        validateHelperEnvironment(builder.environment());
-        builder.environment().put(CHECK_DIRECTORY_ENV, directory.toString());
+        ChildProcessEnvironment.install(builder, Map.of(CHECK_DIRECTORY_ENV, directory.toString()));
+        return builder;
+    }
+
+    private static void runSelfCheckProcess(Path executable, Path directory) throws IOException, InterruptedException {
+        var builder = selfCheckCommand(executable, directory);
         Process check;
         try {
             check = builder.start();
@@ -242,9 +245,9 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
                 ticket.launchId().toString(), "--control", socket.toString(), "--"));
         arguments.addAll(request.command());
         var builder = new ProcessBuilder(arguments).directory(ticket.workingDirectory().toFile());
-        builder.environment().putAll(request.environment());
+        ChildProcessEnvironment.install(builder, request.environment());
         builder.environment().put(PosixChildProcess.LAUNCH_ENV, ticket.launchId().toString());
-        builder.environment().put(NONCE_ENV, nonce);
+        builder.environment().put(ChildProcessEnvironment.SUPERVISOR_NONCE, nonce);
         validateHelperEnvironment(builder.environment());
         if (ticket.stdoutPath() != null) {
             privateOutput(ticket.stdoutPath());

@@ -60,12 +60,8 @@ public final class AgentLaunchProfile implements AutoCloseable {
         home = Files.createTempDirectory("agent-home-");
         if (home.toRealPath().startsWith(root.toRealPath())) throw invalid();
 
-        // Process supervisors merge inherited variables again. Mask those variables before
-        // Bash starts, then unset them in Bash before invoking the configured executable.
-        var remove = new java.util.HashSet<>(System.getenv().keySet());
-        remove.addAll(env.keySet());
-        remove.removeIf(name -> !name.matches("[A-Za-z_][A-Za-z_0-9]*") || !alternative(name));
-        remove.forEach(name -> env.put(name, ""));
+        // Explicit diagnostic and transient overrides can also select a different login.
+        env.keySet().removeIf(this::alternative);
         env.put("HOME", home.toString());
         env.put("USERPROFILE", home.toString());
         env.put("XDG_CONFIG_HOME", home.toString());
@@ -94,11 +90,9 @@ public final class AgentLaunchProfile implements AutoCloseable {
         } else if ("claude".equals(agent)) {
             linkHistory(root.resolve(".claude-profile"), "projects");
         }
-        remove.removeIf(name -> !env.get(name).isEmpty());
-        String prefix = remove.isEmpty() ? "" : "unset " + String.join(" ", remove) + "\n";
         // Keep login-shell semantics but prevent a startup file from replacing the selected identity.
         builder.command(List.of(builder.command().getFirst(), "--noprofile", "--norc", "-lc",
-                prefix + builder.command().getLast()));
+                builder.command().getLast()));
     }
 
     private void linkHistory(Path storage, String name) throws IOException {

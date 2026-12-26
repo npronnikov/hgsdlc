@@ -29,6 +29,30 @@ class MacOsProcessGroupsTest {
     Path temp;
 
     @Test
+    void canaryStaysOutOfPosixPayload() throws Exception {
+        var ticket = new LaunchTicket(UUID.randomUUID(), "worker-0", UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), temp, temp.resolve("stdout.log"), temp.resolve("stderr.log"));
+        var tickets = new LaunchTicketStore(temp.resolve("launches"), ticket.instanceId(), ticket.workerId(),
+                new ObjectMapper());
+        var controller = new ManagedProcessController(tickets, new MacOsProcessGroups(tickets));
+        var command = List.of("/bin/sh", "-c", """
+                test -z "${HGSDLC_ENV_CANARY+x}${HGSDLC_SUPERVISOR_NONCE+x}" || exit 41
+                test "$HGSDLC_PROCESS_LAUNCH_ID" = "$1" || exit 42
+                test "$JOB" = requested || exit 43
+                /bin/sh -c 'test -z "${HGSDLC_ENV_CANARY+x}" && test "$JOB" = requested'
+                """, "check", ticket.launchId().toString());
+        var request = new ProcessExecutionRequest(ticket.runId(), command, temp,
+                java.util.Map.of("JOB", "requested"), 10, ticket.stdoutPath(), ticket.stderrPath(), true);
+        var child = controller.spawn(ticket, request).process();
+        try {
+            assertTrue(child.waitFor(5, TimeUnit.SECONDS));
+            assertEquals(0, child.exitValue());
+        } finally {
+            assertTrue(controller.stopAndConfirm(ticket, Duration.ofSeconds(4)).groupExited());
+        }
+    }
+
+    @Test
     void confirmsExitOfABackgroundChildAfterTheGroupLeaderHasExited() throws Exception {
         var ticket = new LaunchTicket(UUID.randomUUID(), "worker-0", UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), temp, temp.resolve("stdout.log"), temp.resolve("stderr.log"));

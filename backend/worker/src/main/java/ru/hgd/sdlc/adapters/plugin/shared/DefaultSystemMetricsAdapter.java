@@ -52,7 +52,7 @@ public class DefaultSystemMetricsAdapter implements SystemMetricsPort {
         if (osName.startsWith("mac")) {
             Process process = null;
             try {
-                process = new ProcessBuilder("/usr/bin/vm_stat").start();
+                process = vmStatCommand().start();
                 if (!process.waitFor(2, TimeUnit.SECONDS) || process.exitValue() != 0) {
                     return null;
                 }
@@ -67,6 +67,12 @@ public class DefaultSystemMetricsAdapter implements SystemMetricsPort {
             }
         }
         return null;
+    }
+
+    static ProcessBuilder vmStatCommand() {
+        var builder = new ProcessBuilder("/usr/bin/vm_stat");
+        ChildProcessEnvironment.install(builder, java.util.Map.of("LC_ALL", "C"));
+        return builder;
     }
 
     static Long parseLinuxAvailable(String memInfo, long totalBytes) {

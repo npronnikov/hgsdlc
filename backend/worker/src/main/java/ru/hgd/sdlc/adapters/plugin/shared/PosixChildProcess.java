@@ -15,6 +15,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -121,8 +122,8 @@ final class PosixChildProcess extends Process {
                         LAUNCH_ARG + launchId, ANCHOR_ARG + launchId));
             }
             arguments.addAll(request.command());
-            var environment = new ProcessBuilder(request.command()).environment();
-            environment.putAll(request.environment());
+            var environment = new HashMap<>(request.environment());
+            environment.remove(ChildProcessEnvironment.SUPERVISOR_NONCE);
             environment.put(LAUNCH_ENV, launchId.toString());
             String[] envp = environment.entrySet().stream().map(entry -> entry.getKey() + "=" + entry.getValue())
                     .toArray(String[]::new);

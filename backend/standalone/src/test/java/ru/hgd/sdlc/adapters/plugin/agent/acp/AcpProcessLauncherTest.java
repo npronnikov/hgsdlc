@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -35,9 +36,56 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 class AcpProcessLauncherTest {
+    @Test
+    @EnabledIfEnvironmentVariable(named = "HGSDLC_ENV_CANARY", matches = "synthetic-only")
+    void directAndManagedLaunchWithJvmCanary() throws Exception {
+        Assertions.assertTrue("synthetic-only".equals(System.getenv("HGSDLC_ENV_CANARY")));
+        var settings = Mockito.mock(AcpProcessSettings.class);
+        var owner = Mockito.mock(WorkerRunProcesses.class);
+        Mockito.when(owner.activities()).thenReturn(new RunActivityRegistry());
+        Mockito.when(owner.spawn(Mockito.any())).thenAnswer(call -> {
+            ProcessExecutionRequest request = call.getArgument(0);
+            Assertions.assertFalse(request.environment().containsKey("HGSDLC_ENV_CANARY"));
+            Assertions.assertFalse(request.environment().containsKey("HGSDLC_SUPERVISOR_NONCE"));
+            Assertions.assertEquals(tempDir.toString(), request.environment().get("HGSDLC_ACP_WORKSPACE_ROOT"));
+            throw new IllegalStateException("checked");
+        });
+        String check = """
+                test -z "${HGSDLC_ENV_CANARY+x}" || exit 41
+                test -z "${HGSDLC_SUPERVISOR_NONCE+x}" || exit 42
+                test -n "$HGSDLC_ACP_WORKSPACE_ROOT" || exit 43
+                test "$PWD" -ef "$HGSDLC_ACP_WORKSPACE_ROOT" || exit 44
+                /bin/sh -c 'test -z "${HGSDLC_ENV_CANARY+x}" && test -z "${HGSDLC_SUPERVISOR_NONCE+x}"' || exit 45
+                """;
+        var direct = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper()));
+        var childBuilder = new AtomicReference<ProcessBuilder>();
+        Mockito.doAnswer(call -> {
+            var builder = (ProcessBuilder) call.callRealMethod();
+            builder.environment().put("UNRELATED_HOST_SETTING", "synthetic-only");
+            childBuilder.set(builder);
+            return builder;
+        }).when(direct).newProcessBuilder(Mockito.anyString());
+        var managed = new AcpProcessLauncher(settings, new ObjectMapper(), owner);
+        Assertions.assertAll(
+                () -> {
+                    var child = direct.startDiagnostic(check, "fixture", tempDir, Map.of());
+                    try {
+                        Assertions.assertFalse(childBuilder.get().environment().containsKey("UNRELATED_HOST_SETTING"));
+                        Assertions.assertFalse(childBuilder.get().environment().containsKey("HGSDLC_ENV_CANARY"));
+                        Assertions.assertTrue(child.process().waitFor(5, TimeUnit.SECONDS));
+                        Assertions.assertEquals(0, child.process().exitValue());
+                    } finally {
+                        direct.stop(child);
+                    }
+                },
+                () -> Assertions.assertEquals("checked", Assertions.assertThrows(IllegalStateException.class,
+                        () -> managed.startDiagnostic(check, "fixture", tempDir, Map.of())).getMessage()));
+    }
+
     private static final String RECORD_CODEX_ENV = """
                 printf '%s\\n' "$CODEX_HOME" "$HGSDLC_ACP_RUN_ID" "$HGSDLC_ACP_WORKSPACE_ROOT" > profile
                 """.strip();
@@ -70,6 +118,18 @@ class AcpProcessLauncherTest {
         order.verify(child).destroy();
         order.verify(parent).destroy();
         order.verify(connection).close();
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void localLoginProfileCanExportSettingsAfterHostFiltering() throws Exception {
+        var home = Files.createDirectory(tempDir.resolve("login"));
+        Files.writeString(home.resolve(".bash_profile"), "export LOGIN_TEST_MARKER=visible\n");
+        var launcher = peer("qwen", """
+                [[ "$LOGIN_TEST_MARKER" == visible && -z ${HGSDLC_ENV_CANARY+x} ]] || exit 11
+                [[ "$PWD" -ef "$HGSDLC_ACP_WORKSPACE_ROOT" ]] || exit 12
+                """.strip(), Map.of("HOME", home.toString()));
+        launcher.stop(launcher.startRun("qwen", tempDir.resolve("run"), UUID.randomUUID(), null));
     }
 
     @Test
@@ -227,11 +287,11 @@ class AcpProcessLauncherTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"no-file", "logout", "missing-profile"})
-    void codexRunWithoutAuthFileKeepsEnvironmentAndDoesNotCreateDanglingLink(String scenario) throws Exception {
+    void codexRunWithoutAuthFileDropsHostSecretsAndDoesNotCreateDanglingLink(String scenario) throws Exception {
         Path workspace = tempDir.resolve("run");
         Path source = tempDir.resolve("worker");
         UUID id = UUID.randomUUID();
-        var launcher = peer("codex", "[[ \"$OPENAI_API_KEY\" == fixture-key ]] && printf '%s' \"$WORKER_SETTING\" > env",
+        var launcher = peer("codex", "[[ -z \"${OPENAI_API_KEY+x}${WORKER_SETTING+x}\" ]] || exit 6",
                 Map.of("CODEX_HOME", source.toString(), "OPENAI_API_KEY", "fixture-key", "WORKER_SETTING", "fixture-worker"));
         if (!scenario.equals("no-file")) {
             Path auth = Files.writeString(Files.createDirectory(source).resolve("auth.json"), "{}");
@@ -242,7 +302,6 @@ class AcpProcessLauncherTest {
         }
         launcher.stop(launcher.startRun("codex", workspace, id, null));
         Assertions.assertFalse(Files.exists(workspace.resolve(".codex-home/auth.json"), LinkOption.NOFOLLOW_LINKS));
-        Assertions.assertEquals("fixture-worker", Files.readString(workspace.resolve("env")));
     }
 
     @Test
@@ -288,11 +347,11 @@ class AcpProcessLauncherTest {
 
     @Test
     @DisabledOnOs(OS.WINDOWS)
-    void posixRunKeepsUnrelatedCaseSensitiveWorkerVariables() throws Exception {
+    void posixRunDropsUnrelatedCaseSensitiveWorkerVariables() throws Exception {
         Path root = tempDir.resolve("run");
         var launcher = peer("qwen", "printf '%s' \"$home\" > value", Map.of("home", "unrelated"));
         launcher.stop(launcher.startRun("qwen", root, UUID.randomUUID(), null));
-        Assertions.assertEquals("unrelated", Files.readString(root.resolve("value")));
+        Assertions.assertEquals("", Files.readString(root.resolve("value")));
     }
 
     @ParameterizedTest
@@ -338,7 +397,7 @@ class AcpProcessLauncherTest {
         var launcher = peer(agent, "[[ . -ef \"$HGSDLC_ACP_WORKSPACE_ROOT\" ]] || exit 1; "
                 + "printf '%s\\n' \"$" + variable + "\" \"$CODEX_HOME\" \"$HGSDLC_ACP_WORKSPACE_ROOT\" > runtime-dir", worker);
         launcher.stop(launcher.startRun(agent, workspace, UUID.randomUUID(), null));
-        Assertions.assertEquals(List.of(workspace.resolve(relativePath).toString(), "unrelated", workspace.toString()),
+        Assertions.assertEquals(List.of(workspace.resolve(relativePath).toString(), "", workspace.toString()),
                 Files.readAllLines(workspace.resolve("runtime-dir")));
     }
 
@@ -627,13 +686,14 @@ class AcpProcessLauncherTest {
     void localIdentitySurvivesOptionalSettingsForEachLaunchPath(String agent) throws Exception {
         var user = Files.createDirectory(tempDir.resolve("personal"));
         Files.writeString(user.resolve("auth.json"), "{\"OPENAI_API_KEY\":\"personal\"}");
+        Files.writeString(user.resolve(".credentials.json"), "{}");
         Files.writeString(user.resolve("oauth_creds.json"), "{\"access_token\":\"personal\"}");
         Files.writeString(user.resolve("settings.json"), "{\"ui\":{\"theme\":\"personal\"}}");
         var worker = Map.of("CODEX_HOME", user.toString(), "QWEN_HOME", user.toString(),
-                "GIGACODE_HOME", user.toString(), "ANTHROPIC_API_KEY", "personal");
+                "GIGACODE_HOME", user.toString(), "CLAUDE_SECURESTORAGE_CONFIG_DIR", user.toString());
         var check = switch (agent) {
             case "codex" -> "[[ $(<\"$CODEX_HOME/auth.json\") == *personal* ]] || exit 7";
-            case "claude" -> "[[ $ANTHROPIC_API_KEY == personal ]] || exit 8";
+            case "claude" -> "[[ -f $CLAUDE_SECURESTORAGE_CONFIG_DIR/.credentials.json ]] || exit 8";
             default -> "[[ $(<\"$QWEN_HOME/oauth_creds.json\") == *personal* ]] || exit 9";
         };
         var cli = fixtureCli(check + "\n" + """
@@ -700,13 +760,9 @@ class AcpProcessLauncherTest {
         AcpProcessSettings settings = Mockito.mock(AcpProcessSettings.class);
         commands.forEach((agent, command) -> Mockito.when(settings.getRuntimeAgentLaunchCommand(agent)).thenReturn(command));
         var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper(), profile));
-        Mockito.doAnswer(call -> {
-            var builder = (ProcessBuilder) call.callRealMethod();
-            builder.environment().keySet().removeIf(key -> key.startsWith("CLAUDE_") || key.startsWith("ANTHROPIC_"));
-            builder.environment().put("HOME", tempDir.resolve("test-home").toString());
-            builder.environment().putAll(workerEnv);
-            return builder;
-        }).when(launcher).newProcessBuilder(Mockito.anyString());
+        var host = new java.util.HashMap<>(Map.of("HOME", tempDir.resolve("test-home").toString()));
+        host.putAll(workerEnv);
+        Mockito.doReturn(host).when(launcher).hostEnvironment();
         return launcher;
     }
 

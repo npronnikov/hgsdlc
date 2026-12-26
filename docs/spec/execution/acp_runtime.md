@@ -19,6 +19,37 @@ the process separately. A configured node model takes precedence over defaults.
 Restart every worker after changing the mounted profile and check the agent to
 refresh the shared model catalog. Resume sessions created in the same mode.
 
+### Child process environment
+
+The worker replaces the JVM environment before launching Bash, Git, an ACP
+bridge or a supervised job. This applies to direct launches, POSIX process
+groups, cgroups and the native supervisor, including when Landlock is off.
+The macOS memory probe runs `/usr/bin/vm_stat` with only `LC_ALL=C`.
+Catalog Git uses a separate minimal environment with absolute search paths,
+Windows SystemRoot when applicable, explicit Git settings and `GIT_TERMINAL_PROMPT=0`.
+
+The base includes nonblank `LANG`, `LC_CTYPE`, `LC_ALL` and `TZ`, absolute
+`HOME`, `TMPDIR`, `JAVA_HOME`, `SystemRoot`, `TEMP`, `TMP` and `USERPROFILE`,
+and absolute entries of `PATH`. The shipped runtime sets `HGSDLC_IMAGE_RUNTIME=true`
+to select a fixed image search path. On Windows the worker adds the selected
+Git Bash tools. Jobs add their own parameters, including Git prompt controls.
+MCP server variables travel in the ACP session request.
+
+In `local`, the worker reads the selected CLI's directories and runs a login
+shell. Shell startup files and the configured command can export additional
+variables. In `profile`, Bash skips startup files. The launcher filters competing
+authentication overrides and prepares a private home from the selected section.
+Codex receives `CODEX_API_KEY` and `DEFAULT_AUTH_REQUEST`, Claude receives
+`ANTHROPIC_API_KEY`, and Qwen and GigaCode use the selected provider settings.
+The history directory belongs to the job.
+
+The supervisor receives the prepared job environment, including explicitly
+issued credentials, a launch ID and a control nonce. It removes the nonce before
+exec. The self-check receives only the probe directory. Environment filtering
+limits inheritance. A process with permission to read another process's initial
+environment can still access it via Linux procfs. See [ProcessBuilder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ProcessBuilder.html)
+and [proc_pid_environ](https://man7.org/linux/man-pages/man5/proc_pid_environ.5.html).
+
 Runtime settings:
 
 - `runtime.agent_launch_command.<agent>`: ACP server startup command for the selected agent.

@@ -151,14 +151,8 @@ class AcpAgentModelProbeTest {
         Assertions.assertTrue(cli.toFile().setExecutable(true));
         Mockito.when(settings.getRuntimeAgentLaunchCommand(agent)).thenReturn(cli.toString());
         var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper(), profile));
-        Mockito.doAnswer(call -> {
-            var builder = (ProcessBuilder) call.callRealMethod();
-            builder.environment().put("QWEN_HOME", personal.toString());
-            builder.environment().put("GIGACODE_HOME", personal.toString());
-            builder.environment().put("OPENAI_API_KEY", "worker");
-            builder.environment().put("QWEN_RUNTIME_DIR", tempDir.resolve("history").toString());
-            return builder;
-        }).when(launcher).newProcessBuilder(Mockito.anyString());
+        Mockito.doReturn(java.util.Map.of("QWEN_HOME", personal.toString(), "GIGACODE_HOME", personal.toString(),
+                "OPENAI_API_KEY", "worker", "QWEN_RUNTIME_DIR", tempDir.resolve("history").toString())).when(launcher).hostEnvironment();
         var manager = Mockito.mock(AcpProcessManager.class);
         Mockito.when(manager.acquireTransientSlot()).thenAnswer(call -> UUID.randomUUID());
         var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(10), null);
@@ -194,12 +188,8 @@ class AcpAgentModelProbeTest {
         Mockito.when(settings.getRuntimeAgentLaunchCommand("codex")).thenReturn(
                 "printf '%s' \"$CODEX_CONFIG\" > ../observed; " + AcpShellFixture.command(tempDir.resolve("peer"), "normal"));
         var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper()));
-        Mockito.doAnswer(call -> {
-            var builder = (ProcessBuilder) call.callRealMethod();
-            builder.environment().put("CODEX_HOME", tempDir.resolve("worker").toString());
-            builder.environment().put("CODEX_CONFIG", "{\"model_provider\":\"worker\"}");
-            return builder;
-        }).when(launcher).newProcessBuilder(Mockito.anyString());
+        Mockito.doReturn(java.util.Map.of("CODEX_HOME", tempDir.resolve("worker").toString(),
+                "CODEX_CONFIG", "{\"model_provider\":\"worker\"}")).when(launcher).hostEnvironment();
         var manager = Mockito.mock(AcpProcessManager.class);
         Mockito.when(manager.acquireTransientSlot()).thenReturn(UUID.randomUUID());
         var bootstrap = Mockito.mock(RunWorkspaceBootstrap.class);

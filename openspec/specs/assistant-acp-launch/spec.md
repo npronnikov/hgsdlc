@@ -22,12 +22,23 @@
 - **THEN** используется настроенная ACP-команда и обычный для runtime Bash
 - **AND** рабочим каталогом процесса и ACP-сессии является workspace чата.
 
-#### Scenario: Codex authorization inheritance
+#### Scenario: Codex authorization inheritance in local mode
 
-- **WHEN** выбран Codex и в исходном Codex home доступен `auth.json`
+- **WHEN** в режиме `local` выбран Codex и в `CODEX_HOME` или по умолчанию в `$HOME/.codex` доступен `auth.json`
 - **THEN** процесс получает отдельный Codex home внутри workspace чата с копией этого файла
 - **AND** исходный файл авторизации не изменяется
 - **AND** пользовательский `config.toml` и остальные файлы исходного home автоматически не копируются.
+
+#### Scenario: Codex profile isolation
+
+- **WHEN** выбран Codex в режиме `profile` и у пользователя воркера есть личный `auth.json`
+- **THEN** Assistant запускает CLI во временном `CODEX_HOME` с ключом выбранной секции и запросом авторизации по API-ключу
+- **AND** процесс не получает личный файл и альтернативные ключи из окружения JVM.
+
+#### Scenario: Missing profile credentials
+
+- **WHEN** в режиме `profile` файл ключа выбранного агента недоступен и у пользователя воркера есть личный вход
+- **THEN** Assistant завершает попытку до запуска CLI.
 
 ### Requirement: Bounded session initialization
 

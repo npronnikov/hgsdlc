@@ -63,7 +63,9 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
             createParentDirectory(request.stderrPath());
             preparedCommand = materializeWindowsBashScriptIfNeeded(request.command());
             ProcessBuilder builder = new ProcessBuilder(preparedCommand.command());
-            builder.environment().putAll(request.environment());
+            var environment = ChildProcessEnvironment.base();
+            environment.putAll(request.environment());
+            ChildProcessEnvironment.install(builder, environment);
             ProcessShells.configureBashEnvironment(builder);
             if (request.workingDirectory() != null) {
                 builder.directory(request.workingDirectory().toFile());
