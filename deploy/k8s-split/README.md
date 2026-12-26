@@ -8,6 +8,8 @@
 
 ## Образы и входные данные
 
+Для запуска Codex и Claude Code с предустановленными мостами используйте [отдельный образ worker и Kustomize для двух вариантов](../k8s-agents/README.md).
+
 Из чистого checkout собрать `control-plane-runtime` и `worker-runtime` с одной ревизией. Worker включает Qwen Code 0.20.1. Оба образа должны быть загружены на узел Docker Desktop. Манифесты используют `imagePullPolicy: Never`.
 
 ```sh

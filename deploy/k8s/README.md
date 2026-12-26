@@ -8,6 +8,8 @@ StatefulSet задаёт `HGSDLC_WORKER_ID` из `worker-id-prefix` в ConfigMap
 
 ## Образы
 
+Для запуска Codex и Claude Code с предустановленными мостами используйте [отдельный образ worker и Kustomize для двух вариантов](../k8s-agents/README.md).
+
 Из чистого checkout соберите API и worker с одной ревизией. Для frontend используйте образ с непривилегированным Nginx из того же checkout. Тег `dev` соответствует штатным манифестам для разработки.
 
 ```bash
