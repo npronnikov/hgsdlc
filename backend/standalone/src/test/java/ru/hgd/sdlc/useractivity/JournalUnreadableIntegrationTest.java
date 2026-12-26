@@ -26,10 +26,12 @@ import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
 import ru.hgd.sdlc.application.useractivity.service.UserActivityWriter;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.useractivity.UserActivityEventEntity;
 import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -37,6 +39,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -64,6 +67,8 @@ class JournalUnreadableIntegrationTest {
     private ObjectMapper objectMapper;
     @Autowired
     private UserActivityWriter writer;
+    @Autowired
+    private UserActivityRepository activityRepository;
 
     @AfterEach
     void journalReadsAgain() {
@@ -73,7 +78,13 @@ class JournalUnreadableIntegrationTest {
     @Test
     void summaryDegradesWhileListAndExportAnswer503WithTheJournalCode(CapturedOutput output) throws Exception {
         String token = adminToken();
+        // вход и его событие дописаны до запроса: ничего не приходит в очередь между ответом и проверкой,
+        // и число ждущих в ответе равно числу ждущих писателя
+        UUID probe = JournalProbe.enqueue(writer);
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(JournalProbe.written(activityRepository, probe)).isTrue());
         UnreadableJournal.unreadable.set(true);
+        long pending = writer.pendingCount();
 
         JsonNode summary = data(mockMvc.perform(get("/api/user-activity/summary")
                 .header("Authorization", "Bearer " + token)).andExpect(status().isOk()).andReturn());
@@ -87,7 +98,7 @@ class JournalUnreadableIntegrationTest {
         // состояние доставки — из памяти писателя
         assertThat(summary.path("failed_writes").asLong()).isEqualTo(writer.failedCount());
         assertThat(summary.path("lost_writes").asLong()).isEqualTo(writer.lostCount());
-        assertThat(summary.path("pending_writes").asLong()).isEqualTo(writer.pendingCount());
+        assertThat(summary.path("pending_writes").asLong()).isEqualTo(pending);
 
         for (String path : new String[]{"/api/user-activity", "/api/user-activity/export"}) {
             JsonNode body = objectMapper.readTree(mockMvc.perform(get(path).header("Authorization", "Bearer " + token))
