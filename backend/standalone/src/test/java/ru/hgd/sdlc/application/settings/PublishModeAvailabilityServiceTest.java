@@ -49,9 +49,23 @@ class PublishModeAvailabilityServiceTest {
         Assertions.assertEquals("branch", options.getFirst().code());
     }
 
+    @Test
+    void scheduleOffersNoPublicationAndKeepsBranchFirst() {
+        PublishModeAvailabilityService service = new PublishModeAvailabilityService(
+                Mockito.mock(ProjectRepository.class),
+                Mockito.mock(ScmProviderUsageService.class)
+        );
+
+        List<SettingsService.PublishModeOption> options = service.list("schedule", null);
+
+        Assertions.assertEquals(List.of("branch", "direct_push", "pr", "local"),
+                options.stream().map(SettingsService.PublishModeOption::code).toList());
+        Assertions.assertTrue(options.getLast().enabled());
+    }
+
     @ParameterizedTest
     @NullAndEmptySource
-    @ValueSource(strings = {"schedule", "unknown"})
+    @ValueSource(strings = {"unknown"})
     void otherContextsKeepExistingModes(String context) {
         PublishModeAvailabilityService service = new PublishModeAvailabilityService(
                 Mockito.mock(ProjectRepository.class),

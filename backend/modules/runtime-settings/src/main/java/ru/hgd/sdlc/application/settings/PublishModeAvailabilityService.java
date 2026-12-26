@@ -31,7 +31,7 @@ public class PublishModeAvailabilityService {
                 option(RunPublishMode.DIRECT_PUSH, true),
                 option(RunPublishMode.PR, scmProviderUsageService.isPrPublishingAvailable(project))
         ));
-        if ("run_launch".equals(context)) {
+        if ("run_launch".equals(context) || "schedule".equals(context)) {
             options.add(option(RunPublishMode.LOCAL, true));
         }
         return List.copyOf(options);

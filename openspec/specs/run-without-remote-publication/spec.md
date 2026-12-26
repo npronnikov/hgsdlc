@@ -6,9 +6,9 @@
 
 ## Requirements
 
-### Requirement: Select no publication for a normal Run
+### Requirement: Select no publication for a normal or scheduled Run
 
-The system SHALL offer an enabled «Без публикации» option in Russian and «No publication» in English for normal Run launch, represented by the existing API value `local`. The system SHALL preserve the current `branch` default and existing options for schedule and debug contexts.
+The system SHALL offer an enabled «Без публикации» option in Russian and «No publication» in English for normal Run launch and for schedules, represented by the existing API value `local`. The system SHALL preserve the current `branch` default in both forms and existing options for the debug context.
 
 #### Scenario: Choose no publication
 - **WHEN** a user selects «Без публикации» in the normal Run launch form and submits valid launch parameters
@@ -20,8 +20,13 @@ The system SHALL offer an enabled «Без публикации» option in Russ
 - **THEN** `branch` remains the default
 - **AND** `local` is available as an explicit choice
 
+#### Scenario: Choose no publication for a schedule
+- **WHEN** a user selects «Без публикации» in the schedule form and saves the schedule
+- **THEN** the schedule stores `publish_mode=local`
+- **AND** every Run started by the schedule uses that mode
+
 #### Scenario: Preserve other launch contexts
-- **WHEN** publication modes are requested for schedule or debug contexts
+- **WHEN** publication modes are requested for the debug context
 - **THEN** the returned choices remain unchanged
 
 ### Requirement: Finish with local commits and no remote publication
