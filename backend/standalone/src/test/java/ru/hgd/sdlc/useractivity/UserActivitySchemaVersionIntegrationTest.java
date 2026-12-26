@@ -15,6 +15,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.adapters.persistence.useractivity.JdbcUserActivityStore;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityEvent;
+import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityWriter;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 
@@ -26,6 +28,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
@@ -55,9 +58,23 @@ class UserActivitySchemaVersionIntegrationTest {
     private JdbcTemplate jdbcTemplate;
     @Autowired
     private JdbcUserActivityStore store;
+    @Autowired
+    private UserActivityWriter writer;
+    @Autowired
+    private UserActivityRepository activityRepository;
 
     @BeforeEach
-    void clearJournal() {
+    void clearJournal() throws InterruptedException {
+        // события входа предыдущего класса с общим контекстом дописываются после его ответа: пока очередь
+        // не пуста, они ложатся в уже очищенную таблицу и попадают в список этого теста
+        UUID probe = JournalProbe.enqueue(writer);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!JournalProbe.written(activityRepository, probe) || writer.pendingCount() != 0) {
+            if (System.nanoTime() >= deadline) {
+                fail("the writer did not drain the journal within 10s");
+            }
+            Thread.sleep(20);
+        }
         jdbcTemplate.update("DELETE FROM audit.user_activity_events");
     }
 
