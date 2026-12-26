@@ -38,7 +38,6 @@ public class AuditMetrics {
     static final String PERSISTED = "audit_persisted_total";
     static final String DELIVERY_SECONDS = "audit_delivery_seconds";
     static final String CAPTURE_SECONDS = "audit_capture_seconds";
-    static final String MISSING_RULE = "audit_missing_rule_total";
 
     static final String SUCCEEDED = "succeeded";
     static final String FAILED = "failed";
@@ -118,14 +117,6 @@ public class AuditMetrics {
         counter(SINK_ERRORS, "sink", sink).increment();
     }
 
-    /** Запрос на изменение, для которого у журнала нет правила захвата. */
-    void missingRule() {
-        if (registry == null) {
-            return;
-        }
-        counter(MISSING_RULE, null, null).increment();
-    }
-
     /**
      * Записанное событие: задержка доставки — от времени самого события ({@code occurred_at}) до коммита
      * его записи в журнал. Часы узла, записавшего событие, могут отставать — отрицательная задержка не считается.
@@ -179,9 +170,8 @@ public class AuditMetrics {
     }
 
     private Counter counter(String name, String tag, String value) {
-        return counters.computeIfAbsent(name + '|' + tag + '=' + value, key -> tag == null
-                ? Counter.builder(name).register(registry)
-                : Counter.builder(name).tag(tag, value).register(registry));
+        return counters.computeIfAbsent(name + '|' + tag + '=' + value,
+                key -> Counter.builder(name).tag(tag, value).register(registry));
     }
 
     private Timer timer(String name) {
