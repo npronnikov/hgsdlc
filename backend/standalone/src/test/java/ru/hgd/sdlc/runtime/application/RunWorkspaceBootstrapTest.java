@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
@@ -19,12 +20,14 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkBranchService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
+import ru.hgd.sdlc.application.settings.AgentProjectSettings;
+import ru.hgd.sdlc.application.settings.AgentWorkspaceConfiguration;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -42,10 +45,7 @@ class RunWorkspaceBootstrapTest {
     @Test
     void bootstrapDoesNotMaterializeCodexSettingsJsonBeforeAiNodeExecution() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(agentSettings.isRuntimeAgentSettingsJsonEnabled("codex")).thenReturn(true);
-        Mockito.when(agentSettings.getRuntimeAgentSettingsJson("codex")).thenReturn("{\n  \"env\": {}\n}\n");
-
+        AgentWorkspaceConfiguration agentSettings = Mockito.mock(AgentWorkspaceConfiguration.class);
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
         RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(tempDir::toString, workspaceFs);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
@@ -62,7 +62,8 @@ class RunWorkspaceBootstrapTest {
                 runWorkspacePaths,
                 runRepositoryWorkspaceService,
                 Mockito.mock(RunRepositoryRepository.class),
-                new RepositoryRulesBootstrapSection()
+                new RepositoryRulesBootstrapSection(),
+                profile("codex: {settings: {model: runtime}}")
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-codex");
@@ -92,83 +93,106 @@ class RunWorkspaceBootstrapTest {
         Assertions.assertFalse(Files.exists(settingsPath));
     }
 
-    private RunWorkspaceBootstrap bootstrap(AgentWorkspaceSettings settings) {
+    private final AgentProjectSettings projectSettings = agent -> null;
+
+    private AgentProjectSettings profile(String yaml) throws Exception {
+        Path path = Files.writeString(tempDir.resolve("worker.yaml"), yaml);
+        var selected = AgentProfileLoader.load(path.toString(), "profile", false);
+        return agent -> {
+            var settings = selected.settings(agent);
+            return settings == null ? null : settings.toString();
+        };
+    }
+
+    private RunWorkspaceBootstrap bootstrap(AgentProjectSettings settings) {
         var workspace = new DefaultWorkspaceAdapter();
         var fs = new WorkspaceFs(workspace);
         var json = new ObjectMapper();
-        return new RunWorkspaceBootstrap(Mockito.mock(WorkBranchService.class), settings, fs, workspace,
+        return new RunWorkspaceBootstrap(Mockito.mock(WorkBranchService.class),
+                Mockito.mock(AgentWorkspaceConfiguration.class), fs, workspace,
                 Mockito.mock(ProjectRepository.class), Mockito.mock(AuditTxService.class), new JsonPayloads(json), json,
                 new RunWorkspacePaths(tempDir::toString, fs), Mockito.mock(RunRepositoryWorkspaceService.class),
-                Mockito.mock(RunRepositoryRepository.class), new RepositoryRulesBootstrapSection());
+                Mockito.mock(RunRepositoryRepository.class), new RepositoryRulesBootstrapSection(), settings);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"qwen", "gigacode", "codex", "claude"})
-    void eachRunGetsFreshRuntimeSettingsUntilDisabled(String agent) throws Exception {
-        var settings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(settings.isRuntimeAgentSettingsJsonEnabled(agent)).thenReturn(true, true, true, true, false);
-        String initial = "{\"mode\":\"initial\",\"remove\":1}";
-        String updated = "{\"mode\":\"updated\"}";
-        Mockito.when(settings.getRuntimeAgentSettingsJson(agent)).thenReturn(initial, initial, updated, " ");
+    void materializesOnlySelectedSettingsAndRemovesStaleFileOnReentry(String agent) throws Exception {
+        Files.writeString(tempDir.resolve("private-source"), "fixture-secret");
+        var settings = profile("""
+                qwen: {settings: {model: qwen-test}, auth: {type: settingsFile, file: private-source}}
+                gigacode: {settings: {model: gigacode-test}, auth: {type: settingsFile, file: private-source}}
+                codex: {settings: {model: codex-test}, auth: {type: apiKeyFile, file: private-source}}
+                claude: {settings: {model: claude-test}, auth: {type: apiKeyFile, file: private-source}}
+                """);
         var bootstrap = bootstrap(settings);
         Path a = tempDir.resolve("a");
         Path b = tempDir.resolve("b");
         Path path = bootstrap.materializeAgentSettingsJson(agent, a);
         Path other = bootstrap.materializeAgentSettingsJson(agent, b);
         Assertions.assertEquals(a.resolve("." + agent + "/settings.json"), path);
-        Assertions.assertEquals(initial, Files.readString(path));
+        var json = new ObjectMapper();
+        var expected = json.createObjectNode().put("model", agent + "-test");
+        Assertions.assertEquals(expected, json.readTree(path.toFile()));
         Files.writeString(path, "{bad local data");
         bootstrap.materializeAgentSettingsJson(agent, a);
-        Assertions.assertEquals(updated, Files.readString(path));
-        bootstrap.materializeAgentSettingsJson(agent, a);
-        Assertions.assertEquals("{}", Files.readString(path));
-        Assertions.assertNull(bootstrap.materializeAgentSettingsJson(agent, a));
+        Assertions.assertEquals(expected, json.readTree(path.toFile()));
+
+        var missing = bootstrap(profile("qwen".equals(agent) ? "claude: {}" : "qwen: {}"));
+        Assertions.assertNull(missing.materializeAgentSettingsJson(agent, a));
         Assertions.assertFalse(Files.exists(path));
-        Assertions.assertEquals(initial, Files.readString(other));
+        Assertions.assertNull(missing.materializeAgentSettingsJson(agent, a));
+        Assertions.assertEquals(expected, json.readTree(other.toFile()));
+        try (var files = Files.walk(b)) {
+            Assertions.assertEquals(List.of(other), files.filter(Files::isRegularFile).toList());
+        }
     }
 
-    @Test
-    void claudeProjectSettingsKeepExplicitKeyButDoNotClearWorkerLogin() throws Exception {
-        var settings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(settings.isRuntimeAgentSettingsJsonEnabled("claude")).thenReturn(true);
-        var json = new ObjectMapper();
-        var bootstrap = bootstrap(settings);
-        String explicit = "{\"env\":{\"ANTHROPIC_API_KEY\":\"explicit\",\"TEAM\":\"keep\"}}";
-        Mockito.when(settings.getRuntimeAgentSettingsJson("claude")).thenReturn(explicit.replace("explicit", " "), explicit);
-        Path path = bootstrap.materializeAgentSettingsJson("claude", tempDir);
-        Assertions.assertEquals(json.readTree("{\"env\":{\"TEAM\":\"keep\"}}"), json.readTree(path.toFile()));
-        bootstrap.materializeAgentSettingsJson("claude", tempDir);
-        Assertions.assertEquals(explicit, Files.readString(path));
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void refusesLinkedSettingsAndDirectoriesEvenWhenClearingFiles(boolean directory) throws Exception {
+        Path outside = Files.createDirectory(tempDir.resolve("outside"));
+        Path original = Files.writeString(outside.resolve("settings.json"), "original");
+        Path run = Files.createDirectory(tempDir.resolve("run"));
+        Path dir = run.resolve(".claude");
+        if (directory) Files.createSymbolicLink(dir, outside);
+        else Files.createSymbolicLink(Files.createDirectory(dir).resolve("settings.json"), original);
+        for (String yaml : List.of("claude: {settings: {language: French}}", "qwen: {}")) {
+            var bootstrap = bootstrap(profile(yaml));
+            Assertions.assertThrows(ValidationException.class, () -> bootstrap.materializeAgentSettingsJson("claude", run));
+            Assertions.assertEquals("original", Files.readString(original));
+            Assertions.assertTrue(Files.isSymbolicLink(directory ? dir : dir.resolve("settings.json")));
+        }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"qwen", "gigacode"})
-    void runtimeTemplateDoesNotWriteWorkspaceMcpServers(String agent) throws Exception {
-        var settings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(settings.isRuntimeAgentSettingsJsonEnabled(agent)).thenReturn(true);
-        Mockito.when(settings.getRuntimeAgentSettingsJson(agent)).thenReturn("""
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode"})
+    void profileCannotAddUnrelatedMcpServers(String agent) throws Exception {
+        var bootstrap = bootstrap(profile(agent + ": {settings: {mode: runtime, mcp: {allowed: [legacy]}}}"));
+        Path stale = Files.createDirectories(tempDir.resolve("." + agent)).resolve("settings.json");
+        Files.writeString(stale, """
+                {"mcpServers":{"legacy":{"command":"obsolete"}}}
+                """);
+        var file = bootstrap.materializeAgentSettingsJson(agent, tempDir);
+        var mapper = new ObjectMapper();
+        Assertions.assertEquals(mapper.readTree("{\"mode\":\"runtime\"}"), mapper.readTree(file.toFile()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode"})
+    void filtersServerDefinitionsAtTheProjectSettingsBoundary(String agent) throws Exception {
+        var bootstrap = bootstrap(id -> """
                 {"mode":"runtime","mcpServers":{"legacy":{"command":"obsolete"}},"mcp":{"allowed":["legacy"]}}
                 """);
-        var workspace = new DefaultWorkspaceAdapter();
-        var fs = new WorkspaceFs(workspace);
-        var mapper = new ObjectMapper();
-        var bootstrap = new RunWorkspaceBootstrap(Mockito.mock(WorkBranchService.class), settings, fs, workspace,
-                Mockito.mock(ProjectRepository.class), Mockito.mock(AuditTxService.class), new JsonPayloads(mapper),
-                mapper, new RunWorkspacePaths(tempDir::toString, fs), Mockito.mock(RunRepositoryWorkspaceService.class),
-                Mockito.mock(RunRepositoryRepository.class), new RepositoryRulesBootstrapSection());
-
         var file = bootstrap.materializeAgentSettingsJson(agent, tempDir);
-
+        var mapper = new ObjectMapper();
         Assertions.assertEquals(mapper.readTree("{\"mode\":\"runtime\"}"), mapper.readTree(file.toFile()));
     }
 
     @Test
     void checkoutBootstrapDoesNotTransitionWorkspaceIntoAgentRuntimeView() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(agentSettings.isRuntimeAgentSettingsJsonEnabled("qwen")).thenReturn(true);
-        Mockito.when(agentSettings.getRuntimeAgentSettingsJson("qwen")).thenReturn("{\"mode\":\"runtime\"}\n");
-
+        AgentWorkspaceConfiguration agentSettings = Mockito.mock(AgentWorkspaceConfiguration.class);
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
         RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(tempDir::toString, workspaceFs);
         WorkBranchService workBranchService = Mockito.mock(WorkBranchService.class);
@@ -187,7 +211,8 @@ class RunWorkspaceBootstrapTest {
                 runWorkspacePaths,
                 runRepositoryWorkspaceService,
                 runRepositoryRepository,
-                new RepositoryRulesBootstrapSection()
+                new RepositoryRulesBootstrapSection(),
+                profile("qwen: {settings: {model: runtime}}")
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-qwen");
@@ -248,7 +273,7 @@ class RunWorkspaceBootstrapTest {
     @Test
     void bootstrapChecksOutEveryRunRepositoryUnderAliasFolderAndAuditsOneOperation() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
+        AgentWorkspaceConfiguration agentSettings = Mockito.mock(AgentWorkspaceConfiguration.class);
         Mockito.when(agentSettings.getRuntimeCodingAgent()).thenReturn("qwen");
 
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
@@ -270,7 +295,8 @@ class RunWorkspaceBootstrapTest {
                 runWorkspacePaths,
                 runRepositoryWorkspaceService,
                 runRepositoryRepository,
-                new RepositoryRulesBootstrapSection()
+                new RepositoryRulesBootstrapSection(),
+                projectSettings
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-multirepo");
@@ -348,7 +374,7 @@ class RunWorkspaceBootstrapTest {
     @Test
     void bootstrapWritesUserCtxEntriesToContextManifestAndKeepsFilesOnReentry() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
+        AgentWorkspaceConfiguration agentSettings = Mockito.mock(AgentWorkspaceConfiguration.class);
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
@@ -363,7 +389,8 @@ class RunWorkspaceBootstrapTest {
                 new RunWorkspacePaths(tempDir::toString, workspaceFs),
                 runRepositoryWorkspaceService,
                 Mockito.mock(RunRepositoryRepository.class),
-                new RepositoryRulesBootstrapSection()
+                new RepositoryRulesBootstrapSection(),
+                projectSettings
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-userctx");

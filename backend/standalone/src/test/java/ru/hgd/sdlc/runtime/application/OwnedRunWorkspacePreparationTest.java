@@ -51,8 +51,6 @@ class OwnedRunWorkspacePreparationTest {
         var work = new RunWork(run.getId(), "worker", UUID.randomUUID(), 0, "draft", null);
         var plan = new RunCheckoutPlan(1, run.getId(), "worker", Map.of());
         var settings = mock(AgentWorkspaceSettings.class);
-        when(settings.isRuntimeAgentSettingsJsonEnabled(agent)).thenReturn(true);
-        when(settings.getRuntimeAgentSettingsJson(agent)).thenReturn("{\"model\":\"runtime\"}");
         var projects = mock(ProjectRepository.class);
         when(projects.findById(run.getProjectId())).thenReturn(Optional.of(Project.builder().id(run.getProjectId()).build()));
         var workspace = new DefaultWorkspaceAdapter();
@@ -60,7 +58,8 @@ class OwnedRunWorkspacePreparationTest {
         var json = new ObjectMapper();
         var bootstrap = new RunWorkspaceBootstrap(mock(WorkBranchService.class), settings, fs, workspace,
                 projects, mock(AuditTxService.class), new JsonPayloads(json), json, new RunWorkspacePaths(root::toString, fs),
-                mock(RunRepositoryWorkspaceService.class), mock(RunRepositoryRepository.class), new RepositoryRulesBootstrapSection());
+                mock(RunRepositoryWorkspaceService.class), mock(RunRepositoryRepository.class), new RepositoryRulesBootstrapSection(),
+                selected -> agent.equals(selected) ? "{\"model\":\"runtime\"}" : null);
         var manifest = bootstrap.completeOwnedWorkspace(work, run, plan, List.of());
         Path relative = Path.of("." + agent, "settings.json");
         assertTrue(manifest.fileHashes().containsKey(relative.toString()));

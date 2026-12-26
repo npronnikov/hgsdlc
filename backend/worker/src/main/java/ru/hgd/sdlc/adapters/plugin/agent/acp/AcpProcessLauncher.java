@@ -1,5 +1,8 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentLaunchProfile;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfile;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,6 +48,7 @@ public class AcpProcessLauncher {
     // Run path: same handshake cap as the assistant path (AssistantAcpSessionStore) — a hung agent must not block a run forever.
     private static final Duration DEFAULT_HANDSHAKE_TIMEOUT = Duration.ofSeconds(240);
 
+    private final AgentProfile profile;
     private final AcpProcessSettings settings;
     private final ObjectMapper objectMapper;
     private final WorkerRunProcesses workerProcesses;
@@ -52,8 +56,8 @@ public class AcpProcessLauncher {
 
     @Autowired
     public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
-            ObjectProvider<WorkerRunProcesses> workerProcesses) {
-        this(settings, objectMapper, workerProcesses.getIfAvailable());
+            ObjectProvider<WorkerRunProcesses> workerProcesses, AgentProfile profile) {
+        this(settings, objectMapper, workerProcesses.getIfAvailable(), profile);
     }
 
     public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper) {
@@ -62,6 +66,16 @@ public class AcpProcessLauncher {
 
     public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
             WorkerRunProcesses workerProcesses) {
+        this(settings, objectMapper, workerProcesses, AgentProfileLoader.load(null, "local", false));
+    }
+
+    public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper, AgentProfile profile) {
+        this(settings, objectMapper, (WorkerRunProcesses) null, profile);
+    }
+
+    private AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
+            WorkerRunProcesses workerProcesses, AgentProfile profile) {
+        this.profile = profile;
         this.settings = settings;
         this.objectMapper = objectMapper;
         this.workerProcesses = workerProcesses;
@@ -103,15 +117,19 @@ public class AcpProcessLauncher {
             ProcessBuilder builder = prepareProcess(command, workspaceRoot, contextId);
             String agent = TextUtil.normalize(codingAgent);
             Supplier<Map<String, Object>> sessionMeta = null;
-            if (run) {
+            if (!run) {
+                materializeTransientSettings(agent, workspaceRoot);
+                builder.environment().putAll(environment);
+            }
+            if (run || profile.usesProfile() || "qwen".equals(agent) || "gigacode".equals(agent)) {
                 Map<String, String> overrides = new HashMap<>();
                 sessionMeta = configureRunStorage(builder.environment(), overrides, agent, workspaceRoot.toAbsolutePath().normalize());
                 builder.environment().putAll(overrides);
             } else {
-                builder.environment().putAll(environment);
                 configureTransientStorage(builder.environment(), agent, workspaceRoot);
+                if ("codex".equals(agent)) builder.environment().putAll(codexConfigEnvironment(workspaceRoot));
             }
-            process = spawn(builder, workspaceRoot, contextId);
+            process = launchAgent(builder, command, agent, workspaceRoot, contextId, false);
             // The Process identity supplied by a supervisor is diagnostic.
             startedAt = process.info().startInstant().orElse(null);
             Process startedProcess = process;
@@ -154,6 +172,32 @@ public class AcpProcessLauncher {
         return builder;
     }
 
+    private void materializeTransientSettings(String agent, Path workspace) throws IOException {
+        var settings = profile.settings(agent);
+        if (settings == null) return;
+        var directory = storageDirectory(workspace, "." + agent);
+        var target = directory.resolve("settings.json");
+        if (Files.isSymbolicLink(target)) throw new IOException("Unexpected temporary settings link");
+        Files.writeString(target, settings.toString());
+    }
+
+    private Process launchAgent(ProcessBuilder builder, String command, String agent, Path root,
+            UUID id, boolean diagnostic) throws IOException {
+        var launch = new AgentLaunchProfile(profile, agent, root, objectMapper);
+        try {
+            launch.prepare(builder, command, diagnostic);
+            var process = spawn(builder, root, id);
+            launch.cleanupOnExit(process);
+            return process;
+        } catch (IOException | RuntimeException error) {
+            launch.close();
+            if (profile.usesProfile() && !(error instanceof StartUnconfirmedException)) {
+                throw new AcpRuntimeException("AGENT_PROFILE_INVALID", "Cannot prepare selected agent profile: " + agent);
+            }
+            throw error;
+        }
+    }
+
     private Process spawn(ProcessBuilder builder, Path workspaceRoot, UUID contextId) throws IOException {
         ProcessShells.configureBashEnvironment(builder);
         return workerProcesses == null
@@ -162,14 +206,23 @@ public class AcpProcessLauncher {
                         builder.environment(), 0, null, null, false));
     }
 
-    public StartedAcpProcess startDiagnostic(String command, String codingAgent, Path workspaceRoot)
-            throws IOException {
+    public StartedAcpProcess startDiagnostic(String command, String codingAgent, Path workspaceRoot,
+            Map<String, String> overrides) throws IOException {
         UUID contextId = UUID.randomUUID();
         try (var writer = enterWriter(contextId)) {
             var builder = prepareProcess(workerProcesses == null ? diagnosticJob(command) : command,
                     workspaceRoot, contextId);
-            configureTransientStorage(builder.environment(), TextUtil.normalize(codingAgent), workspaceRoot);
-            var process = spawn(builder, workspaceRoot, contextId);
+            String agent = TextUtil.normalize(codingAgent);
+            builder.environment().putAll(overrides);
+            if ("claude".equals(agent) && !builder.environment().containsKey("CLAUDE_CONFIG_DIR")) {
+                var isolated = storageDirectory(workspaceRoot, ".claude-diagnostic").toString();
+                builder.environment().put("CLAUDE_CONFIG_DIR", isolated);
+                builder.environment().put("CLAUDE_SECURESTORAGE_CONFIG_DIR", isolated);
+            }
+            if ("codex".equals(agent) && !profile.usesProfile()) {
+                configureTransientStorage(builder.environment(), agent, workspaceRoot);
+            }
+            var process = launchAgent(builder, command, agent, workspaceRoot, contextId, true);
             try {
                 var connection = AcpClientSideConnection.forDiagnostics(process, workspaceRoot, objectMapper);
                 return new StartedAcpProcess(command, process, connection);
@@ -209,13 +262,13 @@ public class AcpProcessLauncher {
         Path storage = storageDirectory(root, relative);
         switch (agent) {
             case "codex" -> {
-                linkRunCodexAuth(sourceCodexHome(worker), root, storage.resolve("auth.json"));
+                if (!profile.usesProfile()) linkRunCodexAuth(sourceCodexHome(worker), root, storage.resolve("auth.json"));
                 env.put("CODEX_HOME", storage.toString());
                 env.putAll(codexConfigEnvironment(root));
             }
-            case "qwen", "gigacode" -> configureQwenStorage(env, agent, storage);
+            case "qwen", "gigacode" -> configureQwenStorage(worker, env, agent, storage);
             case "claude" -> {
-                return new ClaudeRunProfile(objectMapper, root).configure(worker, env, storage);
+                return new ClaudeRunProfile(objectMapper, root, profile).configure(worker, env, storage);
             }
         }
         return null;
@@ -223,15 +276,21 @@ public class AcpProcessLauncher {
 
     Map<String, String> modelProbeEnvironment(String agent, Path root) throws IOException {
         if ("codex".equals(agent)) return codexConfigEnvironment(root);
-        if (!"qwen".equals(agent)) return Map.of();
-        Map<String, String> env = new HashMap<>();
-        configureQwenStorage(env, agent, storageDirectory(root, RunWorkspacePaths.AGENT_STORAGE.get(agent)));
-        return env;
+        if (!"qwen".equals(agent) && !"gigacode".equals(agent)) return Map.of();
+        var storage = storageDirectory(root, RunWorkspacePaths.AGENT_STORAGE.get(agent)).toString();
+        return "gigacode".equals(agent) ? Map.of("QWEN_RUNTIME_DIR", storage, "GIGACODE_RUNTIME_DIR", storage)
+                : Map.of("QWEN_RUNTIME_DIR", storage);
     }
 
-    private void configureQwenStorage(Map<String, String> env, String agent, Path storage) throws IOException {
+    private void configureQwenStorage(Map<String, String> worker, Map<String, String> env, String agent, Path storage) throws IOException {
         Path profile = storageDirectory(storage, "profile");
         Files.deleteIfExists(profile.resolve("settings.json"));
+        String personal = "gigacode".equals(agent) ? "GIGACODE_HOME" : "QWEN_HOME";
+        var user = Path.of(worker.getOrDefault("HOME", System.getProperty("user.home")));
+        var original = Path.of(worker.getOrDefault(personal, user.resolve("." + agent).toString()));
+        if (!this.profile.usesProfile() && Files.isDirectory(original) && !original.toRealPath().startsWith(storage.toRealPath())) {
+            profile = original.toRealPath();
+        }
         env.put("QWEN_HOME", profile.toString());
         env.put("QWEN_RUNTIME_DIR", storage.toString());
         if ("gigacode".equals(agent)) {

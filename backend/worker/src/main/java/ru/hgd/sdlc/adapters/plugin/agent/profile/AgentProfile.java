@@ -30,6 +30,16 @@ public final class AgentProfile {
         return section == null || section.settings() == null ? null : section.settings().deepCopy();
     }
 
+    public String apiKey(String agent) {
+        try {
+            var key = Files.readString(authFile(agent)).strip();
+            if (!key.isEmpty() && key.chars().allMatch(ch -> ch > 32 && ch < 127)) return key;
+        } catch (IOException ignored) {
+            // No parser or filesystem details in client responses.
+        }
+        throw new IllegalArgumentException("AGENT_AUTH_UNAVAILABLE: " + agent);
+    }
+
     public Path authFile(String agent) {
         if (!profile) return null;
         var section = agents.get(agent);

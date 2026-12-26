@@ -110,7 +110,7 @@ public class AgentMcpProbe {
                 throw new TimeoutException();
             }
             String command = launchCommand;
-            // These agents read the provider's user settings. Do not start unrelated MCP servers.
+            // Do not start unrelated MCP servers from the agent's user settings.
             if ("qwen".equals(agent) || "gigacode".equals(agent)) {
                 command += " --allowed-mcp-server-names=" + quote(serverName);
             }
@@ -118,12 +118,8 @@ public class AgentMcpProbe {
             if ("gigacode".equals(agent)) {
                 command += " --exclude-tools=tool_search";
             }
-            // Only temporary agent paths are exported. MCP parameters travel in session/new.
-            for (var entry : overrides.entrySet()) {
-                command = "export " + entry.getKey() + "=" + quote(entry.getValue()) + "\n" + command;
-            }
             try {
-                started = launcher.startDiagnostic(command, agent, workspace);
+                started = launcher.startDiagnostic(command, agent, workspace, overrides);
             } catch (StartUnconfirmedException pending) {
                 started = new AcpProcessLauncher.StartedAcpProcess(null, pending.process(), null);
                 throw pending;

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 
 import java.io.IOException;
@@ -37,7 +38,47 @@ class ClaudeRunProfileTest {
     }
 
     private Supplier<Map<String, Object>> configure() throws IOException {
-        return new ClaudeRunProfile(json, run).configure(worker, overrides, profile);
+        var local = AgentProfileLoader.load(null, "local", false);
+        return new ClaudeRunProfile(json, run, local).configure(worker, overrides, profile);
+    }
+
+    @Test
+    void missingClaudeSectionFailsDespiteActiveLocalLogin() throws IOException {
+        Files.writeString(home.resolve(".claude.json"), "{\"primaryApiKey\":\"personal\"}");
+        Files.writeString(user.resolve(".credentials.json"), "{\"claudeAiOauth\":{}}");
+        var yaml = Files.writeString(home.resolve("agents.yaml"), "codex: {}");
+        var selected = AgentProfileLoader.load(yaml.toString(), "profile", false);
+        var config = new ClaudeRunProfile(json, run, selected);
+        var failure = assertThrows(IllegalArgumentException.class, () -> config.configure(worker, overrides, profile));
+        assertEquals("AGENT_AUTH_REQUIRED: claude", failure.getMessage());
+        assertFalse(overrides.containsKey("ANTHROPIC_API_KEY"));
+    }
+
+    @Test
+    void selectedFileOverridesAllPersonalLoginSourcesWithoutPersistingItsValue() throws IOException {
+        Files.writeString(user.resolve(".claude.json"), "{\"primaryApiKey\":\"personal\"}");
+        Files.writeString(user.resolve(".credentials.json"), "{\"claudeAiOauth\":{}}");
+        worker.put("CLAUDE_CONFIG_DIR", user.toString());
+        worker.put("CLAUDE_SECURESTORAGE_CONFIG_DIR", user.toString());
+        worker.put("ANTHROPIC_API_KEY", "worker-key");
+        worker.put("ANTHROPIC_AUTH_TOKEN", "worker-auth");
+        worker.put("CLAUDE_CODE_OAUTH_TOKEN", "worker-oauth");
+        Path key = Files.writeString(home.resolve("chosen"), "fixture-chosen\n");
+        var yaml = Files.writeString(home.resolve("agents.yaml"), "claude: {auth: {type: apiKeyFile, file: chosen}}");
+        var selected = AgentProfileLoader.load(yaml.toString(), "profile", false);
+        var config = new ClaudeRunProfile(json, run, selected);
+        var meta = config.configure(worker, overrides, profile);
+        var effective = new HashMap<>(worker);
+        effective.putAll(overrides);
+        assertEquals("fixture-chosen", effective.get("ANTHROPIC_API_KEY"));
+        assertTrue(effective.getOrDefault("ANTHROPIC_AUTH_TOKEN", "").isBlank());
+        assertTrue(effective.getOrDefault("CLAUDE_CODE_OAUTH_TOKEN", "").isBlank());
+        assertNotEquals(user.toString(), effective.get("CLAUDE_SECURESTORAGE_CONFIG_DIR"));
+        assertFalse(meta.get().toString().contains("fixture-chosen"));
+        assertFalse(Files.exists(profile.resolve(".credentials.json")));
+        assertFalse(Files.exists(profile.resolve(".claude.json")));
+        Files.delete(key);
+        assertThrows(IllegalArgumentException.class, () -> config.configure(worker, new HashMap<>(), profile));
     }
 
     @ParameterizedTest

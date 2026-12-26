@@ -12,6 +12,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import org.springframework.util.FileSystemUtils;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfile;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -455,6 +457,229 @@ class AcpProcessLauncherTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"codex", "claude"})
+    void selectedKeyReachesOnlyTheAgentAfterBashAndDisappearingSourcePreventsRestart(String agent) throws Exception {
+        Path personal = Files.createDirectory(tempDir.resolve("personal"));
+        Files.writeString(personal.resolve("auth.json"), "{\"OPENAI_API_KEY\":\"personal\"}");
+        Files.writeString(personal.resolve(".claude.json"), "{\"primaryApiKey\":\"personal\"}");
+        Files.writeString(personal.resolve(".credentials.json"), "{\"claudeAiOauth\":{}}");
+        Path key = Files.writeString(tempDir.resolve("key"), "fixture-selected\n");
+        Path yaml = Files.writeString(tempDir.resolve("agents.yaml"),
+                agent + ": {auth: {type: apiKeyFile, file: key}}");
+        var profile = AgentProfileLoader.load(yaml.toString(), "profile", false);
+        var env = Map.of("CODEX_HOME", personal.toString(), "CODEX_API_KEY", "worker",
+                "OPENAI_API_KEY", "worker", "CLAUDE_CONFIG_DIR", personal.toString(),
+                "CLAUDE_SECURESTORAGE_CONFIG_DIR", personal.toString(), "ANTHROPIC_API_KEY", "worker",
+                "ANTHROPIC_AUTH_TOKEN", "worker", "CLAUDE_CODE_OAUTH_TOKEN", "worker");
+        String check = "codex".equals(agent) ? """
+                [[ "$CODEX_API_KEY" == fixture-selected && -z "$OPENAI_API_KEY" ]] || exit 11
+                [[ ! -e "$CODEX_HOME/auth.json" ]] || exit 12
+                """ : """
+                [[ "$ANTHROPIC_API_KEY" == fixture-selected ]] || exit 13
+                [[ -z "$ANTHROPIC_AUTH_TOKEN" && -z "$CLAUDE_CODE_OAUTH_TOKEN" ]] || exit 14
+                [[ ! -e "$CLAUDE_SECURESTORAGE_CONFIG_DIR/.credentials.json" ]] || exit 15
+                """;
+        Path cli = fixtureCli("touch started\n" + check);
+        var launcher = peerWithCommands(Map.of(agent, cli.toString()), env, profile);
+        for (String name : List.of("run", "assistant")) {
+            Path root = tempDir.resolve(name);
+            var started = name.equals("run") ? launcher.startRun(agent, root, UUID.randomUUID(), null)
+                    : launcher.startTransient(agent, root, UUID.randomUUID(), Map.of(), Duration.ofSeconds(5));
+            try {
+                Assertions.assertFalse(started.command().contains("fixture-selected"));
+                Assertions.assertTrue(Files.exists(root.resolve("started")));
+                try (var files = Files.walk(root)) {
+                    for (Path file : files.filter(Files::isRegularFile).toList()) {
+                        Assertions.assertFalse(Files.readString(file).contains("fixture-selected"));
+                    }
+                }
+            } finally {
+                launcher.stop(started);
+            }
+        }
+        Files.delete(key);
+        Path failed = tempDir.resolve("retry");
+        var failure = Assertions.assertThrows(AcpRuntimeException.class,
+                () -> launcher.startRun(agent, failed, UUID.randomUUID(), null));
+        Assertions.assertFalse(failure.getMessage().contains("fixture-selected"));
+        Assertions.assertFalse(Files.exists(failed.resolve("started")));
+    }
+
+    @Test
+    void rejectsCommandsThatOverrideTheSelectedCredentialBeforeCliStarts() throws Exception {
+        Files.writeString(tempDir.resolve("key"), "fixture-chosen");
+        var yaml = Files.writeString(tempDir.resolve("profile.yaml"), "claude: {auth: {type: apiKeyFile, file: key}}");
+        var selected = AgentProfileLoader.load(yaml.toString(), "profile", false);
+        var cli = fixtureCli("touch started\n");
+        var launcher = peerWithCommands(Map.of("claude", "export ANTHROPIC_API_KEY=command-marker; " + cli),
+                Map.of(), selected);
+        Path run = tempDir.resolve("rejected");
+        var failure = Assertions.assertThrows(AcpRuntimeException.class,
+                () -> launcher.startRun("claude", run, UUID.randomUUID(), null));
+        Assertions.assertFalse(failure.getMessage().contains("command-marker"));
+        Assertions.assertFalse(Files.exists(run.resolve("started")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode", "codex", "claude"})
+    void everyEntryPointUsesTheSelectedIdentityAndAnIsolatedHistory(String agent) throws Exception {
+        var user = Files.createDirectory(tempDir.resolve("personal"));
+        String runtime = switch (agent) {
+            case "codex" -> "$CODEX_HOME/sessions";
+            case "claude" -> "$CLAUDE_CONFIG_DIR/projects";
+            default -> "$QWEN_RUNTIME_DIR";
+        };
+        var chosen = UUID.randomUUID().toString();
+        var personal = UUID.randomUUID().toString();
+        var source = Files.writeString(tempDir.resolve(agent), chosen);
+        var yaml = new StringBuilder();
+        for (String id : List.of("qwen", "gigacode", "codex", "claude")) {
+            boolean provider = List.of("qwen", "gigacode").contains(id);
+            if (provider) {
+                var file = tempDir.resolve(id);
+                var value = agent.equals(id) ? chosen : UUID.randomUUID().toString();
+                Files.writeString(file, """
+                        {"$version":4,"security":{"auth":{"selectedType":"openai","apiKey":"%s"}}}
+                        """.formatted(value));
+            }
+            yaml.append(id).append(": {auth: {type: ").append(provider ? "settingsFile" : "apiKeyFile")
+                    .append(", file: ").append(id).append("}}\n");
+        }
+        var config = Files.writeString(tempDir.resolve("profile.yaml"), yaml);
+        var worker = Map.of("CODEX_HOME", user.toString(), "QWEN_HOME", user.toString(), "GIGACODE_HOME", user.toString(),
+                "ANTHROPIC_AUTH_TOKEN", personal, "CODEX_API_KEY", personal, "OPENAI_API_KEY", personal,
+                "ANTHROPIC_API_KEY", personal);
+        var check = switch (agent) {
+            case "codex" -> "[[ $CODEX_API_KEY == " + chosen + " && -z $OPENAI_API_KEY ]] || exit 1";
+            case "claude" -> "[[ $ANTHROPIC_API_KEY == " + chosen + " && -z $ANTHROPIC_AUTH_TOKEN ]] || exit 2";
+            default -> "[[ $(<\"$QWEN_HOME/settings.json\") == *" + chosen + "* && -z $OPENAI_API_KEY ]] || exit 3";
+        };
+        var cli = fixtureCli(check + "\nif [[ -d \"" + runtime + "\" ]]; then touch \"" + runtime
+                + "/prior-turn\"; fi\ntouch started\n");
+        var profile = AgentProfileLoader.load(config.toString(), "profile", false);
+        Files.writeString(user.resolve(".bash_profile"),
+                "export CODEX_API_KEY=conflict ANTHROPIC_API_KEY=conflict OPENAI_API_KEY=conflict\n");
+        var launcher = peerWithCommands(Map.of(agent, cli.toString()), worker, profile);
+        Path run = tempDir.resolve("first");
+        var first = launcher.startRun(agent, run, UUID.randomUUID(), null);
+        String session;
+        try {
+            session = first.connection().newSession(run, Duration.ofSeconds(5)).sessionId();
+            Assertions.assertFalse(first.command().contains(chosen));
+            Assertions.assertFalse(first.process().info().commandLine().orElse("").contains(chosen));
+            var other = launcher.startRun(agent, tempDir.resolve("second"), UUID.randomUUID(), null);
+            try {
+                Assertions.assertNotEquals(first.process().pid(), other.process().pid());
+            } finally {
+                launcher.stop(other);
+            }
+        } finally {
+            launcher.stop(first);
+        }
+        var history = switch (agent) {
+            case "codex" -> ".codex-home/sessions";
+            case "claude" -> ".claude-profile/projects";
+            default -> "." + agent + "/runtime";
+        };
+        Assertions.assertTrue(Files.exists(run.resolve(history).resolve("prior-turn")));
+        var resumed = launcher.startRun(agent, run, UUID.randomUUID(), null);
+        try {
+            Assertions.assertEquals(session, resumed.connection().loadSession(run, session, Duration.ofSeconds(5)).sessionId());
+        } finally {
+            launcher.stop(resumed);
+        }
+        var transientRoot = tempDir.resolve("assistant");
+        launcher.stop(launcher.startTransient(agent, transientRoot, UUID.randomUUID(), Map.of(), Duration.ofSeconds(5)));
+        var diagnostic = Files.createDirectory(tempDir.resolve("diagnostic"));
+        var checkProcess = launcher.startDiagnostic(cli.toString(), agent, diagnostic, Map.of());
+        try {
+            checkProcess.connection().initialize(Duration.ofSeconds(5));
+            Assertions.assertTrue(Files.exists(diagnostic.resolve("started")));
+        } finally {
+            launcher.stop(checkProcess);
+        }
+        try (var files = Files.walk(run)) {
+            for (var path : files.filter(Files::isRegularFile).toList()) {
+                Assertions.assertFalse(Files.readString(path).contains(chosen));
+                Assertions.assertFalse(Files.readString(path).contains(personal));
+            }
+        }
+        Files.delete(source);
+        var missing = tempDir.resolve("missing");
+        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.startRun(agent, missing, UUID.randomUUID(), null));
+        for (String entry : List.of("assistant", "models")) {
+            var root = tempDir.resolve(entry + "-missing");
+            var failure = Assertions.assertThrows(AcpRuntimeException.class,
+                    () -> launcher.startTransient(agent, root, UUID.randomUUID(), Map.of(), Duration.ofSeconds(5)));
+            Assertions.assertFalse(failure.getMessage().contains(chosen));
+            Assertions.assertFalse(Files.exists(root.resolve("started")));
+        }
+        var diagnosticRetry = Files.createDirectory(tempDir.resolve("retry-diagnostic"));
+        Assertions.assertThrows(AcpRuntimeException.class,
+                () -> launcher.startDiagnostic(cli.toString(), agent, diagnosticRetry, Map.of()));
+        Assertions.assertFalse(Files.exists(diagnosticRetry.resolve("started")));
+        Assertions.assertFalse(Files.exists(missing.resolve("started")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode", "codex", "claude"})
+    void localIdentitySurvivesOptionalSettingsForEachLaunchPath(String agent) throws Exception {
+        var user = Files.createDirectory(tempDir.resolve("personal"));
+        Files.writeString(user.resolve("auth.json"), "{\"OPENAI_API_KEY\":\"personal\"}");
+        Files.writeString(user.resolve("oauth_creds.json"), "{\"access_token\":\"personal\"}");
+        Files.writeString(user.resolve("settings.json"), "{\"ui\":{\"theme\":\"personal\"}}");
+        var worker = Map.of("CODEX_HOME", user.toString(), "QWEN_HOME", user.toString(),
+                "GIGACODE_HOME", user.toString(), "ANTHROPIC_API_KEY", "personal");
+        var check = switch (agent) {
+            case "codex" -> "[[ $(<\"$CODEX_HOME/auth.json\") == *personal* ]] || exit 7";
+            case "claude" -> "[[ $ANTHROPIC_API_KEY == personal ]] || exit 8";
+            default -> "[[ $(<\"$QWEN_HOME/oauth_creds.json\") == *personal* ]] || exit 9";
+        };
+        var cli = fixtureCli(check + "\n" + """
+                if [[ -e .%s/settings.json ]]; then
+                    [[ $(<.%s/settings.json) == *chosen-model* ]] || exit 10
+                    touch configured
+                fi
+                touch started
+                """.formatted(agent, agent));
+        for (boolean configured : List.of(false, true)) {
+            var yaml = Files.writeString(tempDir.resolve("profile.yaml"), agent + ": {settings: {model: chosen-model}}");
+            var local = AgentProfileLoader.load(configured ? yaml.toString() : null, "local", false);
+            var launcher = peerWithCommands(Map.of(agent, cli.toString()), worker, local);
+            Path run = tempDir.resolve("run-" + configured);
+            if (configured) {
+                var dir = Files.createDirectories(run.resolve("." + agent));
+                Files.writeString(dir.resolve("settings.json"), local.settings(agent).toString());
+            }
+            launcher.stop(launcher.startRun(agent, run, UUID.randomUUID(), null));
+            launcher.stop(launcher.startRun(agent, run, UUID.randomUUID(), null));
+            for (var role : List.of("assistant", "models")) {
+                var root = tempDir.resolve(role + configured);
+                launcher.stop(launcher.startTransient(agent, root, UUID.randomUUID(), Map.of(), Duration.ofSeconds(5)));
+                Assertions.assertEquals(configured, Files.exists(root.resolve("configured")));
+            }
+            var directory = Files.createDirectory(tempDir.resolve("diagnostic-" + configured));
+            var isolated = Files.createDirectory(directory.resolve(".claude-diagnostic"));
+            var diagnostic = launcher.startDiagnostic(cli.toString(), agent, directory,
+                    Map.of("CLAUDE_CONFIG_DIR", isolated.toString()));
+            try {
+                diagnostic.connection().initialize(Duration.ofSeconds(5));
+                Assertions.assertTrue(Files.exists(directory.resolve("started")));
+                Assertions.assertFalse(Files.exists(directory.resolve("." + agent + "/settings.json")));
+            } finally {
+                launcher.stop(diagnostic);
+            }
+        }
+    }
+
+    private Path fixtureCli(String script) throws IOException {
+        var command = AcpShellFixture.command(tempDir.resolve("peer"), "prompt-ok");
+        Path cli = Files.writeString(tempDir.resolve("agent-cli"), "#!/bin/bash\n" + script + command + "\n");
+        Assertions.assertTrue(cli.toFile().setExecutable(true));
+        return cli;
+    }
+
     private AcpProcessLauncher peer(String agent, String setup) throws Exception {
         return peer(agent, setup, Map.of());
     }
@@ -464,11 +689,17 @@ class AcpProcessLauncherTest {
     }
 
     private AcpProcessLauncher peer(Map<String, String> setups, Map<String, String> workerEnv) throws Exception {
-        AcpProcessSettings settings = Mockito.mock(AcpProcessSettings.class);
         String command = AcpShellFixture.command(tempDir.resolve("peer"), "prompt-ok");
-        setups.forEach((agent, setup) -> Mockito.when(settings.getRuntimeAgentLaunchCommand(agent))
-                .thenReturn(setup + "; " + command));
-        var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper()));
+        var commands = new java.util.HashMap<String, String>();
+        setups.forEach((agent, setup) -> commands.put(agent, setup + "; " + command));
+        return peerWithCommands(commands, workerEnv, AgentProfileLoader.load(null, "local", false));
+    }
+
+    private AcpProcessLauncher peerWithCommands(Map<String, String> commands, Map<String, String> workerEnv,
+            AgentProfile profile) {
+        AcpProcessSettings settings = Mockito.mock(AcpProcessSettings.class);
+        commands.forEach((agent, command) -> Mockito.when(settings.getRuntimeAgentLaunchCommand(agent)).thenReturn(command));
+        var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper(), profile));
         Mockito.doAnswer(call -> {
             var builder = (ProcessBuilder) call.callRealMethod();
             builder.environment().keySet().removeIf(key -> key.startsWith("CLAUDE_") || key.startsWith("ANTHROPIC_"));

@@ -8,11 +8,13 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.FileSystemUtils;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
 import ru.hgd.sdlc.adapters.plugin.shared.ExitEvidence;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
@@ -110,29 +112,79 @@ class AcpAgentModelProbeTest {
         }
     }
 
-    @Test
-    void qwenProbeIsolatesWorkerSettingsAndHistoryInTheTemporaryWorkspace() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"qwen,local", "gigacode,local", "qwen,profile", "gigacode,profile"})
+    void probeUsesSelectedProviderAndKeepsRuntimeInTemporaryWorkspace(String agent, String mode) throws Exception {
+        Path personal = Files.createDirectory(tempDir.resolve("worker"));
+        Files.writeString(personal.resolve("settings.json"), provider("personal"));
+        Files.writeString(personal.resolve("oauth_creds.json"), "{\"access_token\":\"personal\"}");
+        for (String id : List.of("qwen", "gigacode")) {
+            Files.writeString(tempDir.resolve(id + ".json"), provider(id + "-selected"));
+        }
+        boolean local = mode.equals("local");
+        Path yaml = Files.writeString(tempDir.resolve("profile.yaml"), """
+                qwen: {auth: {type: settingsFile, file: qwen.json}}
+                gigacode: {auth: {type: settingsFile, file: gigacode.json}}
+                """);
+        var profile = AgentProfileLoader.load(local ? null : yaml.toString(), mode, false);
         var settings = Mockito.mock(AcpProcessSettings.class);
-        Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
-                "[[ . -ef \"$HGSDLC_ACP_WORKSPACE_ROOT\" ]] || exit 1; "
-                        + "printf '%s\\n' \"$HGSDLC_ACP_WORKSPACE_ROOT\" \"$QWEN_HOME\" \"$QWEN_RUNTIME_DIR\" > ../observed; "
-                        + AcpShellFixture.command(tempDir.resolve("peer"), "normal"));
-        var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper()));
+        String prefix = agent.toUpperCase(java.util.Locale.ROOT);
+        String script = """
+                touch ../started
+                [[ . -ef "$HGSDLC_ACP_WORKSPACE_ROOT" ]] || exit 1
+                [[ "$QWEN_HOME" -ef "$%1$s_HOME" && "$QWEN_RUNTIME_DIR" -ef "$%1$s_RUNTIME_DIR" ]] || exit 2
+                printf '%%s\\n' "$HGSDLC_ACP_WORKSPACE_ROOT" "$QWEN_HOME" "$QWEN_RUNTIME_DIR" > ../observed
+                """.formatted(prefix);
+        if (local) {
+            script += """
+                    [[ "$(<"$QWEN_HOME/settings.json")" == *personal* ]] || exit 3
+                    [[ "$(<"$QWEN_HOME/oauth_creds.json")" == *personal* ]] || exit 4
+                    """;
+        } else {
+            script += """
+                    [[ "$(<"$QWEN_HOME/settings.json")" == *%s-selected* ]] || exit 5
+                    [[ ! -e "$QWEN_HOME/oauth_creds.json" && -z "$OPENAI_API_KEY" ]] || exit 6
+                    """.formatted(agent);
+        }
+        Path cli = Files.writeString(tempDir.resolve("agent-cli"), "#!/bin/bash\n" + script
+                + AcpShellFixture.command(tempDir.resolve("peer"), "normal") + "\n");
+        Assertions.assertTrue(cli.toFile().setExecutable(true));
+        Mockito.when(settings.getRuntimeAgentLaunchCommand(agent)).thenReturn(cli.toString());
+        var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper(), profile));
         Mockito.doAnswer(call -> {
             var builder = (ProcessBuilder) call.callRealMethod();
-            builder.environment().put("QWEN_HOME", tempDir.resolve("worker").toString());
+            builder.environment().put("QWEN_HOME", personal.toString());
+            builder.environment().put("GIGACODE_HOME", personal.toString());
+            builder.environment().put("OPENAI_API_KEY", "worker");
             builder.environment().put("QWEN_RUNTIME_DIR", tempDir.resolve("history").toString());
             return builder;
         }).when(launcher).newProcessBuilder(Mockito.anyString());
         var manager = Mockito.mock(AcpProcessManager.class);
-        Mockito.when(manager.acquireTransientSlot()).thenReturn(UUID.randomUUID());
+        Mockito.when(manager.acquireTransientSlot()).thenAnswer(call -> UUID.randomUUID());
         var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(10), null);
-        Assertions.assertEquals("fixture-model", probe.probeModels("qwen").getFirst().modelId());
-        var paths = Files.readAllLines(tempDir.resolve("observed"));
-        Path root = Path.of(paths.getFirst());
-        Assertions.assertEquals(root.resolve(".qwen/runtime/profile"), Path.of(paths.get(1)));
-        Assertions.assertEquals(root.resolve(".qwen/runtime"), Path.of(paths.get(2)));
-        Assertions.assertFalse(Files.exists(root));
+        Path previous = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Assertions.assertEquals("fixture-model", probe.probeModels(agent).getFirst().modelId());
+            var paths = Files.readAllLines(tempDir.resolve("observed"));
+            Path root = Path.of(paths.getFirst());
+            Assertions.assertNotEquals(previous, root);
+            previous = root;
+            Assertions.assertFalse(Path.of(paths.get(1)).startsWith(root));
+            Assertions.assertEquals(root.resolve("." + agent + "/runtime"), Path.of(paths.get(2)));
+            Assertions.assertFalse(Files.exists(root));
+        }
+        if (!local) {
+            Files.delete(tempDir.resolve(agent + ".json"));
+            Files.delete(tempDir.resolve("started"));
+            Assertions.assertThrows(AcpModelProbeException.class, () -> probe.probeModels(agent));
+            Assertions.assertFalse(Files.exists(tempDir.resolve("started")));
+        }
+    }
+
+    private String provider(String marker) {
+        return """
+                {"$version":4,"security":{"auth":{"selectedType":"openai","apiKey":"%s"}}}
+                """.formatted(marker);
     }
 
     @ParameterizedTest

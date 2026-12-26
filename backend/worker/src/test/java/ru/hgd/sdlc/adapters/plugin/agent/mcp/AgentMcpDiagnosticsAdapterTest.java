@@ -11,6 +11,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
@@ -49,6 +50,53 @@ class AgentMcpDiagnosticsAdapterTest {
         var adapter = new AgentMcpDiagnosticsAdapter(agents, () -> temp.resolve("runtime-workspace").toString(),
                 new AcpProcessLauncher(mock(AcpProcessSettings.class), json), probe);
         return adapter.diagnose("example", httpServer(), Map.of(), timeout);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"local", "profile"})
+    void diagnosticPassesCredentialsOnlyThroughTheEnvironmentAndNeverFallsBack(String mode) throws Exception {
+        Path home = Files.createDirectory(temp.resolve("personal"));
+        Files.writeString(home.resolve("auth.json"), "{\"OPENAI_API_KEY\":\"personal\"}");
+        Path key = Files.writeString(temp.resolve("key"), "fixture-chosen");
+        Path yaml = Files.writeString(temp.resolve("profile.yaml"), "codex: {auth: {type: apiKeyFile, file: key}}");
+        boolean local = mode.equals("local");
+        var profile = AgentProfileLoader.load(local ? null : yaml.toString(), mode, false);
+        var launcher = spy(new AcpProcessLauncher(null, json, profile));
+        String script = """
+                #!/bin/bash
+                touch ../started
+                if [[ -f "$CODEX_HOME/auth.json" && "$(<"$CODEX_HOME/auth.json")" == *personal* ]]; then
+                    echo personal > ../source
+                elif [[ "$CODEX_API_KEY" == fixture-chosen && ! -e "$CODEX_HOME/auth.json" ]]; then
+                    echo selected > ../source
+                fi
+                """;
+        var cli = Files.writeString(temp.resolve("codex-acp"), script);
+        assertTrue(cli.toFile().setExecutable(true));
+        var settings = mock(AgentWorkspaceSettings.class);
+        when(settings.getRuntimeCodingAgent()).thenReturn("codex");
+        when(settings.getRuntimeAgentLaunchCommand("codex")).thenReturn(cli.toString());
+        when(probe.diagnose(any())).thenAnswer(call -> {
+            AgentMcpProbe.Request request = call.getArgument(0);
+            var started = request.start(Map.of("CODEX_HOME", home.toString(), "CODEX_API_KEY", "worker"));
+            assertFalse(started.command().contains("fixture-chosen"));
+            assertFalse(started.command().contains("worker"));
+            assertTrue(started.process().waitFor(3, TimeUnit.SECONDS));
+            assertEquals(0, started.process().exitValue());
+            return McpDiagnosticResult.connected();
+        });
+        var adapter = new AgentMcpDiagnosticsAdapter(settings, () -> temp.toString(), launcher, probe);
+        var result = adapter.diagnose("example", httpServer(), Map.of(), Duration.ofSeconds(5));
+        assertTrue(result.success());
+        assertEquals(local ? "personal" : "selected", Files.readString(temp.resolve("source")).trim());
+        if (!local) {
+            Files.delete(key);
+            Files.delete(temp.resolve("started"));
+            var failed = adapter.diagnose("example", httpServer(), Map.of(), Duration.ofSeconds(5));
+            assertFalse(failed.success());
+            assertFalse(json.writeValueAsString(failed).contains("fixture-chosen"));
+            assertFalse(Files.exists(temp.resolve("started")));
+        }
     }
 
     @Test
