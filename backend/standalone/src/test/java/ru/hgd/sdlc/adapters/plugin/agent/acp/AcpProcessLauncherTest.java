@@ -167,6 +167,38 @@ class AcpProcessLauncherTest {
     }
 
     @Test
+    void sequentialLocalRunsUseOnlyTheSelectedAgentSettingsOnTheSameWorker() throws Exception {
+        Path home = Files.createDirectory(tempDir.resolve("worker home"));
+        Path qwen = tempDir.resolve("qwen run");
+        Path codex = tempDir.resolve("codex run");
+        Files.createDirectories(qwen.resolve(".qwen"));
+        Files.createDirectories(codex.resolve(".codex"));
+        Files.writeString(qwen.resolve(".qwen/settings.json"), "{\"model\":\"qwen-marker\"}");
+        Files.writeString(codex.resolve(".codex/settings.json"), "{\"model\":\"codex-marker\"}");
+
+        String checkQwen = """
+                [[ "$QWEN_HOME" -ef .qwen/runtime/profile ]] || exit 11
+                [[ "$QWEN_RUNTIME_DIR" -ef .qwen/runtime ]] || exit 12
+                [[ ! -e "$QWEN_HOME/settings.json" ]] || exit 13
+                [[ "$(<.qwen/settings.json)" == *qwen-marker* ]] || exit 14
+                [[ "$(<.qwen/settings.json)" != *codex-marker* && "$CODEX_CONFIG" != *codex-marker* ]] || exit 15
+                """.strip();
+        String checkCodex = """
+                [[ "$CODEX_HOME" -ef .codex-home ]] || exit 21
+                [[ "$CODEX_CONFIG" == *codex-marker* ]] || exit 22
+                [[ "$CODEX_CONFIG" != *qwen-marker* && ! -e .qwen/settings.json ]] || exit 23
+                """.strip();
+        var worker = Map.of("HOME", home.toString(), "CODEX_HOME", home.resolve(".codex").toString(),
+                "CODEX_CONFIG", "{}");
+        var launcher = peer(Map.of("qwen", checkQwen, "codex", checkCodex), worker);
+        Map<String, String> before = Map.copyOf(System.getenv());
+        launcher.stop(launcher.startRun("qwen", qwen, UUID.randomUUID(), null));
+        Assertions.assertTrue(before.equals(System.getenv()), "Qwen changed the JVM environment");
+        launcher.stop(launcher.startRun("codex", codex, UUID.randomUUID(), null));
+        Assertions.assertTrue(before.equals(System.getenv()), "Codex changed the JVM environment");
+    }
+
+    @Test
     void codexRunAppliesOnlyRuntimeConfigAndKeepsAgentDefaults() throws Exception {
         Path root = tempDir.resolve("run");
         Path project = Files.createDirectories(root.resolve(".codex"));
@@ -428,9 +460,14 @@ class AcpProcessLauncherTest {
     }
 
     private AcpProcessLauncher peer(String agent, String setup, Map<String, String> workerEnv) throws Exception {
+        return peer(Map.of(agent, setup), workerEnv);
+    }
+
+    private AcpProcessLauncher peer(Map<String, String> setups, Map<String, String> workerEnv) throws Exception {
         AcpProcessSettings settings = Mockito.mock(AcpProcessSettings.class);
-        Mockito.when(settings.getRuntimeAgentLaunchCommand(agent))
-                .thenReturn(setup + "; " + AcpShellFixture.command(tempDir.resolve("peer"), "prompt-ok"));
+        String command = AcpShellFixture.command(tempDir.resolve("peer"), "prompt-ok");
+        setups.forEach((agent, setup) -> Mockito.when(settings.getRuntimeAgentLaunchCommand(agent))
+                .thenReturn(setup + "; " + command));
         var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper()));
         Mockito.doAnswer(call -> {
             var builder = (ProcessBuilder) call.callRealMethod();

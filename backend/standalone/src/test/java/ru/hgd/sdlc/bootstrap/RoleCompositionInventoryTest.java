@@ -122,6 +122,7 @@ class RoleCompositionInventoryTest {
                 "jdbc:h2:mem:" + label + ";MODE=PostgreSQL";
         var application = RoleApplication.builder(root, role).profiles("local");
         if (role == ApplicationRole.WORKER) {
+            application.initializers(StandaloneTestEnvironment::configureWorkerProfile);
             // Split Worker on macOS cannot instantiate the Linux supervisor. All other beans remain real.
             application.initializers(context -> context.addBeanFactoryPostProcessor(factory -> {
                 var definition = (AbstractBeanDefinition) factory.getBeanDefinition("workerProcessResources");

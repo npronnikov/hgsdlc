@@ -8,6 +8,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfile;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.LinuxCgroupProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
@@ -37,6 +39,15 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 @Conditional(RuntimeRole.class)
 public class WorkerProcessConfiguration {
     private static final Set<WorkerWorkspaceLease> JVM_LEASES = ConcurrentHashMap.newKeySet();
+
+    @Bean
+    AgentProfile agentProfile(Environment environment) {
+        var role = ApplicationRole.read(environment);
+        String mode = environment.getProperty("HGSDLC_AGENT_AUTH_MODE",
+                role == ApplicationRole.WORKER ? "profile" : "local");
+        String file = environment.getProperty("HGSDLC_AGENT_PROFILE_FILE");
+        return AgentProfileLoader.load(file, mode, role == ApplicationRole.WORKER);
+    }
 
     @Bean
     @DependsOnDatabaseInitialization
