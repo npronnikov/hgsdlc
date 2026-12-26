@@ -1,5 +1,7 @@
 # Изолированный split-стенд D4
 
+При смене имён на существующем стенде выполните [переход на Control Plane](../../docs/user-guide/operations/upgrading.md#смена-имён-в-раздельной-установке) перед применением манифестов.
+
 Стенд рассчитан на контекст `docker-desktop` и namespace `hgsdlc-worker-v2-split-check`. PostgreSQL и workspace используют собственные claims класса `hgsdlc-local-retain`. Класс хранения уже должен существовать. Provisioner должен предоставлять пустой workspace, доступный на запись UID 10001, и PostgreSQL-том, доступный UID 70. `split-workspace` хранит логическую identity тома в `.hgsdlc-volume-id`. Значение для нового одноразового стенда задаёт `workspace-volume-id` в [workloads/kustomization.yaml](workloads/kustomization.yaml). Менять identity уже заполненного тома нельзя.
 
 Каждая реплика worker хранит кэш Maven, npm и Gradle на `split-workspace`. [Кэш зависимостей сборок](../k8s/README.md#кэш-зависимостей-сборок)
@@ -30,9 +32,9 @@ codex:
   auth: {type: apiKeyFile, file: codex-v1}
 ```
 
-Worker читает весь каталог Secret в режиме read-only. API не получает доступ к каталогу. Для запуска нужен образ с установленным мостом выбранного агента. Если мастер открылся с Qwen, нажмите «Проверить агента», закройте сообщение об отсутствующей конфигурации, выберите Codex и повторите проверку. Сохраните модель из списка.
+Worker читает весь каталог Secret в режиме read-only. Control Plane не получает доступ к каталогу. Для запуска нужен образ с установленным мостом выбранного агента. Если мастер открылся с Qwen, нажмите «Проверить агента», закройте сообщение об отсутствующей конфигурации, выберите Codex и повторите проверку. Сохраните модель из списка.
 
-Подготовить новые файлы только для этого стенда. Использовать постоянный ключ шифрования длиной 32 байта в Base64 для его PostgreSQL. `split-agents-v1` читает только worker, а bootstrap-пароль монтируется только в API при отдельном применении `smoke/`.
+Подготовить новые файлы только для этого стенда. Использовать постоянный ключ шифрования длиной 32 байта в Base64 для его PostgreSQL. `split-agents-v1` читает только worker, а bootstrap-пароль монтируется только в Control Plane при отдельном применении `smoke/`.
 
 | Secret | Ключи |
 |---|---|
@@ -43,7 +45,7 @@ Worker читает весь каталог Secret в режиме read-only. AP
 
 ## Одноразовая подготовка пустой PostgreSQL
 
-Сначала поднимите PostgreSQL. В overlay `smoke/` API применяет миграции Liquibase при старте, затем создаёт первого администратора. Worker остаётся в нуле реплик.
+Сначала поднимите PostgreSQL. В overlay `smoke/` Control Plane применяет миграции Liquibase при старте, затем создаёт первого администратора. Worker остаётся в нуле реплик.
 
 ```sh
 ctx=docker-desktop
@@ -61,17 +63,17 @@ kubectl --context "$ctx" -n "$ns" create secret generic split-bootstrap \
 kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/database
 kubectl --context "$ctx" -n "$ns" rollout status sts/split-postgres --timeout=180s
 kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/smoke
-kubectl --context "$ctx" -n "$ns" rollout status deploy/hgsdlc-api --timeout=240s
+kubectl --context "$ctx" -n "$ns" rollout status deploy/hgsdlc-control-plane --timeout=240s
 kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/workloads
-kubectl --context "$ctx" -n "$ns" rollout status deploy/hgsdlc-api --timeout=240s
+kubectl --context "$ctx" -n "$ns" rollout status deploy/hgsdlc-control-plane --timeout=240s
 kubectl --context "$ctx" -n "$ns" rollout status sts/hgsdlc-worker --timeout=240s
 ```
 
-Файлы `db-user`, `db-password` и `admin-user` передаются побайтно. Запишите их без завершающего перевода строки. Применение `workloads/` убирает bootstrap-монтирование из API и запускает worker на подготовленной схеме.
+Файлы `db-user`, `db-password` и `admin-user` передаются побайтно. Запишите их без завершающего перевода строки. Применение `workloads/` убирает bootstrap-монтирование из Control Plane и запускает worker на подготовленной схеме.
 
-Для обновления существующего раздельного стенда используйте overlay на базе `workloads/` с прежними `split-postgres` и `split-workspace` и исходными секретами. Сначала остановите прежние роли и дождитесь выхода писателей. Примените вариант с нулём реплик `hgsdlc-worker`, дождитесь готовности `deployment/hgsdlc-api`, затем примените целевой вариант с worker. [Команды обновления Kubernetes](../k8s/README.md#обновление-существующей-установки) · [Проверка результата перехода](../../docs/user-guide/operations/upgrading.md#проверка-перед-открытием-доступа)
+Для обновления существующего раздельного стенда используйте overlay на базе `workloads/` с прежними `split-postgres` и `split-workspace` и исходными секретами. Сначала остановите прежние роли и дождитесь выхода писателей. Примените вариант с нулём реплик `hgsdlc-worker`, дождитесь готовности `deployment/hgsdlc-control-plane`, затем примените целевой вариант с worker. [Команды обновления Kubernetes](../k8s/README.md#обновление-существующей-установки) · [Проверка результата перехода](../../docs/user-guide/operations/upgrading.md#проверка-перед-открытием-доступа)
 
-При выпуске с новым `run-retention-purge` соблюдайте порядок остановки и запуска ролей из предыдущего абзаца. Сохранённый срок хранения завершённых Run (по умолчанию 120 дней) теперь определяет полное удаление истории и workspace. Миграция добавляет диагностику очереди и исторических записей. Первая автоматическая операция выполняется в плановом окне Scheduler в часовом поясе Control Plane. Проверьте срок и часовой пояс до обновления. Если окно наступит до готовности Worker, созданные задания сохранятся. После запуска Worker с прежними owner, PVC и идентификатором тома подберут свою очередь. Смешанные версии API/Worker в production вне штатного сценария. [Новые правила retention](../../docs/user-guide/operations/upgrading.md#переход-на-полное-удаление-run-по-сроку-хранения)
+При выпуске с новым `run-retention-purge` соблюдайте порядок остановки и запуска ролей из предыдущего абзаца. Сохранённый срок хранения завершённых Run (по умолчанию 120 дней) теперь определяет полное удаление истории и workspace. Миграция добавляет диагностику очереди и исторических записей. Первая автоматическая операция выполняется в плановом окне Scheduler в часовом поясе Control Plane. Проверьте срок и часовой пояс до обновления. Если окно наступит до готовности Worker, созданные задания сохранятся. После запуска Worker с прежними owner, PVC и идентификатором тома подберут свою очередь. Смешанные версии Control Plane и Worker в production вне штатного сценария. [Новые правила retention](../../docs/user-guide/operations/upgrading.md#переход-на-полное-удаление-run-по-сроку-хранения)
 
 ## Ротация профиля и ключа
 
@@ -91,7 +93,7 @@ kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker
 
 ## Публичный frontend
 
-После запуска `workloads/` можно отдельно развернуть frontend. Собрать Kubernetes-образ из той же ревизии и загрузить его на узел Docker Desktop. Nginx запускается с UID 101, профилем `RuntimeDefault` и файловой системой только для чтения. PID и временные файлы хранятся в `emptyDir`. Сервис принимает запросы на порту 80, контейнер слушает 8080, а Nginx проксирует `/api/` на `backend:8080`.
+После запуска `workloads/` можно отдельно развернуть frontend. Собрать Kubernetes-образ из той же ревизии и загрузить его на узел Docker Desktop. Nginx запускается с UID 101, профилем `RuntimeDefault` и файловой системой только для чтения. PID и временные файлы хранятся в `emptyDir`. Сервис принимает запросы на порту 80, контейнер слушает 8080, а Nginx проксирует `/api/` на `control-plane:8080`.
 
 ```sh
 frontend_platform=linux/$(kubectl --context "$ctx" get node desktop-control-plane \
@@ -111,27 +113,27 @@ kubectl --context "$ctx" -n "$ns" port-forward svc/frontend 18081:80
 
 ## Журнал действий
 
-Журнал действий (`docs/user-guide/operations/activity-journal.md`) настроен в манифесте роли API. Роль worker его не пишет: манифест воркера не получает ни одной переменной журнала и прав на схему `audit`. Таблица перечисляет все переменные журнала манифеста [roles/api.yaml](roles/api.yaml), и только их:
+Журнал действий (`docs/user-guide/operations/activity-journal.md`) настроен в манифесте Control Plane. Роль worker его не пишет: манифест воркера не получает ни одной переменной журнала и прав на схему `audit`. Таблица перечисляет все переменные журнала манифеста [roles/control-plane.yaml](roles/control-plane.yaml), и только их:
 
 | Переменная | Где | Значение |
 |---|---|---|
-| `USER_AUDIT_ARCHIVE_DIR` | API, только с компонентом `audit-archive` | `/var/lib/hgsdlc/audit-archive` — архивные пакеты на PVC `audit-archive` (см. ниже); без компонента переменная не задана. Очистку ведёт только роль API |
-| `USER_AUDIT_TRUSTED_PROXIES` | API | ключ `audit-trusted-proxies` configMap `split-runtime`, `optional: true` — адреса или CIDR обратных прокси (ingress-контроллера), чьему `X-Forwarded-For` доверяет журнал; без него в журнал идёт адрес самого прокси. Диапазон у каждого кластера свой, поэтому умолчания нет |
-| `USER_AUDIT_PURGE_WITHOUT_ARCHIVE` | API | ключ `audit-purge-without-archive` configMap `split-runtime`, `optional: true` — `true` разрешает с профилем `prod` удалять истёкшие строки без архивной копии; без него строки остаются, а очистка пишет предупреждение `user_activity_purge_blocked` |
-| `USER_AUDIT_ALLOW_EMPTY_MANDATORY_CATEGORIES` | API | ключ `audit-allow-empty-mandatory-categories` configMap `split-runtime`, `optional: true` — `true` принимает пустой список обязательных категорий; без него экземпляр с таким списком под `prod` не стартует |
-| `USER_AUDIT_DB_URL` | API | ключ `audit-db-url` configMap `split-runtime`, `optional: true`; без него журнал живёт в базе платформы, в схеме `audit` |
-| `USER_AUDIT_DB_USERNAME`, `USER_AUDIT_DB_PASSWORD` | API | ключи `username`, `password` Secret `hgsdlc-audit-postgres`, `optional: true`; пустые учётные данные берутся от базы платформы |
-| `USER_AUDIT_DB_MAINTENANCE_URL` | API | ключ `audit-db-maintenance-url` configMap `split-runtime`, `optional: true` — адрес базы, к которой подключается роль очистки журнала |
-| `USER_AUDIT_DB_MAINTENANCE_USERNAME`, `USER_AUDIT_DB_MAINTENANCE_PASSWORD` | API | ключи `maintenance-username`, `maintenance-password` Secret `hgsdlc-audit-postgres`, `optional: true` — учётная запись роли очистки, которой дано удалять строки журнала (у роли приложения права удалять нет) |
-| `USER_AUDIT_STATE_DIR` | API | `/var/lib/hgsdlc/user-activity-state` — каталог состояния доставки журнала (метка потерянных после сбоя событий) на `emptyDir`, который переживает перезапуск контейнера внутри Pod, но не пересоздание Pod |
+| `USER_AUDIT_ARCHIVE_DIR` | Control Plane, только с компонентом `audit-archive` | `/var/lib/hgsdlc/audit-archive` — архивные пакеты на PVC `audit-archive` (см. ниже); без компонента переменная не задана. Очистку ведёт только Control Plane |
+| `USER_AUDIT_TRUSTED_PROXIES` | Control Plane | ключ `audit-trusted-proxies` configMap `split-runtime`, `optional: true` — адреса или CIDR обратных прокси (ingress-контроллера), чьему `X-Forwarded-For` доверяет журнал; без него в журнал идёт адрес самого прокси. Диапазон у каждого кластера свой, поэтому умолчания нет |
+| `USER_AUDIT_PURGE_WITHOUT_ARCHIVE` | Control Plane | ключ `audit-purge-without-archive` configMap `split-runtime`, `optional: true` — `true` разрешает с профилем `prod` удалять истёкшие строки без архивной копии; без него строки остаются, а очистка пишет предупреждение `user_activity_purge_blocked` |
+| `USER_AUDIT_ALLOW_EMPTY_MANDATORY_CATEGORIES` | Control Plane | ключ `audit-allow-empty-mandatory-categories` configMap `split-runtime`, `optional: true` — `true` принимает пустой список обязательных категорий; без него экземпляр с таким списком под `prod` не стартует |
+| `USER_AUDIT_DB_URL` | Control Plane | ключ `audit-db-url` configMap `split-runtime`, `optional: true`; без него журнал живёт в базе платформы, в схеме `audit` |
+| `USER_AUDIT_DB_USERNAME`, `USER_AUDIT_DB_PASSWORD` | Control Plane | ключи `username`, `password` Secret `hgsdlc-audit-postgres`, `optional: true`; пустые учётные данные берутся от базы платформы |
+| `USER_AUDIT_DB_MAINTENANCE_URL` | Control Plane | ключ `audit-db-maintenance-url` configMap `split-runtime`, `optional: true` — адрес базы, к которой подключается роль очистки журнала |
+| `USER_AUDIT_DB_MAINTENANCE_USERNAME`, `USER_AUDIT_DB_MAINTENANCE_PASSWORD` | Control Plane | ключи `maintenance-username`, `maintenance-password` Secret `hgsdlc-audit-postgres`, `optional: true` — учётная запись роли очистки, которой дано удалять строки журнала (у роли приложения права удалять нет) |
+| `USER_AUDIT_STATE_DIR` | Control Plane | `/var/lib/hgsdlc/user-activity-state` — каталог состояния доставки журнала (метка потерянных после сбоя событий) на `emptyDir`, который переживает перезапуск контейнера внутри Pod, но не пересоздание Pod |
 
 Пределы пула и запросов базы журнала (`USER_AUDIT_DB_POOL_MAX_SIZE`, `USER_AUDIT_DB_CONNECTION_TIMEOUT_MS`, `USER_AUDIT_DB_QUERY_TIMEOUT_MS`, `USER_AUDIT_DB_READ_TIMEOUT_MS`, `USER_AUDIT_DB_MAINTENANCE_TIMEOUT_MS`) и `USER_AUDIT_DB_DRIVER_CLASS_NAME` манифесты не передают: действуют значения приложения по умолчанию.
 
-Роль очистки журнала — необязательная отдельная учётная запись: логин создаёт владелец базы, права ей выдаёт `deploy/sql/audit-schema-grants.sql` (запуск с `-v maintenance_user=<роль очистки>`). Три ключа `audit-db-maintenance-url`, `maintenance-username`, `maintenance-password` задаются вместе. Без них очистка идёт подключением приложения: от владельца базы удаление разрешено, а отдельной роли приложения база его отказывает, и строки остаются. При старте API проверяет права роли очистки и пишет недостающее в журнал приложения (`user_activity_purge_role_not_ready`).
+Роль очистки журнала — необязательная отдельная учётная запись: логин создаёт владелец базы, права ей выдаёт `deploy/sql/audit-schema-grants.sql` (запуск с `-v maintenance_user=<роль очистки>`). Три ключа `audit-db-maintenance-url`, `maintenance-username`, `maintenance-password` задаются вместе. Без них очистка идёт подключением приложения: от владельца базы удаление разрешено, а отдельной роли приложения база его отказывает, и строки остаются. При старте Control Plane проверяет права роли очистки и пишет недостающее в журнал приложения (`user_activity_purge_role_not_ready`).
 
-Очистка строк — задача планировщика Control Plane: её выполняет только роль API, поэтому с профилем `prod` удаление без архива требует либо архива у роли API, либо явного `audit-purge-without-archive=true`. По умолчанию комплект архива у роли API не задаёт, и истёкшие строки остаются (в журнале приложения — `user_activity_purge_blocked` с `reason=no_archive`).
+Очистка строк — задача планировщика Control Plane: её выполняет только Control Plane, поэтому с профилем `prod` удаление без архива требует либо архива у Control Plane, либо явного `audit-purge-without-archive=true`. По умолчанию комплект архива у Control Plane не задаёт, и истёкшие строки остаются (в журнале приложения — `user_activity_purge_blocked` с `reason=no_archive`).
 
-Архив у роли API подключается компонентом [audit-archive](audit-archive/): он создаёт PVC `audit-archive` (класс `hgsdlc-local-retain`, `ReadWriteOnce`, 8Gi — замените класс и размер под кластер в [pvc.yaml](audit-archive/pvc.yaml)), подключает его к Pod API в `/var/lib/hgsdlc/audit-archive`, задаёт `USER_AUDIT_ARCHIVE_DIR` и ставит `replicas: 1` у `hgsdlc-api`: том `ReadWriteOnce` нельзя подключить к двум Pod одновременно. Чтобы включить архив, добавьте в `kustomization.yaml` комплекта строку `components: [audit-archive]` (для комплекта, собирающего роли из `deploy/k8s-split/roles`, — путь к этому каталогу) и примените комплект; без этой строки манифесты ролей не ссылаются на PVC `audit-archive`, и комплект без него стартует как прежде. Два Pod API с одним томом требуют класса хранения с `ReadWriteMany`: в этом случае уберите `replicas: 1` из [api.yaml](audit-archive/api.yaml).
+Архив у Control Plane подключается компонентом [audit-archive](audit-archive/): он создаёт PVC `audit-archive` (класс `hgsdlc-local-retain`, `ReadWriteOnce`, 8Gi — замените класс и размер под кластер в [pvc.yaml](audit-archive/pvc.yaml)), подключает его к Pod Control Plane в `/var/lib/hgsdlc/audit-archive`, задаёт `USER_AUDIT_ARCHIVE_DIR` и ставит `replicas: 1` у `hgsdlc-control-plane`: том `ReadWriteOnce` нельзя подключить к двум Pod одновременно. Чтобы включить архив, добавьте в `kustomization.yaml` комплекта строку `components: [audit-archive]` (для комплекта, собирающего роли из `deploy/k8s-split/roles`, — путь к этому каталогу) и примените комплект; без этой строки манифесты ролей не ссылаются на PVC `audit-archive`, и комплект без него стартует как прежде. Два Pod Control Plane с одним томом требуют класса хранения с `ReadWriteMany`: в этом случае уберите `replicas: 1` из [control-plane.yaml](audit-archive/control-plane.yaml).
 
 Пакет архива — записи контракта событий; опись рядом (формат `sha256sum`) несёт сумму SHA-256 содержимого, и та же сумма названа в событии `journal.archived`. Каталог, который есть, но не принимает запись, архивом не считается: `audit.policy.applied` называет `archive_enabled: false` с `archive_unavailable_reason`, а очистка под `prod` блокируется с `reason=archive_unavailable`.
 
@@ -142,7 +144,7 @@ kubectl --context "$ctx" -n "$ns" port-forward svc/frontend 18081:80
 ```sh
 kubectl kustomize deploy/k8s-split
 kubectl --context "$ctx" -n "$ns" get deploy,sts,pod,svc,endpointslice,pvc
-kubectl --context "$ctx" -n "$ns" port-forward svc/backend 18080:8080
+kubectl --context "$ctx" -n "$ns" port-forward svc/control-plane 18080:8080
 ```
 
 Публичные маршруты можно проверить в другом терминале при активном port-forward.
@@ -152,7 +154,7 @@ curl --fail http://127.0.0.1:18080/actuator/health/readiness
 curl --fail http://127.0.0.1:18080/api/auth/config
 ```
 
-API доступен через `backend:8080`. Worker рекламирует `http://hgsdlc-worker-0.hgsdlc-workers.hgsdlc-worker-v2-split-check.svc.cluster.local:8080`. Headless Service публикует адрес и в `STARTING` или `DRAINING`. Готовность подтверждается worker readiness и записью текущего поколения в PostgreSQL. Публичный доступ к API для smoke получается через port-forward сервиса `backend`.
+HTTP API доступен через `control-plane:8080`. Worker рекламирует `http://hgsdlc-worker-0.hgsdlc-workers.hgsdlc-worker-v2-split-check.svc.cluster.local:8080`. Headless Service публикует адрес и в `STARTING` или `DRAINING`. Готовность подтверждается worker readiness и записью текущего поколения в PostgreSQL. Публичный доступ к API для smoke получается через port-forward сервиса `control-plane`.
 
 Перед выводом реплики платформенный оператор получает `worker_id` и `incarnation_id` из `GET /api/runtime/server-state/workers` и передаёт их в JSON запроса `POST /api/runtime/server-state/workers/drain`. Успешный запрос и его повтор возвращают 204 для того же поколения. Запрос устаревшего поколения отклоняется. В состоянии `DRAINING` worker продолжает heartbeat и обслуживание закреплённой работы, а новые назначения обходят эту реплику.
 
@@ -163,4 +165,4 @@ API доступен через `backend:8080`. Worker рекламирует `h
 Аварийный сценарий S8 требует отдельного доверенного источника доказательств, который привяжет `worker_id`, incarnation и том к точному контейнеру и подтвердит уход прежних писателей. Базовые манифесты не подключают источник. После аварии незакрытое поколение оставляет worker в `STARTING`. Реальный Qwen, F2, публикация подтверждений и приёмка S8 проверяются отдельно.
 
 
-Системные поручения Scheduler передаются API в адресную реплику Worker по приватному порту 8081 (имя порта `scheduler` в headless Service). NetworkPolicy допускает этот порт только для Pod API в том же namespace. Ingress и frontend/Nginx проксируют публичные API-маршруты; в split Compose порт 8081 доступен в сети контейнеров без публикации на хосте. Запрос дополнительно подписывается HMAC для версии протокола, invocation ID, пути и конкретного поколения Worker, используя ключ транспорта `hgsdlc.scheduler.transport-key` (Base64 32 байта), по умолчанию отдельный производный ключ от общей настройки шифрования HGSDLC. При задании отдельного ключа он должен совпадать у API и Worker. Публичный порт Worker 8080 запрещает все маршруты `/internal/scheduler/**`. В standalone действует локальный Java-адаптер.
+Control Plane передаёт системные поручения Scheduler нужной реплике Worker по приватному порту 8081 (имя порта `scheduler` в headless Service). NetworkPolicy допускает этот порт только для Pod Control Plane в том же namespace. Ingress и frontend/Nginx проксируют публичные API-маршруты; в split Compose порт 8081 доступен в сети контейнеров без публикации на хосте. Запрос дополнительно подписывается HMAC для версии протокола, invocation ID, пути и конкретного поколения Worker, используя ключ транспорта `hgsdlc.scheduler.transport-key` (Base64 32 байта), по умолчанию отдельный производный ключ от общей настройки шифрования HGSDLC. При задании отдельного ключа он должен совпадать у Control Plane и Worker. Публичный порт Worker 8080 запрещает все маршруты `/internal/scheduler/**`. В standalone действует локальный Java-адаптер.

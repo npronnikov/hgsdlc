@@ -1,12 +1,12 @@
-# Необязательный компонент: архив журнала действий для роли API (см. k8s-split/README.md, «Журнал действий»).
+# Необязательный компонент: архив журнала действий для Control Plane (см. k8s-split/README.md, «Журнал действий»).
 # Подключается строкой `components: [audit-archive]` (или путём к этому каталогу) в kustomization комплекта;
-# без него роль API стартует как прежде — без архива.
+# без него Control Plane стартует как прежде — без архива.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 resources:
   - pvc.yaml
 patches:
-  - path: api.yaml
+  - path: control-plane.yaml
     target:
       kind: Deployment
-      name: hgsdlc-api
+      name: hgsdlc-control-plane

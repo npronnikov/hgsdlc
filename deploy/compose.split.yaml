@@ -15,7 +15,7 @@ x-backend-environment: &backend-environment
   HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS: ${HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS:-3}
   HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY: ${HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY:-10s}
 
-# Журнал действий — только сервис backend (роль API): воркер не получает модулей журнала,
+# Журнал действий — только сервис control-plane (роль api): воркер не получает модулей журнала,
 # его переменных и подключений к базе журнала. Переменные и дефолты — те же, что в сервисе
 # backend комплекта compose.prod.yml и в обоих файлах .env: изменяйте набор во всех местах сразу.
 x-journal-environment: &journal-environment
@@ -89,7 +89,7 @@ x-worker: &worker
         - "X-HGSDLC-Worker-Protocol-Version: 1"
         - http://127.0.0.1:8080/internal/worker/control/drain
   depends_on:
-    backend:
+    control-plane:
       condition: service_healthy
     workspace-init:
       condition: service_completed_successfully
@@ -137,7 +137,7 @@ services:
       retries: 10
       start_period: 20s
 
-  backend:
+  control-plane:
     image: hgsdlc/control-plane:${HGSDLC_IMAGE_TAG:?Set the shared image tag}
     build:
       context: ..
@@ -187,13 +187,13 @@ services:
       target: runtime
     restart: unless-stopped
     depends_on:
-      backend:
+      control-plane:
         condition: service_healthy
-    # frontend ходит только к backend, поэтому состоит только в сети ingress: адрес соединения,
-    # который видит backend, всегда из доверенной подсети
+    # frontend ходит только к control-plane, поэтому состоит только в сети ingress: адрес соединения,
+    # который видит control-plane, всегда из доверенной подсети
     networks:
       ingress:
-        # фиксированный адрес: журналу backend доверяет X-Forwarded-For только с него
+        # фиксированный адрес: журналу control-plane доверяет X-Forwarded-For только с него
         ipv4_address: ${AUDIT_PROXY_ADDRESS:-10.253.254.3}
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
@@ -284,7 +284,7 @@ volumes:
   audit_archive:
   user_activity_state:
 
-# Сеть между frontend (nginx) и backend. Подсеть и адрес frontend заданы явно, поэтому они
+# Сеть между frontend (nginx) и control-plane. Подсеть и адрес frontend заданы явно, поэтому они
 # не меняются при пересоздании сети, и журнал доверяет X-Forwarded-For только этому адресу.
 # Подсеть не должна совпадать с сетями узла: другая задаётся переменными AUDIT_PROXY_SUBNET
 # и AUDIT_PROXY_ADDRESS вместе (.env.split) — адрес должен лежать в подсети.

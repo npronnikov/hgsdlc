@@ -1,6 +1,6 @@
 # Установка через Docker Compose
 
-На одной Linux VM можно запустить standalone с frontend или раздельный набор с двумя API и двумя worker. Поставка использует PostgreSQL 16.
+На одной Linux VM можно запустить standalone с frontend или раздельный набор с двумя репликами Control Plane и двумя worker. Поставка использует PostgreSQL 16.
 
 Образы `runtime` и `worker-runtime` включают Qwen Code 0.20.1, JDK 21, Maven 3.9.11, Gradle 8.8, Node.js, npm, npx и Git. Агенты могут собирать и тестировать проекты в своих рабочих каталогах. В проектах с `./mvnw` или `./gradlew` используйте версию сборщика из wrapper. Для Qwen подготовьте служебный `settings.json`. Образ `hgsdlc/control-plane` (Docker target `control-plane-runtime`) обслуживает HTTP и работает без Qwen и workspace.
 
@@ -13,7 +13,7 @@
 - [Первый запуск](#первый-запуск)
 - [Проверка](#проверка)
 - [Остановка](#остановка)
-- [Раздельный запуск двух API и двух worker](#раздельный-запуск-двух-api-и-двух-worker)
+- [Раздельный запуск двух реплик Control Plane и двух worker](#раздельный-запуск-двух-реплик-control-plane-и-двух-worker)
 
 ## Подготовка VM
 
@@ -302,55 +302,55 @@ docker compose --env-file .env.prod -f compose.prod.yml down
 
 Не добавляйте `-v`, если требуется сохранить базу. Обновление, rollback и backup описаны в [эксплуатационном руководстве](../operations/README.md).
 
-## Раздельный запуск двух API и двух worker
+## Раздельный запуск двух реплик Control Plane и двух worker
 
-В этом варианте отдельный frontend направляет запросы в сервис `backend` с двумя API. Два worker используют одну PostgreSQL и общий workspace с отдельными каталогами сессий Qwen. Для штатного drain нужен Docker Compose с поддержкой `pre_stop`. [Lifecycle hooks в Docker Compose](https://docs.docker.com/compose/how-tos/lifecycle/)
+Сервис `control-plane` запускает две реплики Control Plane с ролью `api`. Frontend проксирует запросы `/api/` на `control-plane:8080`. Два воркера используют одну PostgreSQL и общий workspace с отдельными каталогами сессий Qwen. Для штатного drain нужен Docker Compose с поддержкой `pre_stop`. [Lifecycle hooks в Docker Compose](https://docs.docker.com/compose/how-tos/lifecycle/)
 
 В чистом checkout скопируйте `deploy/.env.split.example` в отдельный файл вне репозитория и укажите абсолютный путь к нему в `compose_env_file`. В этом файле задайте `HGSDLC_BUILD_COMMIT` и `HGSDLC_IMAGE_TAG` равными результату `git rev-parse HEAD`. Заполните настройки PostgreSQL, постоянный ключ `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`, постоянный UUID `HGSDLC_WORKER_WORKSPACE_VOLUME_ID` и `QWEN_SETTINGS_FILE`. Используйте служебный Qwen-профиль, читаемый UID `10001`.
 
-В split и standalone интерфейс и preflight читают один каталог моделей из PostgreSQL. Воркеры, запускающие одного агента, должны получать одинаковый список моделей. После настройки команды в Runtime нажмите «Проверить агента». При обновлении существующей установки согласованно переключите API и воркеры на новую версию. Каталог заполнится при следующей проверке или запросе списка.
+В split и standalone интерфейс и preflight читают один каталог моделей из PostgreSQL. Воркеры, запускающие одного агента, должны получать одинаковый список моделей. После настройки команды в Runtime нажмите «Проверить агента». При обновлении существующей установки согласованно переключите Control Plane и воркеры на новую версию. Каталог заполнится при следующей проверке или запросе списка.
 
 Из корня репозитория выполните проверку, затем соберите теги набора. Проверка образов извлекает фактические JAR, записывает их SHA-256 и сверяет версии сборки и Qwen.
 
 ```bash
 bash deploy/tests/verify-backend-images.sh
 docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml config --quiet
-docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml build backend worker-1 frontend
+docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml build control-plane worker-1 frontend
 ```
 
-Для первой установки подготовьте имя администратора и одноразовый файл пароля, как в [первом запуске](#первый-запуск), и укажите их в `INITIAL_ADMIN_USERNAME` и `INITIAL_ADMIN_PASSWORD_FILE`. На новой БД запустите PostgreSQL, один API с bootstrap-секретом и frontend.
+Для первой установки подготовьте имя администратора и одноразовый файл пароля, как в [первом запуске](#первый-запуск), и укажите их в `INITIAL_ADMIN_USERNAME` и `INITIAL_ADMIN_PASSWORD_FILE`. На новой БД запустите PostgreSQL, одну реплику Control Plane с bootstrap-секретом и frontend.
 
 ```bash
-docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml -f deploy/compose.bootstrap.yml \
-  up -d --wait --no-build --scale backend=1 postgres backend frontend
+docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml -f deploy/compose.split.bootstrap.yml \
+  up -d --wait --no-build --scale control-plane=1 postgres control-plane frontend
 ```
 
-Войдите через frontend на порту `FRONTEND_PORT` (по умолчанию `8080`). Затем примените штатный набор. Он снимает bootstrap-монтаж и запускает обе реплики API и оба worker.
+Войдите через frontend на порту `FRONTEND_PORT` (по умолчанию `8080`). Затем примените штатный набор. Он снимает bootstrap-монтаж и запускает обе реплики Control Plane и оба воркера.
 
 ```bash
 docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml up -d --wait --no-build
 docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml ps --filter status=running
 ```
 
-Проверьте шесть работающих контейнеров и две записи `READY` с разными адресами в `run_workers`. После пересоздания API удалите файл одноразового пароля. Для каждого Run воркер задаёт Qwen каталог `.qwen/runtime` внутри рабочего каталога запуска. При замене контейнера сохраните том и абсолютный путь к рабочему каталогу. [Файлы сессий агентов](coding-agents.md#файлы-сессий-агента)
+Проверьте шесть работающих контейнеров и две записи `READY` с разными адресами в `run_workers`. После пересоздания Control Plane удалите файл одноразового пароля. Для каждого Run воркер задаёт Qwen каталог `.qwen/runtime` внутри рабочего каталога запуска. При замене контейнера сохраните том и абсолютный путь к рабочему каталогу. [Файлы сессий агентов](coding-agents.md#файлы-сессий-агента)
 
 Профиль Compose задаёт `-Xmx2g` для JVM каждого worker. Для своего стенда укажите `HGSDLC_WORKER_JAVA_OPTS` в env-файле. Для пересборки только образа worker с той же ревизией приложения можно задать отдельный `HGSDLC_WORKER_IMAGE_TAG`. Лимиты ACP, Assistant и бенчмарков задаются в разделе «Лимиты на один воркер». JVM сборок и тестов используют память отдельно от heap приложения.
 
-Перед переносом пары в Kubernetes запишите SHA-256 JAR из запущенных контейнеров и OCI revision обоих образов. В Kubernetes используйте эти же теги API и worker.
+Перед переносом пары в Kubernetes запишите SHA-256 JAR из запущенных контейнеров и OCI revision обоих образов. В Kubernetes используйте эти же теги Control Plane и worker.
 
 ### Обновление раздельной установки
 
-Сначала используйте Compose-файл и env-файл текущей установки. Для раздельной поставки остановите worker, затем API и frontend. Для прежней standalone-поставки остановите её backend и frontend. Подтвердите выход писателей и сохраните PostgreSQL, workspace, идентификаторы томов и воркеров и исходный ключ шифрования. [Порядок перехода](../operations/upgrading.md#переход-на-кластерную-конфигурацию)
+При смене имени сервиса выполните [переход на Control Plane](../operations/upgrading.md#смена-имён-в-раздельной-установке). Сначала используйте Compose-файл и env-файл текущей установки. Для раздельной поставки остановите worker, затем Control Plane и frontend. Для прежней standalone-поставки остановите её backend и frontend. Подтвердите выход писателей и сохраните PostgreSQL, workspace, идентификаторы томов и воркеров и исходный ключ шифрования. [Порядок перехода](../operations/upgrading.md#переход-на-кластерную-конфигурацию)
 
-Подготовьте целевой Compose-проект с существующей PostgreSQL и нужным workspace. Если меняете топологию, проверьте фактические тома и подключение к БД. Compose может создать отдельный том при смене имени проекта. Укажите новые теги согласованного комплекта и запустите PostgreSQL и одну реплику API без bootstrap-монтажа.
+Подготовьте целевой Compose-проект с существующей PostgreSQL и нужным workspace. Если меняете топологию, проверьте фактические тома и подключение к БД. Compose может создать отдельный том при смене имени проекта. Укажите новые теги согласованного комплекта и запустите PostgreSQL и одну реплику Control Plane без bootstrap-монтажа.
 
 ```bash
 docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml \
-  up -d --wait --no-build --scale backend=1 postgres backend
+  up -d --wait --no-build --scale control-plane=1 postgres control-plane
 docker compose --env-file "$compose_env_file" -f deploy/compose.split.yaml \
   up -d --wait --no-build
 ```
 
-Первая команда дожидается готовности API после миграций PostgreSQL. Вторая запускает полный набор. Проверьте готовность воркеров, пустую историю Run при первом переходе, проекты и приостановленные расписания. [Проверка результата и граница отката](../operations/upgrading.md)
+Первая команда дожидается готовности Control Plane после миграций PostgreSQL. Вторая запускает полный набор. Проверьте готовность воркеров, пустую историю Run при первом переходе, проекты и приостановленные расписания. [Проверка результата и граница отката](../operations/upgrading.md)
 
 [Назад: локальная установка](local-installation.md) · [Далее: первичная настройка](first-run.md)

@@ -8,7 +8,7 @@ resources:
   - ../k8s-split/roles
   - ../k8s-split/frontend
 patches:
-  - path: stand-api.yaml
+  - path: stand-control-plane.yaml
   - path: stand-worker.yaml
 configMapGenerator:
   - name: split-runtime

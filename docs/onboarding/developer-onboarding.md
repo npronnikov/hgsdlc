@@ -793,7 +793,7 @@ flowchart LR
     agent --> mcp["MCP-серверы"]
 ```
 
-В раздельном развёртывании API и worker — разные процессы с общей PostgreSQL. В `standalone` они используют те же backend-модули в одной JVM. [Запуск из исходников](../user-guide/getting-started/local-installation.md) · [Раздельное развёртывание](../user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-api-и-двух-worker)
+В раздельном развёртывании Control Plane и worker — разные процессы с общей PostgreSQL. В `standalone` они используют те же backend-модули в одной JVM. [Запуск из исходников](../user-guide/getting-started/local-installation.md) · [Раздельное развёртывание](../user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-реплик-control-plane-и-двух-worker)
 
 ### Уровень 3 — Component: Runtime
 

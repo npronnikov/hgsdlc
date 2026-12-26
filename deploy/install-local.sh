@@ -261,7 +261,7 @@ install_kubernetes() {
     apply_kubernetes deploy/k8s-bootstrap
   fi
   app_kube rollout status deployment/frontend --timeout=180s
-  app_kube rollout status deployment/hgsdlc-api --timeout=240s
+  app_kube rollout status deployment/hgsdlc-control-plane --timeout=240s
   bash deploy/k8s/provision-worker-postgres.sh "$context" hgsdlc "$state_dir/worker-db.password"
   forward_frontend
   wait_for_frontend
@@ -271,7 +271,7 @@ install_kubernetes() {
   else
     apply_kubernetes deploy/k8s
   fi
-  app_kube rollout status deployment/hgsdlc-api --timeout=240s
+  app_kube rollout status deployment/hgsdlc-control-plane --timeout=240s
   if [[ ! -f "$state_dir/bootstrap-complete" ]]; then
     app_kube delete secret hgsdlc-initial-admin
     touch "$state_dir/bootstrap-complete"
@@ -286,8 +286,8 @@ install_compose() {
   if [[ ! -f "$state_dir/bootstrap-complete" ]]; then
     cp -- "$state_dir/$admin_user.password" "$session_dir/bootstrap-password"
     chmod 444 "$session_dir/bootstrap-password"
-    compose -f deploy/compose.bootstrap.yml up -d --wait --wait-timeout 240 --no-build \
-      --scale backend=1 postgres backend frontend
+    compose -f deploy/compose.split.bootstrap.yml up -d --wait --wait-timeout 240 --no-build \
+      --scale control-plane=1 postgres control-plane frontend
     wait_for_frontend
     login "$admin_user" "$session_dir/admin-header"
   fi
@@ -318,7 +318,7 @@ verify_installation() {
 prepare_config
 if [[ "$skip_build" == false ]]; then
   build_start=$SECONDS
-  services=(backend worker-1)
+  services=(control-plane worker-1)
   if [[ "$mode" == compose ]]; then
     services+=(frontend)
   else

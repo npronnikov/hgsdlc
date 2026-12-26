@@ -255,11 +255,11 @@ spec:
     - ports:
         - protocol: TCP
           port: 8080
-    # System scheduling transport is available solely from API Pods in this namespace.
+    # System scheduling transport is available solely from Control Plane Pods in this namespace.
     - from:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: hgsdlc-api
+              app.kubernetes.io/name: hgsdlc-control-plane
       ports:
         - protocol: TCP
           port: 8081
