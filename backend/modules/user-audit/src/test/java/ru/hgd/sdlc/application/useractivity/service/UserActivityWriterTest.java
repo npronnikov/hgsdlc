@@ -844,7 +844,9 @@ class UserActivityWriterTest {
         // раздача итогов при старте не ждёт хранилища
         assertThat(System.nanoTime() - started).isLessThan(TimeUnit.SECONDS.toNanos(2));
         assertThat(reports).containsExactly(saved);
-        assertThat(carrying.pendingCount()).isEqualTo(1);
+        // событие итога ждёт хранилища, но нить писателя может держать его в попытке записи: счётчик ждущих
+        // на это время меньше — ждём, а не читаем сразу после старта
+        awaitCondition(() -> carrying.pendingCount() == 1);
         assertThat(markerProperty(dir, "node-f", "reports")).contains("\"reason\":\"shutdown\"");
         // отказ принимает нить писателя: она же называет метке число ждущих
         awaitCondition(() -> markerContent(dir, "node-f").contains("pending=1"));
