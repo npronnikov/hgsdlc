@@ -21,13 +21,22 @@ docker build --target worker-runtime -f deploy/backend.Dockerfile \
 
 Для приёмки подставить неизменяемые теги из одной ревизии через `images` в overlay. Сверить ID образов и SHA-256 JAR из Pod с проверенной парой перед повторным использованием в D5.
 
-Подготовить новые файлы только для этого стенда. Использовать постоянный ключ шифрования длиной 32 байта в Base64 для его PostgreSQL. `split-qwen` читает только worker, а bootstrap-пароль монтируется только в API при отдельном применении `smoke/`.
+Укажите в `AGENT_DIR` отдельный закрытый каталог вне Git. Сохраните в нём два обычных файла на одном уровне. Для Codex достаточно `profile.yaml` и `codex-v1` с ключом, полученным из хранилища секретов. Содержимое `profile.yaml`
+
+```yaml
+codex:
+  auth: {type: apiKeyFile, file: codex-v1}
+```
+
+Worker читает весь каталог Secret в режиме read-only. API не получает доступ к каталогу. Для запуска нужен образ с установленным мостом выбранного агента. Если мастер открылся с Qwen, нажмите «Проверить агента», закройте сообщение об отсутствующей конфигурации, выберите Codex и повторите проверку. Сохраните модель из списка.
+
+Подготовить новые файлы только для этого стенда. Использовать постоянный ключ шифрования длиной 32 байта в Base64 для его PostgreSQL. `split-agents-v1` читает только worker, а bootstrap-пароль монтируется только в API при отдельном применении `smoke/`.
 
 | Secret | Ключи |
 |---|---|
 | `split-postgres` | `username`, `password` |
 | `split-secret-store` | `encryption-key` |
-| `split-qwen` | `settings.json` для стендовой учётной записи Qwen |
+| `split-agents-v1` | Каталог агента с `profile.yaml` и файлами авторизации |
 | `split-bootstrap` | `username`, `password` первоначального администратора, только для `smoke/` |
 
 ## Одноразовая подготовка пустой PostgreSQL
@@ -43,8 +52,8 @@ kubectl --context "$ctx" -n "$ns" create secret generic split-postgres \
   --from-file=username="$D4_SECRETS_DIR/db-user" --from-file=password="$D4_SECRETS_DIR/db-password"
 kubectl --context "$ctx" -n "$ns" create secret generic split-secret-store \
   --from-file=encryption-key="$D4_SECRETS_DIR/encryption-key"
-kubectl --context "$ctx" -n "$ns" create secret generic split-qwen \
-  --from-file=settings.json="$D4_SECRETS_DIR/qwen-settings.json"
+kubectl --context "$ctx" -n "$ns" create secret generic split-agents-v1 --from-file="$AGENT_DIR" --dry-run=client -o json |
+  jq '.immutable = true' | kubectl --context "$ctx" -n "$ns" create -f -
 kubectl --context "$ctx" -n "$ns" create secret generic split-bootstrap \
   --from-file=username="$D4_SECRETS_DIR/admin-user" --from-file=password="$D4_SECRETS_DIR/admin-password"
 kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/database
@@ -61,6 +70,22 @@ kubectl --context "$ctx" -n "$ns" rollout status sts/hgsdlc-worker --timeout=240
 Для обновления существующего раздельного стенда используйте overlay на базе `workloads/` с прежними `split-postgres` и `split-workspace` и исходными секретами. Сначала остановите прежние роли и дождитесь выхода писателей. Примените вариант с нулём реплик `hgsdlc-worker`, дождитесь готовности `deployment/hgsdlc-api`, затем примените целевой вариант с worker. [Команды обновления Kubernetes](../k8s/README.md#обновление-существующей-установки) · [Проверка результата перехода](../../docs/user-guide/operations/upgrading.md#проверка-перед-открытием-доступа)
 
 При выпуске с новым `run-retention-purge` соблюдайте порядок остановки и запуска ролей из предыдущего абзаца. Сохранённый срок хранения завершённых Run (по умолчанию 120 дней) теперь определяет полное удаление истории и workspace. Миграция добавляет диагностику очереди и исторических записей. Первая автоматическая операция выполняется в плановом окне Scheduler в часовом поясе Control Plane. Проверьте срок и часовой пояс до обновления. Если окно наступит до готовности Worker, созданные задания сохранятся. После запуска Worker с прежними owner, PVC и идентификатором тома подберут свою очередь. Смешанные версии API/Worker в production вне штатного сценария. [Новые правила retention](../../docs/user-guide/operations/upgrading.md#переход-на-полное-удаление-run-по-сроку-хранения)
+
+## Ротация профиля и ключа
+
+1. Создайте новый закрытый каталог `AGENT_DIR_V2`. Поместите туда все файлы нового профиля. Назовите файл нового ключа `codex-v2` и укажите `file: codex-v2` в YAML. Сохраните прежний Secret и действующий ключ для отката.
+2. Создайте неизменяемый Secret с новым именем. В [шаблоне worker](roles/worker.yaml) замените `volumes[].secret.secretName` для `agent-profile` с `split-agents-v1` на `split-agents-v2`. Примените изменённый манифест через свой overlay.
+
+```bash
+kubectl --context "$ctx" -n "$ns" create secret generic split-agents-v2 --from-file="$AGENT_DIR_V2" --dry-run=client -o json |
+  jq '.immutable = true' | kubectl --context "$ctx" -n "$ns" create -f -
+kubectl --context "$ctx" -n "$ns" apply -k "$overlay"
+kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker
+```
+
+3. Дождитесь READY всех worker и нажмите «Проверить агента» в Runtime. Общий список моделей обновляется после проверки. Запустите новый Run и проверьте источник входа по журналу поставщика без значений ключей.
+4. Если проверка не прошла, верните `split-agents-v1` в шаблон, примените overlay и дождитесь rollout. Если неготовый Pod блокирует откат StatefulSet, после возврата шаблона пересоздайте этот Pod. Проверьте агента повторно.
+5. После успешной проверки новой версии отзовите прежний ключ у провайдера и удалите `split-agents-v1` из namespace.
 
 ## Публичный frontend
 

@@ -48,28 +48,55 @@ kubectl --context "$ctx" -n "$ns" create configmap hgsdlc-worker-volume \
   --from-literal=workspace-volume-id="$WORKSPACE_VOLUME_ID"
 ```
 
-Подготовьте файлы секретов вне репозитория. Сохраните ключ шифрования вместе с базой PostgreSQL. `hgsdlc-qwen` монтируется в worker, а bootstrap-секрет — в API при первом запуске.
+Укажите в `AGENT_DIR` отдельный закрытый каталог вне Git. Сохраните в нём два обычных файла на одном уровне. Для Codex достаточно `profile.yaml` и `codex-v1` с ключом, полученным из хранилища секретов. Содержимое `profile.yaml`
+
+```yaml
+codex:
+  auth: {type: apiKeyFile, file: codex-v1}
+```
+
+Worker читает весь каталог Secret в режиме read-only. API не получает доступ к каталогу. Для запуска нужен образ с установленным мостом выбранного агента. Если мастер открылся с Qwen, нажмите «Проверить агента», закройте сообщение об отсутствующей конфигурации, выберите Codex и повторите проверку. Сохраните модель из списка.
+
+Подготовьте файлы секретов вне репозитория. Сохраните ключ шифрования вместе с базой PostgreSQL. `hgsdlc-agents-v1` монтируется в worker, а bootstrap-секрет — в API при первом запуске.
 
 | Secret | Ключи |
 |---|---|
 | `hgsdlc-postgres` | `username`, `password` владельца БД для PostgreSQL и API |
 | `hgsdlc-worker-postgres` | `username`, `password` отдельной роли worker |
 | `hgsdlc-runtime` | `encryption-key`, 32 байта в Base64 |
-| `hgsdlc-qwen` | `settings.json` служебного профиля |
+| `hgsdlc-agents-v1` | Каталог агента с `profile.yaml` и файлами авторизации |
 | `hgsdlc-initial-admin` | `username`, `password` первичного администратора |
 
 ```bash
 kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-runtime \
   --from-file=encryption-key="$ENCRYPTION_KEY_FILE"
-kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-qwen \
-  --from-file=settings.json="$QWEN_SETTINGS_FILE"
+kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-agents-v1 --from-file="$AGENT_DIR" --dry-run=client -o json |
+  jq '.immutable = true' | kubectl --context "$ctx" -n "$ns" create -f -
 kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-initial-admin \
   --from-file=username="$INITIAL_ADMIN_USERNAME_FILE" --from-file=password="$INITIAL_ADMIN_PASSWORD_FILE"
 ```
 
-Файлы имён пользователей и паролей передаются побайтно. Подготовьте их без завершающего перевода строки. Укажите доступную модель и доверенный CA в служебном Qwen-профиле.
+Файлы имён пользователей и паролей передаются побайтно. Подготовьте их без завершающего перевода строки.
 
-Сохраните команду агента в Runtime и нажмите «Проверить агента», чтобы получить список моделей из среды worker. Учётные данные Qwen хранятся в служебном профиле worker. При переходе на общий каталог обновите API и воркеры согласованно.
+Сохраните команду агента в Runtime и нажмите «Проверить агента», чтобы получить список моделей из среды worker. При переходе на общий каталог обновите API и воркеры согласованно.
+
+Для `deploy/install-local.sh` на Docker Desktop укажите `HGSDLC_AGENT_PROFILE_FILE="$AGENT_DIR/profile.yaml"` и сохраните каталог состояния для повторной установки. Скрипт проверяет неизменяемость версии. Для новой версии задайте `AGENT_SECRET_NAME=hgsdlc-agents-v2` и новый каталог профиля. При работе с отдельным одноузловым kind задайте `KIND_CLUSTER`, `KUBE_CONTEXT=kind-$KIND_CLUSTER`, `KUBE_NODE=$KIND_CLUSTER-control-plane`. Убедитесь, что на узле доступны containerd и provisioner local-path, а рабочий контекст Docker Desktop видит контейнер узла. Скрипт проверяет соответствие контекста имени кластера. Для port-forward указывайте тот же контекст.
+
+## Ротация профиля и ключа
+
+1. Создайте новый закрытый каталог `AGENT_DIR_V2`. Поместите туда все файлы нового профиля. Назовите файл нового ключа `codex-v2` и укажите `file: codex-v2` в YAML. Сохраните прежний Secret и действующий ключ для отката.
+2. Создайте неизменяемый Secret с новым именем. В [шаблоне worker](stand-worker.yaml) замените `volumes[].secret.secretName` для `agent-profile` с `hgsdlc-agents-v1` на `hgsdlc-agents-v2`. Примените изменённый манифест через свой overlay.
+
+```bash
+kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-agents-v2 --from-file="$AGENT_DIR_V2" --dry-run=client -o json |
+  jq '.immutable = true' | kubectl --context "$ctx" -n "$ns" create -f -
+kubectl --context "$ctx" -n "$ns" apply -k "$overlay"
+kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker
+```
+
+3. Дождитесь READY всех worker и нажмите «Проверить агента» в Runtime. Общий список моделей обновляется после проверки. Запустите новый Run и проверьте источник входа по журналу поставщика без значений ключей.
+4. Если проверка не прошла, верните `hgsdlc-agents-v1` в шаблон, примените overlay и дождитесь rollout. Если неготовый Pod блокирует откат StatefulSet, после возврата шаблона пересоздайте этот Pod. Проверьте агента повторно.
+5. После успешной проверки новой версии отзовите прежний ключ у провайдера и удалите `hgsdlc-agents-v1` из namespace.
 
 ## Журнал действий
 

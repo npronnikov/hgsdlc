@@ -66,7 +66,8 @@ x-worker-environment: &worker-environment
   SERVER_FORWARD_HEADERS_STRATEGY: none
   SERVER_SHUTDOWN: graceful
   RUNTIME_WORKER_SHUTDOWN_DRAIN_TIMEOUT: 120s
-  QWEN_SETTINGS_PATH: /home/app/.qwen/settings.json
+  HGSDLC_AGENT_PROFILE_FILE: /run/secrets/hgsdlc-agents/profile.yaml
+  HGSDLC_AGENT_AUTH_MODE: profile
 
 x-worker: &worker
   image: &worker-image hgsdlc-worker-v2/worker-runtime:${HGSDLC_WORKER_IMAGE_TAG:-${HGSDLC_IMAGE_TAG:?Set the shared image tag}}
@@ -99,8 +100,8 @@ x-worker: &worker
       volume:
         nocopy: true
     - type: bind
-      source: ${QWEN_SETTINGS_FILE:?Set the path to the Qwen settings.json file}
-      target: /home/app/.qwen/settings.json
+      source: ${AGENT_PROFILE_DIR:?Set the worker agent profile directory}
+      target: /run/secrets/hgsdlc-agents
       read_only: true
       bind:
         create_host_path: false

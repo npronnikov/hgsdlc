@@ -14,14 +14,12 @@ Runtime settings влияют на все новые запуски. Измен�
 | `coding_agent` | Агент по умолчанию |
 | `default_coding_model` | Модель по умолчанию |
 | `agent_launch_command` | ACP-команда запуска; поддерживает model placeholder |
-| `agent_settings_json` | Настройки, материализуемые в workspace |
-| `agent_settings_json_enabled` | Включает materialization settings |
 | `agent_login_shell_enabled` | Запуск через login shell |
 | `allow_parallel_runs` | Разрешает параллельные Run проекта |
 | `prompt_language` | Язык runtime prompt |
 | `run_events_enabled` | Обновление запусков в реальном времени (SSE), по умолчанию выключено |
 
-Стандартные пути settings: `.qwen/settings.json`, `.claude/settings.json`, `.gigacode/settings.json`, `.codex/settings.json`.
+Launch command, login shell, агент и модель сохраняются в Runtime. Параметры CLI задаёт оператор в [профиле worker](../getting-started/coding-agents.md#выбор-режима). После изменения профиля перезапустите все worker и нажмите «Проверить агента». Убедитесь, что выбранная модель доступна на обновлённых worker.
 
 ## Обновление Run Console
 

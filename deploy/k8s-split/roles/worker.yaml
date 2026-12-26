@@ -173,6 +173,10 @@ spec:
                 secretKeyRef:
                   name: split-secret-store
                   key: encryption-key
+            - name: HGSDLC_AGENT_PROFILE_FILE
+              value: /run/secrets/hgsdlc-agents/profile.yaml
+            - name: HGSDLC_AGENT_AUTH_MODE
+              value: profile
             - name: QWEN_RUNTIME_DIR
               value: /tmp/workspace/.qwen-runtime/$(POD_NAME)
             - name: MAVEN_OPTS
@@ -221,9 +225,8 @@ spec:
               mountPath: /tmp/workspace
             - name: home
               mountPath: /home/app
-            - name: qwen-settings
-              mountPath: /home/app/.qwen/settings.json
-              subPath: settings.json
+            - name: agent-profile
+              mountPath: /run/secrets/hgsdlc-agents
               readOnly: true
       volumes:
         - name: tmp
@@ -233,9 +236,9 @@ spec:
             claimName: split-workspace
         - name: home
           emptyDir: {}
-        - name: qwen-settings
+        - name: agent-profile
           secret:
-            secretName: split-qwen
+            secretName: split-agents-v1
             defaultMode: 0440
 ---
 apiVersion: networking.k8s.io/v1

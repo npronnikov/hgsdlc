@@ -21,10 +21,10 @@ last_updated: 2026-12-12
 
 | Участник | Роль |
 |---------|------|
-| Система | Готовит checkout/workspace для Run, materialize runtime bootstrap rules, settings JSON, skills и subagents |
+| Система | Готовит checkout/workspace для Run, materialize runtime bootstrap rules, открытые настройки профиля агента, skills и subagents |
 | Редактор проекта | Настраивает bootstrap template на `/projects/:projectId/rules` |
 | Автор flow | Объявляет `skill_refs` и `subagent_refs` на AI-нодах |
-| Admin | Настраивает runtime coding agent и optional agent settings JSON |
+| Admin | Настраивает агента и модель в Runtime |
 
 ---
 
@@ -97,18 +97,23 @@ last_updated: 2026-12-12
 
 ---
 
-### REQ-004: Agent settings JSON materialize перед AI execution
+### REQ-004: Публичные настройки выбранного агента
 
-Runtime ДОЛЖЕН materialize optional `settings.json` только для поддерживаемых coding agents и только если это включено в настройках.
+Worker ДОЛЖЕН выбирать секцию по идентификатору фактически запускаемого агента. Вход агента подготавливается отдельно перед созданием процесса.
 
-#### Сценарий: Settings JSON включён
-- **КОГДА** runtime входит в AI-ноду
-- **И** для текущего coding agent включён `agent_settings_json_enabled`
-- **ТОГДА** runtime записывает `.<agent>/settings.json`
+#### Сценарий: В YAML задан объект settings
+- **КОГДА** worker подготавливает рабочую область для AI-ноды
+- **И** в профиле выбранного агента задан объект `settings`
+- **ТОГДА** worker записывает его в `.<agent>/settings.json`, сохраняя приоритет модели из ноды
+- **И** в этот JSON, артефакты и журнал не попадают данные из `auth`
 
-#### Сценарий: Settings JSON выключен
-- **КОГДА** опция выключена
-- **ТОГДА** runtime не пишет `settings.json`
+#### Сценарий: Секция не содержит settings
+- **КОГДА** в секции задан только источник входа
+- **ТОГДА** worker применяет его без создания управляемого проектного JSON
+
+#### Сценарий: Источник недоступен
+- **КОГДА** в режиме `profile` отсутствует секция агента, файл входа или необходимые данные
+- **ТОГДА** worker отклоняет этот запуск до создания процесса CLI и сохраняет готовность для других агентов
 
 ---
 

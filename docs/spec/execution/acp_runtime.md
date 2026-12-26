@@ -6,6 +6,19 @@ ACP mode it starts the ACP server process, for example `qwen --acp` or
 `npx -y @agentclientprotocol/codex-acp`. Prompt text and model selection are sent
 through ACP, not shell placeholders.
 
+The worker loads `HGSDLC_AGENT_PROFILE_FILE` at startup. The same
+`HGSDLC_AGENT_AUTH_MODE` applies to all agents. Separate workers require
+`profile`. Standalone defaults to `local` and also accepts a settings-only file.
+Standalone with `profile` uses worker authentication. The API needs neither file
+nor credentials. A missing section in profile mode blocks the selected process
+before spawn. It does not prevent worker registration.
+
+Run, assistant, model discovery and MCP probes use the selected agent's section.
+Only public settings go to the workspace. The launcher prepares credentials for
+the process separately. A configured node model takes precedence over defaults.
+Restart every worker after changing the mounted profile and check the agent to
+refresh the shared model catalog. Resume sessions created in the same mode.
+
 Runtime settings:
 
 - `runtime.agent_launch_command.<agent>`: ACP server startup command for the selected agent.

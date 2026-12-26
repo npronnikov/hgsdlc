@@ -39,6 +39,8 @@ import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogRefresh;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CheckState;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Outcome;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.RefreshReason;
@@ -279,6 +281,66 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         assertThat(store.readOrRequest(selected).snapshot()).isEmpty();
         assertThat(store.readOrRequest(selected).checkId()).isEmpty();
         assertThat(fixtureContext.getBeansOfType(AcpProcessLauncher.class)).isEmpty();
+    }
+
+    @Test
+    @EnabledOnOs(OS.MAC)
+    void codexOnlyWorkerIsReadyBeforeSelectionAndSurvivesMissingQwenCheck() throws Exception {
+        jdbcTemplate.update("DELETE FROM run_workers WHERE worker_id LIKE 'fixture-%' AND worker_id NOT IN "
+                + "(SELECT worker_id FROM runs WHERE worker_id IS NOT NULL)");
+        var credentials = Files.createDirectory(tempDir.resolve("codex-only"));
+        Files.writeString(credentials.resolve("key"), UUID.randomUUID().toString());
+        var file = Files.writeString(credentials.resolve("profile.yaml"),
+                "codex: {auth: {type: apiKeyFile, file: key}}");
+        var peer = Files.createDirectory(tempDir.resolve("profile-peer"));
+        var cli = Files.writeString(peer.resolve("codex-acp"), """
+                #!/bin/bash
+                [[ "$CODEX_API_KEY" == "$(<%s)" ]] || exit 3
+                %s
+                """.formatted(credentials.resolve("key"), AcpShellFixture.command(peer, "normal")));
+        assertThat(cli.toFile().setExecutable(true)).isTrue();
+        jdbcTemplate.update("DELETE FROM system_settings WHERE setting_key = 'runtime.coding_agent'");
+        assertThat(settingsService.getRuntimeSettings().codingAgent()).isEqualTo("qwen");
+        try (var node = startDiscoveryWorker(ApplicationRole.WORKER, file)) {
+            var context = node.context();
+            var identity = context.getBean(WorkerRegistrationSession.class).identity();
+            assertReady(identity);
+            assertThat(Files.exists(peer.resolve("requests.jsonl"))).isFalse();
+            var heartbeat = Duration.ofMinutes(2);
+            var active = selection("default");
+            assertThat(awaitCheck(context, active, heartbeat)).isEqualTo(CheckState.FAILED);
+            assertReady(identity);
+            String token = loginFresh("admin", "admin");
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("coding_agent", "codex",
+                                    "agent_launch_command", cli.toString()))))
+                    .andExpect(status().isOk());
+            context.getBean(WorkerSettingsApplier.class).refresh();
+            var selected = new Selection("codex", "local", selection("default").settingsRevision());
+            assertThat(awaitCheck(context, selected, heartbeat)).isEqualTo(CheckState.SUCCEEDED);
+            assertThat(store.readOrRequest(selected).snapshot().orElseThrow().models())
+                    .extracting(AcpModelInfo::modelId).containsExactly("fixture-model");
+            assertThat(context.getBean(WorkerRegistrationSession.class).identity()).isEqualTo(identity);
+            assertReady(identity);
+        }
+    }
+
+    private void assertReady(Identity identity) {
+        assertThat(registry.findRoutes()).anyMatch(route -> route.identity().equals(identity)
+                && route.state() == WorkerRegistryRepository.State.READY);
+    }
+
+    private CheckState awaitCheck(ConfigurableApplicationContext worker, Selection selected, Duration heartbeat) throws InterruptedException {
+        var check = store.requestCheck(selected, RefreshReason.MANUAL, heartbeat).orElseThrow();
+        var deadline = System.nanoTime() + Duration.ofSeconds(45).toNanos();
+        while (System.nanoTime() < deadline) {
+            worker.getBean(WorkerModelCatalogRefresh.class).refresh(selected, check.checkId());
+            var state = store.checkStatus(selected, check.checkId(), heartbeat).state();
+            if (state == CheckState.SUCCEEDED || state == CheckState.FAILED) return state;
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Worker check did not complete: " + store.checkStatus(selected, check.checkId(), heartbeat).state());
     }
 
     @Test
@@ -828,9 +890,13 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private DiscoveryWorker startDiscoveryWorker(ApplicationRole role) throws Exception {
+        return startDiscoveryWorker(role, null);
+    }
+
+    private DiscoveryWorker startDiscoveryWorker(ApplicationRole role, Path profile) throws Exception {
         Path root = Files.createDirectory(tempDir.resolve("discovery-worker")).toRealPath();
         String roleName = role.name().toLowerCase(Locale.ROOT);
-        String workerId = roleName + "-model-catalog-worker";
+        String workerId = roleName + "-model-catalog-worker" + (profile == null ? "" : "-codex");
         UUID volume = UUID.randomUUID();
         Files.writeString(root.resolve(".hgsdlc-volume-id"), volume.toString());
         int port;
@@ -846,6 +912,12 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
             var resources = new WorkerProcessConfiguration.WorkerProcessResources(root, lease, processes);
             var application = role == ApplicationRole.WORKER ? WorkerApplication.class : HgdSdlcApplication.class;
             var context = StandaloneTestEnvironment.application(application)
+                    .initializers(candidate -> {
+                        if (profile != null) {
+                            org.springframework.boot.test.util.TestPropertyValues.of("HGSDLC_AGENT_PROFILE_FILE=" + profile)
+                                    .applyTo(candidate);
+                        }
+                    })
                     .initializers(candidate -> candidate.addBeanFactoryPostProcessor(beans -> {
                         var definition = (AbstractBeanDefinition) beans.getBeanDefinition("workerProcessResources");
                         definition.setInstanceSupplier(() -> resources);

@@ -76,7 +76,7 @@ class WorkerModuleContextTest {
     }
 
     @Test
-    void workerClasspathIncludesPublicationAndAgentDefaults() {
+    void workerClasspathIncludesPublicationTemplatesAndExcludesLegacyAgentSettings() {
         var loader = WorkerModuleContextTest.class.getClassLoader();
         assertThat(loader.getResource("runtime/publish-commit-message-template.md")).isNotNull();
         assertThat(loader.getResource("runtime/publish-pr-title-template.md")).isNotNull();
@@ -84,7 +84,7 @@ class WorkerModuleContextTest {
         assertThat(loader.getResource("runtime/human-approval-commit-message-template.md")).isNotNull();
         assertThat(loader.getResource("runtime/takeover-snapshot-commit-message-template.md")).isNotNull();
         assertThat(loader.getResource("runtime/failure-snapshot-commit-message-template.md")).isNotNull();
-        assertThat(loader.getResource("runtime/agent-settings-json/codex.settings.json")).isNotNull();
+        assertThat(loader.getResource("runtime/agent-settings-json/codex.settings.json")).isNull();
     }
 
     @Test
