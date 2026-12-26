@@ -22,7 +22,6 @@ import ru.hgd.sdlc.adapters.http.auth.AuthenticationTrace;
 import ru.hgd.sdlc.adapters.http.auth.CredentialFingerprint;
 import ru.hgd.sdlc.adapters.http.useractivity.AccessDeniedRecorder;
 import ru.hgd.sdlc.adapters.http.useractivity.ActivityErrorCodes;
-import ru.hgd.sdlc.adapters.http.useractivity.ActivityJournal;
 import ru.hgd.sdlc.adapters.http.useractivity.ActivityResponseFacts;
 import ru.hgd.sdlc.adapters.http.useractivity.ServletRequestContextAdapter;
 import ru.hgd.sdlc.adapters.http.useractivity.UserActivityRoutes;
@@ -60,7 +59,7 @@ import ru.hgd.sdlc.application.useractivity.config.AuditJournalDefaults;
  * Чем журнал отвечает на запрос, решает одним разбором метода и шаблона пути
  * {@link UserActivityRoutes.Decision}: пишет ли, видом какого события и с каким действием. То же решение
  * читают запись просмотра и проверка покрытия маршрутов — трёх ответов на один вопрос нет. Приоритет
- * правил: аннотация метода, готовое правило маршрута, затем стандартное событие изменения.
+ * правил: готовое правило маршрута, затем стандартное событие изменения.
  * <p>
  * Журнал не читает состояние объекта вокруг контроллера: событием остаётся каждый успешный запрос
  * изменения, а разница «было — стало» в событие не попадает — для точных значений нужен факт
@@ -201,7 +200,7 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
         // как и завершение запроса: просмотр пишет только контроллер журнала
         String pattern = bestPattern(request);
         if (handler instanceof HandlerMethod handlerMethod && journals(handlerMethod.getBeanType())) {
-            UserActivityRoutes.Decision route = route(handlerMethod, request.getMethod(), pattern);
+            UserActivityRoutes.Decision route = UserActivityRoutes.decide(request.getMethod(), pattern);
             if (route.view()) {
                 try {
                     request.setAttribute(VIEW_RECORDED_ATTRIBUTE, true);
@@ -259,7 +258,7 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
             return;
         }
         // одно решение на запрос: пишет ли журнал этот маршрут, видом какого события и с каким действием
-        UserActivityRoutes.Decision route = route(handlerMethod, method, pattern);
+        UserActivityRoutes.Decision route = UserActivityRoutes.decide(method, pattern);
         if (!route.journaled()) {
             return;
         }
@@ -613,25 +612,13 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
     }
 
     /**
-     * Решение журнала о запросе — общее для записи события, записи просмотра и проверки покрытия
-     * ({@link UserActivityRoutes.Decision}). Отказ в доступе записывается на любом маршруте
-     * и решением не зависит. Контракт покрытия маршрутов контроллерами журнала построен на нём же.
-     */
-    private static UserActivityRoutes.Decision route(HandlerMethod handler, String method, String pattern) {
-        return UserActivityRoutes.decide(handler.getMethod(), method, pattern);
-    }
-
-    /**
-     * Записывает ли журнал вызовы этого класса контроллера: класс в пакете {@code ru.hgd.sdlc.adapters.rest}
-     * с {@code @RestController}/{@code @Controller} — без аннотаций; класс вне пакета — по {@link ActivityJournal},
-     * её {@code disabled = true} запись выключает. Тем же правилом руководствуется совет тела, читая факты.
+     * Записывает ли журнал вызовы этого класса контроллера: только класс в пакете {@code ru.hgd.sdlc.adapters.rest}
+     * с {@code @RestController}/{@code @Controller}. Контроллеры вне пакета — рабочий узел, статические файлы
+     * интерфейса — журнал не ведёт; тест покрытия перечисляет их явно. Тем же правилом руководствуется
+     * совет тела, читая факты.
      */
     public static boolean journals(Class<?> controller) {
         Class<?> type = ClassUtils.getUserClass(controller);
-        ActivityJournal journal = AnnotatedElementUtils.findMergedAnnotation(type, ActivityJournal.class);
-        if (journal != null) {
-            return !journal.disabled();
-        }
         return type.getName().startsWith(API_CONTROLLERS + ".")
                 && (AnnotatedElementUtils.hasAnnotation(type, RestController.class)
                 || AnnotatedElementUtils.hasAnnotation(type, Controller.class));

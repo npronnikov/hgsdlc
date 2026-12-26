@@ -1,10 +1,8 @@
 package ru.hgd.sdlc.adapters.http.useractivity;
 
 import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.web.servlet.HandlerMapping;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,13 +33,10 @@ public final class UserActivityRoutes {
         WORKER_OPERATION
     }
 
-    /** Почему журнал не пишет вызов, помеченный на методе: решение контроллера, а не забытое правило. */
-    public static final String EXCLUDED_BY_METHOD = "excluded_by_method";
-
     /**
      * Решение журнала о запросе — один разбор метода и шаблона пути для всех, кто о нём спрашивает:
-     * перехватчика, записи просмотров и проверки покрытия. Приоритет правил: аннотация метода, готовое
-     * правило маршрута, затем стандартное событие изменения для всякой новой команды изменения данных.
+     * перехватчика, записи просмотров и проверки покрытия. Приоритет правил: готовое правило маршрута,
+     * затем стандартное событие изменения для всякой новой команды изменения данных.
      * <p>
      * Вид события выбирает и обработчик разрешённых полей: у каждого вида он свой. {@code action} — имя
      * действия, которое выводит маршрут (у изменений, команд узлу и просмотров); у остальных видов его
@@ -58,15 +53,6 @@ public final class UserActivityRoutes {
 
     /** Журнал стоит только на {@code /api/**}: вне его о запросе решения нет. */
     public static final Decision OUTSIDE_API = new Decision(Kind.SKIP, null, false, false, null);
-
-    /** Первое правило — аннотация метода: явное «не записывать» для одного вызова контроллера. */
-    public static Decision decide(Method handler, String method, String pattern) {
-        ActivityJournal annotation = AnnotatedElementUtils.findMergedAnnotation(handler, ActivityJournal.class);
-        if (annotation != null && annotation.disabled()) {
-            return new Decision(Kind.SKIP, null, false, false, EXCLUDED_BY_METHOD);
-        }
-        return decide(method, pattern);
-    }
 
     /** Готовое правило маршрута; новой команде изменения данных — стандартное событие изменения. */
     public static Decision decide(String method, String pattern) {

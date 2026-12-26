@@ -431,16 +431,12 @@ class ArchitectureTest {
     @Test
     void journalHttpAdaptersBelongToTheJournalModule() {
         String journal = moduleOrigin(CLASSES.get("ru.hgd.sdlc.application.useractivity.service.UserActivityWriter"));
-        String contracts = moduleOrigin(CLASSES.get("ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder"));
         List<String> elsewhere = new ArrayList<>();
         for (String name : JOURNAL_HTTP_ADAPTERS) {
             String origin = moduleOrigin(CLASSES.get(name));
             if (!journal.equals(origin)) {
                 elsewhere.add(name + " in " + origin);
             }
-        }
-        if (!contracts.equals(moduleOrigin(CLASSES.get("ru.hgd.sdlc.adapters.http.useractivity.ActivityJournal")))) {
-            elsewhere.add("ActivityJournal outside the journal contracts");
         }
         assertTrue(elsewhere.isEmpty(), () -> "journal HTTP adapters outside the journal module: " + elsewhere);
     }

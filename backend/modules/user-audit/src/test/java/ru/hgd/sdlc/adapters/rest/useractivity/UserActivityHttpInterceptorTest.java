@@ -7,7 +7,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.adapters.http.auth.CredentialFingerprint;
-import ru.hgd.sdlc.adapters.http.useractivity.ActivityJournal;
 import ru.hgd.sdlc.adapters.http.useractivity.ServletRequestContextAdapter;
 import ru.hgd.sdlc.adapters.http.useractivity.ActivityResponseFacts;
 import ru.hgd.sdlc.adapters.http.useractivity.AccessDeniedRecorder;
@@ -123,8 +122,8 @@ class UserActivityHttpInterceptorTest {
     private MockHttpServletRequest request;
     private MockHttpServletResponse response;
 
-    /** Контроллер вне правила пакета: журнал записывает его вызовы по аннотации. */
-    @ActivityJournal
+    /** Контроллер правила журнала: тест лежит в пакете REST, стереотип контроллера включает его вызовы в журнал. */
+    @RestController
     static class JournaledController {
 
         public void call() {
@@ -1194,7 +1193,7 @@ class UserActivityHttpInterceptorTest {
         assertThat(event.getResult()).isEqualTo(ActivityResult.FAILURE);
     }
 
-    /** Контроллер, который журнал не ведёт (аннотация disabled): ни успех, ни неудача не записываются. */
+    /** Контроллер вне правила журнала — без стереотипа контроллера: ни успех, ни неудача не записываются. */
     @Test
     void controllerThatOptsOutOfTheJournalLeavesNoEvent() throws Exception {
         begin("POST", "/api/projects", Map.of(), false);
@@ -1219,60 +1218,21 @@ class UserActivityHttpInterceptorTest {
         assertThat(lastRecorded(1).getType()).isEqualTo(UserActivityType.ACCESS_DENIED);
     }
 
-    @ActivityJournal(disabled = true)
     static class NotJournaledController {
 
         public void call() {
         }
     }
 
-    // ---------- одно решение на запрос: аннотация метода и исход проверки связи ----------
+    // ---------- стандартное событие изменения и исход проверки связи ----------
 
-    /** Контроллер журнала, один метод которого помечен «не записывать». */
-    @ActivityJournal
-    static class PartlyJournaledController {
-
-        public void create() {
-        }
-
-        @ActivityJournal(disabled = true)
-        public void excluded() {
-        }
-    }
-
-    private static HandlerMethod method(String name) throws Exception {
-        return new HandlerMethod(new PartlyJournaledController(), PartlyJournaledController.class.getMethod(name));
-    }
-
-    /** Аннотация на методе — первое правило: вызов помеченного метода журнал не пишет, хотя правило маршрута — изменение. */
+    /** Новая команда изменения данных, которой нет в таблице, записывается стандартным событием изменения. */
     @Test
-    void methodMarkedNotJournaledLeavesNoEventWhateverTheRouteRuleSays() throws Exception {
-        begin("POST", "/api/projects", Map.of(), method("excluded"), null);
+    void newCommandIsJournaledWithTheStandardEvent() throws Exception {
+        begin("POST", "/api/projects/{id}/new-command", Map.of("id", PROJECT_ID), handler, null);
         response.setStatus(201);
 
-        interceptor.afterCompletion(request, response, method("excluded"), null);
-
-        verify(recorder, never()).recordAfterRequest(any());
-    }
-
-    /** Аннотированный GET из списка просмотров просмотром не становится. */
-    @Test
-    void annotatedViewOfTheJournalLeavesNoEvent() throws Exception {
-        begin("GET", "/api/projects/{id}", Map.of("id", PROJECT_ID), method("excluded"), null);
-        response.setStatus(200);
-
-        interceptor.afterCompletion(request, response, method("excluded"), null);
-
-        verify(recorder, never()).recordAfterRequest(any());
-    }
-
-    /** Метод того же контроллера без аннотации записывается — стандартным событием изменения для новой команды. */
-    @Test
-    void unmarkedMethodOfTheSameControllerIsJournaledWithTheStandardEvent() throws Exception {
-        begin("POST", "/api/projects/{id}/new-command", Map.of("id", PROJECT_ID), method("create"), null);
-        response.setStatus(201);
-
-        interceptor.afterCompletion(request, response, method("create"), null);
+        interceptor.afterCompletion(request, response, handler, null);
 
         UserActivityRecord event = lastRecorded(1);
         assertThat(event.getType()).isEqualTo(UserActivityType.USER_MUTATION);

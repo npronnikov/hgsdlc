@@ -17,8 +17,6 @@ configurations {
 dependencies {
     implementation(project(":modules:orchestration:execution"))
     implementation(project(":runtime-composition"))
-    // аннотация @ActivityJournal (отказ контроллера от записи в журнал)
-    implementation(project(":modules:user-audit-api"))
     implementation(project(":control-plane"))
     implementation(project(":worker"))
     implementation(project(":modules:identity"))

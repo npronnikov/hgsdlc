@@ -3,7 +3,6 @@ package ru.hgd.sdlc.adapters.rest.useractivity;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -13,7 +12,6 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.handler.MappedInterceptor;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
-import ru.hgd.sdlc.adapters.http.useractivity.ActivityJournal;
 import ru.hgd.sdlc.adapters.http.useractivity.UserActivityRoutes;
 import ru.hgd.sdlc.adapters.rest.useractivity.UserActivityHttpInterceptor;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
@@ -32,12 +30,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * контроллера, принадлежит контроллеру журнала — классу, входящему в правило журнала
  * ({@link UserActivityHttpInterceptor#journals(Class)}): перехватчик пишет действие по обработчику
  * такого класса — по общему решению {@link UserActivityRoutes.Decision}, тем же, каким пишет
- * перехватчик. Контроллер вне правила с маршрутами вне
- * журнала (раздача интерфейса) обязан нести явный {@code @ActivityJournal(disabled = true)} — на классе
- * или на самом методе: так «не записывать» остаётся решением, а не забытой настройкой. Внутренние
- * контроллеры узла —
- * единственное исключение: это вызовы между частями платформы, действие человека записано на стороне
- * API, и «не записывать» для всего пакета решено здесь, а не пометкой на каждом классе — модуль
+ * перехватчик. Контроллер вне правила, которому принадлежат маршруты вне журнала (раздача интерфейса),
+ * назван явно в списке {@link #CONTROLLERS_OUTSIDE_THE_JOURNAL}: так «не записывать» остаётся решением,
+ * а не забытой настройкой. Внутренние контроллеры узла —
+ * второе исключение: это вызовы между частями платформы, действие человека записано на стороне
+ * API, и «не записывать» для всего пакета решено здесь, а не в списке по каждому классу — модуль
  * {@code worker} остаётся вне журнала.
  */
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
@@ -48,6 +45,11 @@ class ActivityJournalCoverageIntegrationTest {
 
     /** Пакет внутренних контроллеров узла: их маршруты журнал не ведёт по правилу пакета. */
     private static final String WORKER_INTERNAL_CONTROLLERS = "ru.hgd.sdlc.adapters.internal.worker.";
+
+    /** Контроллеры вне правила журнала с маршрутами вне журнала: «не записывать» — решение, записанное здесь. */
+    private static final Set<String> CONTROLLERS_OUTSIDE_THE_JOURNAL = Set.of(
+            // раздача интерфейса — не действие пользователя
+            "ru.hgd.sdlc.bootstrap.StaticFrontendController");
 
     private static final List<String> READ_VERBS = List.of("GET", "HEAD");
 
@@ -61,14 +63,15 @@ class ActivityJournalCoverageIntegrationTest {
         RequestMappingHandlerMapping mappings = context.getBean("requestMappingHandlerMapping",
                 RequestMappingHandlerMapping.class);
         Set<String> silentlyOutside = new TreeSet<>();
+        Set<String> listedControllers = new TreeSet<>();
         Set<String> workerInternalRoutes = new TreeSet<>();
         mappings.getHandlerMethods().forEach((info, handler) -> {
             Set<String> paths = info.getPathPatternsCondition() != null
                     ? info.getPathPatternsCondition().getPatternValues() : info.getDirectPaths();
             for (String path : paths) {
                 for (var method : info.getMethodsCondition().getMethods()) {
-                    // то же решение, по которому перехватчик пишет событие: с аннотацией метода и правилом маршрута
-                    UserActivityRoutes.Decision route = UserActivityRoutes.decide(handler.getMethod(), method.name(), path);
+                    // то же решение, по которому перехватчик пишет событие
+                    UserActivityRoutes.Decision route = UserActivityRoutes.decide(method.name(), path);
                     boolean journaled = route.journaled();
                     boolean controller = UserActivityHttpInterceptor.journals(handler.getBeanType());
                     if (journaled) {
@@ -79,13 +82,12 @@ class ActivityJournalCoverageIntegrationTest {
                     } else if (handler.getBeanType().getName().startsWith(WORKER_INTERNAL_CONTROLLERS)) {
                         workerInternalRoutes.add(method + " " + path);
                     } else if (!controller) {
-                        // маршрут вне журнала на контроллере вне правила: контроль записан явно, а не забыт —
-                        // аннотацией на классе или на самом методе
-                        ActivityJournal marker = AnnotatedElementUtils.findMergedAnnotation(handler.getBeanType(),
-                                ActivityJournal.class);
-                        boolean markedOnMethod = UserActivityRoutes.EXCLUDED_BY_METHOD.equals(route.exclusion());
-                        if ((marker == null || !marker.disabled()) && !markedOnMethod) {
-                            silentlyOutside.add(method + " " + path + " → " + handler.getBeanType().getName());
+                        // маршрут вне журнала на контроллере вне правила: «не записывать» записано здесь, а не забыто
+                        String type = handler.getBeanType().getName();
+                        if (CONTROLLERS_OUTSIDE_THE_JOURNAL.contains(type)) {
+                            listedControllers.add(type);
+                        } else {
+                            silentlyOutside.add(method + " " + path + " → " + type);
                         }
                     }
                 }
@@ -94,6 +96,8 @@ class ActivityJournalCoverageIntegrationTest {
         // внутренние вызовы узла журнал не ведёт — по решению владельца продукта, записанному правилом пакета
         assertThat(workerInternalRoutes).isNotEmpty();
         assertThat(silentlyOutside).isEmpty();
+        // список не протух: каждый названный в нём контроллер на месте и ведёт маршруты
+        assertThat(listedControllers).containsExactlyInAnyOrderElementsOf(CONTROLLERS_OUTSIDE_THE_JOURNAL);
         // контракт не пуст: в нём изменение, просмотр карточки проекта и обращение к журналу (список — не просмотр)
         assertThat(journaledRoutes).contains("POST /api/runs", "POST /api/projects", "GET /api/projects/{projectId}",
                 "GET /api/user-activity", "POST /api/runs/{runId}/cancel");
@@ -121,7 +125,7 @@ class ActivityJournalCoverageIntegrationTest {
                     if (!path.startsWith("/api/") || !(anyMethod || methods.contains(RequestMethod.valueOf(verb)))) {
                         continue;
                     }
-                    UserActivityRoutes.Decision route = UserActivityRoutes.decide(handler.getMethod(), verb, path);
+                    UserActivityRoutes.Decision route = UserActivityRoutes.decide(verb, path);
                     if (route.view()) {
                         views.add(UserActivityRoutes.shape(path));
                     } else if (route.exclusion() == null) {

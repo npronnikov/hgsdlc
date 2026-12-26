@@ -12,8 +12,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerMapping;
 import ru.hgd.sdlc.adapters.http.useractivity.AccessDeniedRecorder;
-import ru.hgd.sdlc.adapters.http.useractivity.ActivityJournal;
 import ru.hgd.sdlc.adapters.http.useractivity.ServletRequestContextAdapter;
+import ru.hgd.sdlc.adapters.rest.useractivity.UserActivityController;
 import ru.hgd.sdlc.adapters.rest.useractivity.UserActivityHttpInterceptor;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
@@ -153,7 +153,8 @@ class AuditMetricsTest {
         try {
             MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/projects");
             request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/projects");
-            HandlerMethod handler = new HandlerMethod(new Command(), Command.class.getMethod("create"));
+            HandlerMethod handler = new HandlerMethod(mock(UserActivityController.class),
+                    UserActivityController.class.getMethod("summary", User.class));
             interceptor.preHandle(request, new MockHttpServletResponse(), handler);
             UserActivityHttpInterceptor.HANDLER_REACHED.preHandle(request, new MockHttpServletResponse(), handler);
             MockHttpServletResponse response = new MockHttpServletResponse();
@@ -221,12 +222,5 @@ class AuditMetricsTest {
             Thread.sleep(10);
         }
         assertThat(condition.getAsBoolean()).as("condition within 5 seconds").isTrue();
-    }
-
-    @ActivityJournal
-    static class Command {
-
-        public void create() {
-        }
     }
 }

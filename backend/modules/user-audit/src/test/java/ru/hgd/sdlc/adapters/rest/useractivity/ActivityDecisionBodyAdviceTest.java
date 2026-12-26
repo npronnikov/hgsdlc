@@ -19,8 +19,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.core.MethodParameter;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.servlet.HandlerMapping;
-import ru.hgd.sdlc.adapters.http.useractivity.ActivityJournal;
 
 import java.util.List;
 import java.util.Map;
@@ -307,14 +309,12 @@ class ActivityDecisionBodyAdviceTest {
 
     // ---------- идентификаторы и режимы тела: общее правило фактов тела для контроллера журнала ----------
 
-    /** Правило журнала: контроллер пакета REST записывается без аннотаций, вне пакета — по аннотации, {@code disabled} выключает. */
+    /** Правило журнала: контроллер пакета REST со стереотипом контроллера записывается; прочие классы — нет. */
     @Test
-    void journalRuleTakesApiControllersByPackageAndTheOthersByTheAnnotation() {
+    void journalRuleTakesRestControllersOfTheApiPackageOnly() {
         assertThat(UserActivityHttpInterceptor.journals(Decisions.class)).isTrue();
-        assertThat(UserActivityHttpInterceptor.journals(MarkedController.class)).isTrue();
         assertThat(UserActivityHttpInterceptor.journals(Object.class)).isFalse();
         assertThat(UserActivityHttpInterceptor.journals(UnmarkedController.class)).isFalse();
-        assertThat(UserActivityHttpInterceptor.journals(DisabledController.class)).isFalse();
     }
 
     /** Из тела совет запоминает идентификаторы и режимы; текст запроса и ветку — содержимое — не читает. */
@@ -343,17 +343,29 @@ class ActivityDecisionBodyAdviceTest {
         assertThat(seen.get()).doesNotContainKeys("feature_request", "work_branch");
     }
 
-    /** Контроллер, отказавшийся от журнала аннотацией, тело не читает; классы вне правила пакета проверены выше. */
+    /** Контроллер вне правила журнала: совет не запоминает факты тела его метода; метод своего — запоминает. */
     @Test
-    void controllerThatOptsOutOfTheJournalIsNotRead() throws Exception {
-        AtomicReference<Map<String, Object>> seen = new AtomicReference<>();
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DisabledController())
-                .setControllerAdvice(new ActivityDecisionBodyAdvice())
-                .addInterceptors(remembering(seen))
-                .build();
+    void bodyOfAControllerOutsideTheJournalRuleIsNotRead() throws Exception {
+        Object body = Map.of("run_id", "run-1");
+        MockHttpServletRequest inside = new MockHttpServletRequest("POST", "/api/runs");
+        MockHttpServletRequest outside = new MockHttpServletRequest("POST", "/api/outside");
+        ActivityDecisionBodyAdvice advice = new ActivityDecisionBodyAdvice();
+        try {
+            RequestContextHolder.setRequestAttributes(new ServletWebRequest(inside));
+            advice.afterBodyRead(body, null, parameter(Decisions.class, "decide"), Map.class, null);
+            RequestContextHolder.setRequestAttributes(new ServletWebRequest(outside));
+            advice.afterBodyRead(body, null, parameter(UnmarkedController.class, "save"), Map.class, null);
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
 
-        mvc.perform(post("/api/opted-out")).andExpect(MockMvcResultMatchers.status().isOk());
-        assertThat(seen.get()).isEmpty();
+        assertThat(ActivityRequestFacts.of(inside)).containsKey("run_id");
+        assertThat(ActivityRequestFacts.of(outside)).isEmpty();
+    }
+
+    /** Параметр тела метода контроллера — по нему совет узнаёт контроллер. */
+    private static MethodParameter parameter(Class<?> controller, String method) throws NoSuchMethodException {
+        return new MethodParameter(controller.getMethod(method, Map.class), 0);
     }
 
     private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder post(String path) {
@@ -458,25 +470,7 @@ class ActivityDecisionBodyAdviceTest {
             @com.fasterxml.jackson.annotation.JsonProperty("hook_ids") List<UUID> hookIds) {
     }
 
-    /** Контроллер с аннотацией журнала без отказа: правилом журнала признаётся (проверка правила выше). */
-    @ActivityJournal
-    static class MarkedController {
-
-        public void save(@RequestBody Map<String, Object> body) {
-        }
-    }
-
-    @ActivityJournal(disabled = true)
-    @RestController
-    static class DisabledController {
-
-        @PostMapping("/api/opted-out")
-        public Reply save(@RequestBody Map<String, Object> body) {
-            return new Reply("done");
-        }
-    }
-
-    /** Контроллер без аннотации журнала и без аннотации контроллера: правилом журнала не признаётся (проверка правила выше). */
+    /** Класс без стереотипа контроллера: правилом журнала не признаётся (проверка правила выше). */
     static class UnmarkedController {
 
         public void save(@RequestBody Map<String, Object> body) {
