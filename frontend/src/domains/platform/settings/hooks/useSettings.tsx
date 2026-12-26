@@ -26,7 +26,6 @@ import {
 } from '../api';
 import {
   defaultAgentLaunchCommand,
-  defaultAgentSettingsJsonTemplate,
   defaultSettingsFormValues,
   getAgentConfiguration,
   type AgentConfiguration,
@@ -49,7 +48,6 @@ export interface UseSettingsResult {
   scmProviderOptions: ScmProviderOption[];
   scmProviderConfigs: ScmProviderConfig[];
   codingAgentValue: string;
-  agentSettingsDefaults: string;
   commandAgent: string | null;
   isReadOnlySettings: boolean;
   repairModalOpen: boolean;
@@ -72,7 +70,6 @@ export interface UseSettingsResult {
   cancelDeleteProvider: () => void;
   confirmDeleteProvider: () => Promise<void>;
   loadAgentCommandDefaults: () => void;
-  loadAgentSettingsDefaults: () => void;
   setFormInstance: (form: FormInstance<SettingsFormValues> | null) => void;
 }
 
@@ -88,9 +85,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
   const [scmProviderConfigs, setScmProviderConfigs] = useState<ScmProviderConfig[]>([]);
   const [codingAgentValue, setCodingAgentValue] = useState<string>('qwen');
   const [commandAgent, setCommandAgent] = useState<string | null>(null);
-  const [agentSettingsDefaults, setAgentSettingsDefaults] = useState<string>(
-    defaultAgentSettingsJsonTemplate('qwen'),
-  );
   const [repairModalOpen, setRepairModalOpen] = useState(false);
   const [providerModalOpen, setProviderModalOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<ScmProviderConfig | null>(null);
@@ -113,10 +107,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       setScmProviderConfigs(configuredProviders);
       setCommandAgent(values.coding_agent);
       setCodingAgentValue(values.coding_agent);
-      setAgentSettingsDefaults(
-        data?.agent_settings_json_template ||
-          defaultAgentSettingsJsonTemplate(values.coding_agent),
-      );
       formInstance?.setFieldsValue(values);
     } catch (err) {
       message.errorFrom(err as Error, t('settingsPage.failedLoadSettings'));
@@ -127,7 +117,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
       setScmProviderConfigs([]);
       setCommandAgent('qwen');
       setCodingAgentValue('qwen');
-      setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate('qwen'));
       formInstance?.setFieldsValue(fallback);
     } finally {
       setLoading(false);
@@ -146,7 +135,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     }
   }, [formInstance, initialValues]);
 
-  // Load agent launch command + settings json template when codingAgentValue changes
   useEffect(() => {
     let active = true;
     const loadAgentCommand = async (): Promise<void> => {
@@ -159,18 +147,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
           'agent_launch_command',
           data?.agent_launch_command || defaultAgentLaunchCommand(codingAgentValue),
         );
-        formInstance?.setFieldValue(
-          'agent_settings_json',
-          typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '',
-        );
-        formInstance?.setFieldValue(
-          'agent_settings_json_enabled',
-          Boolean(data?.agent_settings_json_enabled),
-        );
-        setAgentSettingsDefaults(
-          data?.agent_settings_json_template ||
-            defaultAgentSettingsJsonTemplate(codingAgentValue),
-        );
         setCommandAgent(
           String(data?.coding_agent || codingAgentValue).trim().toLowerCase(),
         );
@@ -180,9 +156,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
           'agent_launch_command',
           defaultAgentLaunchCommand(codingAgentValue),
         );
-        formInstance?.setFieldValue('agent_settings_json', '');
-        formInstance?.setFieldValue('agent_settings_json_enabled', false);
-        setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate(codingAgentValue));
         setCommandAgent(String(codingAgentValue).trim().toLowerCase());
         message.errorFrom(err as Error, t('settingsPage.failedLoadAgentCommands'));
       }
@@ -405,10 +378,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     );
   }, [codingAgentValue, formInstance]);
 
-  const loadAgentSettingsDefaults = useCallback(() => {
-    formInstance?.setFieldValue('agent_settings_json', agentSettingsDefaults || '');
-  }, [agentSettingsDefaults, formInstance]);
-
   return {
     loading,
     saving,
@@ -417,7 +386,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     scmProviderOptions,
     scmProviderConfigs,
     codingAgentValue,
-    agentSettingsDefaults,
     commandAgent,
     isReadOnlySettings,
     repairModalOpen,
@@ -440,7 +408,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     cancelDeleteProvider,
     confirmDeleteProvider,
     loadAgentCommandDefaults,
-    loadAgentSettingsDefaults,
     setFormInstance,
   };
 }

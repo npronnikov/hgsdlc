@@ -62,9 +62,6 @@ export interface RuntimeSettingsData {
   run_events_enabled?: boolean;
   prompt_language?: string;
   agent_launch_command?: string;
-  agent_settings_json?: string;
-  agent_settings_json_enabled?: boolean | null;
-  agent_settings_json_template?: string;
   agent_login_shell_enabled?: boolean;
   workspace_retention_days_terminal?: number;
   workspace_cleanup_cron?: string;
@@ -99,8 +96,6 @@ export interface SettingsFormValues {
   run_events_enabled: boolean;
   prompt_language: string;
   agent_launch_command: string;
-  agent_settings_json: string;
-  agent_settings_json_enabled: boolean;
   agent_login_shell_enabled: boolean;
   catalog_repo_url: string;
   catalog_default_branch: string;

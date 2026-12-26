@@ -128,20 +128,20 @@ class RunWorkspaceBootstrapTest {
         var bootstrap = bootstrap(settings);
         Path a = tempDir.resolve("a");
         Path b = tempDir.resolve("b");
-        Path path = bootstrap.materializeAgentSettingsJson(agent, a);
-        Path other = bootstrap.materializeAgentSettingsJson(agent, b);
+        Path path = bootstrap.materializeAgentProjectSettings(agent, a);
+        Path other = bootstrap.materializeAgentProjectSettings(agent, b);
         Assertions.assertEquals(a.resolve("." + agent + "/settings.json"), path);
         var json = new ObjectMapper();
         var expected = json.createObjectNode().put("model", agent + "-test");
         Assertions.assertEquals(expected, json.readTree(path.toFile()));
         Files.writeString(path, "{bad local data");
-        bootstrap.materializeAgentSettingsJson(agent, a);
+        bootstrap.materializeAgentProjectSettings(agent, a);
         Assertions.assertEquals(expected, json.readTree(path.toFile()));
 
         var missing = bootstrap(profile("qwen".equals(agent) ? "claude: {}" : "qwen: {}"));
-        Assertions.assertNull(missing.materializeAgentSettingsJson(agent, a));
+        Assertions.assertNull(missing.materializeAgentProjectSettings(agent, a));
         Assertions.assertFalse(Files.exists(path));
-        Assertions.assertNull(missing.materializeAgentSettingsJson(agent, a));
+        Assertions.assertNull(missing.materializeAgentProjectSettings(agent, a));
         Assertions.assertEquals(expected, json.readTree(other.toFile()));
         try (var files = Files.walk(b)) {
             Assertions.assertEquals(List.of(other), files.filter(Files::isRegularFile).toList());
@@ -159,7 +159,7 @@ class RunWorkspaceBootstrapTest {
         else Files.createSymbolicLink(Files.createDirectory(dir).resolve("settings.json"), original);
         for (String yaml : List.of("claude: {settings: {language: French}}", "qwen: {}")) {
             var bootstrap = bootstrap(profile(yaml));
-            Assertions.assertThrows(ValidationException.class, () -> bootstrap.materializeAgentSettingsJson("claude", run));
+            Assertions.assertThrows(ValidationException.class, () -> bootstrap.materializeAgentProjectSettings("claude", run));
             Assertions.assertEquals("original", Files.readString(original));
             Assertions.assertTrue(Files.isSymbolicLink(directory ? dir : dir.resolve("settings.json")));
         }
@@ -173,7 +173,7 @@ class RunWorkspaceBootstrapTest {
         Files.writeString(stale, """
                 {"mcpServers":{"legacy":{"command":"obsolete"}}}
                 """);
-        var file = bootstrap.materializeAgentSettingsJson(agent, tempDir);
+        var file = bootstrap.materializeAgentProjectSettings(agent, tempDir);
         var mapper = new ObjectMapper();
         Assertions.assertEquals(mapper.readTree("{\"mode\":\"runtime\"}"), mapper.readTree(file.toFile()));
     }
@@ -184,7 +184,7 @@ class RunWorkspaceBootstrapTest {
         var bootstrap = bootstrap(id -> """
                 {"mode":"runtime","mcpServers":{"legacy":{"command":"obsolete"}},"mcp":{"allowed":["legacy"]}}
                 """);
-        var file = bootstrap.materializeAgentSettingsJson(agent, tempDir);
+        var file = bootstrap.materializeAgentProjectSettings(agent, tempDir);
         var mapper = new ObjectMapper();
         Assertions.assertEquals(mapper.readTree("{\"mode\":\"runtime\"}"), mapper.readTree(file.toFile()));
     }

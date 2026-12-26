@@ -32,8 +32,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String CODING_AGENT_KEY = AgentWorkspaceSettings.CODING_AGENT_KEY;
     public static final String DEFAULT_CODING_MODEL_KEY = WorkerExecutionSettings.DEFAULT_CODING_MODEL_KEY;
     public static final String AGENT_LAUNCH_COMMAND_KEY_PREFIX = AgentTemplateLoader.AGENT_LAUNCH_COMMAND_KEY_PREFIX;
-    public static final String AGENT_SETTINGS_JSON_KEY_PREFIX = AgentTemplateLoader.AGENT_SETTINGS_JSON_KEY_PREFIX;
-    public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = AgentTemplateLoader.AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX;
     public static final String AGENT_LOGIN_SHELL_ENABLED_KEY = "runtime.agent_login_shell_enabled";
     public static final String AI_TIMEOUT_SECONDS_KEY = WorkerExecutionSettings.AI_TIMEOUT_SECONDS_KEY;
     public static final String ACP_MAX_LIVE_PROCESSES_KEY = AcpCapacityLimits.ACP_MAX_LIVE_PROCESSES_KEY;
@@ -120,8 +118,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.allowParallelRuns(),
                 command.promptLanguage(),
                 command.agentLaunchCommand(),
-                command.agentSettingsJson(),
-                command.agentSettingsJsonEnabled(),
                 command.agentLoginShellEnabled(),
                 command.benchJudgeFlow(),
                 command.runEventsEnabled(),
@@ -182,26 +178,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
 
     public Optional<SystemSetting> getRuntimeAgentLaunchCommandSetting(String codingAgent) {
         return systemSettingStore.getRuntimeAgentLaunchCommandSetting(codingAgent);
-    }
-
-    public boolean isRuntimeAgentSettingsJsonEnabled(String codingAgent) {
-        return systemSettingStore.isRuntimeAgentSettingsJsonEnabled(codingAgent);
-    }
-
-    public Optional<SystemSetting> getRuntimeAgentSettingsJsonEnabledSetting(String codingAgent) {
-        return systemSettingStore.getRuntimeAgentSettingsJsonEnabledSetting(codingAgent);
-    }
-
-    public String getRuntimeAgentSettingsJsonTemplate(String codingAgent) {
-        return systemSettingStore.getRuntimeAgentSettingsJsonTemplate(codingAgent);
-    }
-
-    public String getRuntimeAgentSettingsJson(String codingAgent) {
-        return systemSettingStore.getRuntimeAgentSettingsJson(codingAgent);
-    }
-
-    public Optional<SystemSetting> getRuntimeAgentSettingsJsonSetting(String codingAgent) {
-        return systemSettingStore.getRuntimeAgentSettingsJsonSetting(codingAgent);
     }
 
     public boolean isAgentLoginShellEnabled() {
@@ -316,14 +292,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.updateRuntimeAgentLaunchCommand(codingAgent, launchCommand, actorId);
     }
 
-    public SystemSetting updateRuntimeAgentSettingsJsonEnabled(String codingAgent, boolean enabled, String actorId) {
-        return systemSettingStore.updateRuntimeAgentSettingsJsonEnabled(codingAgent, enabled, actorId);
-    }
-
-    public SystemSetting updateRuntimeAgentSettingsJson(String codingAgent, String settingsJson, String actorId) {
-        return systemSettingStore.updateRuntimeAgentSettingsJson(codingAgent, settingsJson, actorId);
-    }
-
     public SystemSetting updateAgentLoginShellEnabled(boolean enabled, String actorId) {
         return systemSettingStore.updateAgentLoginShellEnabled(enabled, actorId);
     }
@@ -336,8 +304,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             Boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
-            String agentSettingsJson,
-            Boolean agentSettingsJsonEnabled,
             String actorId
     ) {
         return updateRuntimeSettings(
@@ -352,8 +318,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
-                agentSettingsJson,
-                agentSettingsJsonEnabled,
                 null,
                 actorId
         );
@@ -367,8 +331,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             Boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
-            String agentSettingsJson,
-            Boolean agentSettingsJsonEnabled,
             Boolean agentLoginShellEnabled,
             String actorId
     ) {
@@ -384,8 +346,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
-                agentSettingsJson,
-                agentSettingsJsonEnabled,
                 agentLoginShellEnabled,
                 actorId
         );
@@ -403,8 +363,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             Boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
-            String agentSettingsJson,
-            Boolean agentSettingsJsonEnabled,
             Boolean agentLoginShellEnabled,
             String actorId
     ) {
@@ -420,8 +378,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
-                agentSettingsJson,
-                agentSettingsJsonEnabled,
                 agentLoginShellEnabled,
                 actorId
         );
@@ -482,9 +438,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             boolean runEventsEnabled,
             String promptLanguage,
             String agentLaunchCommand,
-            String agentSettingsJson,
-            String agentSettingsJsonTemplate,
-            boolean agentSettingsJsonEnabled,
             boolean agentLoginShellEnabled,
             String benchJudgeFlow,
             String catalogRepoUrl,
@@ -513,10 +466,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
 
     public record AgentCommandResult(
             String codingAgent,
-            String agentLaunchCommand,
-            String agentSettingsJson,
-            String agentSettingsJsonTemplate,
-            boolean agentSettingsJsonEnabled
+            String agentLaunchCommand
     ) {
     }
 }

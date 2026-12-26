@@ -4,7 +4,6 @@ export {
   SETTINGS_SECTIONS,
   buildMcpCanonicalNameRules,
   defaultAgentLaunchCommand,
-  defaultAgentSettingsJsonTemplate,
   defaultSettingsFormValues,
   getAgentConfiguration,
   type AgentConfiguration,

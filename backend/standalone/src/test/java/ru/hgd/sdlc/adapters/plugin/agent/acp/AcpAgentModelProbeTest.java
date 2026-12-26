@@ -204,7 +204,7 @@ class AcpAgentModelProbeTest {
         Mockito.when(manager.acquireTransientSlot()).thenReturn(UUID.randomUUID());
         var bootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
         String runtime = "{\"model_provider\":\"runtime\"}";
-        Mockito.when(bootstrap.materializeAgentSettingsJson(Mockito.eq("codex"), Mockito.any(Path.class)))
+        Mockito.when(bootstrap.materializeAgentProjectSettings(Mockito.eq("codex"), Mockito.any(Path.class)))
                 .thenAnswer(call -> {
                     if (!enabled) return null;
                     Path dir = Files.createDirectory(call.<Path>getArgument(1).resolve(".codex"));
@@ -215,7 +215,7 @@ class AcpAgentModelProbeTest {
         Assertions.assertEquals("fixture-model", probe.probeModels("codex").getFirst().modelId());
         Assertions.assertEquals(enabled ? runtime : "{}", Files.readString(tempDir.resolve("observed")));
         var order = Mockito.inOrder(bootstrap, launcher);
-        order.verify(bootstrap).materializeAgentSettingsJson(Mockito.eq("codex"), Mockito.any(Path.class));
+        order.verify(bootstrap).materializeAgentProjectSettings(Mockito.eq("codex"), Mockito.any(Path.class));
         order.verify(launcher).startTransient(Mockito.eq("codex"), Mockito.any(Path.class), Mockito.any(UUID.class),
                 Mockito.eq(Map.of("CODEX_CONFIG", enabled ? runtime : "{}")), Mockito.any(Duration.class));
     }

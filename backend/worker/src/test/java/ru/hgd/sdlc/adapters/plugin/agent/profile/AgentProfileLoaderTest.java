@@ -38,6 +38,14 @@ class AgentProfileLoaderTest {
                 .hasMessageContaining("claude").hasMessageNotContaining(marker).hasNoCause();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"env: {OPENAI_API_KEY: marker}", "approval: {}", "context: {}",
+            "mcp_servers: {}", "mcp_servers.example: {}", "model_providers: {custom: {base_url: marker}}"})
+    void rejectsLegacyCodexOverridesInTheOperatorProfile(String settings) {
+        assertThatThrownBy(() -> load("codex: {settings: {" + settings + "}}", "local"))
+                .hasMessage("AGENT_PROFILE_INVALID: codex").hasNoCause();
+    }
+
     @Test
     void reportsOnlyAgentAndCodeForInvalidNativeConfig() {
         assertThatThrownBy(() -> load("codex: {settings: {approval: never}}", "local"))

@@ -40,11 +40,10 @@ export interface AgentConfiguration {
   key: string;
 }
 
-export function getAgentConfiguration(values: Partial<import('../model').SettingsFormValues>): AgentConfiguration | null {
+export function getAgentConfiguration(values: Pick<import('../model').RuntimeSettingsData,
+  'coding_agent' | 'agent_launch_command' | 'agent_login_shell_enabled'>): AgentConfiguration | null {
   const codingAgent = values.coding_agent?.trim().toLowerCase();
   if (!codingAgent) return null;
-  const settingsEnabled = values.agent_settings_json_enabled ?? false;
-  const settingsJson = values.agent_settings_json ?? '';
   const launchCommand = values.agent_launch_command?.trim() || defaultAgentLaunchCommand(codingAgent);
   return {
     codingAgent,
@@ -52,26 +51,9 @@ export function getAgentConfiguration(values: Partial<import('../model').Setting
     key: JSON.stringify([
       codingAgent,
       launchCommand,
-      settingsEnabled,
-      settingsEnabled && settingsJson.trim() ? settingsJson : '',
       values.agent_login_shell_enabled ?? true,
     ]),
   };
-}
-
-export function defaultAgentSettingsJsonTemplate(agent: string | null | undefined): string {
-  const n = String(agent || '').trim().toLowerCase();
-  if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';
-  if (n === 'gigacode') return '{\n  "agent": "gigacode",\n  "approval_mode": "auto-edit",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
-  if (n === 'codex') {
-    return JSON.stringify({
-      model: 'o4-mini',
-      approval_policy: 'never',
-      sandbox_mode: 'workspace-write',
-      project_doc_fallback_filenames: ['CODEX.md'],
-    }, null, 2);
-  }
-  return '{\n  "agent": "qwen",\n  "approval_mode": "yolo",\n  "channel": "CI",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
 }
 
 export function defaultSettingsFormValues(agent: string): import('../model').SettingsFormValues {
@@ -87,8 +69,6 @@ export function defaultSettingsFormValues(agent: string): import('../model').Set
     run_events_enabled: false,
     prompt_language: 'en',
     agent_launch_command: defaultAgentLaunchCommand(agent),
-    agent_settings_json: '',
-    agent_settings_json_enabled: false,
     agent_login_shell_enabled: true,
     catalog_repo_url: DEFAULT_CATALOG_REPO_URL,
     catalog_default_branch: 'main',
@@ -127,8 +107,6 @@ export function runtimeDataToFormValues(
     run_events_enabled: Boolean(data?.run_events_enabled),
     prompt_language: data?.prompt_language || 'en',
     agent_launch_command: data?.agent_launch_command || defaultAgentLaunchCommand(agent),
-    agent_settings_json: typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '',
-    agent_settings_json_enabled: Boolean(data?.agent_settings_json_enabled),
     agent_login_shell_enabled: data?.agent_login_shell_enabled ?? true,
     catalog_repo_url: data?.catalog_repo_url || DEFAULT_CATALOG_REPO_URL,
     catalog_default_branch: data?.catalog_default_branch || 'main',

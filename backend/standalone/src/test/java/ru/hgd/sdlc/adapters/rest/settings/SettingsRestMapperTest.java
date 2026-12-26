@@ -15,6 +15,24 @@ import java.util.List;
 class SettingsRestMapperTest {
 
     @Test
+    void runtimeAndLaunchCommandExposeOnlyOperatorIndependentFields() {
+        var mapper = new SettingsRestMapper(Mockito.mock(ScmProviderRegistry.class), new RuntimeRetryProperties());
+        var json = JsonMapper.builder().findAndAddModules().build();
+        var runtime = json.valueToTree(mapper.toRuntimeSettingsResponse(runtimeSettings()));
+        var command = Mockito.mock(SettingsService.AgentCommandResult.class);
+        Mockito.when(command.codingAgent()).thenReturn("codex");
+        Mockito.when(command.agentLaunchCommand()).thenReturn("codex-acp");
+        var agent = json.valueToTree(mapper.toAgentCommandResponse(command));
+        Assertions.assertEquals("qwen3-coder-plus", runtime.path("default_coding_model").asText());
+        Assertions.assertEquals("codex-acp", agent.path("agent_launch_command").asText());
+        for (var response : List.of(runtime, agent)) {
+            Assertions.assertFalse(response.has("agent_settings_json"));
+            Assertions.assertFalse(response.has("agent_settings_json_enabled"));
+            Assertions.assertFalse(response.has("agent_settings_json_template"));
+        }
+    }
+
+    @Test
     void repairResponseIncludesScannedSubagents() {
         Instant startedAt = Instant.parse("2026-07-08T00:00:00Z");
         Instant finishedAt = Instant.parse("2026-07-08T00:00:01Z");
@@ -111,9 +129,6 @@ class SettingsRestMapperTest {
                 true,
                 "ru",
                 "qwen --acp",
-                "{}",
-                "{}",
-                true,
                 false,
                 "bench-judge@1.0",
                 "https://git.example.com/catalog.git",

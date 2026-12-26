@@ -23,10 +23,8 @@ interface RuntimeSettingsSectionProps {
   codingAgentValue: string;
   onCodingAgentChange: (value: string) => void;
   workerSelection: WorkerSelection;
-  agentSettingsDefaults: string;
   monacoTheme: string;
   onLoadAgentCommandDefaults: () => void;
-  onLoadAgentSettingsDefaults: () => void;
 }
 
 export function RuntimeSettingsSection({
@@ -36,13 +34,10 @@ export function RuntimeSettingsSection({
   codingAgentValue,
   onCodingAgentChange,
   workerSelection,
-  agentSettingsDefaults,
   monacoTheme,
   onLoadAgentCommandDefaults,
-  onLoadAgentSettingsDefaults,
 }: RuntimeSettingsSectionProps): JSX.Element {
   const { t } = useTranslation();
-  void agentSettingsDefaults;
 
   const savedConfigurationKey = savedAgentConfiguration?.key ?? null;
   const currentConfiguration = Form.useWatch(getAgentConfiguration, { preserve: true });
@@ -181,109 +176,55 @@ export function RuntimeSettingsSection({
         <p style={{ margin: '0 0 16px', color: 'var(--text-muted)', fontSize: 12.5 }}>
           {t('settingsPage.dangerZoneDesc')}
         </p>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 10,
+          }}
+        >
           <div>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: 10,
-              }}
-            >
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.agentCommands')}</div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                  {t('settingsPage.agentCommandsHint')}
-                </div>
-              </div>
-              <Button
-                type="primary"
-                size="small"
-                disabled={readOnly}
-                onClick={onLoadAgentCommandDefaults}
-              >
-                {t('settingsPage.loadDefaults')}
-              </Button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <SettingRow label={t('settingsPage.loadLoginProfile')} hint={t('settingsPage.loadLoginProfileHint')}>
-                <Form.Item name="agent_login_shell_enabled" noStyle valuePropName="checked">
-                  <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
-                </Form.Item>
-              </SettingRow>
-              <SettingRowExpanded
-                label={t('settingsPage.launchCommand')}
-                hint={t('settingsPage.launchCommandHint')}
-              >
-                <Form.Item
-                  name="agent_launch_command"
-                  noStyle
-                  trigger="onChange"
-                  getValueFromEvent={(v: unknown) => (v ?? '') as string}
-                  getValueProps={(v: unknown) => ({ value: (v ?? '') as string })}
-                >
-                  <Editor
-                    height="90px"
-                    language="shell"
-                    beforeMount={configureMonacoThemes}
-                    theme={monacoTheme}
-                    options={{ ...BASE_EDITOR_OPTIONS, readOnly }}
-                  />
-                </Form.Item>
-              </SettingRowExpanded>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.agentCommands')}</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+              {t('settingsPage.agentCommandsHint')}
             </div>
           </div>
-
-          <div>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: 10,
-              }}
+          <Button
+            type="primary"
+            size="small"
+            disabled={readOnly}
+            onClick={onLoadAgentCommandDefaults}
+          >
+            {t('settingsPage.loadDefaults')}
+          </Button>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <SettingRow label={t('settingsPage.loadLoginProfile')} hint={t('settingsPage.loadLoginProfileHint')}>
+            <Form.Item name="agent_login_shell_enabled" noStyle valuePropName="checked">
+              <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
+            </Form.Item>
+          </SettingRow>
+          <SettingRowExpanded
+            label={t('settingsPage.launchCommand')}
+            hint={t('settingsPage.launchCommandHint')}
+          >
+            <Form.Item
+              name="agent_launch_command"
+              noStyle
+              trigger="onChange"
+              getValueFromEvent={(v: unknown) => (v ?? '') as string}
+              getValueProps={(v: unknown) => ({ value: (v ?? '') as string })}
             >
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.agentSettingsJson')}</div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                  {t('settingsPage.agentSettingsJsonHint')}
-                </div>
-              </div>
-              <Button
-                type="primary"
-                size="small"
-                disabled={readOnly}
-                onClick={onLoadAgentSettingsDefaults}
-              >
-                {t('settingsPage.loadDefaults')}
-              </Button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ border: '1px solid var(--border)', borderRadius: 6, overflow: 'hidden' }}>
-                <Form.Item
-                  name="agent_settings_json"
-                  noStyle
-                  trigger="onChange"
-                  getValueFromEvent={(v: unknown) => (v ?? '') as string}
-                  getValueProps={(v: unknown) => ({ value: (v ?? '') as string })}
-                >
-                  <Editor
-                    height="260px"
-                    language="json"
-                    beforeMount={configureMonacoThemes}
-                    theme={monacoTheme}
-                    options={{ ...BASE_EDITOR_OPTIONS, readOnly }}
-                  />
-                </Form.Item>
-              </div>
-              <SettingRow label={t('settingsPage.enableSettingsInit')} hint={t('settingsPage.enableSettingsInitHint')}>
-                <Form.Item name="agent_settings_json_enabled" noStyle valuePropName="checked">
-                  <Switch />
-                </Form.Item>
-              </SettingRow>
-            </div>
-          </div>
+              <Editor
+                height="90px"
+                language="shell"
+                beforeMount={configureMonacoThemes}
+                theme={monacoTheme}
+                options={{ ...BASE_EDITOR_OPTIONS, readOnly }}
+              />
+            </Form.Item>
+          </SettingRowExpanded>
         </div>
       </div>
       {savedAgentConfiguration && (

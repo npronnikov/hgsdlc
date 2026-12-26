@@ -45,12 +45,12 @@ describe('runtime settings scope', () => {
         selectedWorker: undefined,
         selectWorker: vi.fn(),
       }}
-      agentSettingsDefaults=""
       monacoTheme="vs-dark"
       onLoadAgentCommandDefaults={vi.fn()}
-      onLoadAgentSettingsDefaults={vi.fn()}
     /></Form>);
     expect(screen.queryByText('Workspace directory')).not.toBeInTheDocument();
+    expect(screen.queryByText('Agent Settings JSON')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load Defaults' })).toBeEnabled();
     expect(screen.getByText('All workers use the selected agent. The flow must use the same agent.')).toBeInTheDocument();
     expect(screen.getByText('Used when no model is specified for the run.')).toBeInTheDocument();
     expect(screen.getByText('Limits per worker')).toBeInTheDocument();
@@ -81,10 +81,8 @@ function renderAgentSettings(command = savedLaunchCommand, readOnly = false) {
         selectedWorker: undefined,
         selectWorker: vi.fn(),
       }}
-      agentSettingsDefaults=""
       monacoTheme="vs-dark"
       onLoadAgentCommandDefaults={vi.fn()}
-      onLoadAgentSettingsDefaults={vi.fn()}
     />
   </Form>);
   return screen.getByRole('button', { name: 'Check agent availability' });

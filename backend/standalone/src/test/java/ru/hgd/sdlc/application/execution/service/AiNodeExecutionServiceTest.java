@@ -479,7 +479,7 @@ class AiNodeExecutionServiceTest {
 
         Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
         var order = Mockito.inOrder(runWorkspaceBootstrap, codingAgentPort);
-        order.verify(runWorkspaceBootstrap).materializeAgentSettingsJson(run, Path.of("/tmp/run-root"));
+        order.verify(runWorkspaceBootstrap).materializeAgentProjectSettings(run, Path.of("/tmp/run-root"));
         order.verify(codingAgentPort).materializeWorkspace(Mockito.any());
     }
 

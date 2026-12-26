@@ -70,7 +70,7 @@ public final class AcpAgentModelProbe implements AcpModelCatalogProbe {
             try {
                 workspace = Files.createTempDirectory(temporaryRoot, "hgsdlc-model-probe-");
                 if (workspaceBootstrap != null) {
-                    workspaceBootstrap.materializeAgentSettingsJson(codingAgent, workspace);
+                    workspaceBootstrap.materializeAgentProjectSettings(codingAgent, workspace);
                 }
                 var environment = launcher.modelProbeEnvironment(TextUtil.normalize(codingAgent), workspace);
                 started = launcher.startTransient(codingAgent, workspace, slot, environment, remaining(deadline));

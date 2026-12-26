@@ -65,12 +65,6 @@ export function FirstRunAgentStep({ runtime, onConfigurationSaved, onSaved, onBa
             onChange={(event) => agent.changeCommand(event.target.value)}
           />
         </Form.Item>
-        {agent.template && (
-          <details className="first-run-template">
-            <summary>{t('firstRun.agentTemplate')}</summary>
-            <pre><code>{agent.template}</code></pre>
-          </details>
-        )}
         {agent.checked && (
           <Form.Item label={t('settingsPage.defaultCodingModel')} required htmlFor="first-run-model">
             <Select

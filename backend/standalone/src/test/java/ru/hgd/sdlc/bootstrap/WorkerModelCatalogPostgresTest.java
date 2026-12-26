@@ -198,7 +198,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void manualRefreshPublishesANewSnapshotAndRenewsItsValidity() {
+    void manualRefreshAfterWorkerRestartPublishesNewModelsWithoutRuntimeChanges() {
         var selected = selection("default");
         var worker = readyWorker(selected);
         publishCatalog(selected, worker);
@@ -219,6 +219,8 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         var next = store.readOrRequest(selected).snapshot().orElseThrow();
         assertThat(next.catalogRevision()).isEqualTo(first.catalogRevision() + 1);
         assertThat(next.models()).containsExactlyElementsOf(models);
+        assertThat(selection("default").settingsRevision()).isEqualTo(selected.settingsRevision());
+        assertThat(store.readOrRequest(selected).checkId()).isEmpty();
         Instant refreshed = catalogInstant(selected, "observed_at");
         assertThat(refreshed).isAfter(observed);
         assertThat(Duration.between(refreshed, catalogInstant(selected, "valid_until"))).isEqualTo(lifetime);
@@ -283,7 +285,9 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     @EnabledOnOs(OS.MAC)
     void firstPreflightAfterExpiryRefreshesOnTheRemoteWorker() throws Exception {
         Path peer = Files.createDirectory(tempDir.resolve("catalog-peer"));
-        settingsService.updateRuntimeAgentLaunchCommand("qwen", AcpShellFixture.command(peer, "normal"), "test");
+        var bridge = Files.writeString(peer.resolve("qwen"), "#!/bin/bash\n" + AcpShellFixture.command(peer, "normal") + "\n");
+        assertThat(bridge.toFile().setExecutable(true)).isTrue();
+        settingsService.updateRuntimeAgentLaunchCommand("qwen", bridge.toString(), "test");
         jdbcTemplate.update("""
                 INSERT INTO system_settings(setting_key, setting_value, updated_at, updated_by)
                 VALUES ('runtime.worker.queue-poll-interval', '1h', CURRENT_TIMESTAMP, 'test')
@@ -452,7 +456,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
 
         var command = new UpdateRuntimeSettingsCommand(null, "qwen", null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                updatedCommand, null, null, null, null, null, "test");
+                updatedCommand, null, null, null, "test");
         var failure = new IllegalStateException("injected failure after model catalog invalidation");
         var transaction = new TransactionTemplate(fixtureContext.getBean(PlatformTransactionManager.class));
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {

@@ -34,8 +34,14 @@ public class StandaloneTestEnvironment implements ApplicationContextInitializer<
             directory.toFile().deleteOnExit();
             var key = Files.writeString(directory.resolve("test-key"), UUID.randomUUID().toString());
             key.toFile().deleteOnExit();
-            var profile = Files.writeString(directory.resolve("profile.yaml"),
-                    "codex:\n  auth: {type: apiKeyFile, file: test-key}\n");
+            var provider = Files.writeString(directory.resolve("provider.json"), """
+                    {"$version":4,"security":{"auth":{"selectedType":"openai","apiKey":"%s"}}}
+                    """.formatted(UUID.randomUUID()));
+            provider.toFile().deleteOnExit();
+            var profile = Files.writeString(directory.resolve("profile.yaml"), """
+                    qwen: {auth: {type: settingsFile, file: provider.json}}
+                    codex: {auth: {type: apiKeyFile, file: test-key}}
+                    """);
             profile.toFile().deleteOnExit();
             return profile.toString();
         } catch (IOException e) {

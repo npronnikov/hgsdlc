@@ -373,7 +373,7 @@ public class RunWorkspaceBootstrap {
         }
     }
 
-    public void materializeAgentSettingsJson(RunEntity run, Path root) {
+    public void materializeAgentProjectSettings(RunEntity run, Path root) {
         String agent = resolveRunCodingAgent(run);
         String json = runtimeSettings(agent);
         Path path = writeAgentSettings(agent, root, json);
@@ -385,7 +385,7 @@ public class RunWorkspaceBootstrap {
         }
     }
 
-    public Path materializeAgentSettingsJson(String agent, Path root) {
+    public Path materializeAgentProjectSettings(String agent, Path root) {
         return writeAgentSettings(agent, root, runtimeSettings(agent));
     }
 

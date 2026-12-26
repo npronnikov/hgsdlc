@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { FormInstance } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest, ApiRequestError, message } from '@shared/index';
+import { apiRequest, ApiRequestError, fetchRuntimeSettingsLookup, message } from '@shared/index';
 import { i18n } from '@shared/i18n/index';
 import type { SettingsFormValues } from '../model';
 import { useSettings } from './useSettings';
@@ -17,7 +17,13 @@ vi.mock('@shared/index', async () => {
   };
 });
 
-describe('useSettings catalog save', () => {
+const legacySettings = {
+  agent_settings_json: '{"legacy":true}',
+  agent_settings_json_enabled: true,
+  agent_settings_json_template: '{"template":true}',
+};
+
+describe('useSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(apiRequest).mockReset();
@@ -52,6 +58,55 @@ describe('useSettings catalog save', () => {
     const body = JSON.parse(String(put?.[1]?.body)) as Record<string, unknown>;
     expect(body).not.toHaveProperty('catalog_verify_checksum');
     expect(body).toMatchObject({ local_git_username: 'git-bot', local_git_email: 'git@example.com' });
+  });
+
+  it('loads the saved model and restores only the launch command when switching agents and loading defaults', async () => {
+    const saved = { coding_agent: 'qwen', agent_launch_command: 'custom --acp', default_coding_model: 'test-model' };
+    vi.mocked(fetchRuntimeSettingsLookup).mockResolvedValueOnce({ ...saved, ...legacySettings });
+    const { result } = renderHook(() => useSettings(false));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.initialValues).toMatchObject(saved);
+    for (const field of Object.keys(legacySettings)) {
+      expect.soft(result.current.initialValues).not.toHaveProperty(field);
+    }
+
+    const setFieldValue = vi.fn();
+    const form = { setFieldValue, setFieldsValue: vi.fn() } as unknown as FormInstance<SettingsFormValues>;
+    vi.mocked(apiRequest).mockResolvedValueOnce({
+      coding_agent: 'gigacode', agent_launch_command: 'custom-giga --acp', ...legacySettings,
+    });
+    act(() => {
+      result.current.setFormInstance(form);
+      result.current.handleCodingAgentChange('gigacode');
+    });
+    await waitFor(() => expect(result.current.commandAgent).toBe('gigacode'));
+    expect(apiRequest).toHaveBeenCalledWith('/settings/runtime/agent-command?coding_agent=gigacode');
+    act(() => result.current.loadAgentCommandDefaults());
+    expect(setFieldValue.mock.calls).toEqual([
+      ['agent_launch_command', 'custom-giga --acp'],
+      ['agent_launch_command', 'gigacode --acp'],
+    ]);
+  });
+
+  it('saves the command and default model without legacy agent settings', async () => {
+    const { result } = renderHook(() => useSettings(false));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const saved = { coding_agent: 'qwen', agent_launch_command: 'qwen --acp', default_coding_model: 'new-model' };
+    const form = {
+      validateFields: vi.fn().mockResolvedValue({ ...saved, ...legacySettings }),
+      setFieldsValue: vi.fn(),
+    } as unknown as FormInstance<SettingsFormValues>;
+    vi.mocked(apiRequest).mockResolvedValueOnce(saved);
+    act(() => result.current.setFormInstance(form));
+    await act(async () => result.current.handleSaveRuntime());
+
+    const put = vi.mocked(apiRequest).mock.calls.find(([path, options]) =>
+      path === '/settings/runtime' && options?.method === 'PUT');
+    const body = JSON.parse(String(put?.[1]?.body)) as Record<string, unknown>;
+    expect(body).toMatchObject(saved);
+    for (const field of Object.keys(legacySettings)) {
+      expect(body).not.toHaveProperty(field);
+    }
   });
 
   it('updates the catalog key only when the server saves a different agent configuration', async () => {

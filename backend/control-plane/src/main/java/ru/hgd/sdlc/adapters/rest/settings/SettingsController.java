@@ -5,7 +5,6 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
-
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -232,8 +231,6 @@ public class SettingsController {
             @JsonProperty("run_events_enabled") Boolean runEventsEnabled,
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
-            @JsonProperty("agent_settings_json") String agentSettingsJson,
-            @JsonProperty("agent_settings_json_enabled") Boolean agentSettingsJsonEnabled,
             @JsonProperty("agent_login_shell_enabled") Boolean agentLoginShellEnabled,
             @JsonProperty("bench_judge_flow") String benchJudgeFlow
     ) {}
@@ -261,9 +258,6 @@ public class SettingsController {
             @JsonProperty("run_events_enabled") boolean runEventsEnabled,
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
-            @JsonProperty("agent_settings_json") String agentSettingsJson,
-            @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
-            @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled,
             @JsonProperty("agent_login_shell_enabled") boolean agentLoginShellEnabled,
             @JsonProperty("bench_judge_flow") String benchJudgeFlow,
             @JsonProperty("catalog_repo_url") String catalogRepoUrl,
@@ -293,10 +287,7 @@ public class SettingsController {
 
     public record AgentCommandResponse(
             @JsonProperty("coding_agent") String codingAgent,
-            @JsonProperty("agent_launch_command") String agentLaunchCommand,
-            @JsonProperty("agent_settings_json") String agentSettingsJson,
-            @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
-            @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled
+            @JsonProperty("agent_launch_command") String agentLaunchCommand
     ) {}
 
     public record PublishModesResponse(

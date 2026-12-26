@@ -34,6 +34,8 @@ public class SettingsRepositoryImpl implements SettingsRepository {
     }
     @Override
     public List<SystemSetting> findAll() {
-        return repository.findAll().stream().map(SystemSettingPersistenceEntity::toDomain).toList();
+        // Old installations may still have per-agent JSON rows. Never hydrate their contents.
+        return repository.findAllExcludingPrefix("runtime.agent_settings_json").stream()
+                .map(SystemSettingPersistenceEntity::toDomain).toList();
     }
 }
