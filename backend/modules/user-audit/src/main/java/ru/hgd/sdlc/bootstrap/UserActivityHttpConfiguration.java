@@ -1,11 +1,14 @@
 package ru.hgd.sdlc.bootstrap;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
+import org.springframework.web.servlet.HandlerMapping;
 import ru.hgd.sdlc.adapters.http.ResponseFacts;
 import ru.hgd.sdlc.adapters.http.useractivity.ActivityResponseFacts;
 import ru.hgd.sdlc.adapters.http.auth.AuthEventCoalescer;
@@ -21,6 +24,7 @@ import ru.hgd.sdlc.application.auth.oidc.DefaultOidcLoginJournal;
 import ru.hgd.sdlc.application.auth.oidc.OidcLoginJournal;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
+import ru.hgd.sdlc.application.useractivity.service.LogFailures;
 import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 
 /**
@@ -32,6 +36,8 @@ import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 @Import({ServletRequestContextAdapter.class, AccessDeniedRecorder.class})
 public class UserActivityHttpConfiguration {
 
+    private static final Logger log = LoggerFactory.getLogger(UserActivityHttpConfiguration.class);
+
     /** Без рекордера журнала экземпляр ничего не пишет и ключей не запоминает. */
     @Bean
     public AuthEventCoalescer authEventCoalescer(ObjectProvider<UserActivityRecorder> recorder,
@@ -41,13 +47,23 @@ public class UserActivityHttpConfiguration {
         return new AuthEventCoalescer(windowSeconds, journal == null ? null : journal::record);
     }
 
-    /** Факты ответа для журнала: совет ответа общей сборки ролей оставляет их в запросе через этот порт. */
+    /**
+     * Факты ответа для журнала: совет ответа общей сборки ролей оставляет их в запросе через этот порт.
+     * Несобранный факт — не отказ операции: сбой остаётся в журнале приложения, а ответ клиенту уходит тем же.
+     */
     @Bean
     public ResponseFacts responseFacts() {
         return new ResponseFacts() {
             @Override
             public void capture(jakarta.servlet.http.HttpServletRequest request, Object body) {
-                ActivityResponseFacts.capture(request, body);
+                try {
+                    ActivityResponseFacts.capture(request, body);
+                } catch (RuntimeException auditFailure) {
+                    // адрес запроса не называется: в нём бывает токен; шаблон маршрута значений не несёт
+                    log.warn("user_activity_response_facts_failed method={} route={}", request.getMethod(),
+                            request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE),
+                            LogFailures.safe(auditFailure));
+                }
             }
 
             @Override

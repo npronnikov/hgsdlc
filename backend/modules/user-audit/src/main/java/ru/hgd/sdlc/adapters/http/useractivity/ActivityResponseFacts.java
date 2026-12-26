@@ -299,11 +299,14 @@ public final class ActivityResponseFacts {
      * В последнюю очередь — {@value #IDENTIFIERS_OF_LAST_RESORT}. Null — запись не называет себя.
      */
     private static String identifierOf(Object item) {
+        if (item == null) {
+            return null;
+        }
         String id = valueOf(item, "id");
         if (id != null) {
             return id;
         }
-        if (item != null && item.getClass().isRecord()) {
+        if (item.getClass().isRecord()) {
             for (String field : fieldNames(item)) {
                 if (isIdentifierName(field)) {
                     id = valueOf(item, field);

@@ -136,6 +136,15 @@ class ActivityResponseFactsTest {
         assertThat(ActivityResponseFacts.shownIds(request)).isEmpty();
     }
 
+    // в списке-ответе есть пустой элемент: список сосчитан, показанные идентификаторы не названы — сбоя нет
+    @Test
+    void listWithANullElementIsCountedAndNamesNoIdentifiers() {
+        ActivityResponseFacts.capture(request, java.util.Arrays.asList(new IdRow("id-1"), null, new IdRow("id-3")));
+
+        assertThat(ActivityResponseFacts.recordsNumber(request)).isEqualTo(3);
+        assertThat(ActivityResponseFacts.shownIds(request)).isEmpty();
+    }
+
     record SeqRow(long seq) {
     }
 
