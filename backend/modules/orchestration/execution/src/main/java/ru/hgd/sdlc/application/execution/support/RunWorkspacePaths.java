@@ -8,6 +8,10 @@ import ru.hgd.sdlc.domain.project.RepositoryAlias;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 
+import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.UUID;
@@ -49,6 +53,23 @@ public class RunWorkspacePaths {
 
     public Path resolveRunScopeRoot(Path runWorkspaceRoot) {
         return runWorkspaceRoot.resolve(".hgsdlc").toAbsolutePath().normalize();
+    }
+
+    /** Private per-operation files used by Git, alongside the Run's other runtime data. */
+    Path createGitScratch(RunEntity run, String prefix) throws IOException {
+        Path root = resolveRunWorkspaceRoot(run);
+        Path scope = resolveRunScopeRoot(root);
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Missing or redirected Run workspace");
+        }
+        try {
+            Files.createDirectory(scope);
+        } catch (FileAlreadyExistsException existing) {
+            if (!Files.isDirectory(scope, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Invalid Run metadata directory", existing);
+            }
+        }
+        return Files.createTempDirectory(scope, prefix);
     }
 
     public Path resolveProjectRoot(RunEntity run) {

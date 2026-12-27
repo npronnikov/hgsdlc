@@ -42,6 +42,75 @@ class GateApproveCommitServiceGitIntegrationTest {
     Path tempDir;
 
     @Test
+    void reviewUsesPrivateIndexInsideRunAndPreservesStagedChanges() throws Exception {
+        Path root = Files.createDirectory(tempDir.resolve("run"));
+        Path repo = initializeRepository(root.resolve("review"));
+        Files.writeString(repo.resolve("README.md"), "staged");
+        git(repo, "add", "README.md");
+        Files.writeString(repo.resolve("README.md"), "working tree");
+        var index = Files.readAllBytes(repo.resolve(".git/index"));
+        var indexes = new ArrayList<Path>();
+        var fixture = fixture(List.of(repo), UUID.randomUUID(), delegate -> request -> {
+            String value = request.environment().get("GIT_INDEX_FILE");
+            if (value != null) {
+                Path file = Path.of(value);
+                Assertions.assertEquals(root, request.sandbox().workspace());
+                Assertions.assertEquals(repo, request.workingDirectory());
+                Assertions.assertTrue(file.startsWith(root.resolve(".hgsdlc")), value);
+                indexes.add(file);
+            }
+            return delegate.execute(request);
+        }, root);
+        String head = git(repo, "rev-parse", "HEAD").trim();
+        var trees = fixture.service().captureReviewTreeShas(fixture.run(), Map.of("main", head));
+
+        Assertions.assertEquals(3, indexes.size());
+        Assertions.assertEquals(1, indexes.stream().distinct().count());
+        Assertions.assertFalse(Files.exists(indexes.getFirst().getParent()));
+        Assertions.assertEquals("working tree", git(repo, "show", trees.get("main") + ":README.md").trim());
+        Assertions.assertArrayEquals(index, Files.readAllBytes(repo.resolve(".git/index")));
+    }
+
+    @Test
+    void reviewRejectsRedirectedRunMetadataBeforeStartingGit() throws Exception {
+        Path root = Files.createDirectory(tempDir.resolve("run"));
+        Path repo = initializeRepository(root.resolve("review"));
+        Path outside = Files.createDirectory(tempDir.resolve("other-run"));
+        Files.createSymbolicLink(root.resolve(".hgsdlc"), outside);
+        var fixture = fixture(List.of(repo), UUID.randomUUID(), delegate -> request -> {
+            throw new AssertionError("Git must not start with redirected metadata");
+        }, root);
+        String head = git(repo, "rev-parse", "HEAD").trim();
+
+        Assertions.assertThrows(ValidationException.class, () ->
+                fixture.service().captureReviewTreeShas(fixture.run(), Map.of("main", head)));
+        try (var entries = Files.list(outside)) {
+            Assertions.assertEquals(0, entries.count());
+        }
+    }
+
+    @Test
+    void failedReviewRemovesItsTemporaryIndexAndLock() throws Exception {
+        Path root = Files.createDirectory(tempDir.resolve("run"));
+        Path repo = initializeRepository(root.resolve("review"));
+        var indexes = new ArrayList<Path>();
+        var fixture = fixture(List.of(repo), UUID.randomUUID(), delegate -> request -> {
+            if (request.command().contains("add")) {
+                Path index = Path.of(request.environment().get("GIT_INDEX_FILE"));
+                indexes.add(index);
+                Files.createFile(index.resolveSibling("review.index.lock"));
+                throw new IOException("simulated failure");
+            }
+            return delegate.execute(request);
+        }, root);
+        String head = git(repo, "rev-parse", "HEAD").trim();
+
+        Assertions.assertThrows(ValidationException.class, () ->
+                fixture.service().captureReviewTreeShas(fixture.run(), Map.of("main", head)));
+        Assertions.assertFalse(Files.exists(indexes.getFirst().getParent()));
+    }
+
+    @Test
     void platformApprovalUsesHumanAuthorAndTechnicalCommitterOnlyForApprovalCommit() throws Exception {
         Path repository = initializeRepository(tempDir.resolve("platform"));
         List<ProcessExecutionPort.ProcessExecutionRequest> requests = new ArrayList<>();
@@ -657,6 +726,7 @@ class GateApproveCommitServiceGitIntegrationTest {
         UUID projectId = UUID.randomUUID();
         UUID gateId = UUID.randomUUID();
         Path runRoot = runRootOverride == null ? tempDir.resolve("run-" + runId) : runRootOverride;
+        Files.createDirectories(runRoot);
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .projectId(projectId)
@@ -695,10 +765,9 @@ class GateApproveCommitServiceGitIntegrationTest {
                 processExecutionPort,
                 gitProperties(10)
         );
-        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
-        Mockito.when(runWorkspacePaths.resolveRunScopeRoot(runRoot)).thenReturn(runRoot.resolve(".hgsdlc"));
-        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(repositoryRoots.getFirst());
+        var runWorkspacePaths = Mockito.spy(
+                new RunWorkspacePaths(tempDir::toString, Mockito.mock(WorkspaceFs.class)));
+        Mockito.doReturn(repositoryRoots.getFirst()).when(runWorkspacePaths).resolveProjectRoot(run);
 
         ProjectPublicationTemplateService templateService = Mockito.mock(ProjectPublicationTemplateService.class);
         Mockito.when(templateService.resolveEffectiveTemplates(projectId)).thenReturn(new ProjectPublicationTemplatesResult(

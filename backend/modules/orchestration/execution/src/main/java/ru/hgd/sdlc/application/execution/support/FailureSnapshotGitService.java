@@ -48,6 +48,7 @@ public class FailureSnapshotGitService {
     private static final int REMOTE_TIMEOUT_SECONDS = 60;
 
     private final RunGitCommandRunner gitCommandRunner;
+    private final RunWorkspacePaths runWorkspacePaths;
     private final RunGitIdentitySettings gitIdentitySettings;
     private final ProjectQueries projectRepository;
     private final ScmProviderConfigReader scmProviderConfigReader;
@@ -96,7 +97,7 @@ public class FailureSnapshotGitService {
                 || name.equals("HEAD") || name.equals("@") || name.chars().anyMatch(Character::isISOControl)) {
             throw new ValidationException("Invalid snapshot branch");
         }
-        Path temporary = temporaryDirectory();
+        Path temporary = branchValidationDirectory();
         try {
             CommandResult result = gitCommandRunner.runGitCommand(runId,
                     List.of("git", "check-ref-format", "--branch", name), temporary, LOCAL_TIMEOUT_SECONDS,
@@ -113,7 +114,7 @@ public class FailureSnapshotGitService {
 
     public CaptureResult capture(RunEntity run, RunRepositoryWorkspace repository, UUID operationId, String branch) {
         validate(run, repository, operationId);
-        Path temporary = temporaryDirectory();
+        Path temporary = snapshotDirectory(run);
         try {
             validateCheckoutRoot(run, repository, temporary);
             String localRef = localSnapshotRef(run, branch);
@@ -206,7 +207,7 @@ public class FailureSnapshotGitService {
                 || snapshotSha != null && !isObjectId(snapshotSha)) {
             throw failure("FAILURE_SNAPSHOT_INVALID_INPUT");
         }
-        Path temporary = temporaryDirectory();
+        Path temporary = snapshotDirectory(run);
         try {
             validateCheckoutRoot(run, repository, temporary);
             String sourceHead = resolveRef(run, repository, "HEAD^{commit}", temporary);
@@ -257,6 +258,13 @@ public class FailureSnapshotGitService {
         }
     }
 
+    private List<String> gitAddAllCommand(RunEntity run, Path root) {
+        if (root.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
+            return List.of("git", "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**");
+        }
+        return List.of("git", "add", "-A", "--", ".");
+    }
+
     private String writeCurrentTree(RunEntity run, RunRepositoryWorkspace repository, String sourceHead,
                                     Path temporary) {
         Path index = temporary.resolve("snapshot.index");
@@ -266,7 +274,7 @@ public class FailureSnapshotGitService {
                 : List.of("git", "read-tree", sourceHead);
         ensureSuccess(runGit(run, repository, temporary, "read_tree", readTree, indexEnvironment, false),
                 "FAILURE_SNAPSHOT_INDEX_FAILED");
-        ensureSuccess(runGit(run, repository, temporary, "add", List.of("git", "add", "-A", "--", "."),
+        ensureSuccess(runGit(run, repository, temporary, "add", gitAddAllCommand(run, repository.root()),
                 indexEnvironment, false), "FAILURE_SNAPSHOT_INDEX_FAILED");
         return requireObjectId(runGit(run, repository, temporary, "write_tree",
                 List.of("git", "write-tree"), indexEnvironment, false), "FAILURE_SNAPSHOT_TREE_FAILED");
@@ -285,7 +293,7 @@ public class FailureSnapshotGitService {
     public Optional<CaptureResult> findPinnedSnapshot(RunEntity run, RunRepositoryWorkspace repository,
                                                        UUID operationId, String branch) {
         validate(run, repository, operationId);
-        Path temporary = temporaryDirectory();
+        Path temporary = snapshotDirectory(run);
         try {
             validateCheckoutRoot(run, repository, temporary);
             return findPinnedSnapshot(run, repository, operationId, localSnapshotRef(run, branch), temporary);
@@ -300,7 +308,7 @@ public class FailureSnapshotGitService {
                 || !run.getId().equals(repository.runId())) {
             throw failure("FAILURE_SNAPSHOT_INVALID_INPUT");
         }
-        Path temporary = temporaryDirectory();
+        Path temporary = snapshotDirectory(run);
         try {
             validateCheckoutRoot(run, repository, temporary);
         } finally {
@@ -312,7 +320,7 @@ public class FailureSnapshotGitService {
     public Optional<CaptureResult> findPinnedSnapshotLocally(RunEntity run, RunRepositoryWorkspace repository,
                                                               UUID operationId) {
         validate(run, repository, operationId);
-        Path temporary = temporaryDirectory();
+        Path temporary = snapshotDirectory(run);
         try {
             validateCheckoutRoot(run, repository, temporary);
             return readPinnedSnapshot(run, repository, operationId, temporary);
@@ -325,7 +333,7 @@ public class FailureSnapshotGitService {
         if (run == null || repository == null || !isObjectId(snapshotSha)) {
             return new PushOutcome(PushStatus.FAILED, null, "FAILURE_SNAPSHOT_INVALID_SHA");
         }
-        Path temporary = temporaryDirectory();
+        Path temporary = snapshotDirectory(run);
         try {
             try {
                 validateCheckoutRoot(run, repository, temporary);
@@ -691,7 +699,8 @@ public class FailureSnapshotGitService {
         Path stdout = temporary.resolve(step + "-" + System.nanoTime() + ".out");
         Path stderr = temporary.resolve(step + "-" + System.nanoTime() + ".err");
         try {
-            return gitCommandRunner.runGitCommand(run.getId(), command, repository.root(), environment,
+            return gitCommandRunner.runWorkspaceGitCommand(run.getId(), command, repository.root(),
+                    runWorkspacePaths.resolveRunWorkspaceRoot(run), environment,
                     remote ? REMOTE_TIMEOUT_SECONDS : LOCAL_TIMEOUT_SECONDS, stdout, stderr);
         } catch (IOException ex) {
             String code = remote ? "FAILURE_SNAPSHOT_REMOTE_IO" : "FAILURE_SNAPSHOT_GIT_IO";
@@ -839,7 +848,16 @@ public class FailureSnapshotGitService {
         }
     }
 
-    private Path temporaryDirectory() {
+    private Path snapshotDirectory(RunEntity run) {
+        try {
+            return runWorkspacePaths.createGitScratch(run, "hgsdlc-failure-snapshot-");
+        } catch (IOException ex) {
+            throw failure("FAILURE_SNAPSHOT_TEMP_FAILED");
+        }
+    }
+
+    // Branch validation has no checkout and runs Git in this directory as its own sandbox.
+    private Path branchValidationDirectory() {
         try {
             return Files.createTempDirectory("hgsdlc-failure-snapshot-");
         } catch (IOException ex) {
@@ -857,7 +875,7 @@ public class FailureSnapshotGitService {
                 }
             });
         } catch (IOException ignored) {
-            // Best-effort cleanup outside every worktree.
+            // Cleanup must not hide the original Git result.
         }
     }
 

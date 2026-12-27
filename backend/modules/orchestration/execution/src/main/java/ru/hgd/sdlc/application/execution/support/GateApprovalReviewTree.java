@@ -12,12 +12,10 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 /** Freezes the review tree using a separate Git index, leaving the checkout's index intact. */
 @Component
@@ -45,14 +43,14 @@ public class GateApprovalReviewTree {
 
     String readWorktreeSha(RunEntity run, Path root, String head) {
         try {
-            Path temporary = Files.createTempDirectory("hgsdlc-gate-review-");
+            Path temporary = runWorkspacePaths.createGitScratch(run, "hgsdlc-gate-review-");
             try {
                 var environment = Map.of("GIT_INDEX_FILE", temporary.resolve("review.index").toString());
-                ensureSuccess("git read-tree", runGitWithEnvironment(run.getId(), List.of("git", "read-tree", head),
+                ensureSuccess("git read-tree", runGitWithEnvironment(run, List.of("git", "read-tree", head),
                         root, temporary, "review_read_tree", environment));
-                ensureSuccess("git add -A", runGitWithEnvironment(run.getId(), gitAddAllCommand(run, root),
+                ensureSuccess("git add -A", runGitWithEnvironment(run, gitAddAllCommand(run, root),
                         root, temporary, "review_add", environment));
-                var tree = runGitWithEnvironment(run.getId(), List.of("git", "write-tree"), root, temporary,
+                var tree = runGitWithEnvironment(run, List.of("git", "write-tree"), root, temporary,
                         "review_write_tree", environment);
                 ensureSuccess("git write-tree", tree);
                 return firstLine(tree.stdout());
@@ -77,7 +75,7 @@ public class GateApprovalReviewTree {
     }
 
     CommandResult runGitWithEnvironment(
-            UUID runId,
+            RunEntity run,
             List<String> command,
             Path workingDirectory,
             Path operationRoot,
@@ -87,7 +85,8 @@ public class GateApprovalReviewTree {
         Path stdoutPath = operationRoot.resolve(operationName + ".stdout.log");
         Path stderrPath = operationRoot.resolve(operationName + ".stderr.log");
         try {
-            return gitCommandRunner.runGitCommand(runId, command, workingDirectory, environment,
+            return gitCommandRunner.runWorkspaceGitCommand(run.getId(), command, workingDirectory,
+                    runWorkspacePaths.resolveRunWorkspaceRoot(run), environment,
                     gitOperationProperties.getTimeoutSeconds(), stdoutPath, stderrPath);
         } catch (IOException ex) {
             throw new ValidationException("Approve git command failed: " + operationName);
