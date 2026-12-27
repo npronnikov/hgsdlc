@@ -16,10 +16,8 @@ import java.util.regex.Pattern;
 
 /** Owns the CLI home for one process. Credentials never become workspace artifacts. */
 public final class AgentLaunchProfile implements AutoCloseable {
-    private static final Pattern SIMPLE_COMMAND = Pattern.compile(
-            "(?:[a-zA-Z0-9_./@:+-]+|'[^'\\r\\n]+'|\"[a-zA-Z0-9_./@:+ -]+\")"
-                    + "(?: +(?:--acp|-y|--yes|@agentclientprotocol/(?:codex-acp|claude-agent-acp)(?:@[0-9.]+)?"
-                    + "|--exclude-tools=tool_search|--allowed-mcp-server-names='[a-zA-Z0-9_.-]+'))*");
+    private static final Pattern ENV_ASSIGNMENT = Pattern.compile(
+            "(?:^|[\\s;&|])([A-Za-z_][A-Za-z0-9_]*)=");
     private static final Set<String> UNSAFE = Set.of("BASH_ENV", "ENV", "NODE_OPTIONS", "NODE_PATH",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "GOOGLE_APPLICATION_CREDENTIALS",
             "DEFAULT_AUTH_REQUEST", "MODEL_PROVIDER", "AZURE_OPENAI_ENDPOINT", "AWS_PROFILE");
@@ -69,7 +67,12 @@ public final class AgentLaunchProfile implements AutoCloseable {
             }
             return;
         }
-        if (!SIMPLE_COMMAND.matcher(command.strip()).matches()) throw invalid();
+        // Runtime commands are administrator-controlled shell input. Catch direct
+        // profile overrides here, without restricting CLI arguments or command syntax.
+        var assignments = ENV_ASSIGNMENT.matcher(command);
+        while (assignments.find()) {
+            if (alternative(assignments.group(1))) throw invalid();
+        }
         var source = profile.authFile(agent);
         if (source.startsWith(root.toRealPath())) throw invalid();
         home = Files.createTempDirectory("agent-home-");

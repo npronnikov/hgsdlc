@@ -571,6 +571,29 @@ class AcpProcessLauncherTest {
     }
 
     @Test
+    void qwenModelProbePassesLaunchCommandEnvironmentToCli() throws Exception {
+        Files.writeString(tempDir.resolve("qwen.json"), """
+                {"$version":4,"security":{"auth":{"selectedType":"openai","apiKey":"fixture-only"}}}
+                """);
+        var yaml = Files.writeString(tempDir.resolve("profile.yaml"),
+                "qwen: {auth: {type: settingsFile, file: qwen.json}}");
+        var profile = AgentProfileLoader.load(yaml.toString(), "profile", false);
+        var cli = fixtureCli("""
+                [[ $NODE_TLS_REJECT_UNAUTHORIZED == 0 && $1 == --acp ]] || exit 1
+                touch started
+                """);
+        var launcher = peerWithCommands(Map.of("qwen", "env NODE_TLS_REJECT_UNAUTHORIZED=0 " + cli + " --acp"),
+                Map.of(), profile);
+        Path workspace = tempDir.resolve("model-probe");
+        var started = launcher.startTransient("qwen", workspace, UUID.randomUUID(), Map.of(), Duration.ofSeconds(5));
+        try {
+            Assertions.assertTrue(Files.exists(workspace.resolve("started")));
+        } finally {
+            launcher.stop(started);
+        }
+    }
+
+    @Test
     void rejectsCommandsThatOverrideTheSelectedCredentialBeforeCliStarts() throws Exception {
         Files.writeString(tempDir.resolve("key"), "fixture-chosen");
         var yaml = Files.writeString(tempDir.resolve("profile.yaml"), "claude: {auth: {type: apiKeyFile, file: key}}");
