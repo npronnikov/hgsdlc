@@ -114,6 +114,11 @@ class OwnedBenchmarkCheckoutTest {
         var paths = new RunWorkspacePaths(null, null);
         var ownership = new BenchmarkCaseOwnershipAdapter(new BenchmarkSourceOwnerAccess(registry, queue));
         var workspaceAccess = new BenchmarkSourceWorkspace(ownership, local, paths, request -> {
+                    assertThat(request.sandbox().workspace()).isEqualTo(request.workingDirectory());
+                    if (request.command().contains("fetch")) {
+                        assertThat(request.command()).doesNotContain(sourceRoot.resolve("api").toString(),
+                                sourceRoot.resolve("web").toString());
+                    }
                     var result = processes.execute(request);
                     if (request.command().contains("fetch") && expireAfterFetch.get()) {
                         assertThat(request.runId()).isEqualTo(candidateId);
@@ -147,7 +152,14 @@ class OwnedBenchmarkCheckoutTest {
             assertThat(git(repo, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"))
                     .doesNotContain(sourceHead);
             Path object = Path.of(".git/objects", base.substring(0, 2), base.substring(2));
-            assertThat(Files.isSameFile(repo.resolve(object), sourceRoot.resolve(alias).resolve(object))).isFalse();
+            if (Files.exists(repo.resolve(object))) {
+                assertThat(Files.isSameFile(repo.resolve(object), sourceRoot.resolve(alias).resolve(object))).isFalse();
+            } else {
+                // A bundle can be retained as a pack even when the source has loose objects.
+                assertThat(repo.resolve(".git/objects/pack")).isDirectoryContaining("glob:**.pack");
+            }
+            assertThat(repo.resolve(".git/base.bundle")).doesNotExist();
+            git(repo, "fsck", "--full", "--no-dangling");
             assertThat(repo.resolve(".git/objects/info/alternates")).doesNotExist();
             assertThat(repo.resolve(".git/info/exclude")).isRegularFile();
         }

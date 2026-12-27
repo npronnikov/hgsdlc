@@ -49,7 +49,8 @@ public class RunGitCommandRunner {
         try {
             var result = processExecutionPort.execute(new ProcessExecutionPort.ProcessExecutionRequest(
                     null, command, repositoryRoot, Map.of("GIT_NO_LAZY_FETCH", "1", "GIT_NO_REPLACE_OBJECTS", "1"),
-                    gitOperationProperties.getTimeoutSeconds(), stdout, stderr, false, 4096));
+                    gitOperationProperties.getTimeoutSeconds(), stdout, stderr, false, 4096)
+                    .withSandbox(ProcessExecutionPort.Sandbox.project(repositoryRoot)));
             return new CommandResult(result.exitCode(), result.stdout(), result.stderr(), null, null);
         } finally {
             Files.deleteIfExists(stdout);
@@ -88,7 +89,7 @@ public class RunGitCommandRunner {
                         timeoutSeconds,
                         stdoutPath,
                         stderrPath,
-                        cancelOnRunCancellation));
+                        cancelOnRunCancellation).withSandbox(ProcessExecutionPort.Sandbox.project(workingDirectory)));
         return new CommandResult(
                 result.exitCode(),
                 result.stdout(),

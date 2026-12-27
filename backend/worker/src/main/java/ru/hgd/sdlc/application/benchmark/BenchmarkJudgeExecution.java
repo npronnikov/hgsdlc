@@ -48,7 +48,7 @@ public class BenchmarkJudgeExecution {
             Path stdoutFile = judgeRoot.resolve("attempt-" + attempt + ".stdout.log");
             Path stderrFile = judgeRoot.resolve("attempt-" + attempt + ".stderr.log");
             requireCurrent.run();
-            BenchmarkJudgeWorkspace.requireDirectory(judgeRoot);
+            BenchmarkJudgeWorkspace.validate(judgeRoot, inputs.referenceRoot(), inputs.candidateRoot());
             if (!hash(config.schema()).equals(config.schemaHash())) {
                 throw new IOException("Final Judge schema checksum differs from the saved configuration");
             }

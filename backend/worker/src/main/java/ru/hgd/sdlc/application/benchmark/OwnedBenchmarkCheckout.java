@@ -82,13 +82,13 @@ public class OwnedBenchmarkCheckout implements BenchmarkCandidateCheckout {
             Path sourceRepo = sourceRoot.resolve(alias);
             Path candidateRepo = candidateRoot.resolve(alias);
             requireLocalObjectStore(sourceRepo);
-            prepareAlias(candidate, sourceRepo, candidateRepo, entry.getValue(), requireCurrentClaim);
+            prepareAlias(source, candidate, sourceRepo, candidateRepo, entry.getValue(), requireCurrentClaim);
         }
         requireCurrentClaim.run();
         return Map.copyOf(bases);
     }
 
-    private void prepareAlias(Source candidate, Path source, Path destination, String base,
+    private void prepareAlias(Source sourceRun, Source candidate, Path source, Path destination, String base,
             Runnable requireCurrentClaim) throws IOException {
         if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
             requirePrepared(candidate, destination, base, requireCurrentClaim);
@@ -102,9 +102,11 @@ public class OwnedBenchmarkCheckout implements BenchmarkCandidateCheckout {
             requireCurrentClaim.run();
             Path gitInfo = Files.createDirectory(staged.resolve(".git/info"));
             Files.createFile(gitInfo.resolve("exclude"));
-            // Fetch B and its ancestry without making the source Run's later commits available to the candidate.
+            Path bundle = staged.resolve(".git/base.bundle");
+            sourceWorkspace.exportBase(sourceRun.id(), source, base, bundle);
             git(candidate, staged, requireCurrentClaim, "fetch", "--no-tags", "--no-recurse-submodules",
-                    "--no-write-fetch-head", "--no-auto-gc", "--", source.toString(), base + ":" + LAUNCH_BASE_REF);
+                    "--no-write-fetch-head", "--no-auto-gc", "--", bundle.toString(), base + ":" + LAUNCH_BASE_REF);
+            Files.delete(bundle);
             git(candidate, staged, requireCurrentClaim, "checkout", "--no-track", "--no-recurse-submodules", "-b",
                     candidate.workBranch(), base);
             requirePrepared(candidate, staged, base, requireCurrentClaim);

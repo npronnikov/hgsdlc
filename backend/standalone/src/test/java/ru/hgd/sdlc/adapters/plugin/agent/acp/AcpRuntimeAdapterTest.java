@@ -271,7 +271,7 @@ class AcpRuntimeAdapterTest {
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
         Path promptPath = Files.writeString(tempDir.resolve("judge.prompt.md"), "compare");
         List<Path> inputs = List.of(tempDir.resolve("reference"), tempDir.resolve("candidate"));
-        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", null))
+        Mockito.when(processManager.ensureRunProcess(AcpRuntimeSnapshots.run(run), "claude", null, inputs))
                 .thenReturn(runProcess(run, connection));
         Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.eq(List.of()), Mockito.any(Duration.class)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("judge-session", null));

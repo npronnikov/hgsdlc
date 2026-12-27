@@ -9,6 +9,32 @@ import java.util.UUID;
 public interface ProcessExecutionPort {
     ProcessExecutionResult execute(ProcessExecutionRequest request) throws IOException;
 
+    enum Purpose { UNCLASSIFIED, SERVICE, PROJECT, AGENT }
+
+    record Sandbox(Purpose purpose, Path workspace, Path state, List<Path> readOnlyRoots, boolean run) {
+        public Sandbox {
+            readOnlyRoots = List.copyOf(readOnlyRoots);
+            if (purpose == null || (purpose == Purpose.PROJECT || purpose == Purpose.AGENT) != (workspace != null)
+                    || (purpose == Purpose.AGENT && state == null) || (workspace == null && state != null)
+                    || (!readOnlyRoots.isEmpty() && (purpose != Purpose.AGENT || run || readOnlyRoots.size() != 2))
+                    || (run && workspace == null)) {
+                throw new IllegalArgumentException("Invalid sandbox permissions");
+            }
+        }
+
+        public static Sandbox project(Path workspace) {
+            return new Sandbox(Purpose.PROJECT, workspace, null, List.of(), true);
+        }
+
+        public static Sandbox agent(Path workspace, Path state, List<Path> roots, boolean run) {
+            return new Sandbox(Purpose.AGENT, workspace, state, roots, run);
+        }
+
+        public static Sandbox service() {
+            return new Sandbox(Purpose.SERVICE, null, null, List.of(), false);
+        }
+    }
+
     record ProcessExecutionRequest(
             UUID runId,
             List<String> command,
@@ -18,9 +44,24 @@ public interface ProcessExecutionPort {
             Path stdoutPath,
             Path stderrPath,
             boolean cancelOnRunCancellation,
-            long stdoutReadLimitBytes
+            long stdoutReadLimitBytes,
+            Sandbox sandbox
     ) {
+        public ProcessExecutionRequest(UUID runId, List<String> command, Path workingDirectory,
+                Map<String, String> environment, int timeoutSeconds, Path stdoutPath, Path stderrPath,
+                boolean cancelOnRunCancellation, long stdoutReadLimitBytes) {
+            this(runId, command, workingDirectory, environment, timeoutSeconds, stdoutPath, stderrPath,
+                    cancelOnRunCancellation, stdoutReadLimitBytes,
+                    new Sandbox(Purpose.UNCLASSIFIED, null, null, List.of(), false));
+        }
+
+        public ProcessExecutionRequest withSandbox(Sandbox permissions) {
+            return new ProcessExecutionRequest(runId, command, workingDirectory, environment, timeoutSeconds,
+                    stdoutPath, stderrPath, cancelOnRunCancellation, stdoutReadLimitBytes, permissions);
+        }
+
         public ProcessExecutionRequest {
+            java.util.Objects.requireNonNull(sandbox);
             environment = environment == null ? Map.of() : Map.copyOf(environment);
         }
 

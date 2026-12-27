@@ -489,6 +489,67 @@ class AcpClientSideConnectionTest {
     }
 
     @Test
+    void createsNestedParentsWithinCurrentWorkspace() throws Exception {
+        Path target = workspaceRoot.resolve("new/nested/probe");
+        var process = new TurnPolicyWriteRequestProcess(objectMapper, target);
+        try (var connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            connection.prompt("session-1", "ai", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(2));
+            connection.prompt("session-1", "ask", AcpTurnPolicy.ASK_AGENT, null, Duration.ofSeconds(2));
+        }
+        process.assertNoFailure();
+        assertEquals("ai", Files.readString(target));
+    }
+
+    @Test
+    void substitutedWorkspaceCannotGrantAccessToAnotherRun() throws Exception {
+        Path run = Files.createDirectory(workspaceRoot.resolve("run"));
+        Path neighbor = Files.createDirectory(workspaceRoot.resolve("neighbor"));
+        Path target = Files.writeString(neighbor.resolve("probe"), "neighbor");
+        var process = new TurnPolicyWriteRequestProcess(objectMapper, run.resolve("probe"));
+        try (var connection = new AcpClientSideConnection(process, run, objectMapper)) {
+            Files.delete(run);
+            Files.createSymbolicLink(run, neighbor);
+            connection.prompt("session-1", "ai", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(2));
+            connection.prompt("session-1", "ask", AcpTurnPolicy.ASK_AGENT, null, Duration.ofSeconds(2));
+        }
+        process.assertNoFailure();
+        assertTrue(process.writeResponses().getFirst().has("error"));
+        assertEquals("neighbor", Files.readString(target));
+    }
+
+    @Test
+    void benchmarkReadsBothInputsByLinkOrAbsolutePathAndWritesOnlyItsResult() throws Exception {
+        Path judge = Files.createDirectory(workspaceRoot.resolve("judge"));
+        Path reference = Files.createDirectory(workspaceRoot.resolve("base"));
+        Path candidate = Files.createDirectory(workspaceRoot.resolve("challenger"));
+        var roots = List.of(reference, candidate);
+        Files.createSymbolicLink(judge.resolve("reference"), reference);
+        Files.createSymbolicLink(judge.resolve("candidate"), candidate);
+        for (Path input : roots) {
+            Files.writeString(input.resolve("probe"), input.getFileName().toString());
+            Path alias = judge.resolve(input.equals(reference) ? "reference" : "candidate");
+            for (Path location : List.of(input, alias)) {
+                var process = new TurnPolicyWriteRequestProcess(objectMapper, location.resolve("probe"), "fs/read_text_file");
+                try (var connection = new AcpClientSideConnection(process, judge, objectMapper)) {
+                    connection.prompt("session-1", "judge", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(2), roots);
+                    connection.prompt("session-1", "ordinary", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(2));
+                }
+                process.assertNoFailure();
+                assertEquals(input.getFileName().toString(), process.writeResponses().getFirst().at("/result/content").asText());
+                assertTrue(process.writeResponses().getLast().has("error"));
+            }
+        }
+        Path output = judge.resolve("sandbox-probe.json");
+        var process = new TurnPolicyWriteRequestProcess(objectMapper, output);
+        try (var connection = new AcpClientSideConnection(process, judge, objectMapper)) {
+            connection.prompt("session-1", "judge", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(2), roots);
+            connection.prompt("session-1", "ask", AcpTurnPolicy.ASK_AGENT, null, Duration.ofSeconds(2));
+        }
+        process.assertNoFailure();
+        assertEquals("ai", Files.readString(output));
+    }
+
+    @Test
     void benchmarkCannotWriteThroughLinksOrAbsolutePathsIncludingNewFiles() throws Exception {
         Path judge = Files.createDirectories(workspaceRoot.resolve("judge"));
         Path source = Files.createDirectories(workspaceRoot.resolve("source"));

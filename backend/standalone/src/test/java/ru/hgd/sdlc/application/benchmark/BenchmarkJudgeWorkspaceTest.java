@@ -16,6 +16,11 @@ class BenchmarkJudgeWorkspaceTest {
     @TempDir Path root;
     private final ObjectMapper json = new ObjectMapper();
 
+    @org.junit.jupiter.api.BeforeEach
+    void canonicalWorkspace() throws IOException {
+        root = root.toRealPath();
+    }
+
     @Test
     void linksPointToOriginalWorkspacesAndSurvivePublicationAndRetry() throws Exception {
         Path reference = Files.createDirectories(root.resolve("source run"));
@@ -81,6 +86,17 @@ class BenchmarkJudgeWorkspaceTest {
         assertEquals(candidate.toRealPath(), inputs.candidateRoot());
         Files.delete(candidate);
         assertThrows(IOException.class, () -> BenchmarkJudgeWorkspace.prepare(evidence, json));
+    }
+
+    @Test
+    void rejectsOverlappingOrRedirectedInputs() throws Exception {
+        Path reference = Files.createDirectory(root.resolve("source"));
+        Path nested = Files.createDirectory(reference.resolve("nested"));
+        Path staging = evidence("stage", reference, nested);
+        assertThrows(IOException.class, () -> BenchmarkJudgeWorkspace.prepare(staging, json));
+        Files.delete(nested);
+        Files.createSymbolicLink(nested, Files.createDirectory(root.resolve("other")));
+        assertThrows(IOException.class, () -> BenchmarkJudgeWorkspace.prepare(staging, json));
     }
 
     private Path evidence(String name, Path reference, Path candidate) throws Exception {

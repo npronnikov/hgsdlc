@@ -88,7 +88,7 @@ public class AcpClientSideConnection implements AutoCloseable {
         this.sessionMeta = sessionMeta == null ? () -> null : sessionMeta;
         this.codingAgent = codingAgent;
         this.objectMapper = objectMapper;
-        this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
+        this.workspaceRoot = resolvedPath(workspaceRoot);
         this.process = process;
         this.confirmExitBeforeClose = confirmExitBeforeClose;
         this.client = new AcpJsonRpcClient(
@@ -435,7 +435,7 @@ public class AcpClientSideConnection implements AutoCloseable {
         ReadTextFileParams request = objectMapper.convertValue(params, ReadTextFileParams.class);
         Path path = guardedPath(request.path(), false);
         try {
-            List<String> lines = Files.readAllLines(path);
+            List<String> lines = AcpWorkspaceFiles.read(path);
             int start = request.line() == null ? 0 : Math.max(request.line() - 1, 0);
             if (start >= lines.size()) {
                 return new ReadTextFileResult("");
@@ -457,10 +457,7 @@ public class AcpClientSideConnection implements AutoCloseable {
             WriteTextFileParams request = objectMapper.convertValue(params, WriteTextFileParams.class);
             Path path = guardedPath(request.path(), true);
             try {
-                if (path.getParent() != null) {
-                    Files.createDirectories(path.getParent());
-                }
-                Files.writeString(path, request.content() == null ? "" : request.content());
+                AcpWorkspaceFiles.write(workspaceRoot, path, request.content() == null ? "" : request.content());
                 return new WriteTextFileResult();
             } catch (IOException ex) {
                 throw new AcpRuntimeException("ACP_FILE_WRITE_FAILED", "Failed to write file: " + request.path());
@@ -479,7 +476,7 @@ public class AcpClientSideConnection implements AutoCloseable {
             if (write) throw new AcpRuntimeException("ACP_WRITE_DENIED", "Benchmark input workspaces are read-only");
             return resolved;
         }
-        if (!path.startsWith(workspaceRoot) || !resolved.startsWith(resolvedPath(workspaceRoot))) {
+        if (!resolved.startsWith(workspaceRoot) || resolved.equals(workspaceRoot)) {
             throw new AcpRuntimeException("ACP_PATH_DENIED", "ACP file path escapes run workspace");
         }
         return resolved;

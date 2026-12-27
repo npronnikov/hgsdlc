@@ -100,7 +100,7 @@ final class BenchmarkEvidenceFiles {
             try {
                 var result = processes.execute(new ProcessExecutionRequest(caseId, command, repo,
                         Map.of("GIT_OPTIONAL_LOCKS", "0", "GIT_NO_LAZY_FETCH", "1", "GIT_NO_REPLACE_OBJECTS", "1"),
-                        120, stdout, stderr, false));
+                        120, stdout, stderr, false).withSandbox(ProcessExecutionPort.Sandbox.project(repo)));
                 if (result.exitCode() != 0 && !(allowDifference && result.exitCode() == 1)) {
                     throw new IOException("Local Git evidence command failed: " + repo.getFileName());
                 }

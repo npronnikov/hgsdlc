@@ -64,7 +64,7 @@ public class AgentMcpProbe {
             // Keep the installed agent's provider profile, but isolate its session history.
             case "qwen", "gigacode" -> {
                 var runtime = Files.createDirectory(root.resolve(".agent-runtime")).toString();
-                yield Map.of("QWEN_RUNTIME_DIR", runtime, "GIGACODE_RUNTIME_DIR", runtime);
+                yield Map.of("gigacode".equals(request.agent()) ? "GIGACODE_RUNTIME_DIR" : "QWEN_RUNTIME_DIR", runtime);
             }
             default -> throw new IllegalArgumentException("Unsupported MCP agent");
         };

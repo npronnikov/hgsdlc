@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -359,8 +360,8 @@ class AcpProcessLauncherTest {
             "codex,HOME", "codex,CODEX_HOME", "codex,CODEX_CONFIG",
             "claude,HOME", "claude,CLAUDE_CONFIG_DIR", "claude,CLAUDE_SECURESTORAGE_CONFIG_DIR", "claude,CLAUDE_CODE_PROJECT_DIR_NAME",
             "qwen,HOME", "qwen,QWEN_HOME", "qwen,QWEN_RUNTIME_DIR",
-            "gigacode,HOME", "gigacode,GIGACODE_HOME", "gigacode,QWEN_HOME",
-            "gigacode,GIGACODE_RUNTIME_DIR", "gigacode,QWEN_RUNTIME_DIR"
+            "gigacode,HOME", "gigacode,GIGACODE_HOME",
+            "gigacode,GIGACODE_RUNTIME_DIR"
     })
     void mcpProfileVariablesAreScopedToTheServer(String agent, String key) throws Exception {
         Path root = tempDir.resolve("run");
@@ -386,10 +387,8 @@ class AcpProcessLauncherTest {
     @CsvSource({
             "qwen,QWEN_HOME,.qwen/runtime/profile",
             "gigacode,GIGACODE_HOME,.gigacode/runtime/profile",
-            "gigacode,QWEN_HOME,.gigacode/runtime/profile",
             "qwen,QWEN_RUNTIME_DIR,.qwen/runtime",
-            "gigacode,GIGACODE_RUNTIME_DIR,.gigacode/runtime",
-            "gigacode,QWEN_RUNTIME_DIR,.gigacode/runtime"
+            "gigacode,GIGACODE_RUNTIME_DIR,.gigacode/runtime"
     })
     void runSetsStorageOnTheAgentProcess(String agent, String variable, String relativePath) throws Exception {
         Path workspace = tempDir.resolve("run workspace");
@@ -587,6 +586,7 @@ class AcpProcessLauncherTest {
         String runtime = switch (agent) {
             case "codex" -> "$CODEX_HOME/sessions";
             case "claude" -> "$CLAUDE_CONFIG_DIR/projects";
+            case "gigacode" -> "$GIGACODE_RUNTIME_DIR";
             default -> "$QWEN_RUNTIME_DIR";
         };
         var chosen = UUID.randomUUID().toString();
@@ -612,10 +612,15 @@ class AcpProcessLauncherTest {
         var check = switch (agent) {
             case "codex" -> "[[ $CODEX_API_KEY == " + chosen + " && -z $OPENAI_API_KEY ]] || exit 1";
             case "claude" -> "[[ $ANTHROPIC_API_KEY == " + chosen + " && -z $ANTHROPIC_AUTH_TOKEN ]] || exit 2";
-            default -> "[[ $(<\"$QWEN_HOME/settings.json\") == *" + chosen + "* && -z $OPENAI_API_KEY ]] || exit 3";
+            case "gigacode" -> "[[ $(<\"$GIGACODE_HOME/settings.json\") == *" + chosen + "* && -z $OPENAI_API_KEY && -z ${QWEN_HOME+x} && -z ${QWEN_RUNTIME_DIR+x} ]] || exit 3";
+            default -> "[[ $(<\"$QWEN_HOME/settings.json\") == *" + chosen + "* && -z $OPENAI_API_KEY && -z ${GIGACODE_HOME+x} && -z ${GIGACODE_RUNTIME_DIR+x} ]] || exit 3";
         };
+        if ("codex".equals(agent)) {
+            check += "\nif [[ $PWD != */diagnostic ]]; then"
+                    + " [[ $CODEX_HOME/archived_sessions -ef .codex-home/archived_sessions ]] || exit 4; fi";
+        }
         var cli = fixtureCli(check + "\nif [[ -d \"" + runtime + "\" ]]; then touch \"" + runtime
-                + "/prior-turn\"; fi\ntouch started\n");
+                + "/prior-turn\"; fi\nprintf '%s' \"$HOME\" > observed-home\ntouch started\n");
         var profile = AgentProfileLoader.load(config.toString(), "profile", false);
         Files.writeString(user.resolve(".bash_profile"),
                 "export CODEX_API_KEY=conflict ANTHROPIC_API_KEY=conflict OPENAI_API_KEY=conflict\n");
@@ -630,6 +635,9 @@ class AcpProcessLauncherTest {
             var other = launcher.startRun(agent, tempDir.resolve("second"), UUID.randomUUID(), null);
             try {
                 Assertions.assertNotEquals(first.process().pid(), other.process().pid());
+                Assertions.assertTrue(Files.exists(tempDir.resolve("second").resolve(
+                        RunWorkspacePaths.AGENT_STORAGE.get(agent)).resolve(agent.equals("claude") ? "projects"
+                                : agent.equals("codex") ? "sessions" : "").resolve("prior-turn")));
             } finally {
                 launcher.stop(other);
             }
@@ -642,8 +650,11 @@ class AcpProcessLauncherTest {
             default -> "." + agent + "/runtime";
         };
         Assertions.assertTrue(Files.exists(run.resolve(history).resolve("prior-turn")));
+        Path previousHome = Path.of(Files.readString(run.resolve("observed-home")));
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> Files.notExists(previousHome));
         var resumed = launcher.startRun(agent, run, UUID.randomUUID(), null);
         try {
+            Assertions.assertNotEquals(previousHome, Path.of(Files.readString(run.resolve("observed-home"))));
             Assertions.assertEquals(session, resumed.connection().loadSession(run, session, Duration.ofSeconds(5)).sessionId());
         } finally {
             launcher.stop(resumed);
@@ -694,7 +705,8 @@ class AcpProcessLauncherTest {
         var check = switch (agent) {
             case "codex" -> "[[ $(<\"$CODEX_HOME/auth.json\") == *personal* ]] || exit 7";
             case "claude" -> "[[ -f $CLAUDE_SECURESTORAGE_CONFIG_DIR/.credentials.json ]] || exit 8";
-            default -> "[[ $(<\"$QWEN_HOME/oauth_creds.json\") == *personal* ]] || exit 9";
+            case "gigacode" -> "[[ $(<\"$GIGACODE_HOME/oauth_creds.json\") == *personal* && -z ${QWEN_HOME+x} && -z ${QWEN_RUNTIME_DIR+x} ]] || exit 9";
+            default -> "[[ $(<\"$QWEN_HOME/oauth_creds.json\") == *personal* && -z ${GIGACODE_HOME+x} && -z ${GIGACODE_RUNTIME_DIR+x} ]] || exit 9";
         };
         var cli = fixtureCli(check + "\n" + """
                 if [[ -e .%s/settings.json ]]; then

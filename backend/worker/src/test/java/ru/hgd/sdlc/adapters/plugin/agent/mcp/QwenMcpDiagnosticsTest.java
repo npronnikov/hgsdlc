@@ -59,12 +59,20 @@ class QwenMcpDiagnosticsTest {
     }
 
     @Test
+    void gigacodeUsesOnlyItsOwnTemporaryHistory() throws Exception {
+        when(request.agent()).thenReturn("gigacode");
+        check(status("connected"));
+        verify(request).start(argThat(env -> env.size() == 1
+                && Path.of(env.get("GIGACODE_RUNTIME_DIR")).startsWith(workspace)));
+    }
+
+    @Test
     void waitsForSessionDiscoveryWithoutStartingTheWorkspaceServerOrSendingAPrompt() throws Exception {
         var pending = status("disconnected");
         pending.withObject("/mcp").put("discoveryState", "in_progress");
         assertTrue(check(pending, status("connected")).success());
         verify(request).start(argThat(env -> Path.of(env.get("QWEN_RUNTIME_DIR")).startsWith(workspace)
-                && !env.containsKey("QWEN_HOME") && !env.containsValue("literal")));
+                && env.size() == 1 && !env.containsValue("literal")));
         try (var frames = json.readerFor(JsonNode.class).<JsonNode>readValues(workspace.resolve("requests").toFile())) {
             var sent = frames.readAll();
             assertEquals(List.of("initialize", "session/new", "qwen/status/session/resources", "qwen/status/session/resources"),

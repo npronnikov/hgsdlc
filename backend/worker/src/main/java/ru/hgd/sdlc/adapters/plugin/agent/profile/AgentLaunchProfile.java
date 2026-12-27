@@ -3,6 +3,8 @@ package ru.hgd.sdlc.adapters.plugin.agent.profile;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.util.FileSystemUtils;
 
+import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,7 +37,20 @@ public final class AgentLaunchProfile implements AutoCloseable {
     }
 
     public void prepare(ProcessBuilder builder, String command, boolean diagnostic) throws IOException {
+        prepare(builder, command, diagnostic, false);
+    }
+
+    public Path home() {
+        return home;
+    }
+
+    public void prepare(ProcessBuilder builder, String command, boolean diagnostic, boolean landlock) throws IOException {
         var env = builder.environment();
+        if ("qwen".equals(agent) || "gigacode".equals(agent)) {
+            String other = "qwen".equals(agent) ? "GIGACODE_" : "QWEN_";
+            env.keySet().removeIf(key -> key.startsWith(other));
+        }
+        if (landlock && !profile.usesProfile()) throw invalid();
         if (!profile.usesProfile()) {
             if (diagnostic) {
                 if ("claude".equals(agent)) {
@@ -67,6 +82,13 @@ public final class AgentLaunchProfile implements AutoCloseable {
         env.put("XDG_CONFIG_HOME", home.toString());
         env.put("XDG_DATA_HOME", home.toString());
         env.put("XDG_CACHE_HOME", home.resolve("cache").toString());
+        if (landlock) {
+            var tmp = Files.createDirectory(home.resolve("tmp")).toString();
+            env.put("TMPDIR", tmp);
+            env.put("TMP", tmp);
+            env.put("TEMP", tmp);
+            env.put("npm_config_cache", home.resolve("npm").toString());
+        }
         checkProject();
         switch (agent) {
             case "codex" -> {
@@ -79,7 +101,7 @@ public final class AgentLaunchProfile implements AutoCloseable {
                 env.put("CLAUDE_SECURESTORAGE_CONFIG_DIR", home.toString());
                 env.put("ANTHROPIC_API_KEY", profile.apiKey(agent));
             }
-            case "qwen", "gigacode" -> configureProvider(env, source);
+            case "qwen", "gigacode" -> configureProvider(env, source, landlock);
             default -> throw invalid();
         }
         if (diagnostic) {
@@ -99,6 +121,7 @@ public final class AgentLaunchProfile implements AutoCloseable {
         var path = storage.resolve(name);
         if (Files.isSymbolicLink(storage) || Files.isSymbolicLink(path)) throw invalid();
         if (Files.notExists(path)) Files.createDirectory(path);
+        if (!Files.isDirectory(path)) throw invalid();
         if (!path.toRealPath().startsWith(root.toRealPath())) throw invalid();
         Files.createSymbolicLink(home.resolve(name), path.toAbsolutePath());
     }
@@ -122,8 +145,7 @@ public final class AgentLaunchProfile implements AutoCloseable {
                         var source = original.resolve(file);
                         if (Files.isRegularFile(source)) Files.copy(source, home.resolve(file));
                     }
-                    env.put("QWEN_HOME", home.toString());
-                    if ("gigacode".equals(agent)) env.put("GIGACODE_HOME", home.toString());
+                    env.put(prefix, home.toString());
                 }
                 var file = home.resolve("settings.json");
                 var provider = Files.exists(file) ? mapper.readTree(file.toFile()) : mapper.createObjectNode();
@@ -162,7 +184,7 @@ public final class AgentLaunchProfile implements AutoCloseable {
         }
     }
 
-    private void configureProvider(Map<String, String> env, Path source) throws IOException {
+    private void configureProvider(Map<String, String> env, Path source, boolean landlock) throws IOException {
         var provider = mapper.readTree(source.toFile());
         var auth = provider.path("security").path("auth");
         if (auth.path("apiKey").asText("").isBlank() || auth.path("selectedType").asText("").isBlank()) {
@@ -170,14 +192,13 @@ public final class AgentLaunchProfile implements AutoCloseable {
         }
         // Qwen migrates pre-v4 settings in place, even replacing a read-only symlink.
         Path settings = home.resolve("settings.json");
-        if (provider.path("$version").asInt() == 4 && !Files.isWritable(source)) {
+        if (!landlock && provider.path("$version").asInt() == 4 && !Files.isWritable(source)) {
             Files.createSymbolicLink(settings, source);
         } else {
             Files.copy(source, settings);
             Files.setPosixFilePermissions(settings, PosixFilePermissions.fromString("r--------"));
         }
-        env.put("QWEN_HOME", home.toString());
-        if ("gigacode".equals(agent)) env.put("GIGACODE_HOME", home.toString());
+        env.put("gigacode".equals(agent) ? "GIGACODE_HOME" : "QWEN_HOME", home.toString());
     }
 
     private IllegalArgumentException invalid() {
@@ -185,7 +206,11 @@ public final class AgentLaunchProfile implements AutoCloseable {
     }
 
     public void cleanupOnExit(Process process) {
-        if (home != null) process.onExit().thenRun(this::close);
+        if (home != null) {
+            process.onExit().thenAccept(exited -> {
+                if (LinuxSubreaperProcessLauncher.confirmedExit(exited)) close();
+            });
+        }
     }
 
     @Override

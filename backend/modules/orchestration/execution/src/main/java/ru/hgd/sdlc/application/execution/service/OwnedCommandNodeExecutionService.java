@@ -47,7 +47,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 @Service
@@ -360,7 +359,7 @@ public class OwnedCommandNodeExecutionService {
         Path workingDirectory = resolveWorkingDirectory(run, flowModel, command);
         try {
             CommandResult commandResult = runProcess(
-                    run.getId(),
+                    run,
                     command,
                     workingDirectory,
                     settings.aiTimeoutSeconds(),
@@ -415,7 +414,7 @@ public class OwnedCommandNodeExecutionService {
     }
 
     private CommandResult runProcess(
-            UUID runId,
+            RunEntity run,
             List<String> command,
             Path workingDirectory,
             int timeoutSeconds,
@@ -423,13 +422,14 @@ public class OwnedCommandNodeExecutionService {
             Path stderrPath) throws IOException {
         ProcessExecutionPort.ProcessExecutionResult result = processExecutionPort.execute(
                 new ProcessExecutionPort.ProcessExecutionRequest(
-                        runId,
+                        run.getId(),
                         command,
                         workingDirectory,
                         timeoutSeconds,
                         stdoutPath,
                         stderrPath,
-                        true));
+                        true).withSandbox(ProcessExecutionPort.Sandbox.project(
+                                runWorkspacePaths.resolveRunWorkspaceRoot(run))));
         return new CommandResult(
                 result.exitCode(),
                 result.stdout(),

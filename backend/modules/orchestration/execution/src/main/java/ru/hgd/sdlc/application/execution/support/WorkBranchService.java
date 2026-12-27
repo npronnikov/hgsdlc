@@ -77,7 +77,8 @@ public class WorkBranchService {
                     )
             );
         }
-        ensureRemoteWorkBranchFree(run, repoUrl, targetBranch, workBranch, workspaceParent);
+        workspaceFs.createDirectories(runWorkspaceRoot);
+        ensureRemoteWorkBranchFree(run, repoUrl, targetBranch, workBranch, runWorkspaceRoot);
         if (workspacePort.exists(projectRoot)) {
             deleteDirectoryContents(projectRoot);
             try {
@@ -96,7 +97,7 @@ public class WorkBranchService {
             CommandResult rawCloneResult = executeGitCommand(
                     run.getId(),
                     cloneCommand,
-                    workspaceParent,
+                    runWorkspaceRoot,
                     gitOperationProperties.getTimeoutSeconds(),
                     checkoutStdout,
                     checkoutStderr
@@ -147,7 +148,7 @@ public class WorkBranchService {
     }
 
     private void ensureRemoteWorkBranchFree(RunEntity run, String repoUrl, String targetBranch, String workBranch,
-                                            Path workspaceParent) {
+                                            Path runWorkspaceRoot) {
         if (workBranch.equals(targetBranch)) {
             throw new NodeFailureException(
                     "CHECKOUT_FAILED",
@@ -178,7 +179,7 @@ public class WorkBranchService {
             result = executeGitCommand(
                     run.getId(),
                     lsRemoteCommand,
-                    workspaceParent,
+                    runWorkspaceRoot,
                     Math.max(10, gitOperationProperties.getTimeoutSeconds()),
                     stdoutPath,
                     stderrPath

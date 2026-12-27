@@ -132,9 +132,9 @@ class AcpAgentModelProbeTest {
         String script = """
                 touch ../started
                 [[ . -ef "$HGSDLC_ACP_WORKSPACE_ROOT" ]] || exit 1
-                [[ "$QWEN_HOME" -ef "$%1$s_HOME" && "$QWEN_RUNTIME_DIR" -ef "$%1$s_RUNTIME_DIR" ]] || exit 2
+                [[ -n "$%1$s_HOME" && -n "$%1$s_RUNTIME_DIR" && -z "${%2$s_HOME+x}" && -z "${%2$s_RUNTIME_DIR+x}" ]] || exit 2
                 printf '%%s\\n' "$HGSDLC_ACP_WORKSPACE_ROOT" "$QWEN_HOME" "$QWEN_RUNTIME_DIR" > ../observed
-                """.formatted(prefix);
+                """.formatted(prefix, agent.equals("gigacode") ? "QWEN" : "GIGACODE");
         if (local) {
             script += """
                     [[ "$(<"$QWEN_HOME/settings.json")" == *personal* ]] || exit 3
@@ -146,13 +146,15 @@ class AcpAgentModelProbeTest {
                     [[ ! -e "$QWEN_HOME/oauth_creds.json" && -z "$OPENAI_API_KEY" ]] || exit 6
                     """.formatted(agent);
         }
+        script = script.replace("$QWEN_", "$" + prefix + "_");
         Path cli = Files.writeString(tempDir.resolve("agent-cli"), "#!/bin/bash\n" + script
                 + AcpShellFixture.command(tempDir.resolve("peer"), "normal") + "\n");
         Assertions.assertTrue(cli.toFile().setExecutable(true));
         Mockito.when(settings.getRuntimeAgentLaunchCommand(agent)).thenReturn(cli.toString());
         var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper(), profile));
         Mockito.doReturn(java.util.Map.of("QWEN_HOME", personal.toString(), "GIGACODE_HOME", personal.toString(),
-                "OPENAI_API_KEY", "worker", "QWEN_RUNTIME_DIR", tempDir.resolve("history").toString())).when(launcher).hostEnvironment();
+                "OPENAI_API_KEY", "worker", "GIGACODE_RUNTIME_DIR", tempDir.resolve("worker-giga").toString(),
+                "QWEN_RUNTIME_DIR", tempDir.resolve("history").toString())).when(launcher).hostEnvironment();
         var manager = Mockito.mock(AcpProcessManager.class);
         Mockito.when(manager.acquireTransientSlot()).thenAnswer(call -> UUID.randomUUID());
         var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(10), null);

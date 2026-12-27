@@ -55,11 +55,20 @@ final class BenchmarkJudgeWorkspace {
         if (!Files.isDirectory(reference) || !Files.isDirectory(candidate)) {
             throw new IOException("Reference or candidate workspace is unavailable");
         }
-        // Real paths also cover installations whose workspace root itself is a symlink.
-        reference = reference.toRealPath();
-        candidate = candidate.toRealPath();
+        validate(judge, reference, candidate);
         return new Inputs(linkOrPath(judge, "reference", reference, links),
                 linkOrPath(judge, "candidate", candidate, links), reference, candidate);
+    }
+
+    static void validate(Path judge, Path reference, Path candidate) throws IOException {
+        requireDirectory(judge);
+        requireDirectory(reference);
+        requireDirectory(candidate);
+        if (judge.startsWith(reference) || reference.startsWith(judge)
+                || judge.startsWith(candidate) || candidate.startsWith(judge)
+                || reference.startsWith(candidate) || candidate.startsWith(reference)) {
+            throw new IOException("Judge workspace and both inputs must be disjoint");
+        }
     }
 
     static Path caseRoot(String workerRoot, UUID benchmarkId, int ordinal, String storedRoot) throws IOException {

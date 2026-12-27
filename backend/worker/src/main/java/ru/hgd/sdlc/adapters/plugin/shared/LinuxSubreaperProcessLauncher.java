@@ -80,6 +80,14 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
 
     public static LinuxSubreaperProcessLauncher open(Path executable, Path controlRoot, LaunchTicketStore tickets,
             ObjectMapper mapper, Consumer<String> quarantine) throws IOException, InterruptedException {
+        return open(executable, controlRoot, tickets, mapper, quarantine, false);
+    }
+
+    public static LinuxSubreaperProcessLauncher open(Path executable, Path controlRoot, LaunchTicketStore tickets,
+            ObjectMapper mapper, Consumer<String> quarantine, boolean landlock) throws IOException, InterruptedException {
+        if (landlock) {
+            throw new IOException("Landlock requires supervisor protocol v2");
+        }
         var helper = executable.toAbsolutePath().normalize();
         if (!Files.isRegularFile(helper) || !Files.isExecutable(helper)) {
             throw new IOException("Native process supervisor is unavailable or not executable");
@@ -551,6 +559,12 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
                 }
             }
         }
+    }
+
+    /** A lost control connection terminates Java's wait but need not terminate the payload. */
+    public static boolean confirmedExit(Process process) {
+        return !(process instanceof SupervisedProcess supervised)
+                || supervised.session.terminal.join().evidence().groupExited();
     }
 
     private static final class SupervisedProcess extends Process {

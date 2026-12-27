@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.Sandbox;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.application.settings.CodexRuntimeSettings;
@@ -88,14 +89,20 @@ public class AcpProcessLauncher {
 
     StartedAcpProcess startRun(String agent, Path root, UUID id, Path stderr, Duration timeout) {
         try (var writer = enterWriter(id)) {
-            return launch(agent, root, id, Map.of(), stderr, timeout, true);
+            return launch(agent, root, id, Map.of(), stderr, timeout, true, List.of());
+        }
+    }
+
+    StartedAcpProcess startJudge(String agent, Path root, UUID id, Path stderr, List<Path> inputs) {
+        try (var writer = enterWriter(id)) {
+            return launch(agent, root, id, Map.of(), stderr, DEFAULT_HANDSHAKE_TIMEOUT, false, inputs);
         }
     }
 
     public StartedAcpProcess startTransient(String agent, Path root, UUID id, Map<String, String> environment,
             Duration timeout) {
         try (var writer = enterWriter(id)) {
-            return launch(agent, root, id, environment, null, timeout, false);
+            return launch(agent, root, id, environment, null, timeout, false, List.of());
         }
     }
 
@@ -109,7 +116,7 @@ public class AcpProcessLauncher {
 
     private StartedAcpProcess launch(String codingAgent, Path workspaceRoot, UUID contextId,
             Map<String, String> environment, Path stderrDumpPath,
-            Duration initializationTimeout, boolean run) {
+            Duration initializationTimeout, boolean run, List<Path> inputs) {
         String command = settings.getRuntimeAgentLaunchCommand(codingAgent);
         Process process = null;
         AcpClientSideConnection connection = null;
@@ -118,11 +125,11 @@ public class AcpProcessLauncher {
             String agent = TextUtil.normalize(codingAgent);
             ProcessBuilder builder = prepareProcess(command, workspaceRoot, contextId, agent);
             Supplier<Map<String, Object>> sessionMeta = null;
-            if (!run) {
+            if (!run && inputs.isEmpty()) {
                 materializeTransientSettings(agent, workspaceRoot);
                 builder.environment().putAll(environment);
             }
-            if (run || profile.usesProfile() || "qwen".equals(agent) || "gigacode".equals(agent)) {
+            if (run || !inputs.isEmpty() || profile.usesProfile() || "qwen".equals(agent) || "gigacode".equals(agent)) {
                 Map<String, String> overrides = new HashMap<>();
                 sessionMeta = configureRunStorage(builder.environment(), overrides, agent, workspaceRoot.toAbsolutePath().normalize());
                 builder.environment().putAll(overrides);
@@ -130,7 +137,7 @@ public class AcpProcessLauncher {
                 configureTransientStorage(builder.environment(), agent, workspaceRoot);
                 if ("codex".equals(agent)) builder.environment().putAll(codexConfigEnvironment(workspaceRoot));
             }
-            process = launchAgent(builder, command, agent, workspaceRoot, contextId, false);
+            process = launchAgent(builder, command, agent, workspaceRoot, contextId, false, run, inputs);
             // The Process identity supplied by a supervisor is diagnostic.
             startedAt = process.info().startInstant().orElse(null);
             Process startedProcess = process;
@@ -201,28 +208,36 @@ public class AcpProcessLauncher {
     }
 
     private Process launchAgent(ProcessBuilder builder, String command, String agent, Path root,
-            UUID id, boolean diagnostic) throws IOException {
+            UUID id, boolean diagnostic, boolean run, List<Path> inputs) throws IOException {
         var launch = new AgentLaunchProfile(profile, agent, root, objectMapper);
+        boolean prepared = false;
         try {
-            launch.prepare(builder, command, diagnostic);
-            var process = spawn(builder, root, id);
+            boolean landlock = workerProcesses != null && workerProcesses.landlock();
+            launch.prepare(builder, command, diagnostic, landlock);
+            var permissions = landlock ? Sandbox.agent(root, launch.home().toRealPath(), inputs, run) : Sandbox.service();
+            prepared = true;
+            var process = spawn(builder, root, id, permissions);
             launch.cleanupOnExit(process);
             return process;
         } catch (IOException | RuntimeException error) {
+            if (error instanceof StartUnconfirmedException pending) {
+                launch.cleanupOnExit(pending.process());
+                throw pending;
+            }
             launch.close();
-            if (profile.usesProfile() && !(error instanceof StartUnconfirmedException)) {
+            if (!prepared && profile.usesProfile()) {
                 throw new AcpRuntimeException("AGENT_PROFILE_INVALID", "Cannot prepare selected agent profile: " + agent);
             }
             throw error;
         }
     }
 
-    private Process spawn(ProcessBuilder builder, Path workspaceRoot, UUID contextId) throws IOException {
+    private Process spawn(ProcessBuilder builder, Path workspaceRoot, UUID contextId, Sandbox permissions) throws IOException {
         ProcessShells.configureBashEnvironment(builder);
-        return workerProcesses == null
-                ? builder.start()
-                : workerProcesses.spawn(new ProcessExecutionRequest(contextId, builder.command(), workspaceRoot,
-                        builder.environment(), 0, null, null, false));
+        if (workerProcesses == null) return builder.start();
+        var request = new ProcessExecutionRequest(contextId, builder.command(), workspaceRoot,
+                builder.environment(), 0, null, null, false);
+        return workerProcesses.spawn(request.withSandbox(permissions));
     }
 
     public StartedAcpProcess startDiagnostic(String command, String codingAgent, Path workspaceRoot,
@@ -232,9 +247,6 @@ public class AcpProcessLauncher {
             String agent = TextUtil.normalize(codingAgent);
             var builder = prepareProcess(workerProcesses == null ? diagnosticJob(command) : command,
                     workspaceRoot, contextId, agent);
-            if ("gigacode".equals(agent) && builder.environment().containsKey("GIGACODE_HOME")) {
-                builder.environment().put("QWEN_HOME", builder.environment().get("GIGACODE_HOME"));
-            }
             builder.environment().putAll(overrides);
             if ("claude".equals(agent) && !overrides.containsKey("CLAUDE_CONFIG_DIR")) {
                 var isolated = storageDirectory(workspaceRoot, ".claude-diagnostic").toString();
@@ -244,7 +256,7 @@ public class AcpProcessLauncher {
             if ("codex".equals(agent) && !profile.usesProfile()) {
                 configureTransientStorage(builder.environment(), agent, workspaceRoot);
             }
-            var process = launchAgent(builder, command, agent, workspaceRoot, contextId, true);
+            var process = launchAgent(builder, command, agent, workspaceRoot, contextId, true, false, List.of());
             try {
                 var connection = AcpClientSideConnection.forDiagnostics(process, workspaceRoot, objectMapper);
                 return new StartedAcpProcess(command, process, connection);
@@ -300,7 +312,7 @@ public class AcpProcessLauncher {
         if ("codex".equals(agent)) return codexConfigEnvironment(root);
         if (!"qwen".equals(agent) && !"gigacode".equals(agent)) return Map.of();
         var storage = storageDirectory(root, RunWorkspacePaths.AGENT_STORAGE.get(agent)).toString();
-        return "gigacode".equals(agent) ? Map.of("QWEN_RUNTIME_DIR", storage, "GIGACODE_RUNTIME_DIR", storage)
+        return "gigacode".equals(agent) ? Map.of("GIGACODE_RUNTIME_DIR", storage)
                 : Map.of("QWEN_RUNTIME_DIR", storage);
     }
 
@@ -313,12 +325,8 @@ public class AcpProcessLauncher {
         if (!this.profile.usesProfile() && Files.isDirectory(original) && !original.toRealPath().startsWith(storage.toRealPath())) {
             profile = original.toRealPath();
         }
-        env.put("QWEN_HOME", profile.toString());
-        env.put("QWEN_RUNTIME_DIR", storage.toString());
-        if ("gigacode".equals(agent)) {
-            env.put("GIGACODE_HOME", profile.toString());
-            env.put("GIGACODE_RUNTIME_DIR", storage.toString());
-        }
+        env.put(personal, profile.toString());
+        env.put("gigacode".equals(agent) ? "GIGACODE_RUNTIME_DIR" : "QWEN_RUNTIME_DIR", storage.toString());
     }
 
     private Map<String, String> codexConfigEnvironment(Path root) throws IOException {

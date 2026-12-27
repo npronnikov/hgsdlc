@@ -137,10 +137,12 @@ gigacode:
 
 Для каждого запуска воркер задаёт агенту каталог хранения сессий внутри рабочего каталога Run. Все пути в таблице указаны относительно корня этого запуска.
 
+В режиме `profile` каждый CLI получает временный HOME. Для Qwen и GigaCode только переменная выбранного CLI указывает на временный профиль с `settings.json`. Claude связывает `projects`, Codex — `sessions` и `archived_sessions` с историей Run.
+
 | Агент | Каталог сессий | Переменные окружения процесса |
 |---|---|---|
 | Qwen | `.qwen/runtime` | `QWEN_RUNTIME_DIR` указывает на каталог сессий, `QWEN_HOME` — на его подкаталог `profile`. |
-| GigaCode | `.gigacode/runtime` | `GIGACODE_RUNTIME_DIR` и `QWEN_RUNTIME_DIR` указывают на каталог сессий, `GIGACODE_HOME` и `QWEN_HOME` — на его подкаталог `profile`. |
+| GigaCode | `.gigacode/runtime` | `GIGACODE_RUNTIME_DIR` указывает на каталог сессий, `GIGACODE_HOME` — на его подкаталог `profile` в отсутствие личного профиля в режиме `local`. |
 | Claude Code | `.claude-profile` | `CLAUDE_CONFIG_DIR` указывает на профиль запуска. В режиме `local` для доступа к учётным данным используется `CLAUDE_SECURESTORAGE_CONFIG_DIR` воркера. |
 | Codex | `.codex-home` | `CODEX_HOME` указывает на каталог запуска с профилем Codex. Воркер связывает `auth.json` с файлом авторизации своего профиля в режиме `local`. В режиме `profile` CLI получает ключ из выбранной секции через отдельный каталог входа. |
 

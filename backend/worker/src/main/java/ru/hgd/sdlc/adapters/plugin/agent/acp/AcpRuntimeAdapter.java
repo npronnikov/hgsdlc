@@ -151,11 +151,10 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
 
     AcpPreparedTurn prepareNodeTurnOnce(NodeTurnRequest request, AcpSessionOperation operation,
             AtomicReference<String> sessionIdRef, boolean checkTrackedProcess) {
-        AcpRunProcess process = processManager.ensureRunProcess(
-                request.run(),
-                request.codingAgent(),
-                request.stderrPath()
-        );
+        AcpRunProcess process = request.readOnlyRoots().isEmpty()
+                ? processManager.ensureRunProcess(request.run(), request.codingAgent(), request.stderrPath())
+                : processManager.ensureRunProcess(request.run(), request.codingAgent(), request.stderrPath(),
+                        request.readOnlyRoots());
         AcpClientSideConnection connection = process.connection();
         try {
             Duration sessionOpTimeout = nodeTurnTimeout(request);
