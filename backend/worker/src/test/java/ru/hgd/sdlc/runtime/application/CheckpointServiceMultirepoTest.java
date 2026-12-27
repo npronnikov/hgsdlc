@@ -32,6 +32,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CheckpointServiceMultirepoTest {
 
@@ -63,7 +64,10 @@ class CheckpointServiceMultirepoTest {
         RunRepositoryWorkspaceService repositoryService = Mockito.mock(RunRepositoryWorkspaceService.class);
         Mockito.when(repositoryService.repositoriesForRun(run)).thenReturn(repositories);
         GitOperationProperties properties = gitProperties(30);
+        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
         RunGitCommandRunner runner = new RunGitCommandRunner(request -> {
+            assertEquals(tempDir, request.sandbox().workspace());
+            assertTrue(repositories.stream().anyMatch(repo -> repo.root().equals(request.workingDirectory())));
             ProcessBuilder builder = new ProcessBuilder(request.command()).directory(request.workingDirectory().toFile());
             builder.environment().putAll(request.environment());
             Process process = builder.start();
@@ -188,10 +192,12 @@ class CheckpointServiceMultirepoTest {
 
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/run/.hgsdlc/nodes/draft/attempt-1"));
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(main, frontend));
-        Mockito.when(gitCommandRunner.runGitCommand(
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run"));
+        Mockito.when(gitCommandRunner.runWorkspaceGitCommand(
                         Mockito.eq(run.getId()),
                         Mockito.anyList(),
                         Mockito.any(),
+                        Mockito.eq(Path.of("/tmp/run")),
                         Mockito.anyMap(),
                         Mockito.anyInt(),
                         Mockito.any(),

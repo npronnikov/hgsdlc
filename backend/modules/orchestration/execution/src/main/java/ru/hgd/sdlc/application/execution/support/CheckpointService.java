@@ -385,10 +385,11 @@ public class CheckpointService {
         Path stdoutPath = operationRoot.resolve(operationName + ".stdout.log");
         Path stderrPath = operationRoot.resolve(operationName + ".stderr.log");
         try {
-            return gitCommandRunner.runGitCommand(
+            return gitCommandRunner.runWorkspaceGitCommand(
                     run.getId(),
                     command,
                     workingDirectory,
+                    runWorkspacePaths.resolveRunWorkspaceRoot(run),
                     environment,
                     gitOperationProperties.getTimeoutSeconds(),
                     stdoutPath,
