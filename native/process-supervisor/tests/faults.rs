@@ -469,3 +469,39 @@ impl Drop for PinnedProcess {
     }
   }
 }
+
+#[test]
+fn invalid_permissions_prevent_the_first_instruction() {
+  let mut launch = Launch::spawn(&["/bin/sh", "-c", "touch started"]);
+  launch.ready();
+  let mut frame: serde_json::Value = serde_json::from_slice(&support::request("START")).unwrap();
+  frame["sandbox"] =
+    json!({"mode":"landlock", "workspace":"../", "state":"/tmp", "readOnlyRoots":[]});
+  launch.write(format!("{frame}\n").as_bytes());
+  assert!(!launch.wait().success());
+  assert!(!launch.directory.join("started").exists());
+}
+
+#[test]
+fn denied_restriction_exits_without_payload_even_after_started() {
+  let mut launch = Launch::spawn_with(&["/bin/sh", "-c", "touch started"], |command| {
+    // SAFETY: the single-threaded pre-exec child installs a test-only syscall filter.
+    unsafe {
+      command
+        .pre_exec(|| install_syscall_fault(libc::SYS_landlock_restrict_self, None, libc::EPERM));
+    }
+  });
+  let state = launch.directory.with_extension("state");
+  fs::create_dir(&state).unwrap();
+  launch.ready();
+  let mut frame: serde_json::Value = serde_json::from_slice(&support::request("START")).unwrap();
+  frame["sandbox"] = json!({"mode":"landlock","agent":true,"workspace":launch.directory,"state":state,"readOnlyRoots":[]});
+  launch.write(format!("{frame}\n").as_bytes());
+  launch.receive("STARTED");
+  assert_eq!(
+    launch.confirmed("SANDBOX_FAILED"),
+    json!({"kind":"sandboxError","stage":"restrict","value":libc::EPERM})
+  );
+  assert!(!launch.directory.join("started").exists());
+  fs::remove_dir(state).unwrap();
+}

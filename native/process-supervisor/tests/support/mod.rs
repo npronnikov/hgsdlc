@@ -84,7 +84,7 @@ impl Launch {
     assert!(!line.is_empty(), "helper closed the socket before {kind}");
     let frame: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(frame["type"], kind, "{frame}");
-    assert_eq!(frame["v"], 1);
+    assert_eq!(frame["v"], 2);
     assert_eq!(frame["ticket"], TICKET);
     assert_eq!(frame["nonce"], NONCE);
     frame
@@ -190,10 +190,13 @@ pub fn binary() -> Command {
 }
 
 pub fn request(kind: &str) -> Vec<u8> {
-  let mut frame = serde_json::to_vec(&json!({
-      "v": 1, "type": kind, "ticket": TICKET, "nonce": NONCE
-  }))
-  .unwrap();
+  let mut request = json!({
+      "v": 2, "type": kind, "ticket": TICKET, "nonce": NONCE
+  });
+  if kind == "START" {
+    request["sandbox"] = json!({"mode":"off"});
+  }
+  let mut frame = serde_json::to_vec(&request).unwrap();
   frame.push(b'\n');
   frame
 }

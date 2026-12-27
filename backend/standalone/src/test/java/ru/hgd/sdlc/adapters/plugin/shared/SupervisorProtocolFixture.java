@@ -31,7 +31,12 @@ public final class SupervisorProtocolFixture {
             socket.connect(UnixDomainSocketAddress.of(args[4]));
             var reader = new BufferedReader(new InputStreamReader(Channels.newInputStream(socket), UTF_8));
             var writer = new BufferedWriter(new OutputStreamWriter(Channels.newOutputStream(socket), UTF_8));
-            String identity = "\"v\":1,\"ticket\":\"" + args[2] + "\",\"nonce\":\"" + nonce + "\"";
+            String identity = "\"v\":2,\"ticket\":\"" + args[2] + "\",\"nonce\":\"" + nonce + "\"";
+            if ("legacy".equals(scenario)) {
+                frame(writer, identity.replace("\"v\":2", "\"v\":1"), "HELLO", ",\"pid\":" + pid);
+                if (reader.readLine() != null) Files.writeString(Path.of("observed"), "unexpected command");
+                return;
+            }
             if ("wrong-identity".equals(scenario)) {
                 frame(writer, identity.replace(nonce, "test-credential"), "HELLO", ",\"pid\":" + pid);
                 if (reader.readLine() != null) {
@@ -53,7 +58,9 @@ public final class SupervisorProtocolFixture {
                         ",\"reason\":\"NEVER_STARTED\",\"rootExit\":null,\"allChildrenReaped\":true");
                 return;
             }
-            if (!command.contains("\"START\"")) {
+            boolean protectedLaunch = "landlock".equals(scenario);
+            String profile = protectedLaunch ? "\"mode\":\"landlock\"" : "\"sandbox\":{\"mode\":\"off\"}";
+            if (!command.contains(profile) || !command.contains("\"START\"")) {
                 System.exit(2);
             }
             if ("lost-started".equals(scenario)) {
@@ -62,6 +69,12 @@ public final class SupervisorProtocolFixture {
                 return;
             }
             frame(writer, identity, "STARTED", ",\"rootPid\":" + (pid + 1));
+            if (protectedLaunch) {
+                frame(writer, identity, "EXIT_CONFIRMED",
+                        ",\"reason\":\"SANDBOX_FAILED\",\"rootExit\":{\"kind\":\"sandboxError\","
+                                + "\"stage\":\"restrict\",\"value\":1},\"allChildrenReaped\":true");
+                return;
+            }
             if ("missing-ack".equals(scenario)) {
                 return;
             }

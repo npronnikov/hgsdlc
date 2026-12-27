@@ -55,6 +55,7 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
     private static final Duration STOP_MONITOR_TIMEOUT = Duration.ofSeconds(9);
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    private final boolean landlock;
     private final Path executable;
     private final Path controlRoot;
     private final UserPrincipal owner;
@@ -64,7 +65,8 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
     private final ConcurrentMap<UUID, Session> sessions = new ConcurrentHashMap<>();
 
     private LinuxSubreaperProcessLauncher(Path executable, Path controlRoot, UserPrincipal owner,
-            LaunchTicketStore tickets, ObjectMapper mapper, Consumer<String> quarantine) {
+            LaunchTicketStore tickets, ObjectMapper mapper, Consumer<String> quarantine, boolean landlock) {
+        this.landlock = landlock;
         this.executable = executable;
         this.controlRoot = controlRoot;
         this.owner = owner;
@@ -85,9 +87,6 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
 
     public static LinuxSubreaperProcessLauncher open(Path executable, Path controlRoot, LaunchTicketStore tickets,
             ObjectMapper mapper, Consumer<String> quarantine, boolean landlock) throws IOException, InterruptedException {
-        if (landlock) {
-            throw new IOException("Landlock requires supervisor protocol v2");
-        }
         var helper = executable.toAbsolutePath().normalize();
         if (!Files.isRegularFile(helper) || !Files.isExecutable(helper)) {
             throw new IOException("Native process supervisor is unavailable or not executable");
@@ -102,16 +101,16 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         if (root.resolve("h-0123456789abcdef0123.sock").toString().getBytes(UTF_8).length > 107) {
             throw new IOException("Supervisor control root is too long for a Unix socket");
         }
-        runSelfCheck(helper, root);
+        runSelfCheck(helper, root, landlock);
         return new LinuxSubreaperProcessLauncher(helper, root, Files.getOwner(root, NOFOLLOW_LINKS), tickets, mapper,
-                quarantine);
+                quarantine, landlock);
     }
 
-    private static void runSelfCheck(Path executable, Path controlRoot) throws IOException, InterruptedException {
+    private static void runSelfCheck(Path executable, Path controlRoot, boolean landlock) throws IOException, InterruptedException {
         // The JVM owns this directory so it can also unlink the probe sockets after a forced exit.
         var directory = Files.createTempDirectory(controlRoot, "s-");
         try {
-            runSelfCheckProcess(executable, directory);
+            runSelfCheckProcess(executable, directory, landlock);
         } finally {
             Files.deleteIfExists(directory.resolve("a"));
             Files.deleteIfExists(directory.resolve("b"));
@@ -127,8 +126,9 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         return builder;
     }
 
-    private static void runSelfCheckProcess(Path executable, Path directory) throws IOException, InterruptedException {
+    private static void runSelfCheckProcess(Path executable, Path directory, boolean landlock) throws IOException, InterruptedException {
         var builder = selfCheckCommand(executable, directory);
+        builder.command().add(landlock ? "landlock" : "off");
         Process check;
         try {
             check = builder.start();
@@ -168,6 +168,7 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
     @Override
     public Process spawn(LaunchTicket ticket, ProcessExecutionRequest request, BooleanSupplier authorizeStart)
             throws IOException {
+        var sandbox = SupervisorControlChannel.permissions(landlock, request.sandbox(), ticket.workingDirectory());
         var session = new Session(ticket, quarantine);
         if (sessions.putIfAbsent(ticket.launchId(), session) != null) {
             throw new IOException("Supervisor launch is already registered");
@@ -188,7 +189,7 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
                 denyStart(session);
             }
             session.startMayHaveReachedHelper = true;
-            session.control.send("START", after(STOP_WRITE_TIMEOUT));
+            session.control.start(sandbox, after(STOP_WRITE_TIMEOUT));
             Frame first = session.control.receive(after(HANDSHAKE_TIMEOUT));
             if (first.kind() == Kind.EXIT_CONFIRMED) {
                 session.complete(first);
@@ -416,6 +417,12 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         }
     }
 
+    public static final class SandboxException extends IllegalStateException {
+        private SandboxException(String stage, int errno) {
+            super("Supervisor could not apply Landlock at " + stage + " (errno " + errno + ")");
+        }
+    }
+
     public static final class PayloadExecException extends IllegalStateException {
         private final int errno;
 
@@ -437,6 +444,7 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
             return switch (rootExit.kind()) {
                 case EXIT_CODE -> rootExit.value();
                 case SIGNAL -> 128 + rootExit.value();
+                case SANDBOX_ERROR -> throw new SandboxException(rootExit.stage(), rootExit.value());
                 case EXEC_ERROR -> throw new PayloadExecException(rootExit.value());
             };
         }

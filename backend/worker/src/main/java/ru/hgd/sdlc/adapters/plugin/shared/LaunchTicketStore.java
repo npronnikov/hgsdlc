@@ -69,7 +69,7 @@ public class LaunchTicketStore {
         if (helperPid <= 1) {
             throw new IllegalArgumentException("Invalid process supervisor PID");
         }
-        var intent = mapper.createObjectNode().put("protocolVersion", 1)
+        var intent = mapper.createObjectNode().put("protocolVersion", 2)
                 .put("phase", "START_INTENT").put("helperPid", helperPid);
         publish(supervisorPath(ticket.launchId()), mapper.writeValueAsBytes(intent));
     }

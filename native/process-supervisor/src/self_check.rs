@@ -22,7 +22,7 @@ const TOTAL_BUDGET: Duration = Duration::from_millis(3500);
 const REAP_INTERVAL: Duration = Duration::from_millis(5);
 const CHECK_DIRECTORY_ENV: &str = "HGSDLC_SUPERVISOR_CHECK_DIRECTORY";
 
-pub fn run() -> io::Result<()> {
+pub fn run(landlock: bool) -> io::Result<()> {
   let started = Instant::now();
   if std::process::id() <= 1 {
     return Err(io::Error::other("self-check must run as a child process"));
@@ -34,7 +34,8 @@ pub fn run() -> io::Result<()> {
   let mut directory = ProbeDirectory::open()?;
   let mut helpers = Vec::with_capacity(2);
   let deadline = started + CHECK_BUDGET;
-  let result = check(&mut helpers, &directory, deadline).and_then(|_| reap_until(deadline));
+  let result =
+    check(&mut helpers, &directory, landlock, deadline).and_then(|_| reap_until(deadline));
   if let Err(failure) = result {
     if let Err(cleanup) = abort_probes(&mut helpers, started + TOTAL_BUDGET) {
       return Err(io::Error::other(format!(
@@ -49,11 +50,22 @@ pub fn run() -> io::Result<()> {
 fn check(
   helpers: &mut Vec<Child>,
   directory: &ProbeDirectory,
+  landlock: bool,
   deadline: Instant,
 ) -> io::Result<()> {
-  let mut first = Probe::launch(helpers, directory.path.join("a"), deadline)?;
-  let mut second = Probe::launch(helpers, directory.path.join("b"), deadline)?;
+  let mut first = Probe::launch(helpers, directory.path.join("a"), deadline, landlock)?;
   first.echo(*b"first")?;
+  if landlock {
+    if fs::read(directory.path.join("workspace/own"))? != b"ok\n" {
+      return Err(io::Error::other("probe did not write in workspace"));
+    }
+    fs::remove_file(directory.path.join("workspace/own"))?;
+    fs::remove_file(directory.path.join("denied"))?;
+    fs::remove_dir(directory.path.join("workspace"))?;
+    fs::remove_dir(directory.path.join("state"))?;
+  }
+
+  let mut second = Probe::launch(helpers, directory.path.join("b"), deadline, false)?;
   second.echo(*b"second")?;
   first.stop(&mut helpers[0])?;
   second.echo(*b"still running")?;
@@ -69,14 +81,51 @@ struct Probe {
 }
 
 impl Probe {
-  fn launch(helpers: &mut Vec<Child>, socket_path: PathBuf, deadline: Instant) -> io::Result<Self> {
+  fn launch(
+    helpers: &mut Vec<Child>,
+    socket_path: PathBuf,
+    deadline: Instant,
+    landlock: bool,
+  ) -> io::Result<Self> {
     let identity = probe_identity()?;
     let (mut socket, listener) = ProbeSocket::bind(socket_path)
       .map_err(|error| io::Error::other(format!("binding control socket: {error}")))?;
-    let child = Command::new("/proc/self/exe")
+    let mut command = Command::new("/proc/self/exe");
+    let base = socket.path.parent().unwrap();
+    let workspace = base.join("workspace");
+    let state = base.join("state");
+    let denied = base.join("denied");
+    if landlock {
+      fs::create_dir(&workspace)?;
+      fs::create_dir(&state)?;
+      fs::write(&denied, b"x")?;
+      command.current_dir(&workspace);
+    }
+    command
       .args(["run", "--ticket", &identity.ticket, "--control"])
-      .arg(&socket.path)
-      .args(["--", "/bin/cat"])
+      .arg(&socket.path);
+    if landlock {
+      command
+        .args([
+          "--",
+          "/bin/sh",
+          "-c",
+          r#"
+          set -eu
+          test -s "$1"
+          if ( : < "$1" ) 2>/dev/null; then exit 90; fi
+          echo ok > own
+          read -r line < own
+          test "$line" = ok
+          exec /bin/cat
+        "#,
+          "probe",
+        ])
+        .arg(&denied);
+    } else {
+      command.args(["--", "/bin/cat"]);
+    }
+    let child = command
       .env(NONCE_ENV, &identity.nonce)
       .stdin(Stdio::piped())
       .stdout(Stdio::piped())
@@ -106,7 +155,12 @@ impl Probe {
       return Err(io::Error::other("unexpected probe supervisor PID"));
     }
     probe.receive("READY")?;
-    probe.send("START")?;
+    let sandbox = if landlock {
+      json!({"mode":"landlock","workspace":workspace,"state":state,"agent":true,"readOnlyRoots":[]})
+    } else {
+      json!({"mode":"off"})
+    };
+    probe.send("START", sandbox)?;
     let root_pid = probe.receive("STARTED")?["rootPid"]
       .as_i64()
       .and_then(|pid| libc::pid_t::try_from(pid).ok());
@@ -137,7 +191,7 @@ impl Probe {
   }
 
   fn stop_and_wait(&mut self, helper: &mut Child) -> io::Result<()> {
-    self.send("STOP")?;
+    self.send("STOP", Value::Null)?;
     let result = self.receive("EXIT_CONFIRMED")?;
     let root = &result["rootExit"];
     let signal = root["value"]
@@ -171,10 +225,14 @@ impl Probe {
     ))
   }
 
-  fn send(&mut self, kind: &str) -> io::Result<()> {
-    let mut frame = serde_json::to_vec(&json!({
+  fn send(&mut self, kind: &str, sandbox: Value) -> io::Result<()> {
+    let mut request = json!({
       "v": VERSION, "ticket": self.identity.ticket, "nonce": self.identity.nonce, "type": kind,
-    }))?;
+    });
+    if kind == "START" {
+      request["sandbox"] = sandbox;
+    }
+    let mut frame = serde_json::to_vec(&request)?;
     frame.push(b'\n');
     self.owner.get_mut().write_all(&frame)
   }

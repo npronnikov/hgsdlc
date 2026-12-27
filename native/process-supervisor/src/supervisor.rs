@@ -39,6 +39,7 @@ pub fn run(ticket: &OsStr, socket: &OsStr, argv: &[OsString]) -> ExitCode {
   let mut supervisor = Supervisor {
     channel: Some(channel),
     signals,
+    permissions: None,
     root: None,
   };
   match supervisor.launch(argv) {
@@ -95,6 +96,7 @@ fn report(channel: &Channel, error: &io::Error) {
 struct Supervisor {
   channel: Option<Channel>,
   signals: Signals,
+  permissions: Option<std::os::fd::OwnedFd>,
   root: Option<Root>,
 }
 
@@ -111,6 +113,7 @@ impl Reason {
     match (self, outcome) {
       (Self::NeverStarted, _) => "NEVER_STARTED",
       (Self::RootExited, Some(RootExit::ExecError(_))) => "EXEC_FAILED",
+      (Self::RootExited, Some(RootExit::SandboxError { .. })) => "SANDBOX_FAILED",
       (Self::RootExited, _) => "ROOT_EXITED",
       (Self::StopRequested, _) => "STOP_REQUESTED",
       (Self::Signal, _) => "SIGNAL",
@@ -139,7 +142,12 @@ impl Supervisor {
       return self.clean(finish);
     }
     let channel = self.channel.as_ref().ok_or_else(owner_lost)?;
-    self.root = Some(payload.spawn(channel.raw_fd(), &self.signals, start_deadline)?);
+    self.root = Some(payload.spawn(
+      channel.raw_fd(),
+      &self.signals,
+      start_deadline,
+      self.permissions.take(),
+    )?);
     let root_pid = self.root.as_ref().unwrap().pid;
 
     // Once the PID is recorded, all paths go through cleanup, including
@@ -162,7 +170,8 @@ impl Supervisor {
       if commands.stop || stop_signal {
         return Ok(Some(Finish::Confirm(Reason::NeverStarted)));
       }
-      if commands.start {
+      if let Some(policy) = commands.start {
+        self.permissions = policy.prepare()?;
         if Instant::now() >= deadline {
           break;
         }

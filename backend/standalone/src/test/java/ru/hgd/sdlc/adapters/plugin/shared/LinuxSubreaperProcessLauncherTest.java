@@ -14,6 +14,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfir
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.Sandbox;
 
 import java.io.IOException;
 import java.net.StandardProtocolFamily;
@@ -204,6 +205,46 @@ class LinuxSubreaperProcessLauncherTest {
     }
 
     @Test
+    void mandatoryPermissionsRejectUnclassifiedAndRedirectedPaths() throws Exception {
+        workspace = workspace.toRealPath();
+        var request = prepare("landlock");
+        assertThrows(IOException.class, () -> launcher.spawn(ticket, request));
+        var root = workspace.toRealPath();
+        var state = controlRoot.toRealPath().resolve("state");
+        Files.createDirectory(state);
+        var alias = Files.createSymbolicLink(root.resolve("redirect"), state);
+        var sandbox = Sandbox.agent(
+                root, alias, List.of(), false);
+        assertThrows(IOException.class, () -> launcher.spawn(ticket, request.withSandbox(sandbox)));
+        assertFalse(Files.exists(workspace.resolve("booted")));
+        Files.delete(state);
+    }
+
+    @Test
+    void sandboxFailureAfterStartedIsDistinctFromExit127() throws Exception {
+        workspace = workspace.toRealPath();
+        var request = prepare("landlock");
+        var state = Files.createDirectory(controlRoot.resolve("state")).toRealPath();
+        try {
+            var sandbox = Sandbox.agent(
+                    workspace.toRealPath(), state, List.of(), false);
+            var process = launcher.spawn(ticket, request.withSandbox(sandbox));
+            assertTrue(process.waitFor(5, TimeUnit.SECONDS));
+            assertThrows(LinuxSubreaperProcessLauncher.SandboxException.class, process::exitValue);
+            assertTrue(launcher.stopAndConfirm(ticket, WAIT).groupExited());
+        } finally {
+            Files.delete(state);
+        }
+    }
+
+    @Test
+    void incompatibleHelperCannotReceiveStart() throws Exception {
+        var request = prepare("legacy");
+        assertThrows(IOException.class, () -> launcher.spawn(ticket, request));
+        assertFalse(Files.exists(workspace.resolve("observed")));
+    }
+
+    @Test
     void anInvalidHandshakeNeverSendsStartAndDoesNotExfiltrateFrameContents() throws Exception {
         var request = prepare("wrong-identity");
         var failure = assertThrows(IOException.class, () -> launcher.spawn(ticket, request));
@@ -295,7 +336,7 @@ class LinuxSubreaperProcessLauncherTest {
                          Files.getOwner(path), new ObjectMapper(), SupervisorControlChannel.after(WAIT))) {
                 when(helper.isAlive()).thenAnswer(invocation -> {
                     Channels.newOutputStream(peer).write("""
-                            {"v":1,"ticket":"ticket","nonce":"nonce","type":"EXIT_CONFIRMED","reason":"ROOT_EXITED","rootExit":{"kind":"exitCode","value":0},"allChildrenReaped":true}
+                            {"v":2,"ticket":"ticket","nonce":"nonce","type":"EXIT_CONFIRMED","reason":"ROOT_EXITED","rootExit":{"kind":"exitCode","value":0},"allChildrenReaped":true}
                             """.getBytes(StandardCharsets.UTF_8));
                     peer.shutdownOutput();
                     return false;
@@ -383,7 +424,7 @@ class LinuxSubreaperProcessLauncherTest {
         Files.writeString(script, "#!/bin/sh\nexec " + quote(java.toString()) + " -cp " + quote(base.toString())
                 + " " + SupervisorProtocolFixture.class.getName() + " \"$@\"\n");
         Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"));
-        open(script, quarantine);
+        open(script, quarantine, "landlock".equals(scenario));
         return new ProcessExecutionRequest(ticket.runId(), List.of("payload", "argument with spaces"), workspace,
                 Map.of("HGSDLC_TEST_SUPERVISOR_SCENARIO", scenario), 0, null, ticket.stderrPath(), false);
     }
@@ -393,6 +434,10 @@ class LinuxSubreaperProcessLauncherTest {
     }
 
     private void open(Path executable, Consumer<String> quarantine) throws Exception {
+        open(executable, quarantine, false);
+    }
+
+    private void open(Path executable, Consumer<String> quarantine, boolean landlock) throws Exception {
         var mapper = new ObjectMapper();
         ticket = new LaunchTicket(UUID.randomUUID(), "worker-test", UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), workspace, null, workspace.resolve("stderr.txt"));
@@ -400,7 +445,7 @@ class LinuxSubreaperProcessLauncherTest {
         tickets.persist(ticket);
         controlRoot = Files.createTempDirectory(Path.of("/tmp"), "hg-test-",
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-        launcher = LinuxSubreaperProcessLauncher.open(executable, controlRoot, tickets, mapper, quarantine);
+        launcher = LinuxSubreaperProcessLauncher.open(executable, controlRoot, tickets, mapper, quarantine, landlock);
     }
 
     private static String quote(String value) {
