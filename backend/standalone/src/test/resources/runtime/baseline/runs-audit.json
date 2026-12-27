@@ -25,22 +25,6 @@
     "actor_type" : "system",
     "event_id" : "<uuid>",
     "event_time" : "<instant>",
-    "event_type" : "bootstrap_rules_materialized",
-    "gate_id" : null,
-    "node_execution_id" : null,
-    "payload" : {
-      "coding_agent" : "codex",
-      "path" : "<path>/runs/<uuid>/AGENTS.md",
-      "repositories" : [ "main" ],
-      "user_template_present" : false
-    },
-    "run_id" : "<uuid>",
-    "sequence_no" : "<seq>"
-  }, {
-    "actor_id" : "runtime",
-    "actor_type" : "system",
-    "event_id" : "<uuid>",
-    "event_time" : "<instant>",
     "event_type" : "workspace_prepared",
     "gate_id" : null,
     "node_execution_id" : null,

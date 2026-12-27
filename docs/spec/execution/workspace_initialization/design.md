@@ -54,9 +54,9 @@ last_updated: 2026-12-12
 
 Rules bootstrap выполняется в `RunWorkspaceBootstrap.materializeBootstrapRules(...)`.
 
-Runtime всегда пишет root-файл, определяемый `AgentRulesFile.forAgent(...)`. Содержимое состоит из:
+Если шаблон проекта отсутствует, пуст или содержит только пробельные символы, Runtime пропускает создание файла правил и запись события `bootstrap_rules_materialized`. В остальных случаях Runtime выбирает имя файла через `AgentRulesFile.forAgent(...)` и включает хеш файла в manifest Run. При повторной проверке workspace Runtime сверяет файлы по сохранённым хешам. Содержимое файла состоит из:
 
-- `rules_bootstrap_markdown` проекта, если он непустой;
+- `rules_bootstrap_markdown` проекта;
 - системной секции repository rules, построенной по repositories, выбранным для конкретного run.
 
 | Агент | Rules file |

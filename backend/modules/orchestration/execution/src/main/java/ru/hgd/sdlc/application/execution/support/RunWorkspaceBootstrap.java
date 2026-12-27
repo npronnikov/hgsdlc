@@ -184,7 +184,9 @@ public class RunWorkspaceBootstrap {
 
         List<String> mandatoryPaths = new ArrayList<>(contextPaths);
         mandatoryPaths.add(CONTEXT_MANIFEST);
-        mandatoryPaths.add(AgentRulesFile.forAgent(codingAgent));
+        if (rulesTemplate(project) != null) {
+            mandatoryPaths.add(AgentRulesFile.forAgent(codingAgent));
+        }
         if (settings != null) {
             mandatoryPaths.add(root.relativize(settings).toString());
         }
@@ -220,7 +222,7 @@ public class RunWorkspaceBootstrap {
         }
         List<String> mandatoryPaths = new ArrayList<>(ready.contextPaths());
         mandatoryPaths.add(CONTEXT_MANIFEST);
-        mandatoryPaths.add(AgentRulesFile.forAgent(resolveRunCodingAgent(run)));
+        // Optional bootstrap files are verified against the hashes captured at preparation time.
         if (!ready.fileHashes().keySet().containsAll(mandatoryPaths)) {
             throw new NodeFailureException("WORKSPACE_NOT_READY", "Workspace manifest is missing required files");
         }
@@ -361,8 +363,12 @@ public class RunWorkspaceBootstrap {
                 throw new ru.hgd.sdlc.domain.shared.ValidationException("Run repository is not ready: " + repository.alias());
             }
         }
-        for (Path file : List.of(root.resolve(AgentRulesFile.forAgent(resolveRunCodingAgent(run))),
-                scope.resolve("context/context-manifest.json"))) {
+        List<Path> requiredFiles = new ArrayList<>();
+        requiredFiles.add(root.resolve(CONTEXT_MANIFEST));
+        if (run.getProjectId() != null && rulesTemplate(resolveProject(run.getProjectId())) != null) {
+            requiredFiles.add(root.resolve(AgentRulesFile.forAgent(resolveRunCodingAgent(run))));
+        }
+        for (Path file : requiredFiles) {
             try {
                 if (!workspacePort.exists(file) || workspacePort.isDirectory(file) || workspacePort.size(file) == 0) {
                     throw new ru.hgd.sdlc.domain.shared.ValidationException("Run bootstrap file is missing: " + file);
@@ -430,6 +436,10 @@ public class RunWorkspaceBootstrap {
         writeContextManifest(root, run.getFeatureRequest(), contextPaths, write);
     }
 
+    private static String rulesTemplate(Project project) {
+        return project == null ? null : TextUtil.trimToNull(project.getRulesBootstrapMarkdown());
+    }
+
     private void materializeBootstrapRules(
             RunEntity run,
             Project project,
@@ -437,8 +447,11 @@ public class RunWorkspaceBootstrap {
             List<RunRepositoryWorkspace> repositories,
             BiConsumer<Path, byte[]> write
     ) {
+        String userTemplate = rulesTemplate(project);
+        if (userTemplate == null) {
+            return;
+        }
         String codingAgent = resolveRunCodingAgent(run);
-        String userTemplate = project == null ? null : TextUtil.trimToNull(project.getRulesBootstrapMarkdown());
         String generatedSection = repositoryRulesBootstrapSection.render(
                 repositories.stream().map(RunRepositoryWorkspace::alias).toList()
         );
@@ -451,16 +464,14 @@ public class RunWorkspaceBootstrap {
                         "coding_agent", codingAgent,
                         "path", rulesPath.toString(),
                         "repositories", repositories.stream().map(RunRepositoryWorkspace::alias).toList(),
-                        "user_template_present", userTemplate != null
+                        "user_template_present", true
                 )
         );
     }
 
     private String composeBootstrapRules(String userTemplate, String generatedSection) {
         StringBuilder content = new StringBuilder("# HGSDLC Runtime Rules\n\n");
-        if (userTemplate != null) {
-            content.append(userTemplate.stripTrailing()).append("\n\n");
-        }
+        content.append(userTemplate.stripTrailing()).append("\n\n");
         content.append(generatedSection.stripTrailing()).append('\n');
         return content.toString();
     }

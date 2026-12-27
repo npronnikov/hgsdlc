@@ -458,7 +458,7 @@ Project Rules — это Markdown bootstrap template проекта. Runtime с�
 | selected repositories run | Да | Определяют системную repository rules section |
 | coding agent run | Да | Определяет root rules file: `AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md` |
 
-Как связывается с runtime: не через Flow YAML, а через секцию Rules на `/projects/:projectId/settings` (старый маршрут `/projects/:projectId/rules` перенаправляет туда). Пользователь редактирует только bootstrap template. Runtime всегда добавляет неизменяемую секцию repository rules, которая перечисляет `AGENTS.md` (Codex), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри выбранных репозиториев конкретного run.
+Как связывается с runtime: не через Flow YAML, а через секцию Rules на `/projects/:projectId/settings` (старый маршрут `/projects/:projectId/rules` перенаправляет туда). Пользователь редактирует только bootstrap template. При пустом шаблоне Runtime пропускает создание файла правил. К непустому шаблону Runtime добавляет секцию repository rules, которая перечисляет `AGENTS.md` (Codex), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри выбранных репозиториев конкретного run.
 
 ### Skill — инструкция для конкретной задачи
 
@@ -983,7 +983,7 @@ AiNodeExecutionService.execute()
   │
   ├─ 3. RunWorkspaceBootstrap.ensureWorkspacePrepared()
   │       a. RunRepositoryWorkspaceService → готовит workspace каждого repository alias
-  │       b. bootstrap rules → пишет AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md в working root
+  │       b. bootstrap rules → при непустом шаблоне пишет AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md в working root
   │          audit: bootstrap_rules_materialized
   │       c. agent settings json → пишет .<agent>/settings.json (если включено)
   │          audit: agent_settings_json_materialized

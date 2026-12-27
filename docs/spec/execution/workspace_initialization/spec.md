@@ -75,25 +75,26 @@ last_updated: 2026-12-12
 Глобальные инструкции ДОЛЖНЫ задаваться не во Flow, а на уровне проекта.
 
 #### Сценарий: Bootstrap rules file
-- **КОГДА** runtime готовит workspace Run
+- **КОГДА** runtime готовит workspace Run с непустым шаблоном правил проекта
 - **ТОГДА** runtime записывает root rules file
 - **И** файл выбирается по coding agent:
   - `codex` → `AGENTS.md`
   - `claude` → `CLAUDE.md`
   - `qwen` → `QWEN.md`
   - `gigacode` → `GIGACODE.md`
-- **И** файл содержит `rules_bootstrap_markdown`, если он задан
+- **И** файл содержит `rules_bootstrap_markdown` проекта
 - **И** файл содержит generated repository rules section
 
 #### Сценарий: Repository rules section
-- **КОГДА** Run запущен с выбранными repositories
+- **КОГДА** Run запущен с выбранными repositories и непустым шаблоном правил
 - **ТОГДА** generated section перечисляет только selected repository aliases
 - **И** для каждого alias перечислены `AGENTS.md` (Codex), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md`
 - **И** repo-local rules files не перезаписываются
 
 #### Сценарий: Пустой bootstrap template
 - **КОГДА** `rules_bootstrap_markdown` пустой или состоит только из whitespace
-- **ТОГДА** runtime всё равно materialize root rules file с generated repository rules section
+- **ТОГДА** для любого агента runtime пропускает создание файла правил в корне Run и событие `bootstrap_rules_materialized`
+- **И** workspace готов к запуску без этого файла
 
 ---
 

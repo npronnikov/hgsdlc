@@ -42,8 +42,14 @@ class RunWorkspaceBootstrapTest {
     @TempDir
     Path tempDir;
 
-    @Test
-    void bootstrapDoesNotMaterializeCodexSettingsJsonBeforeAiNodeExecution() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode", "codex", "claude"})
+    void bootstrapSkipsRulesAndAuditWhenTemplateIsBlank(String agent) throws Exception {
+        ProjectRepository projects = Mockito.mock(ProjectRepository.class);
+        AuditTxService audit = Mockito.mock(AuditTxService.class);
+        UUID projectId = UUID.randomUUID();
+        Mockito.when(projects.findById(projectId)).thenReturn(Optional.of(
+                Project.builder().id(projectId).rulesBootstrapMarkdown("  \n\t ").build()));
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         AgentWorkspaceConfiguration agentSettings = Mockito.mock(AgentWorkspaceConfiguration.class);
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
@@ -55,8 +61,8 @@ class RunWorkspaceBootstrapTest {
                 agentSettings,
                 workspaceFs,
                 workspacePort,
-                Mockito.mock(ProjectRepository.class),
-                Mockito.mock(AuditTxService.class),
+                projects,
+                audit,
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
                 runWorkspacePaths,
@@ -73,7 +79,8 @@ class RunWorkspaceBootstrapTest {
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .workspaceRoot(runWorkspaceRoot.toString())
-                .flowSnapshotJson("{\"coding_agent\":\"codex\"}")
+                .projectId(projectId)
+                .flowSnapshotJson("{\"coding_agent\":\"" + agent + "\"}")
                 .featureRequest("Implement codex support")
                 .contextFileManifestJson("[]")
                 .build();
@@ -89,7 +96,11 @@ class RunWorkspaceBootstrapTest {
 
         bootstrap.ensureWorkspacePrepared(run);
 
-        Path settingsPath = runWorkspaceRoot.resolve(".codex").resolve("settings.json");
+        Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(agent.toUpperCase(java.util.Locale.ROOT) + ".md")));
+        Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve("AGENTS.md")));
+        Mockito.verify(audit, Mockito.never()).appendAudit(Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.eq("bootstrap_rules_materialized"), Mockito.any(), Mockito.any(), Mockito.any());
+        Path settingsPath = runWorkspaceRoot.resolve("." + agent).resolve("settings.json");
         Assertions.assertFalse(Files.exists(settingsPath));
     }
 
@@ -336,6 +347,7 @@ class RunWorkspaceBootstrapTest {
                 Project.builder()
                         .id(run.getProjectId())
                         .name("demo")
+                        .rulesBootstrapMarkdown("# Project rules")
                         .status(ProjectStatus.ACTIVE)
                         .createdAt(Instant.parse("2026-06-25T12:00:00Z"))
                         .updatedAt(Instant.parse("2026-06-25T12:00:00Z"))
