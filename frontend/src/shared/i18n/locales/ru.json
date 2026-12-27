@@ -983,6 +983,7 @@
     "phSelectSkills": "Выберите навыки",
     "phSelectSubagents": "Выберите субагентов",
     "phSelectMcp": "Выберите или введите имена MCP-серверов",
+    "invalidResourceRefs": "Чтобы включить редактирование, исправьте список в YAML. Имена ресурсов должны быть строками.",
     "emptyNoLinkedSkills": "Нет привязанных навыков",
     "emptyNoLinkedSubagents": "Нет привязанных субагентов",
     "emptyNoMcpRefs": "Нет MCP-ссылок",
