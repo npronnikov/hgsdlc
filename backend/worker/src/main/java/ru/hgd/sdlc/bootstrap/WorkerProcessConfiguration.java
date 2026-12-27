@@ -63,6 +63,9 @@ public class WorkerProcessConfiguration {
         var role = ApplicationRole.read(environment);
         boolean landlock = requireLandlock(environment.getProperty("hgsdlc.worker.agent-sandbox", "off"),
                 role, Platform.isLinux(), delegatedCgroup);
+        if (landlock) {
+            verifyDependencies(Path.of("/var/cache/hgsdlc/dependencies"));
+        }
         String workerId = configuredWorkerId;
         if (workerId.isBlank()) {
             if (role != ApplicationRole.STANDALONE) {
@@ -147,6 +150,13 @@ public class WorkerProcessConfiguration {
     @Bean
     RunActivityRegistry workerRunActivities(WorkerRunProcesses processes) {
         return processes.activities();
+    }
+
+    static void verifyDependencies(Path cache) throws IOException {
+        if (!Files.isDirectory(cache, NOFOLLOW_LINKS) || !cache.equals(cache.toRealPath())
+                || !Files.isReadable(cache) || !Files.getFileStore(cache).isReadOnly()) {
+            throw new IOException("Landlock requires the read-only dependency mount");
+        }
     }
 
     static boolean requireLandlock(String mode, ApplicationRole role, boolean linux, String delegatedCgroup) {

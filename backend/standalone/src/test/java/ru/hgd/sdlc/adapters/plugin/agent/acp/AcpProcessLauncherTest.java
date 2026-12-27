@@ -1,12 +1,12 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -16,13 +16,19 @@ import org.mockito.Mockito;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfile;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
+import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
-import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
-import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.support.AcpShellFixture;
 
 import java.io.FilterOutputStream;
@@ -742,6 +748,95 @@ class AcpProcessLauncherTest {
             } finally {
                 launcher.stop(diagnostic);
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode", "codex", "claude"})
+    @EnabledOnOs(OS.LINUX)
+    @EnabledIfEnvironmentVariable(named = "HGSDLC_TEST_SUPERVISOR_BINARY", matches = ".+")
+    void nativeSandboxKeepsHistoryInsideEachRun(String agent) throws Exception {
+        var volume = tempDir.toRealPath();
+        var instanceId = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
+        var worker = new Identity("worker-test", UUID.randomUUID());
+        var control = Files.createTempDirectory(Path.of("/tmp"), "acp-ll-");
+        try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, worker.workerId())) {
+            var mapper = new ObjectMapper();
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, worker.workerId(), mapper);
+            var platform = LinuxSubreaperProcessLauncher.open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")),
+                    control, tickets, mapper, ignored -> Assertions.fail("Worker quarantined"), true);
+            var groups = new WorkerRunProcesses(lease, instanceId, worker,
+                    new ManagedProcessController(tickets, platform), null, null, null, true);
+            groups.recoverPreviousLaunches(Duration.ofSeconds(4));
+            var provider = agent.equals("gigacode") || agent.equals("qwen");
+            var source = Files.writeString(volume.resolve("identity"), provider
+                    ? """
+                    {"$version":4,"security":{"auth":{"selectedType":"openai","apiKey":"fixture-only"}}}
+                    """ : "fixture-only");
+            Files.setPosixFilePermissions(source, java.nio.file.attribute.PosixFilePermissions.fromString("r--------"));
+            var config = Files.writeString(volume.resolve("profile.yaml"), agent + ": {auth: {type: "
+                    + (provider ? "settingsFile" : "apiKeyFile") + ", file: identity}}");
+            var profile = AgentProfileLoader.load(config.toString(), "profile", true);
+            var settings = Mockito.mock(AcpProcessSettings.class);
+            Mockito.when(settings.getRuntimeAgentLaunchCommand(agent)).thenReturn("./fixture-cli");
+            var launcher = new AcpProcessLauncher(settings, mapper,
+                    new org.springframework.beans.factory.support.StaticListableBeanFactory(Map.of("groups", groups))
+                            .getBeanProvider(WorkerRunProcesses.class), profile);
+            var storage = Path.of(RunWorkspacePaths.AGENT_STORAGE.get(agent));
+            var history = switch (agent) {
+                case "codex" -> storage.resolve("sessions");
+                case "claude" -> storage.resolve("projects");
+                default -> storage;
+            };
+            var runs = Files.createDirectory(volume.resolve("runs"));
+            var first = Files.createDirectory(runs.resolve(UUID.randomUUID().toString()));
+            var second = Files.createDirectory(runs.resolve(UUID.randomUUID().toString()));
+            for (var root : List.of(first, second)) {
+                Files.writeString(root.resolve("fake-auth"), "synthetic");
+            }
+            for (var root : List.of(first, second, first)) {
+                var other = root.equals(first) ? second : first;
+                var verify = switch (agent) {
+                    case "codex" -> "[[ $CODEX_API_KEY == fixture-only && $CODEX_HOME/sessions -ef .codex-home/sessions"
+                            + " && $CODEX_HOME/archived_sessions -ef .codex-home/archived_sessions ]]";
+                    case "claude" -> "[[ $ANTHROPIC_API_KEY == fixture-only && $CLAUDE_CONFIG_DIR/projects -ef .claude-profile/projects ]]";
+                    default -> """
+                            [[ -z "${%s_HOME+x}" && -z "${%s_RUNTIME_DIR+x}" ]]
+                            [[ "$%s_RUNTIME_DIR" -ef "%s" && "$%s_HOME" -ef "$HOME" ]]
+                            [[ ! -L "$HOME/settings.json" && $(stat -c %%a "$HOME/settings.json") == 400 ]]
+                            grep -q fixture-only "$HOME/settings.json"
+                            """.formatted(agent.equals("qwen") ? "GIGACODE" : "QWEN",
+                                    agent.equals("qwen") ? "GIGACODE" : "QWEN",
+                                    agent.toUpperCase(java.util.Locale.ROOT), storage,
+                                    agent.toUpperCase(java.util.Locale.ROOT));
+                };
+                var script = """
+                        #!/bin/bash
+                        set -eu
+                        %s
+                        grep -q synthetic fake-auth
+                        if cat ../%s/fake-auth >/dev/null 2>&1; then exit 31; fi
+                        if cat ../../identity >/dev/null 2>&1; then exit 32; fi
+                        printf x >> "%s/history-probe"
+                        printf '%%s' "$HOME" > observed-home
+                        """.formatted(verify, other.getFileName(), history);
+                var cli = Files.writeString(root.resolve("fixture-cli"), script
+                        + AcpShellFixture.command(root.resolve("peer"), "prompt-ok") + "\n");
+                Assertions.assertTrue(cli.toFile().setExecutable(true));
+                var started = launcher.startRun(agent, root, UUID.fromString(root.getFileName().toString()), null);
+                try {
+                    started.connection().newSession(root, Duration.ofSeconds(5));
+                } finally {
+                    launcher.stop(started);
+                }
+                var home = Path.of(Files.readString(root.resolve("observed-home")));
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> Files.notExists(home));
+            }
+            Assertions.assertEquals("xx", Files.readString(first.resolve(history).resolve("history-probe")));
+            Assertions.assertEquals("x", Files.readString(second.resolve(history).resolve("history-probe")));
+        } finally {
+            FileSystemUtils.deleteRecursively(control);
         }
     }
 

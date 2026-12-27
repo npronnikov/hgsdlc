@@ -483,6 +483,22 @@ fn invalid_permissions_prevent_the_first_instruction() {
 }
 
 #[test]
+fn self_check_requires_a_working_abi_and_the_ability_to_add_rules() {
+  for syscall in [
+    libc::SYS_landlock_create_ruleset,
+    libc::SYS_landlock_add_rule,
+  ] {
+    let mut command = binary();
+    command.args(["self-check", "landlock"]);
+    // SAFETY: this test restricts only the single-threaded pre-exec child.
+    unsafe {
+      command.pre_exec(move || install_syscall_fault(syscall, None, libc::ENOSYS));
+    }
+    assert!(!command.output().unwrap().status.success());
+  }
+}
+
+#[test]
 fn denied_restriction_exits_without_payload_even_after_started() {
   let mut launch = Launch::spawn_with(&["/bin/sh", "-c", "touch started"], |command| {
     // SAFETY: the single-threaded pre-exec child installs a test-only syscall filter.

@@ -217,6 +217,7 @@ impl Sandbox {
       "/etc/gai.conf",
       "/etc/services",
       "/etc/ssl/certs",
+      "/etc/ssl/openssl.cnf",
       "/etc/ca-certificates",
       "/etc/profile",
       "/etc/profile.d",

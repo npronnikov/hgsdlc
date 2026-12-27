@@ -299,16 +299,19 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
             state = Files.createTempDirectory("hgsdlc-command-").toRealPath();
             env.put("HOME", state.toString());
         }
+        Path cache = state;
         if (permissions.run()) {
             env.put("GRADLE_RO_DEP_CACHE", "/var/cache/hgsdlc/dependencies");
+            // Only the restricted payload creates these paths. A Run can replace its own links.
+            cache = permissions.workspace().resolve(".hgsdlc/build-cache");
         }
         env.put("TMPDIR", state.toString());
         env.put("TMP", state.toString());
         env.put("TEMP", state.toString());
         env.put("JAVA_TOOL_OPTIONS", "-Djava.io.tmpdir=" + state);
-        env.put("GRADLE_USER_HOME", state.resolve(".gradle").toString());
-        env.put("npm_config_cache", state.resolve(".npm").toString());
-        env.put("MAVEN_OPTS", "-Dmaven.repo.local=" + state.resolve(".m2/repository"));
+        env.put("GRADLE_USER_HOME", cache.resolve("gradle").toString());
+        env.put("npm_config_cache", cache.resolve("npm").toString());
+        env.put("MAVEN_OPTS", "-Dmaven.repo.local=" + cache.resolve("maven"));
         return new ProcessExecutionRequest(request.runId(), request.command(), request.workingDirectory(), env,
                 request.timeoutSeconds(), request.stdoutPath(), request.stderrPath(), request.cancelOnRunCancellation(),
                 request.stdoutReadLimitBytes(), new Sandbox(permissions.purpose(), permissions.workspace(), state,

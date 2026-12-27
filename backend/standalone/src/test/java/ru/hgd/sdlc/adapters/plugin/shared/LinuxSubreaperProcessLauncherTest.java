@@ -284,6 +284,58 @@ class LinuxSubreaperProcessLauncherTest {
     @Test
     @EnabledOnOs(OS.LINUX)
     @EnabledIfEnvironmentVariable(named = "HGSDLC_TEST_SUPERVISOR_BINARY", matches = ".+")
+    void projectCommandUsesTheEntireRunButCannotReadTheJvmOrAdjacentRuns() throws Exception {
+        workspace = workspace.toRealPath();
+        var run = Files.createDirectories(workspace.resolve("runs/first"));
+        var repo = Files.createDirectory(run.resolve("nested"));
+        var state = Files.createDirectory(workspace.resolve("state"));
+        var other = Files.createDirectories(workspace.resolve("runs/second"));
+        Files.writeString(other.resolve("credentials"), "test-only");
+        Files.writeString(run.resolve("credentials"), "test-only");
+        Files.createSymbolicLink(repo.resolve("outside"), other.resolve("credentials"));
+        var program = Files.writeString(repo.resolve(UUID.randomUUID().toString()), """
+                #!/bin/sh
+                set -eu
+                read -r message
+                test "$message" = ping
+                test "$(cat ../credentials)" = test-only
+                echo saved > ../result
+                if cat outside >/dev/null 2>&1; then exit 31; fi
+                if cat ../../second/credentials >/dev/null 2>&1; then exit 32; fi
+                if (echo changed > "$2/changed") 2>/dev/null; then exit 33; fi
+                if ( : < "$1" ) 2>/dev/null; then exit 34; fi
+                setsid /bin/sh -c 'echo $$ > child; exec sleep 60' &
+                while [ ! -s child ]; do sleep 0.02; done
+                echo pong
+                """);
+        Files.setPosixFilePermissions(program, PosixFilePermissions.fromString("rwx------"));
+        var envFile = Path.of("/proc", Long.toString(ProcessHandle.current().pid()), "environ");
+        // Compare open permission only. The test never reads the environment.
+        var baseline = new ProcessBuilder("/bin/sh", "-c", "( : < \"$1\" ) 2>/dev/null",
+                "check", envFile.toString()).start();
+        assertTrue(baseline.waitFor(5, TimeUnit.SECONDS));
+        System.out.println("JVM environ open permitted without Landlock = " + (baseline.exitValue() == 0));
+        open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")), ignored -> {}, true, repo);
+        var command = List.of("/bin/bash", "-lc", "exec \"$@\"", "probe", program.toString(),
+                envFile.toString(), "/var/cache/hgsdlc/dependencies");
+        var request = new ProcessExecutionRequest(ticket.runId(), command, repo, Map.of("HOME", state.toString()),
+                0, null, ticket.stderrPath(), false).withSandbox(
+                        new Sandbox(Sandbox.project(run).purpose(), run, state, List.of(), true));
+        Process process = launcher.spawn(ticket, request);
+        try (var input = process.getOutputStream()) {
+            input.write("ping\n".getBytes(StandardCharsets.UTF_8));
+        }
+        assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+        assertEquals(0, process.exitValue());
+        assertEquals("pong", new String(process.getInputStream().readAllBytes()).strip());
+        assertEquals("saved", Files.readString(run.resolve("result")).strip());
+        assertFalse(Files.exists(Path.of("/proc", Files.readString(repo.resolve("child")).strip())));
+        assertEquals(ExitEvidence.treeReaped(), launcher.stopAndConfirm(ticket, WAIT));
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    @EnabledIfEnvironmentVariable(named = "HGSDLC_TEST_SUPERVISOR_BINARY", matches = ".+")
     void confirmsDetachedWriterCleanupWithTheRealNativeBinary() throws Exception {
         open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")));
         var command = List.of("/bin/sh", "-c",
@@ -438,9 +490,13 @@ class LinuxSubreaperProcessLauncherTest {
     }
 
     private void open(Path executable, Consumer<String> quarantine, boolean landlock) throws Exception {
+        open(executable, quarantine, landlock, workspace);
+    }
+
+    private void open(Path executable, Consumer<String> quarantine, boolean landlock, Path cwd) throws Exception {
         var mapper = new ObjectMapper();
         ticket = new LaunchTicket(UUID.randomUUID(), "worker-test", UUID.randomUUID(), UUID.randomUUID(),
-                UUID.randomUUID(), workspace, null, workspace.resolve("stderr.txt"));
+                UUID.randomUUID(), cwd, null, workspace.resolve("stderr.txt"));
         var tickets = new LaunchTicketStore(workspace.resolve("tickets"), ticket.instanceId(), ticket.workerId(), mapper);
         tickets.persist(ticket);
         controlRoot = Files.createTempDirectory(Path.of("/tmp"), "hg-test-",
