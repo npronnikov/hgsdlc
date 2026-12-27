@@ -7,14 +7,18 @@ import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecu
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -142,19 +146,41 @@ final class BenchmarkEvidenceFiles {
         }
     }
 
-    static String hashTree(Path root, boolean rejectSymlinks) throws IOException {
-        if (rejectSymlinks) requireRealDirectory(root);
-        MessageDigest digest = digest();
-        try (var files = Files.walk(root)) {
-            for (Path file : files.sorted(Comparator.comparing(Path::toString)).toList()) {
-                if (rejectSymlinks && Files.isSymbolicLink(file)) {
-                    throw new IOException("Benchmark runtime contains a symbolic link: " + file.getFileName());
-                }
-                if (!Files.isRegularFile(file)) continue;
-                digest.update(root.relativize(file).toString().getBytes(StandardCharsets.UTF_8));
-                digest.update(hash(file).getBytes(StandardCharsets.US_ASCII));
+    /** The basket, evidence collector and Judge use the same set of Run artifacts. */
+    static Map<String, String> runtimeChecksums(Path root) throws IOException {
+        requireRealDirectory(root);
+        Path serviceDirectory = root.resolve(BenchmarkSourceAccess.RUNTIME_DIRECTORY);
+        List<Path> files = new ArrayList<>();
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
+                // Prune before visiting files: a concurrent review may create or remove its logs.
+                return directory.equals(serviceDirectory) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
             }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                if (attributes.isSymbolicLink()) {
+                    throw new IOException("Benchmark runtime contains a symlink: " + file.getFileName());
+                }
+                if (attributes.isRegularFile()) files.add(file);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        files.sort(Comparator.comparing(Path::toString));
+        Map<String, String> checksums = new LinkedHashMap<>();
+        for (Path file : files) {
+            checksums.put(root.relativize(file).toString(), hash(file));
         }
+        return checksums;
+    }
+
+    static String runtimeHash(Path root) throws IOException {
+        MessageDigest digest = digest();
+        runtimeChecksums(root).forEach((path, checksum) -> {
+            digest.update(path.getBytes(StandardCharsets.UTF_8));
+            digest.update(checksum.getBytes(StandardCharsets.US_ASCII));
+        });
         return HexFormat.of().formatHex(digest.digest());
     }
 

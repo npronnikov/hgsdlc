@@ -104,31 +104,13 @@ public class BenchmarkSourceInspector implements BenchmarkLocalSourceReader {
             manifest.put("source_run_uuid", run.id().toString());
             manifest.put("flow_snapshot_sha256", sha256(run.flowSnapshotJson().getBytes(StandardCharsets.UTF_8)));
             manifest.put("repositories", repositoryManifest);
-            manifest.put("runtime_artifacts_sha256", checksumTree(runtime));
+            manifest.put("runtime_artifacts_sha256", BenchmarkEvidenceFiles.runtimeChecksums(runtime));
             return new BenchmarkSourceHealth(checkedAt, "HEALTHY", null, manifest);
         } catch (RunWorkerUnavailableException unavailable) {
             throw unavailable;
         } catch (IOException | RuntimeException ex) {
             return new BenchmarkSourceHealth(checkedAt, "UNAVAILABLE", ex.getMessage(), Map.of());
         }
-    }
-
-    private static Map<String, String> checksumTree(Path root) throws IOException {
-        Map<String, String> checksums = new LinkedHashMap<>();
-        try (var files = Files.walk(root)) {
-            for (Path file : files.sorted(Comparator.comparing(Path::toString)).toList()) {
-                if (Files.isSymbolicLink(file)) throw new IOException("Symlink in runtime artifacts: " + file);
-                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
-                try (InputStream input = Files.newInputStream(file)) {
-                    MessageDigest digest = digest();
-                    byte[] buffer = new byte[8192];
-                    int length;
-                    while ((length = input.read(buffer)) >= 0) digest.update(buffer, 0, length);
-                    checksums.put(root.relativize(file).toString(), hex(digest.digest()));
-                }
-            }
-        }
-        return checksums;
     }
 
     private static String checksumProjectTree(Path root) throws IOException {
