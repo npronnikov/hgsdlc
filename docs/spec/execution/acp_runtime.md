@@ -19,6 +19,39 @@ the process separately. A configured node model takes precedence over defaults.
 Restart every worker after changing the mounted profile and check the agent to
 refresh the shared model catalog. Resume sessions created in the same mode.
 
+### Worker filesystem isolation
+
+The worker reads `hgsdlc.worker.agent-sandbox` at startup. The default is
+`off`. The shipped split worker templates select `landlock` explicitly. This
+requires a Linux worker in profile mode using the native supervisor. A delegated
+cgroup or standalone role rejects that choice. Verify Linux Landlock ABI 3 or
+later, openat2 and the deployed seccomp profile with
+`hgsdlc-process-supervisor self-check landlock`. Java and the native helper must
+both support protocol v2, even with sandboxing off. The worker refuses startup
+when mandatory checks fail. A failed launch cannot retry as off.
+
+The authenticated START carries the launch permissions. The parent pins paths
+and prepares the rules. The payload applies them before exec and descendants
+inherit them. STARTED records fork. A later sandboxError identifies the failed
+stage and errno. The owner waits for evidence that the whole tree stopped.
+
+* Agents, Git children and Shell steps may modify their assigned workspace.
+  Run agents and Shell steps get the entire Run, including all repositories,
+  Git metadata, issued credentials and `.hgsdlc/acp/process.json`. Treat files
+  written there as untrusted input. A nested cwd does not narrow the Run.
+* Assistant, discovery and diagnostic launches have a session or probe directory.
+  The Final Judge can write its judge directory and read both complete inputs,
+  including any credentials they contain. Java ACP reads and writes also check
+  the owner and resolve file paths. A symlink does not extend the grant.
+* A private launch directory holds HOME, selected settings and temporary files.
+  Run history stays on the workspace volume. The selected CLI can read its
+  credentials. The shared dependency mount is read-only for project jobs and Run
+  agents. Keep credentials, private project files and user settings out of it.
+* Landlock here mediates filesystem access. It permits arbitrary executable
+  names, with OS permissions still in force. It leaves network access to the
+  container network policy. A login shell in local mode can introduce new
+  variables, commands and credentials through its startup scripts.
+
 ### Child process environment
 
 The worker replaces the JVM environment before launching Bash, Git, an ACP

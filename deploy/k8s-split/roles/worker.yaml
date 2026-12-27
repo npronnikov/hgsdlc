@@ -70,7 +70,6 @@ spec:
                 echo 'Workspace volume identity does not match this stand' >&2
                 exit 1
               fi
-              mkdir -p "/workspace/.qwen-runtime/$POD_NAME"
               mkdir -p "/workspace/.build-cache/$POD_NAME"/{maven,npm,gradle}
               mkdir -p /worker-home/.qwen
           env:
@@ -177,8 +176,8 @@ spec:
               value: /run/secrets/hgsdlc-agents/profile.yaml
             - name: HGSDLC_AGENT_AUTH_MODE
               value: profile
-            - name: QWEN_RUNTIME_DIR
-              value: /tmp/workspace/.qwen-runtime/$(POD_NAME)
+            - name: HGSDLC_WORKER_AGENT_SANDBOX
+              value: landlock
             - name: MAVEN_OPTS
               value: -Dmaven.repo.local=/tmp/workspace/.build-cache/$(POD_NAME)/maven
             - name: NPM_CONFIG_CACHE
@@ -225,6 +224,9 @@ spec:
               mountPath: /tmp/workspace
             - name: home
               mountPath: /home/app
+            - name: dependencies
+              mountPath: /var/cache/hgsdlc/dependencies
+              readOnly: true
             - name: agent-profile
               mountPath: /run/secrets/hgsdlc-agents
               readOnly: true
@@ -236,6 +238,10 @@ spec:
             claimName: split-workspace
         - name: home
           emptyDir: {}
+        - name: dependencies
+          persistentVolumeClaim:
+            claimName: split-dependencies
+            readOnly: true
         - name: agent-profile
           secret:
             secretName: split-agents-v1
