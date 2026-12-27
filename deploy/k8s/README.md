@@ -215,6 +215,21 @@ kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker --tim
 штатным seccomp. Отказ останавливает запуск. Используйте один образ Java и
 Rust с протоколом v2 при обоих значениях параметра.
 
+До выдачи заданий проверьте запись на самом PVC workspace. На локальном
+стенде с Docker Desktop проверка в `/tmp` проходила, а на общем томе с macOS
+команда `git init` под Landlock получала `Permission denied` при копировании
+шаблона в `.git/hooks`. После этого повторный запуск мог завершиться ошибкой
+`Cannot read launch pin` из-за неполного каталога `.git`. Проверьте первый
+лог `*.init.stderr.log` и наличие `.git/HEAD`.
+
+Для проверки создайте временный проект на PVC и через супервизор с
+`landlock` выполните `git init`, создайте локальный коммит, выполните
+`git update-ref refs/hgsdlc/launch-base HEAD` и сравните результат
+`git rev-parse refs/hgsdlc/launch-base` с `git rev-parse HEAD`.
+На этом стенде помог переход на том локальной файловой системы Linux
+внутри узла. Перед переносом остановите worker, скопируйте workspace
+вместе с `.hgsdlc-volume-id` и сверьте копию. Сохраните исходный PVC для отката.
+
 Подготовьте PVC `split-dependencies` отдельным доверенным процессом. Рабочие
 Pod монтируют его только для чтения в `/var/cache/hgsdlc/dependencies`.
 Для Gradle разместите в нём `modules-2` совместимой версии. Заполняйте кеш
