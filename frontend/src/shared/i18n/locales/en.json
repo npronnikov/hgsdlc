@@ -936,6 +936,7 @@
     "phSelectSkills": "Select skills",
     "phSelectSubagents": "Select subagents",
     "phSelectMcp": "Select or enter MCP server names",
+    "invalidResourceRefs": "Fix this list in YAML to enable editing. Resource names must be strings.",
     "emptyNoLinkedSkills": "No linked skills",
     "emptyNoLinkedSubagents": "No linked subagents",
     "emptyNoMcpRefs": "No MCP refs",

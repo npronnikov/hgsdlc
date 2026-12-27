@@ -2504,10 +2504,29 @@ describe('NodeLinkedResources', () => {
     expect(editor.updateSelectedNode).toHaveBeenCalledWith({ mcpRefs: ['qwe'] });
   });
 
-  it('keeps valid MCP refs visible when a YAML list item is empty', () => {
-    render(<NodeLinkedResources editor={createEditor({ mcpRefs: [null, 'github'] })} />);
+  it.each([
+    ['skillRefs', 'Linked skills'],
+    ['subagentRefs', 'Linked subagents'],
+    ['mcpRefs', 'MCP refs'],
+  ])('keeps valid %s editable and protects malformed YAML from replacement', (field, title) => {
+    const view = (refs: unknown[]) => <NodeLinkedResources editor={createEditor({ [field]: refs })} />;
+    const { rerender } = render(view([null, '', 'github']));
+    const block = within(screen.getByText(title).closest('.linked-block') as HTMLElement);
 
-    expect(screen.getByText('Repository context')).toBeInTheDocument();
+    expect(block.getByRole('combobox')).toBeEnabled();
+    expect(block.getAllByRole('listitem')).toHaveLength(1);
+    expect(block.getByRole('listitem')).toHaveTextContent('github');
+
+    rerender(view([123, 'github', false, ['nested'], { name: 'other' }]));
+    expect(block.getByRole('combobox')).toBeDisabled();
+    expect(block.getByText(/Fix this list in YAML/)).toBeInTheDocument();
+    expect(block.getByRole('listitem')).toHaveTextContent('github');
+    expect(screen.getAllByRole('combobox').filter(input => !input.hasAttribute('disabled'))).toHaveLength(2);
+
+    rerender(view([null, '']));
+    expect(block.getByRole('combobox')).toBeEnabled();
+    expect(block.queryByRole('listitem')).not.toBeInTheDocument();
+    expect(block.queryByText(/Fix this list in YAML/)).not.toBeInTheDocument();
   });
 
   it.each(['', false, 0, 'github'])('shows empty resource lists for scalar refs (%j)', scalar => {
