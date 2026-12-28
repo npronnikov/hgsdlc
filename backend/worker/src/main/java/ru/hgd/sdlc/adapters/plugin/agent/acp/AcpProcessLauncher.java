@@ -213,7 +213,12 @@ public class AcpProcessLauncher {
                 env.put("CODEX_HOME", storage.toString());
                 env.putAll(codexConfigEnvironment(root));
             }
-            case "qwen", "gigacode" -> configureQwenStorage(env, agent, storage);
+            case "qwen", "gigacode" -> {
+                configureQwenStorage(env, agent, storage);
+                // By default Qwen answers session/new before MCP servers connect, and the first prompt goes out
+                // without their tools. Qwen 0.20.1 does not announce them later in the session either.
+                env.put("QWEN_CODE_LEGACY_MCP_BLOCKING", "1");
+            }
             case "claude" -> {
                 return new ClaudeRunProfile(objectMapper, root).configure(worker, env, storage);
             }

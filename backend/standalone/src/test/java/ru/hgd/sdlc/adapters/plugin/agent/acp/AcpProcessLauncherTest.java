@@ -308,6 +308,15 @@ class AcpProcessLauncherTest {
                 Files.readAllLines(workspace.resolve("runtime-dir")));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode"})
+    void runMakesTheAgentWaitForMcpServers(String agent) throws Exception {
+        Path root = tempDir.resolve("run");
+        var launcher = peer(agent, "printf '%s' \"$QWEN_CODE_LEGACY_MCP_BLOCKING\" > value", Map.of());
+        launcher.stop(launcher.startRun(agent, root, UUID.randomUUID(), null));
+        Assertions.assertEquals("1", Files.readString(root.resolve("value")));
+    }
+
     @Test
     void claudeRunKeepsUserInstructionsAndSkillsSeparateFromSharedHistory() throws Exception {
         Path source = Files.createDirectory(tempDir.resolve("user"));

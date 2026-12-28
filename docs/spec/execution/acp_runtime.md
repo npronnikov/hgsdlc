@@ -68,6 +68,16 @@ own working directory, it uses `/usr/bin/env -C` to change the directory for
 that child only. Unsupported connection options fail the attempt before the
 prompt. A node requiring HTTP needs an agent that advertises HTTP MCP support.
 
+Qwen and GigaCode Run processes start with `QWEN_CODE_LEGACY_MCP_BLOCKING=1`.
+Without it Qwen returns from `session/new` while servers are still connecting,
+and the first prompt reaches the model without their tools. Qwen 0.20.1 builds
+the tool list with the session, so a delay before `session/prompt` does not
+help. With the variable `session/new` and `session/load` wait until every server
+has connected, failed or reached the agent's own limit: 30 seconds for STDIO and
+5 seconds for HTTP in Qwen 0.20.1. The session then continues without the missing
+servers and Qwen names them in its stderr. This was checked with Qwen 0.20.1 and
+0.31.1. Check the variable separately for each GigaCode build.
+
 A process can host separate sessions with different server lists. Adjacent
 nodes sharing one session must use the same list because a live agent may
 retain its original servers on `session/load`. Agent profiles can contribute
