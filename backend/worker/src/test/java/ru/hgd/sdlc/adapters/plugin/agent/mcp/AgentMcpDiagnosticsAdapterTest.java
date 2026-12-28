@@ -53,6 +53,44 @@ class AgentMcpDiagnosticsAdapterTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"", "env "})
+    void qwenDiagnosticPreservesLaunchArgumentsAndAddsServerFilter(String prefix) throws Exception {
+        Files.writeString(temp.resolve("key"), "chosen");
+        var yaml = Files.writeString(temp.resolve("profile.yaml"), """
+                qwen:
+                  auth: {type: apiKeyFile, file: key}
+                  settings:
+                    security: {auth: {selectedType: anthropic}}
+                    model: {name: test}
+                    modelProviders:
+                      anthropic:
+                        - {id: test, baseUrl: https://example.org, envKey: OPENAI_API_KEY}
+                """);
+        var launcher = new AcpProcessLauncher(null, json, AgentProfileLoader.load(yaml.toString(), "profile", false));
+        var cli = Files.writeString(temp.resolve("qwen"), """
+                #!/bin/bash
+                [[ $NODE_TLS_REJECT_UNAUTHORIZED == 0 && $OPENAI_API_KEY == chosen ]] || exit 1
+                [[ $# == 4 && $1 == --acp && $2 == --example && $3 == 'two words' ]] || exit 2
+                [[ $4 == --allowed-mcp-server-names=example ]] || exit 3
+                [[ $(<"$QWEN_HOME/settings.json") == *anthropic* ]] || exit 4
+                """);
+        assertTrue(cli.toFile().setExecutable(true));
+        var settings = mock(AgentWorkspaceSettings.class);
+        when(settings.getRuntimeCodingAgent()).thenReturn("qwen");
+        when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
+                prefix + "NODE_TLS_REJECT_UNAUTHORIZED=0 " + cli + " --acp --example \"two words\"");
+        when(probe.diagnose(any())).thenAnswer(call -> {
+            AgentMcpProbe.Request request = call.getArgument(0);
+            var started = request.start(Map.of("OPENAI_API_KEY", "inherited"));
+            assertTrue(started.process().waitFor(5, TimeUnit.SECONDS));
+            assertEquals(0, started.process().exitValue());
+            return McpDiagnosticResult.connected();
+        });
+        var adapter = new AgentMcpDiagnosticsAdapter(settings, () -> temp.toString(), launcher, probe);
+        assertTrue(adapter.diagnose("example", httpServer(), Map.of(), Duration.ofSeconds(10)).success());
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"local", "profile"})
     void diagnosticPassesCredentialsOnlyThroughTheEnvironmentAndNeverFallsBack(String mode) throws Exception {
         Path home = Files.createDirectory(temp.resolve("personal"));

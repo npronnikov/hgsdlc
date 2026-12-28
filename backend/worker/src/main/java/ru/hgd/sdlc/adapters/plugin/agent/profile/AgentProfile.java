@@ -9,7 +9,16 @@ import java.util.Map;
 
 /** Parsed once per worker. Only the selected credential is resolved again for each process. */
 public final class AgentProfile {
-    record Section(ObjectNode settings, Path file) {}
+    record Section(ObjectNode settings, Path file, ObjectNode connection) {
+        Section(ObjectNode settings, Path file) {
+            this(settings, file, null);
+        }
+    }
+
+    ObjectNode qwenConnection() {
+        var section = agents.get("qwen");
+        return section == null || section.connection() == null ? null : section.connection().deepCopy();
+    }
 
     private final Path directory;
     private final boolean profile;

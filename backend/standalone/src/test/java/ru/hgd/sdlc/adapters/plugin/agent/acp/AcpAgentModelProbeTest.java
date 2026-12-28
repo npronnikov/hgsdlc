@@ -51,6 +51,27 @@ class AcpAgentModelProbeTest {
     @TempDir
     Path tempDir;
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "env "})
+    void qwenProbePreservesCommandAcrossRestarts(String prefix) throws Exception {
+        Files.writeString(tempDir.resolve("key"), "selected");
+        var marker = tempDir.resolve("homes");
+        var cli = Files.writeString(tempDir.resolve("wrapper"), "#!/bin/bash\n" + QwenFixture.checkArguments(marker)
+                + AcpShellFixture.command(tempDir.resolve("peer"), "normal") + "\n");
+        Assertions.assertTrue(cli.toFile().setExecutable(true));
+        var settings = Mockito.mock(AcpProcessSettings.class);
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
+                prefix + "NODE_TLS_REJECT_UNAUTHORIZED=0 " + cli + " --acp --example \"two words\"");
+        var launcher = new AcpProcessLauncher(settings, new ObjectMapper(), QwenFixture.profile(tempDir, "https://example.org"));
+        var manager = Mockito.mock(AcpProcessManager.class);
+        Mockito.when(manager.acquireTransientSlot()).thenAnswer(call -> UUID.randomUUID());
+        var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(10), null);
+        for (int i = 0; i < 2; i++) {
+            Assertions.assertEquals("fixture-model", probe.probeModels("qwen").getFirst().modelId());
+        }
+        Assertions.assertEquals(2, Files.readAllLines(marker).stream().distinct().count());
+    }
+
     @Test
     void workerProbePreservesTheStageOfAnAcpInitializationFailure() {
         var launcher = Mockito.mock(AcpProcessLauncher.class);

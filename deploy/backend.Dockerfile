@@ -155,7 +155,7 @@ FROM maven:3.9.11-eclipse-temurin-21-noble AS maven-toolchain
 FROM eclipse-temurin:21-jdk-noble AS worker-tools
 
 ARG HGSDLC_BUILD_COMMIT
-ARG QWEN_CLI_VERSION=0.20.1
+ARG QWEN_CLI_VERSION=0.33.1
 ARG NODE_VERSION
 LABEL org.opencontainers.image.revision="${HGSDLC_BUILD_COMMIT}"
 LABEL org.hgsdlc.auth-initialization="explicit-v1"

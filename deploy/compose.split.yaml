@@ -263,7 +263,7 @@ services:
       target: worker-runtime
       args:
         <<: *build-args
-        QWEN_CLI_VERSION: "0.20.1"
+        QWEN_CLI_VERSION: "0.33.1"
     environment:
       <<: *worker-environment
       HGSDLC_WORKER_ID: worker-1

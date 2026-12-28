@@ -26,7 +26,7 @@ docker build --target kubernetes -f deploy/frontend.Dockerfile -t hgsdlc-worker-
 
 Для приёмки или выпуска используйте неизменяемые теги и подставьте их через `images` в overlay для `deploy/k8s-bootstrap` и `deploy/k8s`. Можно использовать ту же проверенную пару Control Plane и worker, что в [раздельном Compose](../../docs/user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-реплик-control-plane-и-двух-worker). Frontend для Kubernetes соберите с отдельным тегом. Загрузите образы в containerd узла. В манифестах установлен `imagePullPolicy: Never`. После запуска сравните `imageID` Pod с импортированным образом его роли. Пример импорта на Docker Desktop приведён в [описании раздельного стенда](../k8s-split/README.md#публичный-frontend).
 
-Образ Control Plane содержит `hgsdlc-control-plane.jar`. Образ worker содержит `hgsdlc-worker.jar`, Qwen Code 0.20.1, нативный supervisor и инструменты сборки JDK 21, Maven 3.9.11, Gradle 8.8, Node.js, npm и npx. Для выбора другого агента подготовьте свой образ worker из той же ревизии. [Установка и авторизация агентов](../../docs/user-guide/getting-started/coding-agents.md)
+Образ Control Plane содержит `hgsdlc-control-plane.jar`. Образ worker содержит `hgsdlc-worker.jar`, Qwen Code 0.33.1, нативный supervisor и инструменты сборки JDK 21, Maven 3.9.11, Gradle 8.8, Node.js, npm и npx. Для выбора другого агента подготовьте свой образ worker из той же ревизии. [Установка и авторизация агентов](../../docs/user-guide/getting-started/coding-agents.md)
 
 ## PostgreSQL, workspace и Secret
 

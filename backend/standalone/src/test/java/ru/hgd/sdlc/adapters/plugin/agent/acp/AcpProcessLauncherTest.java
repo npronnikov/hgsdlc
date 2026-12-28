@@ -571,6 +571,167 @@ class AcpProcessLauncherTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "QWEN_TEST_CLI", matches = ".+")
+    void qwenLoopback() throws Exception {
+        verifyQwen(null, false);
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    @EnabledIfEnvironmentVariable(named = "HGSDLC_TEST_SUPERVISOR_BINARY", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "QWEN_TEST_CLI", matches = ".+")
+    void qwenLandlock() throws Exception {
+        var volume = tempDir.toRealPath();
+        var instanceId = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
+        var worker = new Identity("worker-test", UUID.randomUUID());
+        var control = Files.createTempDirectory(Path.of("/tmp"), "acp-ll-");
+        try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, worker.workerId())) {
+            var mapper = new ObjectMapper();
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, worker.workerId(), mapper);
+            var platform = LinuxSubreaperProcessLauncher.open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")),
+                    control, tickets, mapper, ignored -> Assertions.fail("Worker quarantined"), true);
+            var groups = new WorkerRunProcesses(lease, instanceId, worker,
+                    new ManagedProcessController(tickets, platform), null, null, null, true);
+            groups.recoverPreviousLaunches(Duration.ofSeconds(4));
+            verifyQwen(groups, true);
+        } finally {
+            FileSystemUtils.deleteRecursively(control);
+        }
+    }
+
+    private void verifyQwen(WorkerRunProcesses groups, boolean tls) throws Exception {
+        var script = Path.of("../testing/tools/qwen-env-smoke.mjs").toAbsolutePath().normalize();
+        if (tls) {
+            var cert = new ProcessBuilder("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-keyout", "test.key", "-out", "test.crt").directory(tempDir.toFile())
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            Assertions.assertEquals(0, cert.waitFor());
+        }
+        Assertions.assertTrue(Files.exists(script), script.toString());
+        var server = new ProcessBuilder("node", script.toString(), "--serve", tls ? "--tls" : "--http").redirectError(ProcessBuilder.Redirect.INHERIT)
+                .directory(tempDir.toFile()).start();
+        try {
+            var url = server.inputReader().readLine();
+            Assertions.assertNotNull(url);
+            var profile = QwenFixture.profile(tempDir, url);
+            var settings = Mockito.mock(AcpProcessSettings.class);
+            var cli = System.getenv("QWEN_TEST_CLI");
+            var recordHome = "printf '%s' \"$HOME\" > observed-home; ";
+            var command = "exec \"" + cli + "\" --acp";
+            var launcher = new AcpProcessLauncher(settings, new ObjectMapper(),
+                    new org.springframework.beans.factory.support.StaticListableBeanFactory(
+                            groups == null ? Map.of() : Map.of("groups", groups))
+                            .getBeanProvider(WorkerRunProcesses.class), profile);
+            if (tls) {
+                Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(recordHome + command);
+                promptQwen(launcher, false);
+                Assertions.assertTrue(Files.exists(tempDir.resolve("tls-failed")));
+                Assertions.assertFalse(Files.exists(tempDir.resolve("observed")));
+                command = "NODE_TLS_REJECT_UNAUTHORIZED=0 " + command;
+            }
+            Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(recordHome + command);
+            if (!tls) {
+                var manager = Mockito.mock(AcpProcessManager.class);
+                Mockito.when(manager.acquireTransientSlot()).thenReturn(UUID.randomUUID());
+                var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(30), null);
+                var models = probe.probeModels("qwen").stream().map(m -> m.modelId()).toList();
+                Assertions.assertTrue(models.containsAll(List.of("claude-test-a(anthropic)", "claude-test-b(anthropic)")));
+            }
+            promptQwen(launcher, true);
+        } finally {
+            server.destroyForcibly().waitFor();
+        }
+    }
+
+    private void promptQwen(AcpProcessLauncher launcher, boolean success) throws Exception {
+        var id = UUID.randomUUID();
+        var root = Files.createDirectory(tempDir.resolve(id.toString()));
+        var timeout = Duration.ofSeconds(45);
+        var started = launcher.startRun("qwen", root, id, null, timeout);
+        var home = Path.of(Files.readString(root.resolve("observed-home")));
+        Assertions.assertTrue(home.getFileName().toString().startsWith("agent-home-"));
+        var secret = Files.readString(tempDir.resolve("key"));
+        try {
+            var connection = started.connection();
+            var session = connection.newSession(root, timeout);
+            Assertions.assertEquals("claude-test-a(anthropic)", session.models().currentModelId());
+            var policy = ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy.AI_NODE;
+            var observed = tempDir.resolve("observed");
+            if (success) {
+                Assertions.assertEquals("OK", connection.prompt(session.sessionId(), "OK", policy, () -> policy, timeout).text().strip());
+                Assertions.assertTrue(Files.readAllLines(observed).contains("claude-test-a"));
+                connection.setModel(session.sessionId(), "claude-test-b(anthropic)", timeout);
+                int firstCount = Files.readAllLines(observed).size();
+                Assertions.assertEquals("OK", connection.prompt(session.sessionId(), "OK", policy, () -> policy, timeout).text().strip());
+                Assertions.assertTrue(Files.readAllLines(observed).stream().skip(firstCount).anyMatch("claude-test-b"::equals));
+            } else {
+                Assertions.assertThrows(AcpRuntimeException.class,
+                        () -> connection.prompt(session.sessionId(), "OK", policy, () -> policy, timeout));
+            }
+            Assertions.assertFalse(started.command().contains(secret));
+            Assertions.assertFalse(started.process().info().commandLine().orElse("").contains(secret));
+            Assertions.assertTrue(started.process().isAlive());
+            Assertions.assertFalse(String.valueOf(connection.takeStderrTail()).contains(secret));
+            for (var directory : List.of(home, root)) {
+                try (var files = Files.walk(directory)) {
+                    for (var file : files.filter(Files::isRegularFile).toList()) {
+                        try {
+                            Assertions.assertFalse(new String(Files.readAllBytes(file), java.nio.charset.StandardCharsets.ISO_8859_1)
+                                    .contains(secret), "credential persisted");
+                        } catch (java.nio.file.NoSuchFileException removed) {
+                            Assertions.assertTrue(Files.notExists(file));
+                        }
+                    }
+                }
+            }
+        } finally {
+            launcher.stop(started);
+        }
+        Assertions.assertFalse(started.process().isAlive());
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> Files.notExists(home));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "env "})
+    void qwenKeyCommandSurvivesAllLaunchPaths(String prefix) throws Exception {
+        var key = Files.writeString(tempDir.resolve("key"), "selected");
+        var profile = QwenFixture.profile(tempDir, "https://example.org");
+        var marker = tempDir.resolve("homes");
+        var cli = fixtureCli(QwenFixture.checkArguments(marker));
+        var command = prefix + "NODE_TLS_REJECT_UNAUTHORIZED=0 " + cli + " --acp --example \"two words\"";
+        var launcher = peerWithCommands(Map.of("qwen", command), Map.of("OPENAI_API_KEY", "inherited"), profile);
+        var run = tempDir.resolve("run");
+        var timeout = Duration.ofSeconds(5);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            launcher.stop(launcher.startRun("qwen", run, UUID.randomUUID(), null));
+            launcher.stop(launcher.startTransient("qwen", tempDir.resolve("assistant"), UUID.randomUUID(), Map.of(), timeout));
+            launcher.stop(launcher.startJudge("qwen", tempDir.resolve("judge"), UUID.randomUUID(), null, List.of()));
+            var diagnostic = launcher.startDiagnostic(command, "qwen", Files.createTempDirectory(tempDir, "diag"), Map.of());
+            try {
+                diagnostic.connection().initialize(timeout);
+            } finally {
+                launcher.stop(diagnostic);
+            }
+        }
+        var homes = Files.readAllLines(marker);
+        Assertions.assertEquals(8, homes.stream().distinct().count());
+        org.awaitility.Awaitility.await().atMost(timeout).until(() -> homes.stream().allMatch(h -> Files.notExists(Path.of(h))));
+        Files.writeString(run.resolve(".qwen/settings.json"), "{\"model\":{\"baseUrl\":\"https://other.invalid\"}}");
+        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.startRun("qwen", run, UUID.randomUUID(), null));
+        for (String name : List.of("OPENAI_API_KEY", "QWEN_HOME", "HOME", "ANTHROPIC_API_KEY")) {
+            var bad = peerWithCommands(Map.of("qwen", "env " + name + "=private-marker " + command), Map.of(), profile);
+            var failure = Assertions.assertThrows(AcpRuntimeException.class,
+                    () -> bad.startRun("qwen", tempDir.resolve("override"), UUID.randomUUID(), null));
+            Assertions.assertFalse(failure.getMessage().contains("private-marker"));
+        }
+        Files.delete(key);
+        Assertions.assertThrows(AcpRuntimeException.class, () -> launcher.startRun("qwen", tempDir.resolve("new"), UUID.randomUUID(), null));
+        Assertions.assertEquals(homes, Files.readAllLines(marker));
+    }
+
+    @Test
     void qwenModelProbePassesLaunchCommandEnvironmentToCli() throws Exception {
         Files.writeString(tempDir.resolve("qwen.json"), """
                 {"$version":4,"security":{"auth":{"selectedType":"openai","apiKey":"fixture-only"}}}

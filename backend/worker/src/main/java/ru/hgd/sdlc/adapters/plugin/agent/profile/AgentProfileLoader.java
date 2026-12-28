@@ -66,9 +66,14 @@ public final class AgentProfileLoader {
         for (var entry : section.properties()) {
             if (!Set.of("settings", "auth").contains(entry.getKey())) throw invalid(agent);
         }
+        var auth = section.path("auth");
+        boolean qwenKey = "qwen".equals(agent) && "apiKeyFile".equals(auth.path("type").textValue());
+        ObjectNode connection = null;
         ObjectNode settings = null;
+        if (qwenKey && !section.has("settings")) throw incompleteQwen();
         if (section.has("settings")) {
             if (!(section.get("settings") instanceof ObjectNode object)) throw invalid(agent);
+            if (qwenKey) connection = extractQwenConnection(object);
             validateSettings(agent, object);
             if ("codex".equals(agent)) {
                 try {
@@ -80,14 +85,70 @@ public final class AgentProfileLoader {
             settings = object;
         }
         if (!section.has("auth")) return new AgentProfile.Section(settings, null);
-        var auth = section.get("auth");
         if (!profile || !auth.isObject() || auth.size() != 2
-                || !SOURCES.get(agent).equals(auth.path("type").textValue())) throw invalid(agent);
+                || !qwenKey && !SOURCES.get(agent).equals(auth.path("type").textValue())) throw invalid(agent);
         var name = auth.path("file").textValue();
         if (name == null || name.isBlank()) throw invalid(agent);
         var relative = Path.of(name);
         if (relative.isAbsolute() || relative.normalize().startsWith("..")) throw invalid(agent);
-        return new AgentProfile.Section(settings, relative);
+        return new AgentProfile.Section(settings, relative, connection);
+    }
+
+    // Only the private CLI home receives routing information. Keep the public model name.
+    private static ObjectNode extractQwenConnection(ObjectNode settings) {
+        var security = settings.path("security");
+        var auth = security.path("auth");
+        var providers = settings.path("modelProviders");
+        var models = providers.path("anthropic");
+        var model = settings.path("model");
+        if (security.size() != 1 || !"anthropic".equals(auth.path("selectedType").textValue())
+                || providers.size() != 1 || !models.isArray() || models.isEmpty()
+                || !(model instanceof ObjectNode selection)) throw incompleteQwen();
+        var selected = requiredText(model, "name");
+        var ids = new java.util.HashSet<String>();
+        var address = requiredText(models.get(0), "baseUrl");
+        try {
+            var uri = java.net.URI.create(address);
+            if (uri.getHost() == null || uri.getUserInfo() != null || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null || !Set.of("https", "http").contains(uri.getScheme())) {
+                throw incompleteQwen();
+            }
+        } catch (IllegalArgumentException ex) {
+            throw incompleteQwen();
+        }
+        checkAddress(auth, address, Set.of("selectedType", "baseUrl"));
+        checkAddress(model, address, Set.of("name", "baseUrl"));
+        for (var entry : models) {
+            checkAddress(entry, address, Set.of("id", "name", "baseUrl", "envKey"));
+            if (!ids.add(requiredText(entry, "id")) || !address.equals(entry.path("baseUrl").textValue())
+                    || entry.has("name") && !entry.get("name").isTextual()
+                    || !"OPENAI_API_KEY".equals(entry.path("envKey").textValue())) throw incompleteQwen();
+        }
+        if (!ids.contains(selected)) throw incompleteQwen();
+        var connection = settings.objectNode();
+        connection.set("security", settings.remove("security"));
+        connection.set("modelProviders", settings.remove("modelProviders"));
+        connection.set("model", selection.deepCopy());
+        selection.remove("baseUrl");
+        return connection;
+    }
+
+    private static String requiredText(JsonNode node, String field) {
+        var value = node.path(field).textValue();
+        if (value == null || value.isBlank() || !value.equals(value.strip())) throw incompleteQwen();
+        return value;
+    }
+
+    private static void checkAddress(JsonNode node, String address, Set<String> allowed) {
+        for (var field : node.properties()) {
+            if (!allowed.contains(field.getKey())) throw incompleteQwen();
+        }
+        if (node.has("baseUrl") && !address.equals(node.path("baseUrl").textValue())) throw incompleteQwen();
+    }
+
+    private static IllegalArgumentException incompleteQwen() {
+        return new IllegalArgumentException("AGENT_PROFILE_INVALID: qwen requires security.auth.selectedType=anthropic, "
+                + "model.name and matching modelProviders.anthropic entries with id, baseUrl and envKey=OPENAI_API_KEY");
     }
 
     private static void validateSettings(String agent, JsonNode node) {

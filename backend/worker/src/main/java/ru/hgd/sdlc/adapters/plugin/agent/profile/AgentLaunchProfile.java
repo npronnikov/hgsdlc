@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 /** Owns the CLI home for one process. Credentials never become workspace artifacts. */
 public final class AgentLaunchProfile implements AutoCloseable {
     private static final Pattern ENV_ASSIGNMENT = Pattern.compile(
-            "(?:^|[\\s;&|])([A-Za-z_][A-Za-z0-9_]*)=");
+            "(?:^|[\\s;&|])['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?=");
     private static final Set<String> UNSAFE = Set.of("BASH_ENV", "ENV", "NODE_OPTIONS", "NODE_PATH",
             "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "GOOGLE_APPLICATION_CREDENTIALS",
             "DEFAULT_AUTH_REQUEST", "MODEL_PROVIDER", "AZURE_OPENAI_ENDPOINT", "AWS_PROFILE");
@@ -104,7 +104,17 @@ public final class AgentLaunchProfile implements AutoCloseable {
                 env.put("CLAUDE_SECURESTORAGE_CONFIG_DIR", home.toString());
                 env.put("ANTHROPIC_API_KEY", profile.apiKey(agent));
             }
-            case "qwen", "gigacode" -> configureProvider(env, source, landlock);
+            case "qwen" -> {
+                var connection = profile.qwenConnection();
+                if (connection == null) {
+                    configureProvider(env, source, landlock);
+                } else {
+                    env.put("QWEN_HOME", home.toString());
+                    env.put("OPENAI_API_KEY", profile.apiKey(agent));
+                    Files.writeString(home.resolve("settings.json"), connection.toString());
+                }
+            }
+            case "gigacode" -> configureProvider(env, source, landlock);
             default -> throw invalid();
         }
         if (diagnostic) {
@@ -154,6 +164,7 @@ public final class AgentLaunchProfile implements AutoCloseable {
                 var provider = Files.exists(file) ? mapper.readTree(file.toFile()) : mapper.createObjectNode();
                 if (!(provider instanceof com.fasterxml.jackson.databind.node.ObjectNode user)) throw invalid();
                 settings.remove(List.of("mcp", "mcpServers"));
+                if (profile.qwenConnection() != null) settings.remove("model");
                 user.setAll(settings);
                 Files.deleteIfExists(file);
                 Files.writeString(file, user.toString());
@@ -163,7 +174,8 @@ public final class AgentLaunchProfile implements AutoCloseable {
     }
 
     private boolean alternative(String name) {
-        return UNSAFE.contains(name) || name.startsWith("ANTHROPIC_") || name.startsWith("CLAUDE_")
+        return "qwen".equals(agent) && Set.of("HOME", "USERPROFILE").contains(name)
+                || UNSAFE.contains(name) || name.startsWith("ANTHROPIC_") || name.startsWith("CLAUDE_")
                 || name.startsWith("OPENAI_") || name.startsWith("CODEX_") && !name.equals("CODEX_CONFIG")
                 || name.startsWith("QWEN_") && !name.equals("QWEN_RUNTIME_DIR")
                 || name.startsWith("GIGACODE_") && !name.equals("GIGACODE_RUNTIME_DIR")
@@ -211,7 +223,14 @@ public final class AgentLaunchProfile implements AutoCloseable {
     public void cleanupOnExit(Process process) {
         if (home != null) {
             process.onExit().thenAccept(exited -> {
-                if (LinuxSubreaperProcessLauncher.confirmedExit(exited)) close();
+                if (!LinuxSubreaperProcessLauncher.confirmedExit(exited)) return;
+                // Qwen can finish a usage write just after the unmanaged CLI exits.
+                if (profile.qwenConnection() != null && "qwen".equals(agent)) {
+                    java.util.concurrent.CompletableFuture.delayedExecutor(1, java.util.concurrent.TimeUnit.SECONDS)
+                            .execute(this::close);
+                } else {
+                    close();
+                }
             });
         }
     }

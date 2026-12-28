@@ -16,6 +16,60 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class AgentProfileLoaderTest {
     @TempDir Path root;
 
+    private static final String QWEN = """
+            qwen:
+              auth: {type: apiKeyFile, file: key}
+              settings:
+                security: {auth: {selectedType: anthropic}}
+                model: {name: first, baseUrl: https://example.org}
+                modelProviders:
+                  anthropic:
+                    - {id: first, baseUrl: https://example.org, envKey: OPENAI_API_KEY}
+            """;
+
+    @Test
+    void qwenSeparatesConnectionAndResolvesKeyForEveryLaunch() throws IOException {
+        var profile = load(QWEN, "profile");
+        assertThat(profile.settings("qwen").toString()).isEqualTo("{\"model\":{\"name\":\"first\"}}");
+        var key = Files.writeString(root.resolve("key"), " ");
+        assertThatThrownBy(() -> profile.apiKey("qwen")).hasMessageContaining("UNAVAILABLE");
+        Files.writeString(key, "one");
+        assertThat(profile.apiKey("qwen")).isEqualTo("one");
+        Files.writeString(key, "two");
+        assertThat(profile.apiKey("qwen")).isEqualTo("two");
+        Files.delete(key);
+        assertThatThrownBy(() -> profile.apiKey("qwen")).hasMessageContaining("UNAVAILABLE");
+        var outside = Files.createTempFile("external-test", ".txt");
+        try {
+            Files.createSymbolicLink(key, Files.writeString(outside, "outside"));
+            assertThatThrownBy(() -> profile.apiKey("qwen")).hasMessageContaining("UNAVAILABLE");
+        } finally {
+            Files.delete(outside);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"settings:", "selectedType: anthropic", "name: first", "id: first",
+            "baseUrl: https://example.org, envKey: OPENAI_API_KEY", "envKey: OPENAI_API_KEY", "apiKeyFile"})
+    void rejectsIncompleteQwen(String field) {
+        String yaml = field.equals("settings:") ? QWEN.substring(0, QWEN.indexOf(field))
+                : QWEN.replace(field, "unknown");
+        assertThatThrownBy(() -> load(yaml, "profile")).hasMessageContaining("qwen");
+    }
+
+    @Test
+    void rejectsQwenConnectionOverrides() {
+        for (String yaml : java.util.List.of(QWEN.replace("anthropic}", "anthropic, apiKey: marker}"),
+                QWEN.replace("settings:", "settings:\n    env: {NODE_TLS_REJECT_UNAUTHORIZED: '0'}"),
+                QWEN.replace("name: first, baseUrl: https://example.org",
+                        "name: first, baseUrl: https://other.example.org"),
+                QWEN.replace("OPENAI_API_KEY", "OTHER"), QWEN.replace("apiKeyFile", "settingsFile"),
+                QWEN.replace("qwen:", "gigacode:"))) {
+            assertThatThrownBy(() -> load(yaml, "profile")).isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageNotContaining("marker");
+        }
+    }
+
     private AgentProfile load(String yaml, String mode) throws IOException {
         return AgentProfileLoader.load(Files.writeString(root.resolve("profile.yaml"), yaml).toString(), mode, false);
     }
