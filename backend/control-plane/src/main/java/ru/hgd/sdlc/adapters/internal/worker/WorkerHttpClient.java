@@ -53,6 +53,8 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -66,6 +68,8 @@ import java.util.function.Function;
 public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext,
         RunOwnerLifecycle, RunOwnerTakeover, BenchmarkSourceReader, BenchmarkJudgeLogReader, WorkerWakeSender {
     private static final Logger log = LoggerFactory.getLogger(WorkerHttpClient.class);
+    private static final Duration LOG_HEADER_TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration LOG_IDLE_TIMEOUT = Duration.ofSeconds(25);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration WAKE_TIMEOUT = Duration.ofSeconds(2);
 
@@ -198,6 +202,44 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
     }
 
     @Override
+    public boolean tryStreamNodeLog(UUID runId, UUID attemptId, long offset, NodeLogSource source,
+            String authorization, OutputStream output) throws IOException {
+        var destination = requireDestination(queue.findOwner(runId).flatMap(routes::lookup), authorization);
+        String path = WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString()) + "node-log-stream";
+        var payload = new WorkerRunWorkspaceRequest(destination.identity(), attemptId, offset, source);
+        var request = post(destination.endpoint().resolve(path), authorization, LOG_HEADER_TIMEOUT, payload).build();
+        HttpResponse<InputStream> response;
+        try {
+            response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        } catch (IOException failure) {
+            routes.refreshAfterFailure(destination);
+            throw unavailable();
+        }
+        try (var input = new WorkerLogBody(response.body(), LOG_IDLE_TIMEOUT)) {
+            // 404 may mean a missing attempt or an obsolete route. Only 501
+            // explicitly declines this operation before the first block.
+            if (response.statusCode() == 501) {
+                return false;
+            }
+            if (response.statusCode() != 200) {
+                if (WorkerHttpRouteStatus.refreshIfRejected(response, destination, routes)) {
+                    throw unavailable();
+                }
+                throw workerError(response.statusCode(), input.readNBytes(64 * 1024));
+            }
+            if (response.headers().firstValue("Content-Type")
+                    .filter(value -> value.split(";", 2)[0].trim().equalsIgnoreCase("application/x-ndjson")).isEmpty()) {
+                throw unavailable();
+            }
+            input.relayTo(output);
+            return true;
+        }
+    }
+
+    @Override
     public NodeLogResult readNodeLog(UUID runId, UUID attemptId, long offset, NodeLogSource source, String authorization) {
         return exchange(runId, "node-log", authorization, NodeLogResult.class,
                 identity -> new WorkerRunWorkspaceRequest(identity, attemptId, offset, source));
@@ -301,16 +343,8 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
 
     private <T> T exchangeOnRoute(Optional<Route> availableRoute,
             String path, String authorization, String idempotencyKey, Class<T> resultType, Function<Identity, ?> payloadFactory) {
-        if (authorization == null || authorization.isBlank()) {
-            throw new AuthException("A user credential is required for worker I/O");
-        }
-        var destination = availableRoute
-                .filter(route -> route.state() == State.READY || route.state() == State.DRAINING)
-                .orElseThrow(this::unavailable);
+        var destination = requireDestination(availableRoute, authorization);
         URI endpoint = destination.endpoint();
-        if (!isHttpEndpoint(endpoint)) {
-            throw unavailable();
-        }
         var identity = destination.identity();
         try {
             var payload = payloadFactory.apply(identity);
@@ -328,7 +362,7 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
             if (WorkerHttpRouteStatus.refreshIfRejected(response, destination, routes)) {
                 throw unavailable();
             }
-            throw workerError(response);
+            throw workerError(response.statusCode(), response.body());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw unavailable();
@@ -338,6 +372,20 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
             routes.refreshAfterFailure(destination);
             throw unavailable();
         }
+    }
+
+    private Route requireDestination(Optional<Route> availableRoute, String authorization) {
+        if (authorization == null || authorization.isBlank()) {
+            throw new AuthException("A user credential is required for worker I/O");
+        }
+        var destination = availableRoute
+                .filter(route -> route.state() == State.READY || route.state() == State.DRAINING)
+                .orElseThrow(this::unavailable);
+        URI endpoint = destination.endpoint();
+        if (!isHttpEndpoint(endpoint)) {
+            throw unavailable();
+        }
+        return destination;
     }
 
     private static boolean isHttpEndpoint(URI endpoint) {
@@ -354,19 +402,19 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
                 .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload)));
     }
 
-    private RuntimeException workerError(HttpResponse<byte[]> response) throws IOException {
-        return switch (response.statusCode()) {
-            case 400 -> new ValidationException(readWorkerMessage(response));
+    private RuntimeException workerError(int status, byte[] body) throws IOException {
+        return switch (status) {
+            case 400 -> new ValidationException(readWorkerMessage(body));
             case 401 -> new AuthException("Worker session authorization expired");
             case 403 -> new AccessDeniedException("Worker denied access to the Run");
-            case 404 -> new NotFoundException(readWorkerMessage(response));
-            case 409 -> new ConflictException(readWorkerMessage(response));
+            case 404 -> new NotFoundException(readWorkerMessage(body));
+            case 409 -> new ConflictException(readWorkerMessage(body));
             default -> unavailable();
         };
     }
 
-    private String readWorkerMessage(HttpResponse<byte[]> response) throws IOException {
-        return mapper.readTree(response.body()).path("error").path("message").asText("Worker request failed");
+    private String readWorkerMessage(byte[] body) throws IOException {
+        return mapper.readTree(body).path("error").path("message").asText("Worker request failed");
     }
 
     private RunWorkerUnavailableException unavailable() {

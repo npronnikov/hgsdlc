@@ -18,26 +18,13 @@ public final class ClaudeAgentLogParser implements AgentLogParser {
     }
 
     @Override
-    public String parseChunk(String rawChunk) {
-        StringBuilder output = new StringBuilder();
-        String lastOutput = "";
-        int start = 0;
-        while (start < rawChunk.length()) {
-            int newline = rawChunk.indexOf('\n', start);
-            int end = newline >= 0 ? newline : rawChunk.length();
-            String line = rawChunk.substring(start, end);
-            ExtractedLine extracted = extractLine(line);
-            if (!extracted.text().isEmpty()
-                    && (!extracted.result() || !extracted.body().equals(stripTrailingNewline(lastOutput)))) {
-                output.append(extracted.text());
-                lastOutput = extracted.body();
-            }
-            if (newline < 0) {
-                break;
-            }
-            start = newline + 1;
+    public void appendLine(Context context, String line) {
+        ExtractedLine extracted = extractLine(line);
+        if (!extracted.text().isEmpty()
+                && (!extracted.result() || !extracted.body().equals(stripTrailingNewline(context.lastOutput)))) {
+            context.output.append(extracted.text());
+            context.lastOutput = extracted.body();
         }
-        return output.toString();
     }
 
     private ExtractedLine extractLine(String line) {

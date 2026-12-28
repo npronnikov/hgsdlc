@@ -17,24 +17,12 @@ public final class QwenAgentLogParser implements AgentLogParser {
     }
 
     @Override
-    public String parseChunk(String rawChunk) {
-        StringBuilder output = new StringBuilder();
-        int start = 0;
-        while (start < rawChunk.length()) {
-            int newline = rawChunk.indexOf('\n', start);
-            int end = newline >= 0 ? newline : rawChunk.length();
-            String line = rawChunk.substring(start, end);
-            ExtractedLine extracted = extractLine(line);
-            if (!extracted.text().isEmpty()
-                    && !alreadyPresent(output, extracted.body(), extracted.result())) {
-                output.append(extracted.text());
-            }
-            if (newline < 0) {
-                break;
-            }
-            start = newline + 1;
+    public void appendLine(Context context, String line) {
+        ExtractedLine extracted = extractLine(line);
+        if (!extracted.text().isEmpty()
+                && !context.endsWithBody(stripTrailingNewline(extracted.body()))) {
+            context.output.append(extracted.text());
         }
-        return output.toString();
     }
 
     private ExtractedLine extractLine(String line) {
@@ -223,18 +211,6 @@ public final class QwenAgentLogParser implements AgentLogParser {
             return extractFirstText(node.path("text"), node.path("content"), node.path("message"), node.path("output_text"));
         }
         return "";
-    }
-
-    private boolean alreadyPresent(StringBuilder output, String body, boolean result) {
-        String normalizedBody = stripTrailingNewline(body);
-        if (normalizedBody.isEmpty()) {
-            return false;
-        }
-        String rendered = stripTrailingNewline(output.toString());
-        if (rendered.endsWith(normalizedBody)) {
-            return true;
-        }
-        return result && normalizedBody.equals(rendered);
     }
 
     private String stripTrailingNewline(String value) {

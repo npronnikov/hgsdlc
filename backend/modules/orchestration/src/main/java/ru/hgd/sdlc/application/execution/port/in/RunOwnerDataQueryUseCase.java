@@ -8,6 +8,8 @@ import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.domain.auth.User;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.List;
 import java.util.UUID;
 
@@ -19,6 +21,10 @@ public interface RunOwnerDataQueryUseCase {
     List<RunPrStateView> findRunPrStates(UUID runId, User user, String authorization);
 
     ArtifactContentResult findArtifactContent(UUID runId, UUID artifactVersionId, User user, String authorization);
+
+    /** Returns false only when the owner explicitly lacks streaming support, before writing any bytes. */
+    boolean tryStreamNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source, User user,
+            String authorization, OutputStream output) throws IOException;
 
     NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source, User user,
             String authorization);

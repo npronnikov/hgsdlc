@@ -14,11 +14,14 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 public class DefaultWorkspaceAdapter implements WorkspacePort {
     private static final int ENOENT = 2;
@@ -110,6 +113,23 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
     public byte[] readAllBytes(Path path) throws IOException {
         return Files.readAllBytes(path);
     }
+    @Override
+    public Optional<LogFileInfo> inspectLogFile(Path path) throws IOException {
+        BasicFileAttributes attrs;
+        try {
+            attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException absent) {
+            return Optional.empty();
+        }
+        if (!attrs.isRegularFile()) {
+            throw new IOException("Log is not a regular file");
+        }
+        // Expose an opaque generation, keeping filesystem keys and paths on the Worker.
+        String key = attrs.fileKey() + ":" + attrs.creationTime();
+        return Optional.of(new LogFileInfo(attrs.size(),
+                UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString()));
+    }
+
     @Override
     public long size(Path path) throws IOException {
         return Files.size(path);

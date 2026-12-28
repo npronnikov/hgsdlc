@@ -76,6 +76,26 @@ public class NodeLogService implements LocalNodeLogReader {
 
     @Override
     public NodeLogResult readNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source) {
+        var target = resolveLog(runId, nodeExecutionId, source);
+        Path logPath = target.path();
+        boolean running = target.running();
+        if (!workspacePort.exists(logPath)) {
+            return new NodeLogResult("", offset, running);
+        }
+        try {
+            if (target.ai()) {
+                return readAiNodeLog(target.run(), logPath, offset, running, Long.MAX_VALUE, new AgentLogParser.Context());
+            }
+            return readRawNodeLog(logPath, offset, running, Long.MAX_VALUE);
+        } catch (IOException ex) {
+            log.warn("Failed to read node log at {}: {}", logPath, ex.getMessage());
+            return new NodeLogResult("", offset, running);
+        }
+    }
+
+    private record LogTarget(RunEntity run, Path path, boolean ai, boolean running) {}
+
+    private LogTarget resolveLog(UUID runId, UUID nodeExecutionId, NodeLogSource source) {
         RunEntity run = getRunEntity(runId);
         NodeExecutionEntity execution = nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecutionId));
@@ -90,59 +110,158 @@ public class NodeLogService implements LocalNodeLogReader {
         Path logPath = nodeDir.resolve(logFileName);
         boolean running = execution.getStatus() == NodeExecutionStatus.RUNNING
                 || execution.getStatus() == NodeExecutionStatus.CREATED;
-        if (!workspacePort.exists(logPath)) {
-            return new NodeLogResult("", offset, running);
-        }
-        if (ai && source == NodeLogSource.STDOUT) {
-            return readAiNodeLog(run, logPath, offset, running);
-        }
-        return readRawNodeLog(logPath, offset, running);
+        return new LogTarget(run, logPath, ai && source == NodeLogSource.STDOUT, running);
     }
 
-    private NodeLogResult readRawNodeLog(Path logPath, long offset, boolean running) {
+    @Override
+    public Window openWindow(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source) throws IOException {
+        var target = resolveLog(runId, nodeExecutionId, source);
+        Path path = target.path();
+        var file = workspacePort.inspectLogFile(path);
+        long size = file.map(WorkspacePort.LogFileInfo::size).orElse(0L);
+        String fileId = file.map(WorkspacePort.LogFileInfo::fileId).orElse(null);
+        boolean hasStderr = source == NodeLogSource.STDERR ? size > 0 : hasErrorOutput(path);
+        long start = offset > size ? 0 : Math.max(0, offset);
+        boolean oversizedEvent = false;
+        // A previous poll may have skipped an oversized event before its newline arrived.
+        // Never render the continuation as a standalone plain-text AI message.
+        boolean insideEvent = false;
+        if (target.ai() && start > WINDOW_BYTES && start < size && size - start <= WINDOW_BYTES) {
+            var previous = workspacePort.readChunk(path, start - 1, 1);
+            insideEvent = previous.bytesRead() == 1 && previous.data()[0] != '\n';
+        }
+        if (insideEvent || size - start > WINDOW_BYTES) {
+            start = tailStart(path, size, target.ai());
+            oversizedEvent = target.ai() && skippedLargeEvent(path, start);
+        }
+        var context = target.ai() ? new AgentLogParser.Context() : null;
+        return new Window(start, size, target.running(), oversizedEvent, fileId, hasStderr, position -> {
+            var block = target.ai()
+                    ? readAiNodeLog(target.run(), path, position, target.running(), size, context)
+                    : readRawNodeLog(path, position, target.running(), size);
+            // readChunk opens a fresh descriptor. A rotation between blocks must
+            // end this response before bytes from the replacement reach the UI.
+            var current = workspacePort.inspectLogFile(path);
+            if (current.isEmpty() || !current.get().fileId().equals(fileId) || current.get().size() < size) {
+                throw new IOException("Log changed while reading");
+            }
+            return block;
+        });
+    }
+
+    private boolean hasErrorOutput(Path stdout) {
+        Path stderr = stdout.resolveSibling(stdout.getFileName().toString().replace(".stdout.", ".stderr."));
         try {
-            WorkspacePort.ReadChunkResult chunk = workspacePort.readChunk(logPath, offset, NODE_LOG_CHUNK_SIZE);
-            if (chunk.normalizedOffset() >= chunk.fileLength()) {
-                return new NodeLogResult("", chunk.fileLength(), running);
-            }
-            if (chunk.bytesRead() <= 0) {
-                return new NodeLogResult("", chunk.normalizedOffset(), running);
-            }
-            String content = new String(chunk.data(), 0, chunk.bytesRead(), StandardCharsets.UTF_8);
-            return new NodeLogResult(content, chunk.normalizedOffset() + chunk.bytesRead(), running);
-        } catch (IOException ex) {
-            log.warn("Failed to read node log at {}: {}", logPath, ex.getMessage());
-            return new NodeLogResult("", offset, running);
+            return workspacePort.inspectLogFile(stderr).map(info -> info.size() > 0).orElse(false);
+        } catch (IOException unreadable) {
+            // Keep the switch available so selecting stderr surfaces its own read error.
+            return true;
         }
     }
 
-    private NodeLogResult readAiNodeLog(RunEntity run, Path logPath, long offset, boolean running) {
-        try {
-            WorkspacePort.ReadChunkResult chunk = workspacePort.readChunk(logPath, offset, NODE_LOG_CHUNK_SIZE);
-            if (chunk.normalizedOffset() >= chunk.fileLength()) {
-                return new NodeLogResult("", chunk.fileLength(), running);
-            }
-            if (chunk.bytesRead() <= 0) {
-                return new NodeLogResult("", chunk.normalizedOffset(), running);
-            }
-            int consumedBytes = consumedLineDelimitedBytes(
-                    chunk.data(),
-                    chunk.bytesRead(),
-                    chunk.normalizedOffset() + chunk.bytesRead() >= chunk.fileLength()
-            );
-            if (consumedBytes <= 0) {
-                return new NodeLogResult("", chunk.normalizedOffset(), running);
-            }
-            String rawChunk = new String(chunk.data(), 0, consumedBytes, StandardCharsets.UTF_8);
-            AgentLogParser parser = acpAgentLogParser.looksLikeAcp(rawChunk)
-                    ? acpAgentLogParser
-                    : resolveParser(resolveCodingAgent(run));
-            String content = parser.parseChunk(rawChunk);
-            return new NodeLogResult(content, chunk.normalizedOffset() + consumedBytes, running);
-        } catch (IOException ex) {
-            log.warn("Failed to read AI node log at {}: {}", logPath, ex.getMessage());
-            return new NodeLogResult("", offset, running);
+    // A cut inside an ordinary record only needs the usual tail notice. Check the
+    // preceding delimiter in bounded blocks, without passing a partial event to a parser.
+    private boolean skippedLargeEvent(Path path, long start) throws IOException {
+        long lower = start - WINDOW_BYTES - 1;
+        if (lower < 0) {
+            return false;
         }
+        long end = start - 1;
+        while (end > lower) {
+            long position = Math.max(lower, end - NODE_LOG_CHUNK_SIZE);
+            var chunk = workspacePort.readChunk(path, position, (int) (end - position));
+            for (int i = chunk.bytesRead() - 1; i >= 0; i--) {
+                if (chunk.data()[i] == '\n') {
+                    return false;
+                }
+            }
+            end = position;
+        }
+        return true;
+    }
+
+    private long tailStart(Path path, long size, boolean ai) throws IOException {
+        long boundary = size - WINDOW_BYTES;
+        // Look back one byte to retain the first record when the cut is exactly on a line boundary.
+        var chunk = workspacePort.readChunk(path, boundary - 1, ai ? WINDOW_BYTES + 1 : NODE_LOG_CHUNK_SIZE);
+        for (int i = 0; i < chunk.bytesRead(); i++) {
+            if (chunk.data()[i] == '\n') {
+                return boundary + i;
+            }
+        }
+        // Never feed an AI parser the middle of a record. Plain output can be one long line.
+        if (ai) {
+            return size;
+        }
+        int index = 1;
+        while (index < chunk.bytesRead() && (chunk.data()[index] & 0xc0) == 0x80) {
+            index++;
+        }
+        return boundary + index - 1;
+    }
+
+    private NodeLogResult readRawNodeLog(Path logPath, long offset, boolean running, long end) throws IOException {
+        WorkspacePort.ReadChunkResult chunk = workspacePort.readChunk(logPath, offset, (int) Math.min(NODE_LOG_CHUNK_SIZE, end - offset));
+        if (chunk.normalizedOffset() >= chunk.fileLength()) {
+            return new NodeLogResult("", chunk.fileLength(), running);
+        }
+        if (chunk.bytesRead() <= 0) {
+            return new NodeLogResult("", chunk.normalizedOffset(), running);
+        }
+        int length = chunk.bytesRead();
+        if (running || chunk.normalizedOffset() + length < chunk.fileLength()) {
+            length = completeUtf8Bytes(chunk.data(), length);
+        }
+        String content = new String(chunk.data(), 0, length, StandardCharsets.UTF_8);
+        return new NodeLogResult(content, chunk.normalizedOffset() + length, running);
+    }
+
+    // Leave an incomplete trailing character at its original byte offset for the next read.
+    private static int completeUtf8Bytes(byte[] data, int length) {
+        int start = length - 1;
+        while (start > 0 && (data[start] & 0xc0) == 0x80) {
+            start--;
+        }
+        int lead = data[start] & 0xff;
+        if (lead < 0xc2 || lead > 0xf4) {
+            return length;
+        }
+        int width = lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+        return length - start < width ? start : length;
+    }
+
+    private NodeLogResult readAiNodeLog(RunEntity run, Path logPath, long offset, boolean running, long end,
+                                         AgentLogParser.Context context) throws IOException {
+        WorkspacePort.ReadChunkResult chunk = workspacePort.readChunk(logPath, offset, (int) Math.min(NODE_LOG_CHUNK_SIZE, end - offset));
+        if (chunk.normalizedOffset() >= chunk.fileLength()) {
+            return new NodeLogResult("", chunk.fileLength(), running);
+        }
+        if (chunk.bytesRead() <= 0) {
+            return new NodeLogResult("", chunk.normalizedOffset(), running);
+        }
+        // A live AI writer can stop in the middle of an event. Keep its original
+        // byte cursor until the newline arrives or a terminal snapshot confirms EOF.
+        boolean acceptTail = end == Long.MAX_VALUE || !running;
+        int consumedBytes = consumedLineDelimitedBytes(
+                chunk.data(),
+                chunk.bytesRead(),
+                acceptTail && chunk.normalizedOffset() + chunk.bytesRead() >= chunk.fileLength()
+        );
+        if (consumedBytes <= 0 && end != Long.MAX_VALUE && chunk.bytesRead() == NODE_LOG_CHUNK_SIZE) {
+            // A single event may exceed the normal block size.
+            chunk = workspacePort.readChunk(logPath, offset, (int) (end - offset));
+            consumedBytes = consumedLineDelimitedBytes(chunk.data(), chunk.bytesRead(),
+                    acceptTail && chunk.normalizedOffset() + chunk.bytesRead() >= chunk.fileLength());
+        }
+        if (consumedBytes <= 0) {
+            return new NodeLogResult("", chunk.normalizedOffset(), running);
+        }
+        String rawChunk = new String(chunk.data(), 0, consumedBytes, StandardCharsets.UTF_8);
+        AgentLogParser parser = acpAgentLogParser.looksLikeAcp(rawChunk)
+                ? acpAgentLogParser
+                : resolveParser(resolveCodingAgent(run));
+        String content = parser.parseChunk(rawChunk, context);
+        return new NodeLogResult(content, chunk.normalizedOffset() + consumedBytes, running);
     }
 
     private int consumedLineDelimitedBytes(byte[] buffer, int readBytes, boolean eof) {

@@ -18,12 +18,14 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
+import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.settings.port.out.GateConversationTimeoutSettings;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -155,6 +157,22 @@ class WorkerOwnerRouteRecoveryHttpTest {
             assertThat(second.effects).isEmpty();
         } finally {
             silent.stop(0);
+        }
+    }
+
+    @Test
+    void onlyAnExplicitUnsupportedStatusAllowsLogDowngrade() throws Exception {
+        try (var first = new Worker("worker-0"); var second = new Worker("worker-1")) {
+            var api = new Registry(first, second).replica();
+            var target = new ByteArrayOutputStream();
+            first.ownerFailure = new HttpFailure(501, "unsupported");
+            assertThat(api.workspace.tryStreamNodeLog(first.runId, first.gateId, 0,
+                    NodeLogSource.STDOUT, AUTH, target)).isFalse();
+            first.ownerFailure = new HttpFailure(404, OWNER_NOT_FOUND);
+            assertThatThrownBy(() -> api.workspace.tryStreamNodeLog(first.runId, first.gateId, 0,
+                    NodeLogSource.STDOUT, AUTH, target)).isInstanceOf(NotFoundException.class);
+            assertThat(target.size()).isZero();
+            assertThat(first.failedOwnerRequests).containsExactly("node-log-stream", "node-log-stream");
         }
     }
 

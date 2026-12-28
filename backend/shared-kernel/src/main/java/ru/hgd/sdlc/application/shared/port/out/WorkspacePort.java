@@ -6,6 +6,7 @@ import java.nio.file.CopyOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
 public interface WorkspacePort {
     boolean exists(Path path);
@@ -43,6 +44,11 @@ public interface WorkspacePort {
     byte[] readAllBytes(Path path) throws IOException;
 
     long size(Path path) throws IOException;
+
+    /** Stable across appends. Only a genuinely absent file returns an empty result. */
+    Optional<LogFileInfo> inspectLogFile(Path path) throws IOException;
+
+    record LogFileInfo(long size, String fileId) {}
 
     void copy(Path source, Path target, CopyOption... options) throws IOException;
 
