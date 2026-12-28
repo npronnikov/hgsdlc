@@ -102,6 +102,8 @@
 .simple-output > .simple-row { gap: 8px; }
 .simple-output > .simple-row + .simple-row { margin-top: 6px; }
 .simple-output .ant-segmented { font-size: 12px; }
+.simple-output .ant-segmented-item { min-width: 0; }
+.simple-output .ant-segmented-item-label { white-space: normal; }
 .simple-output .simple-muted { font-variant-numeric: tabular-nums; }
 /* Fill the available height below the status. */
 .simple-column:has(.simple-log-editor) { display: flex; flex-direction: column; min-height: 100%; }
@@ -192,7 +194,7 @@
   .simple-task h1, .simple-card h2 { font-size: 16px; }
   .simple-error .simple-log > .simple-row, .simple-lines { padding: 6px; }
   .simple-output > .simple-row { gap: 5px; }
-  .simple-output .ant-segmented-item-label { padding-inline: 5px; }
+  .simple-output .ant-segmented-sm .ant-segmented-item-label { padding-inline: 4px; }
   .simple-lines > div { gap: 6px; }
 }
 

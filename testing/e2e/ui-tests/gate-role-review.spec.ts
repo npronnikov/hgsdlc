@@ -29,7 +29,7 @@ function generalThread(id = 'general'): Payload {
 }
 
 /** Real React/Monaco with local immutable HTTP fixtures; works on any configured app origin. */
-async function prepare(page: Page, initial: GateReview, language: 'ru' | 'en' = 'en', compact = false,
+async function prepare(page: Page, initial: GateReview, language: 'ru' | 'en' = 'en', consoleView: 'classic' | 'simple' | false = false,
   initialComments: Payload[] = [], initialCode: { original: string; modified: string } | null = null) {
   const model = { state: initial, comments: initialComments, requests: [] as Payload[], rootKeys: [] as string[],
     rootReceipts: new Map<string, Payload>(), failPost: false, loseRootResponseOnce: false, failReply: false,
@@ -146,8 +146,15 @@ async function prepare(page: Page, initial: GateReview, language: 'ru' | 'en' = 
     else if (route.request().method() !== 'GET') throw new Error('Unexpected mutation: ' + endpoint);
     await route.fulfill({ json: { status: 'ok', data } });
   });
-  await page.goto(compact ? '/#/run-console?runId=run-1' : '/#/gate-approval?runId=run-1&gateId=gate-1');
-  if (compact) await page.getByTestId('run-center-tab-gate').click();
+  await page.goto(consoleView ? `/#/run-console?runId=run-1&view=${consoleView}` : '/#/gate-approval?runId=run-1&gateId=gate-1');
+  if (consoleView === 'classic') await page.getByTestId('run-center-tab-gate').click();
+  if (consoleView === 'simple') {
+    const toggle = page.getByTestId('simple-toggle-gate');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('simple-workbench').getByTestId('gate-summary-card')).toBeVisible();
+  }
   await expect(page.getByTestId('gate-summary-card')).toBeVisible();
   return { model, errors };
 }
@@ -450,10 +457,10 @@ for (const [language, theme] of [['ru', 'light'], ['en', 'dark']] as const) {
 }
 
 // General discussions remain separate; saved code discussions survive revision changes.
-for (const [width, compact] of [[1440, true], [390, false]] as const) {
-  test(`inline threads retain reply drafts and responsive code layout ${width}px ${compact ? 'compact' : 'standalone'}`, async ({ page }) => {
+for (const [width, view] of [[1440, 'classic'], [1440, 'simple'], [390, false]] as const) {
+  test(`inline threads retain reply drafts and responsive code layout ${width}px ${view === 'classic' ? 'compact' : view || 'standalone'}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
-    const { model, errors } = await prepare(page, activeReviewFixture(), 'en', compact,
+    const { model, errors } = await prepare(page, activeReviewFixture(), 'en', view,
       [thread('visible'), thread('mismatch', 'review', { repository_alias: 'alt' }), generalThread()]);
     await loadedCode(page); await noAuxiliaryUi(page);
     const root = page.locator('[data-comment-id="visible"]');
@@ -482,12 +489,28 @@ for (const [width, compact] of [[1440, true], [390, false]] as const) {
     await expect(files).toBeVisible();
     expect(await files.evaluate(element => { const rect = element.getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth + 1; })).toBe(true);
     await expect(page.locator('.monaco-editor:visible').first()).toBeVisible();
-    if (compact) {
+    if (view === 'classic') {
       await page.getByRole('button', { name: 'Fullscreen Graph panel', exact: true }).click();
       await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
       await expect(root.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('Draft survives file and layout changes');
     }
-    await capture(page, `inline-${width}-${compact ? 'compact-fullscreen' : 'standalone'}`);
+    if (view === 'simple') {
+      const toggle = page.getByTestId('simple-toggle-gate');
+      await toggle.click();
+      await expect(page.getByTestId('simple-workbench')).toBeHidden();
+      await toggle.click();
+      await expect(root.getByText('Persisted reply visible', { exact: true })).toBeVisible();
+      await expect(replyDraft).toHaveValue('Draft survives file and layout changes');
+      await page.getByTestId('simple-fullscreen').click();
+      await expect(page.getByTestId('simple-run')).toHaveClass(/is-large/);
+      await expect(replyDraft).toHaveValue('Draft survives file and layout changes');
+      await page.keyboard.press('Escape');
+      await expect(toggle).toBeVisible();
+      await expect(replyDraft).toHaveValue('Draft survives file and layout changes');
+      expect(model.replies).toHaveLength(0);
+    } else {
+      await capture(page, `inline-${width}-${view === 'classic' ? 'compact-fullscreen' : 'standalone'}`);
+    }
     expect(errors).toEqual([]);
   });
 }
