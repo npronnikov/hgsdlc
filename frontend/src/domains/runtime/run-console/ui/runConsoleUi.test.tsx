@@ -505,13 +505,43 @@ describe('RunDetailView takeover navigation', () => {
     const { rerender } = render(view(true));
     fireEvent.click(await screen.findByRole('button', { name: /show changes/i }));
     fireEvent.change(screen.getByLabelText('editor draft'), { target: { value: 'keep me' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Open Gate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open review materials' }));
     expect(await screen.findByText('Human gate panel')).toBeVisible();
     rerender(view(false));
     rerender(view(true));
     fireEvent.click(await screen.findByRole('button', { name: /show changes/i }));
     expect(screen.getByLabelText('editor draft')).toHaveValue('keep me');
     expect(keepAliveProbe.runCodeEditorMounts).toBe(1);
+  });
+
+  it('keeps a simple review draft hidden during a refresh and unmounts the panel on denial', async () => {
+    vi.useFakeTimers();
+    try {
+      let access = { can_open: true, event_payload_pending: false };
+      vi.mocked(apiRequest).mockImplementation(async path => path === '/runs/run-1' ? {
+        ...buildGateRunResponse(),
+        current_gate: { gate_id: 'gate-1', gate_kind: 'human_approval', ...access },
+      } : []);
+      render(<MemoryRouter><RunDetailView runId="run-1" simple canOperate={false} /></MemoryRouter>);
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      fireEvent.click(screen.getByRole('button', { name: 'Open review materials' }));
+      const field = screen.getByLabelText('general comment');
+      fireEvent.change(field, { target: { value: 'review note' } });
+      access = { can_open: true, event_payload_pending: true };
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      expect(field).toBeInTheDocument();
+      expect(field).not.toBeVisible();
+      expect(screen.queryByTestId('simple-toggle-gate')).toBeNull();
+      access = { can_open: true, event_payload_pending: false };
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      expect(field).toBeVisible();
+      expect(field).toHaveValue('review note');
+      expect(keepAliveProbe.humanGatePanelMounts).toBe(1);
+      access = { can_open: false, event_payload_pending: false };
+      await act(() => vi.advanceTimersByTimeAsync(5100));
+      expect(field).not.toBeInTheDocument();
+      expect(screen.queryByTestId('simple-toggle-gate')).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it('keeps confirmed steps during a temporary nodes failure', async () => {
@@ -551,7 +581,7 @@ describe('RunDetailView takeover navigation', () => {
       });
       render(<MemoryRouter><RunDetailView runId="run-1" simple /></MemoryRouter>);
       await act(() => vi.advanceTimersByTimeAsync(10));
-      fireEvent.click(screen.getByRole('button', { name: 'Open Gate' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Open review materials' }));
       fireEvent.change(screen.getByLabelText('gate rework draft'), { target: { value: 'submitted' } });
       fireEvent.change(screen.getByLabelText('general comment'), { target: { value: 'independent' } });
       fireEvent.click(screen.getByText('Submit test draft'));
@@ -581,7 +611,7 @@ describe('RunDetailView takeover navigation', () => {
       });
       render(<MemoryRouter><RunDetailView runId="run-1" simple /></MemoryRouter>);
       await act(() => vi.advanceTimersByTimeAsync(10));
-      fireEvent.click(screen.getByRole('button', { name: 'Open Gate' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Open review materials' }));
       const field = screen.getByLabelText('gate rework draft');
       fireEvent.change(field, { target: { value: 'rework note' } });
       const other = screen.getByLabelText('general comment');
@@ -614,7 +644,7 @@ describe('RunDetailView takeover navigation', () => {
       await act(() => vi.advanceTimersByTimeAsync(10));
       fireEvent.click(screen.getByRole('button', { name: /show changes/i }));
       fireEvent.change(screen.getByLabelText('editor draft'), { target: { value: 'code edit' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Open Gate' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Open review materials' }));
       fireEvent.change(screen.getByLabelText('gate rework draft'), { target: { value: 'rework note' } });
       state = 'running';
       await act(() => vi.advanceTimersByTimeAsync(5100));

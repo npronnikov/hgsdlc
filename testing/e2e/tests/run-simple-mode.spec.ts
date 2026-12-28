@@ -135,7 +135,7 @@ test('Simple Mode — выполнение, лог, согласование, в
   await input.fill('Черновик запуска');
   await world.waitForGate('human_approval', 45_000);
   const openGate = page.getByTestId('simple-toggle-gate');
-  await expect(openGate).toHaveText('Открыть Gate');
+  await expect(openGate).toHaveText('Открыть материалы на ревью');
   await expectPlainStatus(page, 'simple-summary');
   await expect(simple.getByTestId('simple-summary')).toContainText('Проверить экспорт заказов с фильтром по статусу');
   await expect(page.getByTestId(TESTIDS.gate.summaryCard)).toHaveCount(0);
@@ -151,7 +151,7 @@ test('Simple Mode — выполнение, лог, согласование, в
   const files = simple.getByRole('region', { name: 'Файлы', exact: true });
   const filePane = files.locator('.code-files-content');
   await expect(filePane).toHaveCSS('background-color', paper);
-  await files.getByTestId('changed-files-view-toggle').getByText('Дерево').click();
+  await files.getByTestId('changed-files-view-toggle').getByRole('radio', { name: 'Дерево' }).locator('..').click();
   const tree = filePane.locator('.ant-tree').first();
   await expect(tree).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   const selectedFile = tree.locator('.ant-tree-node-selected').filter({ hasText: 'exportOrders.js' });

@@ -76,8 +76,11 @@ test('Product Owner opens ordinary project HTML, saves and reloads a point, repl
     await page.getByTestId('launch-run').click();
     world.runId = (await data<{ run_id: string }>(await launched)).run_id;
     const gateId = await world.waitForGate('human_approval', 60_000);
-    await page.getByRole('link', { name: /Open review materials|Открыть материалы на ревью/i }).click();
-    await expect(page).toHaveURL(new RegExp(`gateId=${gateId}`));
+    const review = page.getByTestId('simple-toggle-gate');
+    await expect(review).toHaveAccessibleName(/Open review materials|Открыть материалы на ревью/i);
+    await review.click();
+    await expect(page.getByTestId('simple-fullscreen')).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`run-console.*runId=${world.runId}`));
     const console = new GateConsole(page);
     const first = 'main/docs/product/feature/review/screens/index.html';
     const detail = 'main/docs/product/feature/review/screens/detail.htm';
@@ -239,6 +242,7 @@ test('Product Owner opens ordinary project HTML, saves and reloads a point, repl
     await console.replyToComment(comment.id, 'INCLUDE_REPLY');
     await expect.poll(async () => (await comments()).find(entry => entry.id === comment.id)?.replies.map(reply => reply.body)).toContain('INCLUDE_REPLY');
     await page.reload();
+    await review.click();
     await open(svg);
     const savedImageMarker = page.locator(`[data-hgsdlc-marker="${imageComment.id}"]`);
     await expect(savedImageMarker).toBeVisible();

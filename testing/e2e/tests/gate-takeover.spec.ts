@@ -75,7 +75,7 @@ test('Simple Mode keeps unsaved Monaco edits after returning to Gate and externa
   await page.keyboard.insertText('UNSAVED_LOCAL_DRAFT');
   await expect(lines).toContainText('UNSAVED_LOCAL_DRAFT');
   await expect(save).toBeEnabled();
-  await simple.getByRole('button', { name: 'Open Gate', exact: true }).click();
+  await simple.getByRole('button', { name: 'Open review materials', exact: true }).click();
   await expect(editor).toBeHidden();
   await open.click();
   await expect(lines).toContainText('UNSAVED_LOCAL_DRAFT');

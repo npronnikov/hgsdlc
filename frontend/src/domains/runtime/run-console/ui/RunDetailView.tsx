@@ -4,6 +4,7 @@ import { availableRunActions } from '../model/simpleRun';
 import { SimpleRun } from './SimpleRun';
 import { useDiagnosis } from '../hooks/useSimpleRun';
 import { followMenuLinkOnEnter } from '@shared/lib/pageNavigation';
+import { PermissionVisibilityContext, usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import React, {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
 } from 'react';
@@ -221,25 +222,32 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
     await reload({ silent: true });
   }, [reload]);
 
+  const pageVisible = usePermissionVisibility();
   const gateAllowed = run?.current_gate?.can_open !== false
     && (canOperate || (run?.current_gate?.can_open === true && !run.current_gate.event_payload_pending));
   const notificationGateId = gateAllowed ? run?.current_gate?.gate_id : undefined;
   const clarificationGateId = run?.current_gate?.gate_kind === 'ai_clarification'
     ? run.current_gate.gate_id : run?.queued_reason === 'ai_clarification' ? run.queued_gate_id : null;
   const displayedGateId = run?.current_gate?.gate_id ?? clarificationGateId ?? null;
+  // A new version of the same review can arrive before its permissions are refreshed.
+  // Keep the draft mounted but hide the panel and its portals until the full response.
+  const retainGate = gateAllowed || (simple && mountedGateId === displayedGateId && !!mountedGateId
+    && run?.current_gate?.gate_kind === 'human_approval' && run.current_gate.can_open === true
+    && run.current_gate.event_payload_pending === true);
   const gateOpen = !!displayedGateId && ['waiting_gate', 'human_takeover', 'queued'].includes(run?.status);
-  const simplePanel = selection?.gateId === displayedGateId && (!gateOpen || gateAllowed) ? selection?.panel : null;
+  const simplePanel = selection?.gateId === displayedGateId
+    && (!gateOpen || (selection?.panel === 'gate' ? retainGate : gateAllowed)) ? selection?.panel : null;
   // Keep editors alive after first use so switching views preserves local drafts.
   const [editorVisited, setEditorVisited] = useState(false);
   useLayoutEffect(() => {
     if ((simple ? simplePanel : centerTab) === 'code') setEditorVisited(true);
   }, [centerTab, simple, simplePanel]);
   const setSimplePanel = (panel: 'code' | 'gate' | null) => setSelection(panel && { gateId: displayedGateId, panel });
-  const showGate = simple ? gateOpen && simplePanel === 'gate' : centerTab === 'gate';
+  const showGate = simple ? gateAllowed && gateOpen && simplePanel === 'gate' : centerTab === 'gate';
   useLayoutEffect(() => {
     setSelection(null);
     setMountedGateId(null);
-  }, [displayedGateId, runId, gateAllowed]);
+  }, [displayedGateId, runId, retainGate]);
   useLayoutEffect(() => {
     if (showGate && displayedGateId) setMountedGateId(displayedGateId);
   }, [showGate, displayedGateId]);
@@ -584,7 +592,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
 
   const onRunAction: MenuProps['onClick'] = ({ key }) => performAction(key);
   const showCode = simple ? simplePanel === 'code' && !isRunCleared : centerTab === 'code';
-  const mountGate = gateAllowed && (showGate || (mountedGateId && mountedGateId === displayedGateId));
+  const mountGate = retainGate && (showGate || (mountedGateId && mountedGateId === displayedGateId));
   const openCode = () => simple ? setSimplePanel('code') : setCenterTab('code');
 
   return (
@@ -661,24 +669,27 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
             overflow: 'hidden',
           }}
         >
-          <HumanGatePanel
-            runId={runId}
-            gateId={run.current_gate.gate_id}
-            active={showGate}
-            onResolved={() => {
-              void reload({ silent: true });
-              setCenterTab('graph');
-            }}
-            onDraftChange={saveDraft}
-            onDraftSubmitted={submittedDraft}
-            onOpenCodeTab={openCode}
-            onTakeoverStarted={({ mode }) => {
-              if (mode === 'local') {
-                openCode();
-              }
-            }}
-            compact
-          />
+          <PermissionVisibilityContext.Provider value={pageVisible && gateAllowed}>
+            <HumanGatePanel
+              runId={runId}
+              gateId={run.current_gate.gate_id}
+              active={showGate}
+              preferMarkdownPreview={simple}
+              onResolved={() => {
+                void reload({ silent: true });
+                setCenterTab('graph');
+              }}
+              onDraftChange={saveDraft}
+              onDraftSubmitted={submittedDraft}
+              onOpenCodeTab={openCode}
+              onTakeoverStarted={({ mode }) => {
+                if (mode === 'local') {
+                  openCode();
+                }
+              }}
+              compact
+            />
+          </PermissionVisibilityContext.Provider>
         </div>
       )}
       </>, workbench, runId)}

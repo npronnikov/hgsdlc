@@ -26,15 +26,29 @@ function view(status: string, patch: RunLike = {}, diagnosis?: SimpleProps['diag
 }
 
 describe('Simple run summary', () => {
-  it('links to the full review only while the approval gate is accessible', () => {
-    const approval = (can_open: boolean) => view('waiting_gate', {
+  it('offers one inline review action and full screen only after opening an accessible approval', () => {
+    const approval = (can_open: boolean, expanded = false) => view('waiting_gate', {
       current_gate: { gate_id: 'gate', gate_kind: 'human_approval', can_open },
-    });
+    }, undefined, expanded);
     const { rerender } = render(approval(true));
-    expect(screen.getByRole('link', { name: /open review/i })).toHaveAttribute('href',
-      '/gate-approval?runId=private-id&gateId=gate&gateKind=human_approval&returnTo=run-console');
-    rerender(approval(false));
+    expect(screen.getByRole('button', { name: 'Open review materials' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('link', { name: /open review/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open Gate' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('simple-fullscreen')).toBeNull();
+    rerender(approval(true, true));
+    expect(screen.getByRole('button', { name: 'Collapse Gate' })).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
+    expect(screen.getByRole('button', { name: 'Exit full screen' })).toBeVisible();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Collapse Gate' })).toBeVisible();
+    rerender(approval(false));
+    expect(screen.queryByTestId('simple-toggle-gate')).toBeNull();
+  });
+
+  it.each(['human_input', 'ai_clarification'] as const)('keeps the Open Gate action for %s', gate_kind => {
+    render(view('waiting_gate', { current_gate: { gate_id: 'gate', gate_kind, can_open: true } }));
+    expect(screen.getByRole('button', { name: 'Open Gate' })).toBeVisible();
+    expect(screen.queryByText('Open review materials')).toBeNull();
   });
 
   it('keeps the last five checkmarks in order and preserves the expanded choice as the run advances', () => {

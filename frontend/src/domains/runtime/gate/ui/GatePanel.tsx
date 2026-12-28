@@ -39,6 +39,7 @@ export interface GatePanelProps {
   onResolved?: () => void | Promise<void>;
   returnAfterApplied?: boolean;
   compact?: boolean;
+  preferMarkdownPreview?: boolean;
   active?: boolean;
   onOpenCodeTab?: () => void;
   onDraftChange?: (id: string, fields: GateDraftFields) => void;
@@ -52,6 +53,7 @@ export function GatePanel({
   onResolved,
   returnAfterApplied = false,
   compact = false,
+  preferMarkdownPreview = returnAfterApplied && !compact,
   active = true,
   onOpenCodeTab,
   onTakeoverStarted,
@@ -448,7 +450,7 @@ export function GatePanel({
                     commentContexts={codeComments.map((comment) => commentSelection(comment)!)}
                     jumpTo={jumpTo}
                     designReview={interactiveDesignReview}
-                    preferMarkdownPreview={returnAfterApplied && !compact && isApproval}
+                    preferMarkdownPreview={preferMarkdownPreview && isApproval}
                     contextMenuLabel={g.comments.canCreate ? t('gate.review.comments.add') : undefined}
                     fullFileContextMenuLabel={isInput && canUseRework ? t('gate.requestReworkTitle') : undefined}
                     contextMenu={g.comments.canCreate || (isInput && canUseRework) ? (ctx) => { if (g.comments.canCreate && ctx.selectionContext) g.comments.open(ctx.selectionContext);
