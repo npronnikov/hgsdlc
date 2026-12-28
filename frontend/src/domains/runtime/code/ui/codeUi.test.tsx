@@ -813,6 +813,26 @@ it('does not activate a cleared discussion request after the target finishes loa
   expect(screen.getByRole('radio', { name: 'Source' }).closest('label')).toHaveClass('ant-segmented-item-selected');
 });
 describe('concrete diff metadata across the workbench', () => {
+  it('reveals an out-of-context Run artifact when following its discussion', async () => {
+    const report = '.hgsdlc/nodes/final/attempt-2/report.md';
+    const draft = '.hgsdlc/nodes/draft/attempt-1/report.md';
+    const artifactContext = { workspace_path: draft, content_sha256: 'a'.repeat(64) };
+    vi.mocked(apiRequest).mockImplementation(async path => path.endsWith('/changes')
+      ? { git_changes: [], run_scope_changes: [{ path: draft }, { path: report }] }
+      : { artifact_context: artifactContext, modified_content: 'old' });
+    const context = { contextType: 'RUN_ARTIFACT' as const, artifactContext, sourceKey: 'gate:gate-1', diffSide: 'HEAD' as const,
+      range: selectionContext.range, selectedText: 'old' };
+    const props = { dataSource: createGateCodeDataSource('gate-1'), defaultPanel: 'run' as const,
+      runScopeTab: true, reviewArtifacts: [{ path: report, required: true }] };
+    const { rerender } = render(<CodeChangesWorkbench {...props} />);
+    const files = within(screen.getByRole('region', { name: 'Files' }));
+    await files.findByText(report);
+    expect(files.queryByText(draft)).toBeNull();
+    rerender(<CodeChangesWorkbench {...props} jumpTo={context} />);
+    expect(files.getByRole('checkbox', { name: 'All Run artifacts' })).toBeChecked();
+    expect(files.getByText(draft)).toBeInTheDocument();
+  });
+
   it('opens artifact jumps in Artifacts Source without fabricating Changes entries', async () => {
     const path = '.hgsdlc/nodes/report/attempt-1/report.md';
     const artifactContext = { workspace_path: path, content_sha256: 'a'.repeat(64) };

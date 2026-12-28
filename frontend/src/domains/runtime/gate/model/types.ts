@@ -3,6 +3,8 @@
  * frontend/src/components/run/gate/* в явные TS-типы. Только данные, без React/сети.
  */
 
+import type { ExecutionContextEntry } from '@domains/runtime/lib';
+
 /** Range редактора Monaco (для rework-запросов по выделению). */
 export interface EditorRange {
   startLineNumber: number;
@@ -11,9 +13,10 @@ export interface EditorRange {
   endColumn: number;
 }
 
-/** Объявленный editable-артефакт гейта (payload.human_input_artifacts). */
+/** Артефакт в контексте согласования или в наборе редактируемых входов гейта. */
 export interface GateArtifact {
   artifact_key: string;
+  source_node_id?: string;
   path: string;
   workspace_path?: string;
   scope?: string;
@@ -63,6 +66,7 @@ export interface GateChangesResponse {
 /** Payload гейта (свободная структура). */
 export interface GatePayload {
   human_input_artifacts?: GateArtifact[];
+  execution_context_artifacts?: GateArtifact[];
   rework_keep_changes?: boolean;
   rework_discard_available?: boolean;
   rework_discard_unavailable_reason?: string;
@@ -132,6 +136,8 @@ export interface GateRun {
       id: string;
       produced_artifacts?: GateArtifact[];
       producedArtifacts?: GateArtifact[];
+      execution_context?: ExecutionContextEntry[];
+      executionContext?: ExecutionContextEntry[];
       [k: string]: unknown;
     }>;
     [k: string]: unknown;

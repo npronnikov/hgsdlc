@@ -14,7 +14,7 @@ import { useAuth } from '@shared/index';
 import { createGateCodeDataSource } from '@domains/runtime/code';
 import { isReviewClosed } from '../model/reviewTypes';
 import type { GateCommandReceipt } from '../model/reviewTypes';
-import { artifactEditablePath } from '../model/gateUtils';
+import { artifactEditablePath, composeReworkInstruction, resolveApprovalContextArtifacts } from '../model/gateUtils';
 import { useGateRun } from './useGateRun';
 import { useGateBuffer } from './useGateBuffer';
 import { useGateReview } from './useGateReview';
@@ -22,7 +22,6 @@ import { useGateActions } from './useGateActions';
 import { useGateCommandStatus } from './useGateCommandStatus';
 import { useGateReviewComments } from './useGateReviewComments';
 import { useReworkComments } from './useReworkComments';
-import { composeReworkInstruction } from '../model/gateUtils';
 import { composeCommentReworkInstruction, confirmedReworkSelection } from '../model/reworkComments';
 import type { InputGatePermissions } from '../model/types';
 import type { UseGateReviewCommentsResult } from './useGateReviewComments';
@@ -165,6 +164,12 @@ export function useGate({ runId, gateId, active = true, onResolved, returnAfterA
   const canRetryInput = run.isInput && !!run.inputPermissions && !run.inputPermissionsError && actions.canRetryInput;
   const canRetryRework = run.isInput && !!run.inputPermissions && !run.inputPermissionsError && actions.canRetryRework;
 
+  // An active takeover lists only the delta since takeover began.
+  const approvalArtifacts = useMemo(
+    () => run.isTakeoverInProgress ? undefined : resolveApprovalContextArtifacts(run.run, run.gate),
+    [run.isTakeoverInProgress, run.run, run.gate],
+  );
+
   // Data source, привязывающий общий workbench к эндпоинтам гейта. Пересобираем по gateId и
   // (для takeover-диффа) review head SHA.
   const gateDataSource = useMemo(
@@ -198,7 +203,8 @@ export function useGate({ runId, gateId, active = true, onResolved, returnAfterA
     takeoverReview: run.takeoverReview,
     focusFilePath: run.focusFilePath,
     defaultFocusPath: buffer.defaultFocusPath,
-    defaultWorkbenchPanel: buffer.defaultWorkbenchPanel,
+    defaultWorkbenchPanel: approvalArtifacts ? 'run' as const : buffer.defaultWorkbenchPanel,
+    approvalArtifacts,
     loading: run.loading,
     // производные
     isInput: run.isInput,

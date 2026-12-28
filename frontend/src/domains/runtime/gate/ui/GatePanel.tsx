@@ -385,6 +385,7 @@ export function GatePanel({
                     refreshKey={workbenchRefreshKey}
                     showFullTree={false}
                     runScopeTab
+                    reviewArtifacts={g.approvalArtifacts}
                     editMode={isInput && g.canSubmitInput ? 'buffered' : 'readonly'}
                     actionPaths={isInput ? requiredPaths : null}
                     editablePaths={isInput && g.canSubmitInput ? editablePaths : []}

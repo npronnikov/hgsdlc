@@ -3481,6 +3481,8 @@
     "panelRun": "Run ({{count}})",
     "panelArtifacts": "Artifacts",
     "panelArtifactsHint": "Artifacts from this run",
+    "allRunArtifacts": "All Run artifacts",
+    "reviewArtifactsUnavailable": "Some artifacts submitted for approval are unavailable.",
     "panelFiles": "Files",
     "truncated": "truncated",
     "dragToResize": "Drag to resize",

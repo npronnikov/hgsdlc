@@ -447,6 +447,7 @@ interface MockOptions {
   gate?: ReturnType<typeof baseGate>;
   run?: ReturnType<typeof baseRun>;
   changes?: ReturnType<typeof baseChanges>;
+  files?: Record<string, string>;
   extra?: {
     startBehavior?: (body: NonNullable<MockState['takeoverStart']>, state: MockState) => unknown;
     continueBehavior?: (body: MockState['takeoverContinueCalls'] extends Array<infer T> ? T : never, state: MockState) => unknown;
@@ -471,7 +472,10 @@ function mockGateApi(options: MockOptions = {}): MockState {
       return review;
     }
     if (path === '/gates/gate-1/changes') return changes;
-    if (path.startsWith('/gates/gate-1/diff')) return { original_content: 'x', modified_content: 'y', patch: 'p' };
+    if (path.startsWith('/gates/gate-1/diff')) {
+      const file = new URL(path, 'http://localhost').searchParams.get('path') ?? '';
+      return { original_content: 'x', modified_content: options.files?.[file] ?? 'y', patch: 'p' };
+    }
     if (path === '/gates/gate-1/approve' && opts?.method === 'POST') {
       state.approve = JSON.parse(opts.body as string);
       review = { ...review, phase: 'APPROVED' };
@@ -516,6 +520,239 @@ async function openGateMenuItem(label: string | RegExp) {
     fireEvent.click(item);
   }
 }
+
+describe('HumanGatePanel — approval Run artifacts', () => {
+  const draft = '.hgsdlc/nodes/draft/attempt-1/report.md';
+  const status = '.hgsdlc/nodes/draft/attempt-1/status.json';
+  const previous = '.hgsdlc/nodes/final/attempt-1/report.md';
+  const final = '.hgsdlc/nodes/final/attempt-2/report.md';
+  const notes = '.hgsdlc/nodes/final/attempt-2/notes.md';
+  const files = { [draft]: 'Draft', [previous]: 'Old report', [final]: 'Ready for review', [notes]: 'Notes' };
+  const runChanges = (...paths: string[]) => paths.map(path => ({ path: path.slice('.hgsdlc/'.length), status: 'present' }));
+  const fileList = () => within(screen.getByRole('region', { name: 'Files' }));
+  const reference = (path: string, required: boolean) => ({
+    scope: 'run', source_node_id: 'final', path: '/workspace/' + path, workspace_path: path, required,
+  });
+
+  it.each([false, true])('opens only the exact referenced attempt regardless of API order (reverse=%s)', async (reverse) => {
+    const changes = runChanges(draft, status, previous, final);
+    const state = mockGateApi({
+      files,
+      gate: baseGate({ payload: { execution_context_artifacts: [reference(final, true)] } }),
+      changes: baseChanges({ git_changes: [], focus_file_path: null, run_scope_changes: reverse ? changes.reverse() : changes }),
+    });
+    await act(async () => { render(<HumanGatePanel runId="run-1" gateId="gate-1" />); });
+
+    expect(await screen.findByTestId('editor')).toHaveValue('Ready for review');
+    expect(state.calls.filter(([url]) => url.startsWith('/gates/gate-1/diff')).map(([url]) =>
+      new URL(url, 'http://localhost').searchParams.get('path'))).toEqual([final]);
+    expect(fileList().getByText(final)).toBeInTheDocument();
+    for (const hidden of [draft, status, previous]) expect(fileList().queryByText(hidden)).toBeNull();
+
+    const all = screen.getByRole('checkbox', { name: 'All Run artifacts' });
+    fireEvent.click(all);
+    expect(fileList().getByText(status)).toBeInTheDocument();
+    expect(fileList().getByText(previous)).toBeInTheDocument();
+    await act(async () => { fireEvent.click(fileList().getByText(draft)); });
+    expect(screen.getByTestId('editor')).toHaveValue('Draft');
+    await act(async () => { fireEvent.click(all); });
+    expect(fileList().queryByText(draft)).toBeNull();
+    expect(screen.getByTestId('editor')).toHaveValue('Ready for review');
+  });
+
+  it.each([true, false])('lists references in context order and prefers the first required over Git focus (required=%s)', async (required) => {
+    mockGateApi({
+      files,
+      gate: baseGate({ payload: { execution_context_artifacts: [
+        { scope: 'project', path: '/workspace/main/report.md', required: true },
+        reference(notes, false), reference(final, required),
+      ] } }),
+      changes: baseChanges({ run_scope_changes: runChanges(final, draft, notes) }),
+    });
+    await act(async () => { render(<HumanGatePanel runId="run-1" gateId="gate-1" />); });
+
+    expect(await screen.findByTestId('editor')).toHaveValue(required ? 'Ready for review' : 'Notes');
+    expect(fileList().getAllByTitle(/^\.hgsdlc\/nodes\/.+\.md$/).map(el => el.title)).toEqual([notes, final]);
+    fireEvent.click(fileList().getByText('Changes'));
+    expect(fileList().getByText('src/a.js')).toBeInTheDocument();
+  });
+
+  it('restores the submitted report when leaving All Run artifacts after opening a Git file', async () => {
+    mockGateApi({
+      files: { ...files, 'main/report.md': 'Git draft' },
+      gate: baseGate({ payload: { execution_context_artifacts: [reference(final, true)] } }),
+      changes: baseChanges({
+        git_changes: [{ path: 'main/report.md', status: 'added' }],
+        focus_file_path: 'main/report.md', run_scope_changes: runChanges(draft, final),
+      }),
+    });
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    expect(await screen.findByTestId('editor')).toHaveValue('Ready for review');
+    fireEvent.click(fileList().getByRole('checkbox', { name: 'All Run artifacts' }));
+    fireEvent.click(fileList().getByText('Changes'));
+    await act(async () => { fireEvent.click(fileList().getByText('main/report.md')); });
+    expect(screen.getByTestId('editor')).toHaveValue('Git draft');
+    fireEvent.click(fileList().getByText('Artifacts'));
+    await act(async () => { fireEvent.click(fileList().getByRole('checkbox', { name: 'All Run artifacts' })); });
+    expect(screen.getByTestId('editor')).toHaveValue('Ready for review');
+  });
+
+  it('preserves active takeover diff focus when the approval artifact is unchanged', async () => {
+    mockGateApi({
+      run: baseRun({ status: 'human_takeover' }),
+      gate: baseGate({ status: 'takeover_in_progress', payload: {
+        takeover_mode: 'ide', execution_context_artifacts: [reference(final, true)],
+      } }),
+      changes: baseChanges({ run_scope_changes: [] }),
+    });
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    await screen.findByRole('region', { name: 'Files' });
+    expect(fileList().queryByText('Some artifacts submitted for approval are unavailable.')).toBeNull();
+    expect(await screen.findByTestId('diff-editor')).toBeInTheDocument();
+  });
+
+  it.each([false, true])('chooses by reference order before deduplicating the list (legacy=%s)', async (legacy) => {
+    const references = [reference(notes, false), reference(final, true), reference(notes, true)];
+    mockGateApi({
+      files,
+      gate: baseGate({ payload: { execution_context_artifacts: legacy
+        ? references.map(({ source_node_id, path }) => ({ source_node_id, path }))
+        : references } }),
+      run: baseRun({ flow_snapshot: { nodes: [{ id: 'review', execution_context: references.map(ref => ({
+        type: 'artifact_ref', node_id: 'final', scope: 'run', path: ref.path.split('/').pop(), required: ref.required,
+      })) }] } }),
+      changes: baseChanges({ run_scope_changes: runChanges(notes, final) }),
+    });
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    expect(await screen.findByTestId('editor')).toHaveValue('Ready for review');
+    expect(fileList().getAllByTitle(/^\.hgsdlc\/nodes\/.+\.md$/).map(el => el.title)).toEqual([notes, final]);
+    expect(fileList().queryByText('Some artifacts submitted for approval are unavailable.')).toBeNull();
+  });
+
+  it.each([
+    ['report.md', 'artifact_ref'], ['./report.md', 'artifact_ref'], ['**/report.md', 'artifact_ref'],
+    ['report.md', 'ARTIFACT_REF'], ['report.md', 'artifact-ref'],
+  ])('resolves required %s with type %s in older Gate payloads', async (path, type) => {
+    mockGateApi({
+      files,
+      gate: baseGate({ payload: { execution_context_artifacts: [
+        { source_node_id: 'final', path: '/workspace/' + notes },
+        { source_node_id: 'final', path: '/workspace/' + final },
+      ] } }),
+      run: baseRun({ flow_snapshot: { nodes: [{ id: 'review', execution_context: [
+        { type: 'artifact_ref', node_id: 'final', scope: 'run', path: 'notes.md', required: false },
+        { type, node_id: 'final', scope: 'run', path, required: true },
+      ] }] } }),
+      changes: baseChanges({ git_changes: [], focus_file_path: null, run_scope_changes: runChanges(previous, notes, final) }),
+    });
+    await act(async () => { render(<HumanGatePanel runId="run-1" gateId="gate-1" />); });
+
+    expect(await screen.findByTestId('editor')).toHaveValue('Ready for review');
+    expect(fileList().queryByText(previous)).toBeNull();
+  });
+
+  it('warns when the source attempt is missing without opening a different report', async () => {
+    const state = mockGateApi({
+      files,
+      gate: baseGate({ payload: { execution_context_artifacts: [reference(final, true)] } }),
+      changes: baseChanges({ git_changes: [], focus_file_path: null, run_scope_changes: runChanges(draft, previous) }),
+    });
+    await act(async () => { render(<HumanGatePanel runId="run-1" gateId="gate-1" />); });
+    expect(await screen.findByText('Some artifacts submitted for approval are unavailable.')).toBeInTheDocument();
+    expect(state.calls.filter(([url]) => url.startsWith('/gates/gate-1/diff'))).toEqual([]);
+    expect(fileList().queryByText(previous)).toBeNull();
+    const all = screen.getByRole('checkbox', { name: 'All Run artifacts' });
+    fireEvent.click(all);
+    expect(fileList().getByText(previous)).toBeInTheDocument();
+    expect(screen.queryByTestId('editor')).toBeNull();
+    await act(async () => { fireEvent.click(fileList().getByText(previous)); });
+    expect(screen.getByTestId('editor')).toHaveValue('Old report');
+    fireEvent.click(all);
+    expect(screen.queryByTestId('editor')).toBeNull();
+  });
+
+  it('does not open a draft if the Run context could not be resolved', async () => {
+    mockGateApi({
+      files,
+      gate: baseGate({ payload: { execution_context_artifacts: [] } }),
+      run: baseRun({ flow_snapshot: { nodes: [{ id: 'review', execution_context: [
+        { type: 'artifact_ref', node_id: 'final', scope: 'run', path: 'report.md', required: false },
+      ] }] } }),
+      changes: baseChanges({ git_changes: [], focus_file_path: null, run_scope_changes: runChanges(draft) }),
+    });
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    expect(await screen.findByText('Some artifacts submitted for approval are unavailable.')).toBeInTheDocument();
+    expect(fileList().queryByText(draft)).toBeNull();
+    expect(screen.queryByTestId('editor')).toBeNull();
+  });
+
+  it('does not substitute optional notes for a deleted required report', async () => {
+    mockGateApi({
+      files,
+      gate: baseGate({ payload: { execution_context_artifacts: [reference(notes, false), reference(final, true)] } }),
+      changes: baseChanges({ git_changes: [], focus_file_path: null, run_scope_changes: [
+        ...runChanges(notes), { path: final, status: 'deleted' },
+      ] }),
+    });
+    await act(async () => { render(<HumanGatePanel runId="run-1" gateId="gate-1" />); });
+    await screen.findByText('Some artifacts submitted for approval are unavailable.');
+    expect(fileList().getByText(notes)).toBeInTheDocument();
+    expect(screen.queryByTestId('editor')).toBeNull();
+  });
+
+  it('keeps the existing Run list and focus for project-only context', async () => {
+    const state = mockGateApi({
+      files,
+      gate: baseGate({ payload: { execution_context_artifacts: [{ scope: 'project', path: '/workspace/main/report.md' }] } }),
+      changes: baseChanges({ git_changes: [], focus_file_path: null, run_scope_changes: runChanges(draft, final) }),
+    });
+    await act(async () => { render(<HumanGatePanel runId="run-1" gateId="gate-1" />); });
+
+    expect(await screen.findByTestId('editor')).toHaveValue('Draft');
+    expect(state.calls.filter(([url]) => url.startsWith('/gates/gate-1/diff'))).toHaveLength(1);
+    expect(fileList().getByText(final)).toBeInTheDocument();
+    expect(fileList().queryByText('All Run artifacts')).toBeNull();
+  });
+
+  it.each([false, true])('ignores a Run-like project path in a legacy context (mixed=%s)', async (mixed) => {
+    const projectPath = 'docs/fixtures/' + final;
+    mockGateApi({
+      files,
+      gate: baseGate({ payload: { execution_context_artifacts: [
+        { source_node_id: 'final', path: '/workspace/main/' + projectPath },
+        ...(mixed ? [{ source_node_id: 'final', path: '/workspace/' + notes }] : []),
+      ] } }),
+      run: baseRun({ flow_snapshot: { nodes: [{ id: 'review', execution_context: [
+        { type: 'artifact_ref', node_id: 'final', scope: 'project', path: projectPath, required: true },
+        ...(mixed ? [{ type: 'artifact_ref', node_id: 'final', scope: 'run', path: 'notes.md', required: false }] : []),
+      ] }] } }),
+      changes: baseChanges({ git_changes: [], focus_file_path: null, run_scope_changes: runChanges(draft, final, notes) }),
+    });
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    expect(await screen.findByTestId('editor')).toHaveValue(mixed ? 'Notes' : 'Draft');
+    expect(!!fileList().queryByText('All Run artifacts')).toBe(mixed);
+  });
+
+  it.each(['', 'final'])('does not consume a Run declaration for a legacy project file from "%s"', async (producer) => {
+    const projectPath = 'docs/fixtures/' + previous;
+    mockGateApi({
+      files,
+      gate: baseGate({ payload: { execution_context_artifacts: [
+        { source_node_id: producer, path: '/workspace/main/' + projectPath },
+        { source_node_id: 'final', path: '/workspace/' + final },
+      ] } }),
+      run: baseRun({ flow_snapshot: { nodes: [{ id: 'review', execution_context: [
+        { type: 'artifact_ref', node_id: producer || undefined, scope: 'project', path: projectPath, required: true },
+        { type: 'artifact_ref', node_id: 'final', scope: 'run', path: 'report.md', required: true },
+      ] }] } }),
+      changes: baseChanges({ run_scope_changes: producer ? runChanges(previous, final) : runChanges(final) }),
+    });
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    expect(await screen.findByTestId('editor')).toHaveValue('Ready for review');
+    expect(fileList().queryByText(previous)).toBeNull();
+    expect(fileList().queryByText('Some artifacts submitted for approval are unavailable.')).toBeNull();
+  });
+});
 
 describe('HumanGatePanel — approve (characterization)', () => {
   beforeEach(async () => {

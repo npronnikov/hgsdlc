@@ -68,6 +68,8 @@ export interface CodeChangesWorkbenchProps {
   editPolicy?: EditPolicy;
   editableTab?: boolean;
   runScopeTab?: boolean;
+  /** Ordered workspace paths. An empty array means no referenced artifact resolved. */
+  reviewArtifacts?: readonly { path: string; required: boolean }[];
   viewedTracking?: boolean;
   onViewedChange?: (paths: string[], total: number) => void;
   decorations?: CodeDecoration[];
@@ -118,6 +120,7 @@ export function CodeChangesWorkbench({
   editPolicy = 'all',
   editableTab = false,
   runScopeTab = false,
+  reviewArtifacts,
   viewedTracking = false,
   onViewedChange,
   decorations,
@@ -172,6 +175,7 @@ export function CodeChangesWorkbench({
     }
   }, [hasEditableTab]);
   const [commentsOnly, setCommentsOnly] = useState(false);
+  const [allRunArtifacts, setAllRunArtifacts] = useState(false);
   // Вид панели изменённых файлов: «дерево» / «список» (дефолт «список»),
   // инициализация из localStorage и сохранение выбора при смене.
   const [changedView, setChangedView] = useState<ChangedFilesView>(() => readChangedFilesView());
@@ -210,7 +214,7 @@ export function CodeChangesWorkbench({
     backgroundRefreshEnabled,
     editMode,
     initialBuffer,
-    focusPath,
+    focusPath: reviewArtifacts ? undefined : focusPath,
     resolveFocusOpenMode: ({ path, change }: { path: string; change?: CodeChange | null }) =>
       resolveOpenMode({ path, change, panel: hasEditableTab ? 'editable' : 'changes' }),
   });
@@ -411,6 +415,41 @@ export function CodeChangesWorkbench({
   }, [hasEditableTab, visibleChanges, editablePaths]);
 
   const runChanges = useMemo(() => wb.runChanges || [], [wb.runChanges]);
+  // Match against the same snapshot used to render the list and load the file.
+  const review = useMemo(() => {
+    if (!reviewArtifacts) return null;
+    const byPath = new Map(runChanges.map(change => [change.path, change]));
+    const listed = new Map<string, CodeChange>();
+    let unavailable = !reviewArtifacts.length;
+    let firstRequired: string | undefined;
+    for (const ref of reviewArtifacts) {
+      const change = byPath.get(ref.path);
+      if (!change || change.status === 'deleted') {
+        unavailable = true;
+        continue;
+      }
+      // Repeated paths keep one row, but each reference has its own priority.
+      listed.set(change.path, change);
+      if (ref.required) firstRequired ??= change.path;
+    }
+    const changes = Array.from(listed.values());
+    return {
+      changes,
+      focus: reviewArtifacts.some(ref => ref.required) ? firstRequired : changes[0]?.path,
+      unavailable,
+    };
+  }, [reviewArtifacts, runChanges]);
+  const filteredRun = panel === 'run' && review !== null && !allRunArtifacts;
+  const visibleRunChanges = filteredRun ? review.changes : runChanges;
+
+  const toggleAllRunArtifacts = (checked: boolean) => {
+    setAllRunArtifacts(checked);
+    if (!checked && review && wb.selectedPath &&
+        !review.changes.some(change => change.path === wb.selectedPath)) {
+      if (review.focus) openSelectedPath(review.focus, 'file');
+      else wb.clearSelection();
+    }
+  };
 
   useEffect(() => {
     if (userSelectedPanelRef.current) {
@@ -449,7 +488,7 @@ export function CodeChangesWorkbench({
   }, [hasEditableTab, editableChanges.length, changesCount, runScopeTab, showFullTree, t]);
 
   const panelChanges: CodeChange[] =
-    panel === 'editable' ? editableChanges : panel === 'run' ? runChanges : nonEditableChanges;
+    panel === 'editable' ? editableChanges : panel === 'run' ? visibleRunChanges : nonEditableChanges;
   const filterCommentFiles = panel === 'changes' && commentContexts !== undefined && commentsOnly;
   const listChanges = filterCommentFiles
     ? panelChanges.filter(change => commentContexts.some(context => matchesCommentFile(change, context)))
@@ -466,22 +505,14 @@ export function CodeChangesWorkbench({
       commentContexts.some(context => matchesCommentFile(change, context, group.alias))) } : group)
     .filter(group => group.changes.length > 0);
 
+  // Keep the effect independent of the per-render selection guard. During initial
+  // focus there is no previous selection to save or discard.
+  const autoPath = defaultPanel === 'auto' && !focusPath ? runChanges[0]?.path : undefined;
+  const initialRunPath = review ? review.focus : autoPath;
+  const openRunFile = wb.openFile;
   useEffect(() => {
-    if (
-      defaultPanel !== 'auto' ||
-      panel !== 'run' ||
-      wb.selectedPath ||
-      focusPath ||
-      runChanges.length === 0
-    ) {
-      return;
-    }
-    const firstRunChange = runChanges[0];
-    if (!firstRunChange?.path) {
-      return;
-    }
-    openSelectedPath(firstRunChange.path, 'file');
-  }, [defaultPanel, focusPath, openSelectedPath, panel, runChanges, wb.selectedPath]);
+    if (visible && panel === 'run' && !wb.selectedPath && initialRunPath) void openRunFile(initialRunPath);
+  }, [visible, panel, wb.selectedPath, initialRunPath, openRunFile]);
 
   const onSelectChange = useCallback(
     (path: string) => {
@@ -497,6 +528,12 @@ export function CodeChangesWorkbench({
     [listChanges, openSelectedPath, panel, resolveOpenMode, runChanges, visibleChanges, wb.changes, onFileOpened],
   );
 
+  const revealRunFile = useCallback((path: string) => {
+    handlePanelChange('run');
+    if (reviewArtifacts && !reviewArtifacts.some(ref => ref.path === path)) setAllRunArtifacts(true);
+    void openRunFile(path);
+  }, [handlePanelChange, reviewArtifacts, openRunFile]);
+
   const visualPreviewPaths = useMemo(() => [...visibleChanges, ...runChanges]
     .filter(change => change.status !== 'deleted' && /\.(?:html?|svg)$/i.test(change.path))
     .map(change => change.path), [visibleChanges, runChanges]);
@@ -504,16 +541,14 @@ export function CodeChangesWorkbench({
   const onHtmlNavigate = useCallback((path: string) => {
     if (!canInteract.current || !visualPreviewPaths.includes(path)) return;
     if (path.startsWith('.hgsdlc/')) {
-      userSelectedPanelRef.current = true;
-      setPanel('run');
-      openSelectedPath(path, 'file');
+      guardedSelect(path, revealRunFile);
       onFileOpened?.(path);
     } else {
       userSelectedPanelRef.current = true;
       setPanel('changes');
       onSelectChange(path);
     }
-  }, [visualPreviewPaths, onSelectChange, openSelectedPath, onFileOpened]);
+  }, [visualPreviewPaths, onSelectChange, guardedSelect, revealRunFile, onFileOpened]);
 
   const designFocus = designReview?.focus;
   const openedDesignFocus = useRef<string>();
@@ -531,7 +566,7 @@ export function CodeChangesWorkbench({
   }, [designFocus, visualSourceAvailable, focusedPath, onHtmlNavigate]);
 
   const openedDiscussion = useRef<FileSelectionContext | null>(null);
-  const openDiscussionFile = wb.openFile;
+  const openDiscussionDiff = wb.openDiff;
   const [acceptedJump, setAcceptedJump] = useState<FileSelectionContext | null>(null);
   useEffect(() => {
     if (!jumpTo) {
@@ -542,17 +577,20 @@ export function CodeChangesWorkbench({
     if (openedDiscussion.current === jumpTo) return;
     openedDiscussion.current = jumpTo;
     if (jumpTo.contextType === 'RUN_ARTIFACT') {
-      guardedSelect(jumpTo.artifactContext.workspace_path, (path) => { handlePanelChange('run'); openDiscussionFile(path); setAcceptedJump(jumpTo); });
+      guardedSelect(jumpTo.artifactContext.workspace_path, (path) => {
+        revealRunFile(path);
+        setAcceptedJump(jumpTo);
+      });
       return;
     }
-    const target = wb.changes.find((change) => change.file_path === jumpTo.filePath && change.repository_alias === jumpTo.repositoryAlias)
-      ?? wb.changes.find((change) => change.path === `${jumpTo.repositoryAlias}/${jumpTo.filePath}` || change.path === jumpTo.filePath);
+    const target = allChanges.find((change) => change.file_path === jumpTo.filePath && change.repository_alias === jumpTo.repositoryAlias)
+      ?? allChanges.find((change) => change.path === `${jumpTo.repositoryAlias}/${jumpTo.filePath}` || change.path === jumpTo.filePath);
     guardedSelect(target?.path ?? `${jumpTo.repositoryAlias}/${jumpTo.filePath}`, (path) => {
-      wb.openDiff(path);
+      openDiscussionDiff(path);
       setDiffMode((mode) => mode === 'patch' ? 'side-by-side' : mode);
       setAcceptedJump(jumpTo);
     });
-  }, [jumpTo, guardedSelect, wb.openDiff, openDiscussionFile, handlePanelChange]);
+  }, [jumpTo, guardedSelect, allChanges, openDiscussionDiff, revealRunFile, handlePanelChange]);
 
   const baseLabel = diffBaseLabel(wb.summary.diffBase, t);
   const showCommentsFilter = panel === 'changes' && commentContexts !== undefined;
@@ -612,8 +650,18 @@ export function CodeChangesWorkbench({
               block
               style={{ flex: 1, minWidth: 0 }}
             />
-            {runScopeTab && panel !== 'tree' && changedViewToggle}
+            {runScopeTab && panel !== 'tree' && !filteredRun && changedViewToggle}
           </div>
+          {panel === 'run' && review && (
+            <>
+              <Checkbox checked={allRunArtifacts} onChange={event => toggleAllRunArtifacts(event.target.checked)}>
+                {t('code.allRunArtifacts')}
+              </Checkbox>
+              {wb.changesLoaded && review.unavailable && (
+                <Alert type="warning" showIcon message={t('code.reviewArtifactsUnavailable')} />
+              )}
+            </>
+          )}
           {panel !== 'tree' && (!runScopeTab || showCommentsFilter) && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               {!runScopeTab && changedViewToggle}
@@ -635,7 +683,7 @@ export function CodeChangesWorkbench({
         <div style={{ flex: 1, minHeight: 0 }}>
           {panel === 'tree' ? (
             <CodeFileTree dataSource={dataSource} onSelectFile={handleTreeSelect} />
-          ) : changedView === 'tree' ? (
+          ) : changedView === 'tree' && !filteredRun ? (
             <ChangedFilesTree
               changes={listChanges}
               repositoryGroups={listRepositoryGroups}

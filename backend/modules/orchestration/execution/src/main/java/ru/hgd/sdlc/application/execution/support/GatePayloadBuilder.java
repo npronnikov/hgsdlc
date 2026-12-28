@@ -270,6 +270,12 @@ public class GatePayloadBuilder {
             artifactInfo.put("artifact_key", artifactPathResolver.artifactKeyForPath(fileName));
             artifactInfo.put("source_node_id", entry.getNodeId() == null ? "" : entry.getNodeId());
             artifactInfo.put("path", path.toString());
+            String scope = artifactPathResolver.defaultScope(entry.getScope());
+            artifactInfo.put("scope", scope);
+            artifactInfo.put("required", Boolean.TRUE.equals(entry.getRequired()));
+            if ("run".equals(scope)) {
+                artifactInfo.put("workspace_path", relativeWorkspacePath(runWorkspacePaths.resolveRunWorkspaceRoot(run), path));
+            }
             if (content != null) {
                 artifactInfo.put("content", content);
             }
@@ -284,7 +290,7 @@ public class GatePayloadBuilder {
         Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         for (HumanInputEditableArtifact artifact : humanInputArtifactResolver.resolve(run, node, execution)) {
             Path outputPath = artifactPathResolver.resolveProducedArtifactPath(run, execution, "run", artifact.path());
-            String workspacePath = relativeInputPath(runRoot, outputPath);
+            String workspacePath = relativeWorkspacePath(runRoot, outputPath);
             var ownedSnapshot = freezeInputHashes ? readOwnedInputSnapshot(runRoot, outputPath) : null;
             String content = ownedSnapshot == null ? readFileContent(outputPath) : ownedSnapshot.content();
             var snapshot = jsonPayloads.mapOf(
@@ -305,11 +311,11 @@ public class GatePayloadBuilder {
         return result;
     }
 
-    private String relativeInputPath(Path runRoot, Path outputPath) {
+    private String relativeWorkspacePath(Path runRoot, Path outputPath) {
         var root = runRoot.toAbsolutePath().normalize();
         var output = outputPath.toAbsolutePath().normalize();
         if (!output.startsWith(root) || output.equals(root)) {
-            throw new ValidationException("Editable input is outside the Run workspace");
+            throw new ValidationException("Gate artifact is outside the Run workspace");
         }
         return root.relativize(output).toString().replace('\\', '/');
     }

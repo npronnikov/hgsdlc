@@ -91,8 +91,55 @@ class GatePayloadBuilderTest {
         Assertions.assertEquals("MISSING_EXECUTION_CONTEXT", error.getErrorCode());
     }
 
+    @Test
+    void approvalContextPreservesReferenceOrderRequiredFlagAndResolvedAttempt() throws Exception {
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).workspaceRoot(tempDir.toString())
+                .launchParamsJson("{\"human_approval_contract\":\"role_review_v1\"}").build();
+        var workspace = new DefaultWorkspaceAdapter();
+        var fs = new WorkspaceFs(workspace);
+        var paths = new RunWorkspacePaths(Mockito.mock(WorkspaceRootProvider.class), fs);
+        var executions = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        var resolver = new ArtifactPathResolver(paths, fs, executions, workspace,
+                Mockito.mock(ExecutionArtifactVersionRepository.class), new ProjectWorkspacePathResolver(paths));
+        var source = NodeExecutionEntity.builder().nodeId("final").attemptNo(2).build();
+        Mockito.when(executions.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                run.getId(), "final", NodeExecutionStatus.SUCCEEDED)).thenReturn(Optional.of(source));
+        Path report = tempDir.resolve(".hgsdlc/nodes/final/attempt-2/docs/report.md");
+        Files.createDirectories(report.getParent());
+        Files.writeString(report, "ready");
+        Files.createDirectories(tempDir.resolve("main"));
+        Files.writeString(tempDir.resolve("main/report.md"), "project");
+        var node = NodeModel.builder().id("review").type("human_approval")
+                .executionContext(List.of(
+                        ExecutionContextEntry.builder().type("artifact_ref").scope("project")
+                                .path("report.md").required(false).build(),
+                        ExecutionContextEntry.builder().type("artifact_ref").scope("run").nodeId("final")
+                                .path("docs/report.md").required(true).build()))
+                .build();
+
+        var builder = gateBuilder(null, workspace, run, resolver, paths);
+        var payload = builder.buildGatePayload(run, node, NodeExecutionEntity.builder().nodeId("review").build());
+        var refs = new ObjectMapper().readTree(payload).path("execution_context_artifacts");
+
+        Assertions.assertEquals(2, refs.size());
+        Assertions.assertEquals("project", refs.get(0).path("scope").asText());
+        Assertions.assertTrue(refs.get(0).path("required").isBoolean());
+        Assertions.assertFalse(refs.get(0).path("required").asBoolean());
+        Assertions.assertEquals("run", refs.get(1).path("scope").asText());
+        Assertions.assertTrue(refs.get(1).path("required").asBoolean());
+        Assertions.assertEquals(".hgsdlc/nodes/final/attempt-2/docs/report.md", refs.get(1).path("workspace_path").asText());
+        Assertions.assertEquals(report.toString(), refs.get(1).path("path").asText());
+        Assertions.assertEquals("ready", refs.get(1).path("content").asText());
+    }
+
     private GatePayloadBuilder gateBuilder(ActiveArtifactVersionResolver active, WorkspacePort workspacePort,
             RunEntity run) {
+        return gateBuilder(active, workspacePort, run, Mockito.mock(ArtifactPathResolver.class),
+                Mockito.mock(RunWorkspacePaths.class));
+    }
+
+    private GatePayloadBuilder gateBuilder(ActiveArtifactVersionResolver active, WorkspacePort workspacePort,
+            RunEntity run, ArtifactPathResolver resolver, RunWorkspacePaths paths) {
         GitReviewService reviews = Mockito.mock(GitReviewService.class);
         Mockito.when(reviews.captureReviewBaseHeadShas(run)).thenReturn(Map.of("main", "sha"));
         Mockito.when(reviews.primaryRepositoryAlias(run)).thenReturn("main");
@@ -100,8 +147,7 @@ class GatePayloadBuilderTest {
         RunScopeSnapshotService snapshots = Mockito.mock(RunScopeSnapshotService.class);
         Mockito.when(snapshots.listRunScopeChanges(Mockito.eq(run), Mockito.any())).thenReturn(List.of());
         return new GatePayloadBuilder(Mockito.mock(HumanInputArtifactResolver.class),
-                Mockito.mock(ArtifactPathResolver.class), workspacePort, Mockito.mock(WorkspaceFs.class),
-                Mockito.mock(RunWorkspacePaths.class), new JsonPayloads(new ObjectMapper()),
+                resolver, workspacePort, Mockito.mock(WorkspaceFs.class), paths, new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(ExecutionArtifactVersionRepository.class), reviews, Mockito.mock(AuditTxService.class),
                 snapshots, new HumanApprovalContract(new JsonPayloads(new ObjectMapper())), active);
     }

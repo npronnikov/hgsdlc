@@ -59,6 +59,7 @@ export interface UseCodeWorkbenchResult {
   changes: CodeChange[];
   repositoryGroups: CodeRepositoryGroup[];
   runChanges: CodeChange[];
+  changesLoaded: boolean;
   summary: WorkbenchSummary;
   selectedPath: string | null;
   viewMode: ViewMode;
@@ -68,6 +69,7 @@ export interface UseCodeWorkbenchResult {
   viewError: string;
   openDiff: (path: string) => void;
   openFile: (path: string) => Promise<void>;
+  clearSelection: () => void;
   reloadSource: () => Promise<void>;
   isDirty: boolean;
   editedContent: string;
@@ -147,18 +149,24 @@ export function useCodeWorkbench({
   const sourceIdentity = dataSource.sourceKey ?? dataSource;
   const activeSourceRef = useRef(sourceIdentity);
   const sourceEpochRef = useRef(0);
+  const clearSelection = useCallback(() => {
+    requestRef.current += 1;
+    selectedPathRef.current = null;
+    backgroundRequestRef.current = null;
+    pendingViewRefreshRef.current = false;
+    setSelectedPath(null);
+    setViewData(null);
+    setViewLoading(false);
+    setViewError('');
+  }, []);
+
   useLayoutEffect(() => {
     sourceEpochRef.current += 1;
     if (activeSourceRef.current !== sourceIdentity) {
       activeSourceRef.current = sourceIdentity;
-      requestRef.current += 1;
-      selectedPathRef.current = null;
+      clearSelection();
       draftBasesRef.current = {};
       autoFocusedRef.current = false;
-      setSelectedPath(null);
-      setViewData(null);
-      setViewLoading(false);
-      setViewError('');
       setEditedByPath({});
       setSaving(false);
       setSaveError('');
@@ -169,7 +177,7 @@ export function useCodeWorkbench({
       setChangesLoaded(false);
     }
     return () => { sourceEpochRef.current += 1; requestRef.current += 1; };
-  }, [sourceIdentity]);
+  }, [sourceIdentity, clearSelection]);
   const visibleDataRef = useRef(viewData);
   useLayoutEffect(() => { visibleDataRef.current = viewData; }, [viewData]);
   const applyLoadedView = useCallback((data: ViewData, background: boolean) => {
@@ -481,6 +489,7 @@ export function useCodeWorkbench({
     changes,
     repositoryGroups,
     runChanges,
+    changesLoaded,
     summary,
     selectedPath,
     viewMode,
@@ -490,6 +499,7 @@ export function useCodeWorkbench({
     viewError,
     openDiff,
     openFile,
+    clearSelection,
     reloadSource,
     isDirty,
     editedContent,

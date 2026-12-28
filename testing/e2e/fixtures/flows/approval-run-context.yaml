@@ -1,0 +1,60 @@
+id: approval-run-context
+version: "0.1"
+canonical_name: approval-run-context@0.1
+title: Review a single Run document
+start_node_id: draft
+failure_node_id: fail
+fail_on_missing_declared_output: true
+nodes:
+  - id: draft
+    title: Write draft
+    type: command
+    checkpoint_before_run: false
+    execution_context: []
+    instruction: |
+      set -eu
+      echo 'Черновик' > .hgsdlc/nodes/draft/attempt-1/report.md
+      echo '{}' > .hgsdlc/nodes/draft/attempt-1/status.json
+    produced_artifacts:
+      - { scope: run, path: report.md, required: true }
+      - { scope: run, path: status.json, required: true }
+    expected_mutations: []
+    on_success:
+      transition: final
+  - id: final
+    title: Write final report
+    type: command
+    checkpoint_before_run: false
+    execution_context: []
+    instruction: |
+      echo 'Готово к согласованию' > .hgsdlc/nodes/final/attempt-1/report.md
+    produced_artifacts:
+      - { scope: run, path: report.md, required: true }
+    expected_mutations: []
+    on_success:
+      transition: review
+  - id: review
+    title: Review final report
+    type: human_approval
+    execution_context:
+      - { type: artifact_ref, scope: run, node_id: final, path: report.md, required: true, transfer_mode: by_ref }
+    instruction: Check the final document
+    produced_artifacts: []
+    expected_mutations: []
+    assignee: TEAM_MEMBER
+    on_approve:
+      transition: done
+    on_rework:
+      transition: final
+  - id: done
+    title: Done
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+  - id: fail
+    title: Fail
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

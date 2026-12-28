@@ -209,6 +209,63 @@ function runScopeChangeMatchesArtifact(
   return pathMatchesDeclaration(attemptMatch[1] || '', artifactPath);
 }
 
+// Older gate payloads lack scope and required. Match the declaration against the
+// resolved file within its exact attempt, including zero directories for **/.
+function matchesLegacyApprovalPath(file: string, declaration: string): boolean {
+  const parts: string[] = [];
+  for (const part of normalizeComparablePath(declaration).split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (!parts.length) return false;
+      parts.pop();
+    } else {
+      parts.push(part);
+    }
+  }
+  const pattern = parts.join('/');
+  if (!pattern.includes('*')) return file === pattern;
+  const source = escapeRegExp(pattern).replace(/\*\*\/|\*\*|\*/g, token =>
+    token === '**/' ? '(?:.*/)?' : token === '**' ? '.*' : '[^/]*');
+  return new RegExp('^' + source + '$').test(file);
+}
+
+export function resolveApprovalContextArtifacts(run?: GateRun | null, gate?: Gate | null) {
+  if (gate?.gate_kind !== 'human_approval') return undefined;
+  const nodes = run?.flow_snapshot?.nodes;
+  const node = Array.isArray(nodes) ? nodes.find(n => n?.id === (gate.node_id || run?.current_node_id)) : undefined;
+  const context = node?.execution_context ?? node?.executionContext;
+  const declarations = Array.isArray(context) ? context.filter(entry =>
+    String(entry?.type || '').trim().toLowerCase().replace(/[- ]/g, '_') === 'artifact_ref') : [];
+  const hasRunContext = declarations.some(entry => entry.scope !== 'project');
+  const artifacts = gate.payload?.execution_context_artifacts;
+  const refs: { path: string; required: boolean }[] = [];
+  for (const artifact of Array.isArray(artifacts) ? artifacts : []) {
+    if (!artifact || artifactScope(artifact) !== 'run') continue;
+    const raw = normalizeComparablePath(artifactEditablePath(artifact));
+    const [, path, nodeId, file] = raw.match(/(?:^|\/)(\.hgsdlc\/nodes\/([^/]+)\/attempt-\d+\/(.+))$/) || [];
+    if (!path || !file || !nodeId || (artifact.source_node_id && artifact.source_node_id !== nodeId)) continue;
+    let required = artifact.required;
+    if (Array.isArray(context) && (!artifact.scope || required == null)) {
+      // Both lists preserve declaration order, but unresolved optional references
+      // are absent from the payload. Consume each matching declaration only once.
+      const index = declarations.findIndex(entry => {
+        if (entry.scope === 'project') {
+          // A checkout may itself contain a copy of a .hgsdlc directory.
+          const projectPath = normalizeComparablePath(entry.path).replace(/^[^/]+:/, '');
+          return projectPath.includes('.hgsdlc/') && matchesLegacyApprovalPath(raw, '**/' + projectPath);
+        }
+        return entry.node_id === nodeId && matchesLegacyApprovalPath(file, entry.path || '');
+      });
+      const declaration = index < 0 ? undefined : declarations.splice(index, 1)[0];
+      if ((!artifact.scope && !declaration) || declaration?.scope === 'project') continue;
+      required ??= declaration?.required === true;
+    }
+    refs.push({ path, required: required === true });
+  }
+  // An unresolved Run reference must not fall through to an arbitrary file.
+  return refs.length || hasRunContext ? refs : undefined;
+}
+
 function currentGateNodeProducedArtifacts(
   run?: GateRun | null,
   gate?: Gate | null,

@@ -3487,6 +3487,8 @@
     "panelRun": "Запуск ({{count}})",
     "panelArtifacts": "Артефакты",
     "panelArtifactsHint": "Артефакты этого запуска",
+    "allRunArtifacts": "Все артефакты Run",
+    "reviewArtifactsUnavailable": "Часть артефактов, переданных на согласование, недоступна.",
     "panelFiles": "Файлы",
     "truncated": "усечено",
     "dragToResize": "Потяните для изменения размера",
