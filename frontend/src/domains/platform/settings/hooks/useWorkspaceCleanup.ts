@@ -119,7 +119,7 @@ export function useWorkspaceCleanup(skipStatus = false, skipSettings = false): U
     try {
       await updateServerStateSettings(values);
       setSettings(values);
-      message.success(t('settingsPage.settingsSaved'));
+      message.success({ description: t('settingsPage.executionSettingsSaved'), duration: 8 });
     } catch (err) {
       message.errorFrom(err as Error, t('settingsPage.failedSaveWorkspaceCleanup'));
     } finally {

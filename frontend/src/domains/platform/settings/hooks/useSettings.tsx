@@ -182,7 +182,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         agent_launch_command: values.agent_launch_command?.trim() || defaultAgentLaunchCommand(agent),
       });
       setSavedAgentConfiguration(getAgentConfiguration(runtimeDataToFormValues(saved)));
-      message.success(t('settingsPage.settingsSaved'));
+      message.success({ description: t('settingsPage.executionSettingsSaved'), duration: 8 });
     } catch (err) {
       if (isFormValidationError(err)) return;
       message.errorFrom(err as Error, t('settingsPage.failedSaveSettings'));
@@ -212,7 +212,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         local_git_username: values.local_git_username,
         local_git_email: values.local_git_email,
       });
-      message.success(t('settingsPage.settingsSaved'));
+      message.success({ description: t('settingsPage.executionSettingsSaved'), duration: 8 });
     } catch (err) {
       if (isFormValidationError(err)) return;
       reportCatalogMutationError(err, t('settingsPage.failedSaveSettings'));

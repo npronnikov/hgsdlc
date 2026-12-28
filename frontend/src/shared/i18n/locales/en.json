@@ -3427,6 +3427,7 @@
     "failedLoadSettings": "Failed to load settings",
     "failedLoadAgentCommands": "Failed to load agent commands",
     "settingsSaved": "Settings saved",
+    "executionSettingsSaved": "Settings saved. New runs may be temporarily unavailable while workers apply the changes. This usually takes up to a minute.",
     "failedSaveSettings": "Failed to save settings",
     "catalogPrPending": "Merge or close open catalog PRs and wait for their statuses to update.",
     "catalogRepairFailed": "Catalog repair failed",
