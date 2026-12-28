@@ -11,7 +11,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -44,7 +43,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
-@DirtiesContext
 class GateReviewPersistenceTest extends RuntimeIntegrationTestBase {
     @Autowired GateReviewCycleRepository cycles;
     @Autowired GateReviewSlotRepository slots;
@@ -409,6 +407,12 @@ class GateReviewPersistenceTest extends RuntimeIntegrationTestBase {
                 .body("purge this reply").createdAt(time).clientRequestId(UUID.randomUUID()).build();
         comments.saveReply(reply);
         assertEquals(1, comments.findByGateIdOrderByCreatedAtAscIdAsc(gateId).getFirst().getReplies().size());
+        var visual = comment(UUID.randomUUID(), UUID.randomUUID(), time);
+        visual.setContextType("VISUAL");
+        visual.setStartLine(null); visual.setStartColumn(null); visual.setEndLine(null); visual.setEndColumn(null);
+        visual.setSelectedText(null);
+        visual.setVisualContextJson("{\"element_id\":\"title\"}");
+        comments.save(visual);
         comments.save(comment(UUID.randomUUID(), UUID.randomUUID(), time));
         UUID retainedRunId = UUID.randomUUID();
         UUID retainedGateId = UUID.randomUUID();

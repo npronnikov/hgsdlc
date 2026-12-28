@@ -12,6 +12,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -58,8 +60,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @Testcontainers(disabledWithoutDocker = true)
 class ApiGateCommandHttpTest {
+    /** Один контейнер на класс; сценарий получает свою пустую базу в нём при запуске приложения. */
     @Container
-    final PostgreSQLContainer<?> database = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> database = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static int databases;
 
     private static final String APPROVAL_MARKER = "{\"human_approval_contract\":\"role_review_v1\"}";
 
@@ -404,10 +408,13 @@ class ApiGateCommandHttpTest {
     }
 
     private ServletWebServerApplicationContext startApi() {
+        String name = "gate_command_" + ++databases;
+        new JdbcTemplate(new DriverManagerDataSource(database.getJdbcUrl(), database.getUsername(), database.getPassword()))
+                .execute("CREATE DATABASE " + name);
         var application = SpringApplication.from(ApiApplication::main).run(
                 "--server.address=127.0.0.1",
                 "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "--server.port=0",
-                "--spring.datasource.url=" + database.getJdbcUrl(),
+                "--spring.datasource.url=" + database.getJdbcUrl().replace("/" + database.getDatabaseName(), "/" + name),
                 "--spring.datasource.username=" + database.getUsername(),
                 "--spring.datasource.password=" + database.getPassword(),
                 "--spring.jpa.hibernate.ddl-auto=validate",

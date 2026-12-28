@@ -23,6 +23,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 
@@ -198,16 +199,12 @@ class GatePayloadBuilderTest {
         UUID runId = UUID.randomUUID();
         Path runRoot = tempDir.resolve("run-1");
         Files.createDirectories(runRoot.resolve("main/.git"));
+        Path projectFile = runRoot.resolve("main/questions.md");
+        Files.writeString(projectFile, "checkout questions\n");
         Files.createDirectories(runRoot.resolve(".hgsdlc/nodes/ai-clarifying-questions/attempt-1"));
-        Files.writeString(
-                runRoot.resolve(".hgsdlc/nodes/ai-clarifying-questions/attempt-1/questions.md"),
-                "questions\n"
-        );
-        Files.createDirectories(runRoot.resolve(".hgsdlc/nodes/human-answer-questions/attempt-1"));
-        Files.writeString(
-                runRoot.resolve(".hgsdlc/nodes/human-answer-questions/attempt-1/questions.md"),
-                "questions\n"
-        );
+        Path sourceFile = runRoot.resolve(".hgsdlc/nodes/ai-clarifying-questions/attempt-1/questions.md");
+        Path gateFile = runRoot.resolve(".hgsdlc/nodes/human-answer-questions/attempt-1/questions.md");
+        Files.writeString(sourceFile, "questions\n");
 
         NodeModel sourceNode = NodeModel.builder()
                 .id("ai-clarifying-questions")
@@ -260,17 +257,22 @@ class GatePayloadBuilderTest {
                         NodeExecutionStatus.SUCCEEDED
                 ))
                 .thenReturn(Optional.of(sourceExecution));
+        ArtifactVersionEntity sourceVersion = ArtifactVersionEntity.builder()
+                .id(UUID.randomUUID()).runId(runId).nodeId(sourceNode.getId())
+                .path(sourceFile.toString()).scope(ArtifactScope.RUN).kind(ArtifactKind.PRODUCED)
+                .checksum(ChecksumUtil.sha256("questions\n")).build();
         Mockito.when(artifactVersionRepository.findByRunIdAndNodeIdAndArtifactKey(
                         runId,
                         "ai-clarifying-questions",
                         "questions"
                 ))
-                .thenReturn(Optional.empty());
+                .thenReturn(Optional.of(sourceVersion));
         Mockito.when(gitReviewService.listGitChanges(run)).thenReturn(List.of());
         Mockito.when(runScopeSnapshotService.listRunScopeChanges(run, gateExecution))
                 .thenReturn(List.<RunScopeChangeEntry>of());
 
-        String payloadJson = builder.buildGatePayload(run, humanInputNode, gateExecution);
+        builder.createHumanInputOutputFiles(run, humanInputNode, gateExecution);
+        String payloadJson = builder.buildOwnedGatePayload(run, humanInputNode, gateExecution);
         Map<String, Object> payload = objectMapper.readValue(payloadJson, new TypeReference<>() {});
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> artifacts = (List<Map<String, Object>>) payload.get("human_input_artifacts");
@@ -281,5 +283,15 @@ class GatePayloadBuilderTest {
                 ".hgsdlc/nodes/human-answer-questions/attempt-1/questions.md",
                 artifacts.getFirst().get("workspace_path")
         );
+        Assertions.assertEquals("questions\n", Files.readString(gateFile));
+        Assertions.assertEquals("questions\n", artifacts.getFirst().get("content"));
+        Assertions.assertEquals(ChecksumUtil.sha256("questions\n"), artifacts.getFirst().get("expected_previous_sha"));
+        Assertions.assertEquals(sourceNode.getId(), artifacts.getFirst().get("source_node_id"));
+        Assertions.assertEquals(sourceVersion.getId().toString(), artifacts.getFirst().get("source_artifact_version_id"));
+        Assertions.assertEquals(sourceFile.toString(), artifacts.getFirst().get("source_path"));
+        Assertions.assertFalse(artifacts.getFirst().containsKey("target_scope"));
+        Assertions.assertFalse(artifacts.getFirst().containsKey("repository_alias"));
+        Assertions.assertEquals("questions\n", Files.readString(sourceFile));
+        Assertions.assertEquals("checkout questions\n", Files.readString(projectFile));
     }
 }

@@ -217,6 +217,7 @@ export interface DataSourceAdapter {
   loadDiff(path: string): Promise<DiffResult>;
   loadFile(path: string): Promise<FileData>;
   loadRaw?(path: string): Promise<RawResult>;
+  loadRegisteredArtifactPaths?(producer: ArtifactContext): Promise<readonly string[]>;
   saveFile?(path: string, payload: { content: string; baseHash: string | null }): Promise<SaveFileResult>;
   submitBuffer?(params: SubmitBufferParams): Promise<unknown>;
 }

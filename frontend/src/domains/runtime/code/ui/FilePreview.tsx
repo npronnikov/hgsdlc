@@ -1,13 +1,22 @@
-import { Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Alert, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { MarkdownPreview, MermaidBlock } from '@shared/index';
 import { lazyWithRetry } from '@shared/lib/lazyWithRetry';
-import type { DataSourceAdapter } from '../model/types';
+import type { DataSourceAdapter, FileRevisionContext } from '../model/types';
+import type { DesignReviewInteraction } from './designReviewInteraction';
 
 const DbmlPreview = lazyWithRetry(() => import('./DbmlPreview'));
+// HTML preview is optional to the review workflow. A failed chunk must not reload the gate.
+const DesignReviewWorkbench = lazy(() => import('./DesignReviewWorkbench').catch((error: unknown) => ({
+  default: function DesignReviewLoadError() {
+    const { t } = useTranslation();
+    return <Alert type="error" showIcon message={t('designReview.loadFailed')}
+      description={error instanceof Error ? error.message : String(error)} />;
+  },
+})));
 
-const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']);
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 
 function extensionOf(path?: string | null): string {
   if (!path) return '';
@@ -16,7 +25,7 @@ function extensionOf(path?: string | null): string {
   return path.slice(dot + 1).toLowerCase();
 }
 
-export type PreviewKind = 'markdown' | 'mermaid' | 'dbml' | 'image';
+export type PreviewKind = 'markdown' | 'mermaid' | 'dbml' | 'image' | 'html' | 'svg';
 
 /**
  * Determines which preview renderer (if any) applies to a file path, based on its
@@ -28,7 +37,9 @@ export function previewKindForPath(path?: string | null): PreviewKind | null {
   if (ext === 'md' || ext === 'markdown') return 'markdown';
   if (ext === 'mmd' || ext === 'mermaid') return 'mermaid';
   if (ext === 'dbml') return 'dbml';
+  if (ext === 'svg') return 'svg';
   if (IMAGE_EXTENSIONS.has(ext)) return 'image';
+  if (ext === 'html' || ext === 'htm') return 'html';
   return null;
 }
 
@@ -78,7 +89,7 @@ function ImagePreview({ path, dataSource }: ImagePreviewProps): JSX.Element {
   if (!blobUrl) {
     return <Spin />;
   }
-  return <img src={blobUrl} alt={path} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />;
+  return <img src={blobUrl} alt={path} style={{ display: 'block', maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />;
 }
 
 interface TextBasedPreviewProps {
@@ -86,9 +97,18 @@ interface TextBasedPreviewProps {
   kind: PreviewKind;
   dataSource: DataSourceAdapter;
   suppliedContent?: string;
+  repositoryAlias?: string | null;
+  revision?: FileRevisionContext;
+  workingTree?: boolean;
+  interaction?: DesignReviewInteraction;
+  navigationPaths?: readonly string[];
+  onSelectPath?: (path: string) => void;
 }
 
-function TextBasedPreview({ path, kind, dataSource, suppliedContent }: TextBasedPreviewProps): JSX.Element | null {
+const NO_NAVIGATION_PATHS: readonly string[] = [];
+
+function TextBasedPreview({ path, kind, dataSource, suppliedContent, repositoryAlias, revision, workingTree, interaction,
+  navigationPaths = NO_NAVIGATION_PATHS, onSelectPath }: TextBasedPreviewProps): JSX.Element | null {
   const { t } = useTranslation();
   const [loadedContent, setContent] = useState<string | null>(null);
   const content = suppliedContent ?? loadedContent;
@@ -131,6 +151,13 @@ function TextBasedPreview({ path, kind, dataSource, suppliedContent }: TextBased
       </Suspense>
     );
   }
+  if (kind === 'html') {
+    return (
+      <Suspense fallback={<Spin />}>
+        <DesignReviewWorkbench workspace={{ path, content, dataSource, repositoryAlias, revision, workingTree, interaction, navigationPaths, onSelectPath }} />
+      </Suspense>
+    );
+  }
   return null;
 }
 
@@ -138,6 +165,12 @@ interface FilePreviewProps {
   path: string;
   dataSource: DataSourceAdapter;
   content?: string;
+  repositoryAlias?: string | null;
+  revision?: FileRevisionContext;
+  workingTree?: boolean;
+  interaction?: DesignReviewInteraction;
+  navigationPaths?: readonly string[];
+  onSelectPath?: (path: string) => void;
 }
 
 /**
@@ -145,7 +178,8 @@ interface FilePreviewProps {
  * markdown+mermaid fences, standalone .mmd/.mermaid, .dbml (converted to a mermaid
  * erDiagram), and raster/vector images rendered via a blob-backed <img>.
  */
-export default function FilePreview({ path, dataSource, content }: FilePreviewProps): JSX.Element | null {
+export default function FilePreview({ path, dataSource, content, repositoryAlias, revision, workingTree, interaction,
+  navigationPaths, onSelectPath }: FilePreviewProps): JSX.Element | null {
   const { t } = useTranslation();
   if (!dataSource) {
     return (
@@ -164,5 +198,12 @@ export default function FilePreview({ path, dataSource, content }: FilePreviewPr
   if (kind === 'image') {
     return <ImagePreview path={path} dataSource={dataSource} />;
   }
-  return <TextBasedPreview key={path} path={path} kind={kind} dataSource={dataSource} suppliedContent={content} />;
+  if (kind === 'svg') {
+    return <Suspense fallback={<Spin />}>
+      <DesignReviewWorkbench key={path} workspace={{ path, content: content ?? '', format: 'svg', dataSource,
+        repositoryAlias, revision, workingTree, interaction, navigationPaths: NO_NAVIGATION_PATHS }} />
+    </Suspense>;
+  }
+  return <TextBasedPreview key={path} path={path} kind={kind} dataSource={dataSource} suppliedContent={content}
+    repositoryAlias={repositoryAlias} revision={revision} workingTree={workingTree} interaction={interaction} navigationPaths={navigationPaths} onSelectPath={onSelectPath} />;
 }

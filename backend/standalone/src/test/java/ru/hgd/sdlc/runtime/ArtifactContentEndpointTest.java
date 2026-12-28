@@ -22,7 +22,6 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
@@ -45,7 +44,6 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
-@DirtiesContext
 class ArtifactContentEndpointTest extends RuntimeIntegrationTestBase {
     @Autowired
     private AuditTxService audit;

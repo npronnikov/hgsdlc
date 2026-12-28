@@ -199,6 +199,7 @@ Backend:
 ```bash
 cd backend
 ./gradlew test
+./gradlew postgresTest  # тесты с контейнером PostgreSQL, нужен Docker
 ./gradlew build
 ```
 
@@ -235,7 +236,10 @@ npx playwright install --with-deps chromium
 Если меняется схема базы данных:
 
 - добавьте новую миграцию Liquibase в
-  `backend/database-schema/src/main/resources/db/changelog/`;
+  `backend/database-schema/src/main/resources/db/changelog/`
+  (исключение — таблицы журнала действий: их changelog лежит в
+  `backend/modules/user-audit/src/main/resources/db/changelog/audit/`
+  и подключается в `db.changelog-audit.yaml`);
 - выберите номер файла, который свободен в целевой ветке;
 - зарегистрируйте миграцию в `db.changelog-master.yaml`;
 - не переписывайте миграцию, которая уже могла быть применена;

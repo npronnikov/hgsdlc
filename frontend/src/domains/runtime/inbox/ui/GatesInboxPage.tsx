@@ -135,7 +135,7 @@ export function GatesInboxPage(): JSX.Element {
       width: 280,
       render: (_: unknown, gate: any): ReactNode => (
         <div className="gates-inbox-project-cell">
-          <Link className="gates-inbox-project-main hg-object-link" to={getGateDetailPath(gate)} aria-label={gate.project_name || gate.node_id}>{gate.project_name || '—'}</Link>
+          <Link className="gates-inbox-project-main hg-object-link" to={getGateDetailPath(gate, gate.gate_kind === 'human_approval' ? 'gates-inbox' : undefined)} aria-label={gate.project_name || gate.node_id}>{gate.project_name || '—'}</Link>
           <div className="gates-inbox-project-meta">
             <span className="mono">{gate.node_id}</span>
             <span>{gate.flow_canonical_name || t('inbox.flowUnavailable')}</span>
@@ -292,7 +292,7 @@ export function GatesInboxPage(): JSX.Element {
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('inbox.noGatesMatch')} /> }}
           rowClassName={(record: any) => `gates-inbox-row gates-inbox-row-${record.gate_kind || 'unknown'}`}
           onRow={(record: any) => ({
-            ...navigation(getGateDetailPath(record)),
+            ...navigation(getGateDetailPath(record, record.gate_kind === 'human_approval' ? 'gates-inbox' : undefined)),
             'data-testid': 'gates-inbox-row',
             'data-gate-id': record.gate_id,
             style: { cursor: 'pointer' },

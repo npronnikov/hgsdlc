@@ -10,6 +10,7 @@ import { List, Select, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
+import { isClearedResourceRef } from '../../lib/flowSerializer';
 import type { CatalogItem } from '../../lib/types';
 
 const { Title, Text } = Typography;
@@ -38,6 +39,14 @@ function renderItemRow(ref: string, catalog: ReadonlyArray<CatalogItem>): JSX.El
   );
 }
 
+function getResourceRefs(value: unknown) {
+  if (!Array.isArray(value)) return { refs: [], invalid: value != null };
+  const items = value.filter(ref => !isClearedResourceRef(ref));
+  const refs = items.filter((ref): ref is string => typeof ref === 'string');
+  // Select replaces the whole list, so editing a partial view would discard invalid YAML.
+  return { refs, invalid: items.length !== refs.length };
+}
+
 export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.Element | null {
   const { t } = useTranslation();
   const {
@@ -57,6 +66,9 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
   }
 
   const data = (selectedNode?.data ?? {}) as Record<string, unknown>;
+  const skills = getResourceRefs(data.skillRefs);
+  const subagents = getResourceRefs(data.subagentRefs);
+  const mcp = getResourceRefs(data.mcpRefs);
 
   return (
     <>
@@ -68,13 +80,14 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
         <Select
           mode="multiple"
           options={skillOptions}
-          value={(data.skillRefs as string[]) || []}
-          disabled={isReadOnly}
+          value={skills.refs}
+          disabled={isReadOnly || skills.invalid}
           onChange={(value: string[]) => updateSelectedNode({ skillRefs: value })}
           placeholder={t('flowEditor.phSelectSkills')}
         />
+        {skills.invalid && <Text type="warning">{t('flowEditor.invalidResourceRefs')}</Text>}
         <List
-          dataSource={(data.skillRefs as string[]) || []}
+          dataSource={skills.refs}
           locale={{ emptyText: t('flowEditor.emptyNoLinkedSkills') }}
           renderItem={(ref: string) => renderItemRow(ref, skillsCatalog)}
         />
@@ -87,13 +100,14 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
         <Select
           mode="multiple"
           options={subagentOptions}
-          value={(data.subagentRefs as string[]) || []}
-          disabled={isReadOnly}
+          value={subagents.refs}
+          disabled={isReadOnly || subagents.invalid}
           onChange={(value: string[]) => updateSelectedNode({ subagentRefs: value })}
           placeholder={t('flowEditor.phSelectSubagents')}
         />
+        {subagents.invalid && <Text type="warning">{t('flowEditor.invalidResourceRefs')}</Text>}
         <List
-          dataSource={(data.subagentRefs as string[]) || []}
+          dataSource={subagents.refs}
           locale={{ emptyText: t('flowEditor.emptyNoLinkedSubagents') }}
           renderItem={(ref: string) => renderItemRow(ref, subagentsCatalog)}
         />
@@ -108,13 +122,14 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
           showSearch
           optionFilterProp="label"
           options={mcpServerOptions}
-          value={(data.mcpRefs as string[]) || []}
-          disabled={isReadOnly}
+          value={mcp.refs}
+          disabled={isReadOnly || mcp.invalid}
           onChange={(value: string[]) => updateSelectedNode({ mcpRefs: value })}
           placeholder={t('flowEditor.phSelectMcp')}
         />
+        {mcp.invalid && <Text type="warning">{t('flowEditor.invalidResourceRefs')}</Text>}
         <List
-          dataSource={(data.mcpRefs as string[]) || []}
+          dataSource={mcp.refs}
           locale={{ emptyText: t('flowEditor.emptyNoMcpRefs') }}
           renderItem={(ref: string) => renderItemRow(ref, mcpServersCatalog)}
         />

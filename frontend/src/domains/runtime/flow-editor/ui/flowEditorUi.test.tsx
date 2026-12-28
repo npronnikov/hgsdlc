@@ -2496,7 +2496,9 @@ describe('server assignment controls', () => {
 });
 
 describe('NodeLinkedResources.test', () => {
-function createEditor(): UseFlowEditorResult {
+function createEditor(
+  refs: Partial<Record<'skillRefs' | 'subagentRefs' | 'mcpRefs', unknown>> = {},
+): UseFlowEditorResult {
   return {
     selectedNode: {
       id: 'ai-1',
@@ -2507,6 +2509,7 @@ function createEditor(): UseFlowEditorResult {
         skillRefs: [],
         subagentRefs: [],
         mcpRefs: [],
+        ...refs,
       },
     },
     selectedNodeKind: 'ai',
@@ -2546,6 +2549,39 @@ describe('NodeLinkedResources', () => {
     expect(screen.getByRole('option', { name: 'qwe' })).toBeInTheDocument();
     await user.click(screen.getByRole('option', { name: 'qwe' }));
     expect(editor.updateSelectedNode).toHaveBeenCalledWith({ mcpRefs: ['qwe'] });
+  });
+
+  it.each([
+    ['skillRefs', 'Linked skills'],
+    ['subagentRefs', 'Linked subagents'],
+    ['mcpRefs', 'MCP refs'],
+  ])('keeps valid %s editable and protects malformed YAML from replacement', (field, title) => {
+    const view = (refs: unknown[]) => <NodeLinkedResources editor={createEditor({ [field]: refs })} />;
+    const { rerender } = render(view([null, '', 'github']));
+    const block = within(screen.getByText(title).closest('.linked-block') as HTMLElement);
+
+    expect(block.getByRole('combobox')).toBeEnabled();
+    expect(block.getAllByRole('listitem')).toHaveLength(1);
+    expect(block.getByRole('listitem')).toHaveTextContent('github');
+
+    rerender(view([123, 'github', false, ['nested'], { name: 'other' }]));
+    expect(block.getByRole('combobox')).toBeDisabled();
+    expect(block.getByText(/Fix this list in YAML/)).toBeInTheDocument();
+    expect(block.getByRole('listitem')).toHaveTextContent('github');
+    expect(screen.getAllByRole('combobox').filter(input => !input.hasAttribute('disabled'))).toHaveLength(2);
+
+    rerender(view([null, '']));
+    expect(block.getByRole('combobox')).toBeEnabled();
+    expect(block.queryByRole('listitem')).not.toBeInTheDocument();
+    expect(block.queryByText(/Fix this list in YAML/)).not.toBeInTheDocument();
+  });
+
+  it.each(['', false, 0, 'github'])('shows empty resource lists for scalar refs (%j)', scalar => {
+    const editor = createEditor({ skillRefs: scalar, subagentRefs: scalar, mcpRefs: scalar });
+    render(<NodeLinkedResources editor={editor} />);
+
+    expect(screen.getAllByRole('combobox')).toHaveLength(3);
+    expect(screen.queryByText('Repository context')).not.toBeInTheDocument();
   });
 });
 });

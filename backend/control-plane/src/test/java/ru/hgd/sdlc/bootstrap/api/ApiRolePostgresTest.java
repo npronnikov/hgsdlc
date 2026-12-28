@@ -79,6 +79,7 @@ class ApiRolePostgresTest {
                     .containsExactlyInAnyOrder(SchedulerJobName.RUN_SCHEDULE_DISPATCH,
                             SchedulerJobName.CATALOG_PR_QUEUE, SchedulerJobName.ASSISTANT_CHAT_EXPIRY,
                             SchedulerJobName.SYSTEM_DATA_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
+                            SchedulerJobName.USER_ACTIVITY_CLEANUP,
                             SchedulerJobName.NOTIFICATION_DELIVERY, SchedulerJobName.SCHEDULER_WORKER_SYNC,
                             SchedulerJobName.RUN_RETENTION_PURGE);
             var http = new TestRestTemplate();

@@ -83,5 +83,9 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
     globals: false,
+    // Бюджет теста не может быть меньше бюджета его же waitFor/findBy (asyncUtilTimeout = 20с
+    // в test-setup.ts). Дефолтных 5с не хватает тяжёлым antd-страницам (2–3с на тихой машине),
+    // когда параллельно идёт сборка: ложное падение теста рвёт и соседние тесты файла.
+    testTimeout: 20_000,
   },
 });

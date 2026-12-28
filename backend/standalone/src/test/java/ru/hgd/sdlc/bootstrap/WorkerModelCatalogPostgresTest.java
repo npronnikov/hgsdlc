@@ -51,6 +51,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.support.AcpShellFixture;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -89,7 +90,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> POSTGRES = TestPostgres.migratedDatabase();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {

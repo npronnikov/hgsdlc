@@ -100,7 +100,6 @@ describe('ProjectRulesSection', () => {
         [labels.bootstrapTemplateQwen, 'Qwen'],
         [labels.bootstrapTemplateGigacode, 'Gigacode'],
         [labels.bootstrapTemplateCodex, 'Codex'],
-        [labels.bootstrapTemplateOpencode, 'OpenCode'],
       ]) {
         await user.click(screen.getByRole('button', { name: labels.loadBootstrapTemplate }));
         await user.click(await screen.findByRole('menuitem', { name: label }));

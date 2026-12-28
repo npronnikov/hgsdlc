@@ -12,7 +12,6 @@ Project Rules — постоянные инструкции кодинг-аге�
 | Claude Code | `CLAUDE.md` |
 | GigaCode | `GIGACODE.md` |
 | Codex | `AGENTS.md` |
-| OpenCode | `AGENTS.md` |
 
 Устаревший `rule_refs` в Flow не используется: правила принадлежат Project и подключаются runtime автоматически.
 

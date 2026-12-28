@@ -28,7 +28,7 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-abstract class SchedulerRecoveryContracts extends SchedulerJournalContracts {
+abstract class SchedulerRecoveryContracts extends SchedulerJournalFixture {
     @Test void productionRegistersAllJobsEvenWhenOldOrTestSelectionPropertiesArePresent() {
         // Register actual production beans but do not execute any business jobs in this fixture.
         var runner = new ApplicationContextRunner()
@@ -292,7 +292,9 @@ abstract class SchedulerRecoveryContracts extends SchedulerJournalContracts {
             assertThat(execution.state()).isEqualTo(SchedulerExecutionState.SUCCEEDED);
             assertThat(execution.result()).isEqualTo(SUCCESS);
             assertThat(execution.advancedAt()).isNotNull();
-            assertThat(schedule.nextExecution()).isAfter(execution.finishedAt().plusSeconds(59));
+            // The next run is due one dispatch interval after the completion, in the engine's clock. It is compared with
+            // the previous planned time of that same clock: on PostgreSQL the journal stamps finished_at with the database clock.
+            assertThat(schedule.nextExecution()).isAfter(original.scheduledFor().plusSeconds(59));
         });
     }
 }

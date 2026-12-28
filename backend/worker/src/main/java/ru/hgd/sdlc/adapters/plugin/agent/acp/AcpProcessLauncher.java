@@ -13,23 +13,29 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
+import ru.hgd.sdlc.application.settings.CodexRuntimeSettings;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 @Component
 public class AcpProcessLauncher {
@@ -61,33 +67,20 @@ public class AcpProcessLauncher {
         this.workerProcesses = workerProcesses;
     }
 
-    public StartedAcpProcess start(
-            String codingAgent,
-            Path workspaceRoot,
-            UUID contextId,
-            Path stderrDumpPath
-    ) {
-        return start(codingAgent, workspaceRoot, contextId, stderrDumpPath, DEFAULT_HANDSHAKE_TIMEOUT);
+    public StartedAcpProcess startRun(String agent, Path root, UUID id, Path stderr) {
+        return startRun(agent, root, id, stderr, DEFAULT_HANDSHAKE_TIMEOUT);
     }
 
-    public StartedAcpProcess start(
-            String codingAgent,
-            Path workspaceRoot,
-            UUID contextId,
-            Duration initializationTimeout
-    ) {
-        return start(codingAgent, workspaceRoot, contextId, null, initializationTimeout);
+    StartedAcpProcess startRun(String agent, Path root, UUID id, Path stderr, Duration timeout) {
+        try (var writer = enterWriter(id)) {
+            return launch(agent, root, id, Map.of(), stderr, timeout, true);
+        }
     }
 
-    public StartedAcpProcess start(
-            String codingAgent,
-            Path workspaceRoot,
-            UUID contextId,
-            Path stderrDumpPath,
-            Duration initializationTimeout
-    ) {
-        try (var writer = enterWriter(contextId)) {
-            return startAdmitted(codingAgent, workspaceRoot, contextId, stderrDumpPath, initializationTimeout);
+    public StartedAcpProcess startTransient(String agent, Path root, UUID id, Map<String, String> environment,
+            Duration timeout) {
+        try (var writer = enterWriter(id)) {
+            return launch(agent, root, id, environment, null, timeout, false);
         }
     }
 
@@ -99,20 +92,32 @@ public class AcpProcessLauncher {
         }
     }
 
-    private StartedAcpProcess startAdmitted(String codingAgent, Path workspaceRoot, UUID contextId,
-            Path stderrDumpPath, Duration initializationTimeout) {
+    private StartedAcpProcess launch(String codingAgent, Path workspaceRoot, UUID contextId,
+            Map<String, String> environment, Path stderrDumpPath,
+            Duration initializationTimeout, boolean run) {
         String command = settings.getRuntimeAgentLaunchCommand(codingAgent);
         Process process = null;
         AcpClientSideConnection connection = null;
         Instant startedAt = null;
         try {
-            process = spawn(command, codingAgent, workspaceRoot, contextId);
+            ProcessBuilder builder = prepareProcess(command, workspaceRoot, contextId);
+            String agent = TextUtil.normalize(codingAgent);
+            Supplier<Map<String, Object>> sessionMeta = null;
+            if (run) {
+                Map<String, String> overrides = new HashMap<>();
+                sessionMeta = configureRunStorage(builder.environment(), overrides, agent, workspaceRoot.toAbsolutePath().normalize());
+                builder.environment().putAll(overrides);
+            } else {
+                builder.environment().putAll(environment);
+                configureTransientStorage(builder.environment(), agent, workspaceRoot);
+            }
+            process = spawn(builder, workspaceRoot, contextId);
             // The Process identity supplied by a supervisor is diagnostic.
             startedAt = process.info().startInstant().orElse(null);
             Process startedProcess = process;
             connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent,
                     workerProcesses == null ? null : workerProcesses.activities(), contextId,
-                    workerProcesses == null ? null : () -> confirmManagedExit(startedProcess));
+                    workerProcesses == null ? null : () -> confirmManagedExit(startedProcess), sessionMeta);
             try {
                 connection.initialize(initializationTimeout);
             } catch (RuntimeException failure) {
@@ -136,11 +141,20 @@ public class AcpProcessLauncher {
         }
     }
 
-    private Process spawn(String command, String codingAgent, Path workspaceRoot, UUID contextId) throws IOException {
+    ProcessBuilder newProcessBuilder(String command) {
+        return new ProcessBuilder(ProcessShells.bashCommand(command));
+    }
+
+    private ProcessBuilder prepareProcess(String command, Path workspaceRoot, UUID contextId) throws IOException {
         Files.createDirectories(workspaceRoot);
-        ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
+        ProcessBuilder builder = newProcessBuilder(command);
         builder.directory(workspaceRoot.toFile());
-        configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot);
+        builder.environment().put("HGSDLC_ACP_RUN_ID", contextId.toString());
+        builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
+        return builder;
+    }
+
+    private Process spawn(ProcessBuilder builder, Path workspaceRoot, UUID contextId) throws IOException {
         ProcessShells.configureBashEnvironment(builder);
         return workerProcesses == null
                 ? builder.start()
@@ -152,8 +166,10 @@ public class AcpProcessLauncher {
             throws IOException {
         UUID contextId = UUID.randomUUID();
         try (var writer = enterWriter(contextId)) {
-            var process = spawn(workerProcesses == null ? diagnosticJob(command) : command,
-                    codingAgent, workspaceRoot, contextId);
+            var builder = prepareProcess(workerProcesses == null ? diagnosticJob(command) : command,
+                    workspaceRoot, contextId);
+            configureTransientStorage(builder.environment(), TextUtil.normalize(codingAgent), workspaceRoot);
+            var process = spawn(builder, workspaceRoot, contextId);
             try {
                 var connection = AcpClientSideConnection.forDiagnostics(process, workspaceRoot, objectMapper);
                 return new StartedAcpProcess(command, process, connection);
@@ -180,14 +196,77 @@ public class AcpProcessLauncher {
                 """.formatted(command);
     }
 
-    void configureProcessEnvironment(ProcessBuilder builder, UUID contextId, String codingAgent, Path workspaceRoot) {
-        builder.environment().put("HGSDLC_ACP_RUN_ID", contextId.toString());
-        builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
-        if ("codex".equals(TextUtil.normalize(codingAgent))) {
-            Path codexHome = workspaceRoot.resolve(".codex-home");
-            inheritCodexAuth(builder.environment(), codexHome);
-            builder.environment().put("CODEX_HOME", codexHome.toString());
+    private void configureTransientStorage(Map<String, String> environment, String agent, Path root) {
+        if ("codex".equals(agent)) {
+            configureTransientCodex(environment, root.resolve(RunWorkspacePaths.AGENT_STORAGE.get(agent)));
         }
+    }
+
+    private Supplier<Map<String, Object>> configureRunStorage(Map<String, String> worker, Map<String, String> env,
+            String agent, Path root) throws IOException {
+        String relative = RunWorkspacePaths.AGENT_STORAGE.get(agent);
+        if (relative == null) return null;
+        Path storage = storageDirectory(root, relative);
+        switch (agent) {
+            case "codex" -> {
+                linkRunCodexAuth(sourceCodexHome(worker), root, storage.resolve("auth.json"));
+                env.put("CODEX_HOME", storage.toString());
+                env.putAll(codexConfigEnvironment(root));
+            }
+            case "qwen", "gigacode" -> configureQwenStorage(env, agent, storage);
+            case "claude" -> {
+                return new ClaudeRunProfile(objectMapper, root).configure(worker, env, storage);
+            }
+        }
+        return null;
+    }
+
+    Map<String, String> modelProbeEnvironment(String agent, Path root) throws IOException {
+        if ("codex".equals(agent)) return codexConfigEnvironment(root);
+        if (!"qwen".equals(agent)) return Map.of();
+        Map<String, String> env = new HashMap<>();
+        configureQwenStorage(env, agent, storageDirectory(root, RunWorkspacePaths.AGENT_STORAGE.get(agent)));
+        return env;
+    }
+
+    private void configureQwenStorage(Map<String, String> env, String agent, Path storage) throws IOException {
+        Path profile = storageDirectory(storage, "profile");
+        Files.deleteIfExists(profile.resolve("settings.json"));
+        env.put("QWEN_HOME", profile.toString());
+        env.put("QWEN_RUNTIME_DIR", storage.toString());
+        if ("gigacode".equals(agent)) {
+            env.put("GIGACODE_HOME", profile.toString());
+            env.put("GIGACODE_RUNTIME_DIR", storage.toString());
+        }
+    }
+
+    private Map<String, String> codexConfigEnvironment(Path root) throws IOException {
+        Path dir = root.resolve(".codex");
+        Path settings = dir.resolve("settings.json");
+        if (Files.isSymbolicLink(dir) || Files.isSymbolicLink(settings)) {
+            throw new IOException("Unexpected Codex settings link");
+        }
+        // The worker prepares .codex-home/config.toml. A separate project layer would override Run defaults.
+        Files.deleteIfExists(dir.resolve("config.toml"));
+        if (Files.notExists(settings)) return Map.of("CODEX_CONFIG", "{}");
+        try {
+            return Map.of("CODEX_CONFIG", CodexRuntimeSettings.normalize(Files.readString(settings)));
+        } catch (ValidationException ex) {
+            throw new AcpRuntimeException("ACP_SETTINGS_READ_FAILED", ex.getMessage());
+        } catch (IOException ex) {
+            throw new AcpRuntimeException("ACP_SETTINGS_READ_FAILED", "Cannot read Codex Runtime settings");
+        }
+    }
+
+    private Path storageDirectory(Path root, String relative) throws IOException {
+        Path directory = root;
+        for (Path name : Path.of(relative)) {
+            directory = directory.resolve(name);
+            if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+                Files.createDirectory(directory);
+            }
+        }
+        return directory;
     }
 
     static final class InitializationFailure extends AcpRuntimeException {
@@ -430,9 +509,37 @@ public class AcpProcessLauncher {
         }
     }
 
-    private void inheritCodexAuth(Map<String, String> environment, Path targetCodexHome) {
-        Path sourceCodexHome = sourceCodexHome(environment);
-        Path sourceAuth = sourceCodexHome.resolve("auth.json");
+    private void linkRunCodexAuth(Path sourceHome, Path runRoot, Path target) throws IOException {
+        Path source = sourceHome.resolve("auth.json").normalize();
+        if (Files.notExists(source, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return;
+            // Logout removed the worker file. Remove only our link before switching to environment auth.
+            if (!source.isAbsolute() || source.startsWith(runRoot) || !Files.isSymbolicLink(target)
+                    || !Files.readSymbolicLink(target).equals(source)
+                    || (Files.exists(source.getParent()) && source.getParent().toRealPath().startsWith(runRoot.toRealPath()))) {
+                throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Unexpected Codex auth link");
+            }
+            Files.delete(target);
+            return;
+        }
+        if (!source.isAbsolute() || source.startsWith(runRoot) || !Files.isRegularFile(source)
+                || source.toRealPath().startsWith(runRoot.toRealPath())) {
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Invalid Codex auth source");
+        }
+        if (Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
+            Files.createSymbolicLink(target, source);
+        } else if (!Files.isSymbolicLink(target) || !Files.readSymbolicLink(target).equals(source)
+                || !Files.isSameFile(target, source)) {
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Unexpected Codex auth link");
+        }
+    }
+
+    private void configureTransientCodex(Map<String, String> environment, Path targetCodexHome) {
+        if (Files.isSymbolicLink(targetCodexHome)) {
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Codex home must not be a symbolic link");
+        }
+        Path sourceAuth = sourceCodexHome(environment).resolve("auth.json");
+        environment.put("CODEX_HOME", targetCodexHome.toString());
         Path targetAuth = targetCodexHome.resolve("auth.json");
         if (!Files.exists(sourceAuth) || sourceAuth.normalize().equals(targetAuth.normalize()) || Files.exists(targetAuth)) {
             return;

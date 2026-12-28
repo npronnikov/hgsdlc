@@ -1,0 +1,17 @@
+# Заполнение обратного индекса ссылок для строк, записанных до audit-007. Ссылки события выводятся
+# из details_json тем же правилом, каким их выводит адаптер записи (UserActivityEventRefs): такого
+# вывода не выразить SQL, одинаково читающим JSON на Postgres и H2, поэтому изменение выполняет
+# класс приложения. Повтор безопасен: недостающие ссылки добавляются, имеющиеся не трогаются.
+databaseChangeLog:
+  - changeSet:
+      id: audit-008-event-refs-backfill
+      author: audit
+      preConditions:
+        - onFail: MARK_RAN
+        - onError: HALT
+        - sqlCheck:
+            expectedResult: 1
+            sql: SELECT count(*) FROM information_schema.tables WHERE lower(table_name) = 'user_activity_event_refs'
+      changes:
+        - customChange:
+            class: ru.hgd.sdlc.adapters.persistence.useractivity.UserActivityRefsBackfill

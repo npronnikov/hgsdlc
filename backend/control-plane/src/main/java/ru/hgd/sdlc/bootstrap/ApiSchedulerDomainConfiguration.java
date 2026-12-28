@@ -40,7 +40,8 @@ import java.util.function.Function;
 @Configuration(proxyBeanMethods = false)
 @Conditional(ApiAuthConfiguration.PublicHttpRole.class)
 @ConditionalOnProperty(name = "hgsdlc.scheduler.enabled", havingValue = "true")
-@Import({RoleRunScheduleConfiguration.class, RunScheduleDispatchJob.class})
+// задачи журнала действий описаны в самом журнале: условия роли и планировщика они получают отсюда
+@Import({RoleRunScheduleConfiguration.class, RunScheduleDispatchJob.class, UserActivitySchedulerConfiguration.class})
 public class ApiSchedulerDomainConfiguration {
 
     @Bean

@@ -13,7 +13,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import org.springframework.context.annotation.Import;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.domain.project.Project;
@@ -28,7 +27,6 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
-@DirtiesContext
 class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
 
     @Autowired

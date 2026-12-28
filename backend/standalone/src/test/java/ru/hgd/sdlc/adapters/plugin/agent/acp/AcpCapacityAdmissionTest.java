@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.ApplicationEventPublisher;
 import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
@@ -20,6 +22,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.domain.execution.*;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
@@ -43,7 +46,7 @@ class AcpCapacityAdmissionTest {
         when(settings.getAcpCapacityLimits()).thenAnswer(call -> limits.get());
         when(runs.findById(any())).thenAnswer(call -> Optional.ofNullable(records.get(call.getArgument(0))));
         when(paths.resolveRunRoot(any(), any())).thenAnswer(call -> root.resolve(call.getArgument(1, UUID.class).toString()));
-        when(launcher.start(anyString(), any(Path.class), any(UUID.class), nullable(Path.class)))
+        when(launcher.startRun(anyString(), any(Path.class), any(UUID.class), nullable(Path.class)))
                 .thenAnswer(call -> {
                     Process process = mock(Process.class);
                     AtomicBoolean state = new AtomicBoolean(true);
@@ -67,9 +70,30 @@ class AcpCapacityAdmissionTest {
         return run;
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void admissionRechecksClearedWorkspaceAfterEnteringWriter(boolean deleted) {
+        var manager = manager();
+        var stale = run(false);
+        UUID id = stale.getId();
+        when(launcher.managedWorker()).thenReturn(new Identity("worker", UUID.randomUUID()));
+        when(launcher.enterWriter(id)).thenAnswer(call -> {
+            if (deleted) records.remove(id);
+            else records.put(id, RunEntity.builder().id(id).status(RunStatus.COMPLETED).clearedAt(Instant.now()).build());
+            return null;
+        });
+
+        var error = assertThrows(AcpRuntimeException.class, () -> manager.ensureRunProcess(AcpRuntimeSnapshots.run(stale), "qwen"));
+
+        assertEquals("ACP_SESSION_MISSING", error.getErrorCode());
+        verifyNoInteractions(paths);
+        assertEquals(0, manager.liveCount());
+    }
+
     @Test
     void judgeRetainsReservationAcrossInternalProcessRestartUntilWorkerFinishes() {
         AcpProcessManager manager = manager();
+        when(launcher.managedWorker()).thenReturn(new Identity("worker", UUID.randomUUID()));
         UUID judge = UUID.randomUUID();
         manager.setBenchmarkJudgePending(true);
         assertTrue(manager.reserveBenchmarkSlot(judge));
@@ -136,7 +160,7 @@ class AcpCapacityAdmissionTest {
         });
         when(launcher.hasUnconfirmedProcesses(any(UUID.class)))
                 .thenAnswer(call -> activities.hasUnconfirmedProcesses(call.getArgument(0, UUID.class)));
-        when(launcher.start(anyString(), any(Path.class), eq(judge), nullable(Path.class)))
+        when(launcher.startRun(anyString(), any(Path.class), eq(judge), nullable(Path.class)))
                 .thenAnswer(call -> {
                     activities.holdForUnconfirmedProcess(judge, ticket);
                     throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Unconfirmed launch");
@@ -176,7 +200,7 @@ class AcpCapacityAdmissionTest {
         when(launcher.hasUnconfirmedProcesses(judge)).thenAnswer(call -> activities.hasUnconfirmedProcesses(judge));
         when(launcher.tryBeginCleanupWithProcessRecovery(judge))
                 .thenAnswer(call -> activities.tryBeginCleanupWithProcessRecovery(judge));
-        when(launcher.start(anyString(), any(Path.class), eq(judge), nullable(Path.class)))
+        when(launcher.startRun(anyString(), any(Path.class), eq(judge), nullable(Path.class)))
                 .thenAnswer(call -> {
                     activities.holdForUnconfirmedProcess(judge, ticket);
                     throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Unconfirmed launch");

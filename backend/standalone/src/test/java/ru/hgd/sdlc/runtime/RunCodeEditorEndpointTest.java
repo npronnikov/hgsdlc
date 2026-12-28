@@ -18,12 +18,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
@@ -50,7 +51,6 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
-@DirtiesContext
 class RunCodeEditorEndpointTest extends RuntimeIntegrationTestBase {
 
     @Autowired
@@ -359,6 +359,58 @@ class RunCodeEditorEndpointTest extends RuntimeIntegrationTestBase {
                         .param("path", "main/big.png")
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isBadRequest());
+    }
+
+    @ParameterizedTest(name = "outsideWorkspace={0}")
+    @ValueSource(booleans = {true, false})
+    void htmlPreviewResourcesCannotFollowSymlinksOrReadGitMetadata(boolean outsideWorkspace) throws Exception {
+        Path repo = repo();
+        String baseSha = initRepoWithChanges(repo);
+        Path target = Files.createDirectories((outsideWorkspace ? tempDir : repo).resolve("preview"));
+        Files.writeString(target.resolve("secret.css"), "confidential", StandardCharsets.UTF_8);
+        Files.writeString(target.resolve("secret.html"), "<h1>confidential</h1>", StandardCharsets.UTF_8);
+        Files.createSymbolicLink(repo.resolve("escape.css"), target.resolve("secret.css"));
+        Files.createSymbolicLink(repo.resolve("escape.html"), target.resolve("secret.html"));
+        Files.createSymbolicLink(repo.resolve("escape-dir"), target);
+        RunEntity run = createRun(baseSha);
+
+        var expectedStatus = outsideWorkspace ? status().isNotFound() : status().isBadRequest();
+        for (String path : java.util.List.of("main/escape.css", "main/escape-dir/secret.css")) {
+            mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                            .param("path", path)
+                            .header("Authorization", "Bearer " + authToken))
+                    .andExpect(expectedStatus);
+        }
+        for (String endpoint : java.util.List.of("file", "diff")) {
+            mockMvc.perform(get("/api/runs/{runId}/" + endpoint, run.getId())
+                            .param("path", "main/escape.html")
+                            .header("Authorization", "Bearer " + authToken))
+                    .andExpect(expectedStatus);
+        }
+        mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "main/.git/config")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void rawPreviewReturnsLocalStylesheetAndFontWithExpectedMediaTypes() throws Exception {
+        Path repo = repo();
+        String baseSha = initRepoWithChanges(repo);
+        Files.writeString(repo.resolve("tokens.css"), "h1 {color: red}", StandardCharsets.UTF_8);
+        Files.write(repo.resolve("font.woff2"), new byte[]{1, 2, 3, 4});
+        RunEntity run = createRun(baseSha);
+
+        mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "main/tokens.css")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "text/css"));
+        mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "main/font.woff2")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "font/woff2"));
     }
 
     @Test

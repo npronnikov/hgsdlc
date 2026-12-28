@@ -40,6 +40,11 @@ public class FailureSnapshotRepositoryImpl implements FailureSnapshotRepository 
     }
 
     @Override
+    public Optional<FailureSnapshotOperationEntity> findLatestByRunIdAndBranchName(UUID runId, String branchName) {
+        return repository.findFirstByRunIdAndBranchNameOrderByCreatedAtDescIdDesc(runId, branchName);
+    }
+
+    @Override
     public Optional<FailureSnapshotOperationEntity> findByIdAndRunId(UUID id, UUID runId) {
         return repository.findByIdAndRunId(id, runId);
     }

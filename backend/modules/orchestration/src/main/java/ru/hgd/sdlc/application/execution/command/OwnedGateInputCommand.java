@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.command;
 
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.time.Instant;
 import java.util.List;
@@ -19,10 +20,15 @@ public record OwnedGateInputCommand(
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record FileRef(int fileNo, String artifactKey, String scope, String path, String workspacePath,
-                          String targetScope, String repositoryAlias, String expectedPreviousSha, String sha256) {
-        public FileRef {
-            targetScope = targetScope == null ? "run" : targetScope;
+                          String expectedPreviousSha, String sha256) {
+        public FileRef(int fileNo, String artifactKey, String scope, String path, String workspacePath,
+                String targetScope, String repositoryAlias, String expectedPreviousSha, String sha256) {
+            this(fileNo, artifactKey, scope, path, workspacePath, expectedPreviousSha, sha256);
+            if ((targetScope != null && !"run".equals(targetScope)) || repositoryAlias != null) {
+                throw new IllegalArgumentException("Human Input requires a run-scope target");
+            }
         }
     }
 }

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "procurement-demo",
+  "name": "Procurement UI (provisional)",
+  "version": "0.1.0",
+  "source": {
+    "kind": "provisional",
+    "repository_alias": "main",
+    "base_revision": "<actual checkout SHA or provisional provenance>",
+    "paths": []
+  },
+  "files": {
+    "design": "DESIGN.md",
+    "tokens": "tokens.css"
+  },
+  "style_tokens": {
+    "color": [
+      "--color-text",
+      "--color-accent",
+      "--color-muted",
+      "--color-warning"
+    ],
+    "background-color": [
+      "--color-surface",
+      "--color-layout",
+      "--color-accent"
+    ],
+    "font-size": [
+      "--text-base",
+      "--text-lg"
+    ],
+    "padding": [
+      "--spacing-sm",
+      "--spacing-md"
+    ]
+  }
+}

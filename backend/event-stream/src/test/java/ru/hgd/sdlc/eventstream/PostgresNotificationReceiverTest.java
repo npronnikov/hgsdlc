@@ -110,6 +110,52 @@ class PostgresNotificationReceiverTest {
         }
     }
 
+    /**
+     * Дополнительный канал: слушатель узнаёт о каждой подписке — первой и после разрыва — и получает только
+     * закоммиченные уведомления; уведомление чужого канала ленты Run и Assistant не перезапускает.
+     */
+    @Test
+    void extraChannelDeliversCommittedNotificationsAndAnnouncesEverySubscription() throws Exception {
+        var subscribed = new AtomicInteger();
+        var payloads = new LinkedBlockingQueue<String>();
+        try (var reader = reader("reader-extra"); var writer = connect("writer-extra"); var admin = connect("admin-extra")) {
+            reader.receiver.addChannel("hgsdlc_extra_events_v1", new PostgresNotificationReceiver.ChannelListener() {
+                @Override public void onNotification(String payload) { payloads.add(payload); }
+                @Override public void onSubscribed() { subscribed.incrementAndGet(); }
+            });
+            reader.receiver.start();
+            await().atMost(Duration.ofSeconds(10)).until(() -> reader.feed.state().ready());
+            // LISTEN встал — слушатель перечитывает состояние вслед за подпиской
+            assertEquals(1, subscribed.get());
+            assertNull(payloads.poll(150, TimeUnit.MILLISECONDS));
+
+            writer.setAutoCommit(false);
+            notify(writer, "hgsdlc_extra_events_v1", "{\"schemaVersion\":1}");
+            assertNull(payloads.poll(150, TimeUnit.MILLISECONDS));
+            writer.rollback();
+            assertNull(payloads.poll(150, TimeUnit.MILLISECONDS));
+
+            // уведомление чужого канала не перезапускает ленту Run
+            long generation = reader.feed.state().generation();
+            notify(writer, "hgsdlc_extra_events_v1", "{\"schemaVersion\":1}");
+            writer.commit();
+            assertEquals("{\"schemaVersion\":1}", payloads.poll(3, TimeUnit.SECONDS));
+            assertEquals(generation, reader.feed.state().generation());
+            assertEquals(0, reader.receiver.diagnostics().malformed());
+
+            try (var query = admin.prepareStatement("SELECT pg_terminate_backend(?)")) {
+                query.setInt(1, reader.pid.get());
+                query.execute();
+            }
+            await().atMost(Duration.ofSeconds(10)).until(() -> subscribed.get() >= 2
+                    && reader.receiver.diagnostics().connections() >= 2);
+
+            notify(writer, "hgsdlc_extra_events_v1", "{\"schemaVersion\":1}");
+            writer.commit();
+            assertNotNull(payloads.poll(3, TimeUnit.SECONDS));
+        }
+    }
+
     private Reader reader(String applicationName) {
         var feed = new RunEventFeed(false, 32, 8);
         var bus = mock(AssistantEventBus.class);

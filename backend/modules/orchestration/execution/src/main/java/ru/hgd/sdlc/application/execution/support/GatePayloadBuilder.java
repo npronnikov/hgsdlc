@@ -50,19 +50,12 @@ public class GatePayloadBuilder {
     private final GitReviewService gitReviewService;
     private final AuditTxService auditTxService;
     private final RunScopeSnapshotService runScopeSnapshotService;
-    private GateSubmissionValidator inputValidator;
     private GateApprovalReviewTree approvalTrees;
 
     @Autowired
     void setApprovalTrees(GateApprovalReviewTree approvalTrees) {
         this.approvalTrees = approvalTrees;
     }
-
-    @Autowired
-    void setInputValidator(GateSubmissionValidator inputValidator) {
-        this.inputValidator = inputValidator;
-    }
-
 
     @Autowired
     public GatePayloadBuilder(
@@ -289,16 +282,10 @@ public class GatePayloadBuilder {
             RunEntity run, NodeModel node, NodeExecutionEntity execution, boolean freezeInputHashes) {
         List<Map<String, Object>> result = new ArrayList<>();
         Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-        Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runRoot);
-        Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         for (HumanInputEditableArtifact artifact : humanInputArtifactResolver.resolve(run, node, execution)) {
-            var ownedTarget = freezeInputHashes ? inputValidator.resolveOwnedInputTarget(run, execution, artifact) : null;
-            Path outputPath = ownedTarget == null
-                    ? artifactPathResolver.resolveProducedArtifactPath(run, execution, "run", artifact.path())
-                    : ownedTarget.path();
-            String workspacePath = ownedTarget == null ? toWorkspaceDisplayPath(outputPath, runScopeRoot, projectRoot)
-                    : relativeInputPath(runRoot, outputPath);
-            var ownedSnapshot = ownedTarget == null ? null : readOwnedInputSnapshot(runRoot, outputPath);
+            Path outputPath = artifactPathResolver.resolveProducedArtifactPath(run, execution, "run", artifact.path());
+            String workspacePath = relativeInputPath(runRoot, outputPath);
+            var ownedSnapshot = freezeInputHashes ? readOwnedInputSnapshot(runRoot, outputPath) : null;
             String content = ownedSnapshot == null ? readFileContent(outputPath) : ownedSnapshot.content();
             var snapshot = jsonPayloads.mapOf(
                     "artifact_key", artifact.artifactKey(),
@@ -310,9 +297,7 @@ public class GatePayloadBuilder {
                     "source_artifact_version_id", artifact.sourceArtifactVersionId(),
                     "source_path", artifact.sourcePath(),
                     "content", content);
-            if (ownedTarget != null) {
-                snapshot.put("target_scope", ownedTarget.scope());
-                snapshot.put("repository_alias", ownedTarget.repositoryAlias());
+            if (ownedSnapshot != null) {
                 snapshot.put("expected_previous_sha", ownedSnapshot.sha256());
             }
             result.add(snapshot);
@@ -345,24 +330,6 @@ public class GatePayloadBuilder {
     }
 
     private record OwnedInputSnapshot(String content, String sha256) {}
-
-    private String toWorkspaceDisplayPath(Path outputPath, Path runScopeRoot, Path projectRoot) {
-        Path normalizedOutput = outputPath.toAbsolutePath().normalize();
-        Path normalizedRunScopeRoot = runScopeRoot.toAbsolutePath().normalize();
-        if (normalizedOutput.startsWith(normalizedRunScopeRoot)) {
-            String runScopeRelative = normalizedRunScopeRoot.relativize(normalizedOutput).toString().replace('\\', '/');
-            return ".hgsdlc/" + runScopeRelative;
-        }
-        Path normalizedProjectRoot = projectRoot.toAbsolutePath().normalize();
-        try {
-            if (normalizedOutput.startsWith(normalizedProjectRoot)) {
-                return normalizedProjectRoot.relativize(normalizedOutput).toString().replace('\\', '/');
-            }
-        } catch (Exception ex) {
-            // fall through to absolute fallback below
-        }
-        return normalizedOutput.toString().replace('\\', '/');
-    }
 
     private String readFileContent(Path path) {
         if (path == null || !workspacePort.exists(path) || workspacePort.isDirectory(path)) {

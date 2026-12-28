@@ -2787,7 +2787,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []
-                """.formatted(projectFile ? "printf 'draft answer' | tee answer.txt" : "printf 'draft answer'"),
+                """.formatted("printf 'draft answer' > .hgsdlc/nodes/prepare/attempt-1/answer.txt"
+                        + (projectFile ? "; printf 'checkout answer' > main/answer.txt" : "")),
                 "prepare").getCanonicalName();
         var worker = registerWorker("worker-1", "compatible", settingsRevision());
         var request = skip ? Map.<String, Object>of("gate_mode", "skip_all_gates") : Map.<String, Object>of();
@@ -2815,21 +2816,22 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 SELECT payload_json FROM gate_instances WHERE run_id = ? AND gate_kind = 'HUMAN_INPUT'
                 """, String.class, runId);
         JsonNode artifact = objectMapper.readTree(payload).path("human_input_artifacts").get(0);
-        var path = Path.of(waiting.getWorkspaceRoot()).resolve(artifact.path("workspace_path").asText()).normalize();
-        assertTrue(path.startsWith(Path.of(waiting.getWorkspaceRoot()).resolve(projectFile ? "main" : ".hgsdlc")));
+        Path workspaceRoot = Path.of(waiting.getWorkspaceRoot());
+        Path source = workspaceRoot.resolve(".hgsdlc/nodes/prepare/attempt-1/answer.txt");
+        Path checkout = workspaceRoot.resolve("main/answer.txt");
+        var path = workspaceRoot.resolve(artifact.path("workspace_path").asText()).normalize();
+        assertEquals(workspaceRoot.resolve(".hgsdlc/nodes/input/attempt-1/answer.txt"), path);
+        assertTrue(artifact.path("target_scope").isMissingNode());
+        assertTrue(artifact.path("repository_alias").isMissingNode());
+        assertEquals("draft answer", Files.readString(source));
         if (projectFile) {
-            assertEquals("main", artifact.path("repository_alias").asText());
+            assertEquals("checkout answer", Files.readString(checkout));
         }
         byte[] frozenBytes = Files.readAllBytes(path);
         String expectedSha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                 .digest(frozenBytes));
         var displayedContent = artifact.path("content").asText();
-        if (projectFile) {
-            assertEquals("draft answer", displayedContent);
-        } else {
-            assertTrue(displayedContent.contains("## Command output"));
-            assertTrue(displayedContent.contains("draft answer"));
-        }
+        assertEquals("draft answer", displayedContent);
         assertEquals(new String(frozenBytes, StandardCharsets.UTF_8), displayedContent);
         assertEquals(expectedSha, artifact.path("expected_previous_sha").asText());
         assertEquals("WAITING_GATE", jdbcTemplate.queryForObject("""
@@ -2876,6 +2878,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     String.class, gateId));
             assertEquals("APPLIED", gatePayload(gateId).path("worker_commands").get(0).path("status").asText());
             assertArrayEquals(frozenBytes, Files.readAllBytes(path));
+            assertArrayEquals(frozenBytes, Files.readAllBytes(source));
+            assertEquals("checkout answer", Files.readString(checkout));
             String replay = requestRework.call().andExpect(status().isAccepted())
                     .andReturn().getResponse().getContentAsString();
             assertEquals(objectMapper.readTree(response).path("data"), objectMapper.readTree(replay).path("data"));
@@ -2927,7 +2931,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var commands = objectMapper.readTree(accepted).path("worker_commands");
         assertEquals(1, commands.size());
         assertEquals(commandId.toString(), commands.get(0).path("command_id").asText());
-        assertEquals(expectedSha, commands.get(0).path("files").get(0).path("expected_previous_sha").asText());
+        var acceptedFile = commands.get(0).path("files").get(0);
+        assertEquals(expectedSha, acceptedFile.path("expected_previous_sha").asText());
+        assertTrue(acceptedFile.path("target_scope").isMissingNode());
+        assertTrue(acceptedFile.path("repository_alias").isMissingNode());
         submission.put("comment", "modified body");
         assertEquals(409, submitInput.call().getResponse().getStatus());
         submission.remove("comment");
@@ -2937,6 +2944,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(pending));
         assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(pending));
         assertEquals(answer, Files.readString(path));
+        assertArrayEquals(frozenBytes, Files.readAllBytes(source));
+        if (projectFile) {
+            assertEquals("checkout answer", Files.readString(checkout));
+        }
         assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
         assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         var applied = jdbcTemplate.queryForMap("SELECT status, payload_json FROM gate_instances WHERE id = ?", gateId);
@@ -2963,6 +2974,14 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @ParameterizedTest
     @EnumSource(InputInterruption.class)
     void ownedInputPreservesItsCommandAndKnownFilesAcrossFailure(InputInterruption interruption) throws Exception {
+        switch (interruption) {
+            case COMPACT_RETRY, COMPACT_STOP, COMPACT_CONFLICT, RESET_PARTIAL_RETRY, RESET_COMPLETE_RETRY,
+                    RESET_STOP, INVALID_RESET_RETRY -> {
+                verifyCompactInputAcrossFailure(interruption);
+                return;
+            }
+            default -> { }
+        }
         boolean rollback = interruption == InputInterruption.ACCEPT_ROLLBACK;
         var fixture = prepareTwoOwnedInputFiles(rollback);
         var runId = fixture.runId();
@@ -3063,15 +3082,20 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var replacement = replaceOwnedInputWorker(fixture.worker());
         var resumed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
         assertEquals(conflict ? Outcome.PAUSED : Outcome.ADVANCED, steps.processOwnedTickStep(resumed));
-        verify(workspace).prepareAtomicWrite(eq(fixture.first()), any(byte[].class));
-        assertEquals("received one", Files.readString(fixture.first()));
-        assertEquals(conflict ? "unrelated edit" : "received two", Files.readString(fixture.second()));
+        verify(workspace, times(conflict ? 2 : 1)).prepareAtomicWrite(eq(fixture.first()), any(byte[].class));
+        assertEquals(conflict ? "draft one" : "received one", Files.readString(fixture.first()));
+        assertEquals(conflict ? "draft two" : "received two", Files.readString(fixture.second()));
         assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
         var payload = gatePayload(gateId);
         assertEquals(conflict ? "CONFLICT" : "APPLIED", payload.path("worker_commands").get(0).path("status").asText());
         assertEquals(conflict ? "WAITING_GATE" : "QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
         if (conflict) {
-            assertEquals("unrelated edit", payload.path("human_input_artifacts").get(1).path("content").asText());
+            assertEquals("draft one", payload.path("human_input_artifacts").get(0).path("content").asText());
+            assertEquals("draft two", payload.path("human_input_artifacts").get(1).path("content").asText());
+            assertEquals(ChecksumUtil.sha256("draft one"), payload.path("human_input_artifacts").get(0)
+                    .path("expected_previous_sha").asText());
+            assertEquals(ChecksumUtil.sha256("draft two"), payload.path("human_input_artifacts").get(1)
+                    .path("expected_previous_sha").asText());
             assertEquals("CONFLICT", payload.path("worker_commands").get(0).path("file_outcomes")
                     .get(1).path("status").asText());
             long latestGateVersion = jdbcTemplate.queryForObject("SELECT resource_version FROM gate_instances WHERE id = ?",
@@ -3082,12 +3106,215 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertEquals(2, commands.size());
             assertEquals("CONFLICT", commands.get(0).path("status").asText());
             assertEquals("ACCEPTED", commands.get(1).path("status").asText());
-            assertEquals("unrelated edit", Files.readString(fixture.second()));
+            assertEquals("draft two", Files.readString(fixture.second()));
             var revised = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
             assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(revised));
             assertEquals("revised one", Files.readString(fixture.first()));
             assertEquals("revised two", Files.readString(fixture.second()));
         }
+    }
+
+    private void verifyCompactInputAcrossFailure(InputInterruption interruption) throws Exception {
+        boolean invalid = interruption == InputInterruption.INVALID_RESET_RETRY;
+        var fixture = prepareTwoOwnedInputFiles(false, true, invalid);
+        var runId = fixture.runId();
+        var gateId = fixture.gateId();
+        var owner = fixture.worker();
+        var work = queue.findOwnedRun(owner, runId).orElseThrow().fence();
+        String firstDraft = twoInputContent("one", "draft", true);
+        String secondDraft = twoInputContent("two", "draft", true);
+        String secondReceived = twoInputContent("two", "received", true);
+
+        if (!invalid) {
+            boolean stop = interruption == InputInterruption.COMPACT_STOP;
+            interruptAfterInputWrite(fixture.first(), bytes -> new String(bytes, StandardCharsets.UTF_8)
+                    .stripLeading().startsWith("["), runId, stop);
+            if (stop) {
+                assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work));
+                assertCompactAnswer(fixture.first(), "one", "received");
+                assertEquals(secondReceived, Files.readString(fixture.second()));
+                assertStoppedInputFiles(fixture, owner, "APPLIED", "APPLIED");
+                assertInputSources(fixture, firstDraft, secondDraft);
+                return;
+            }
+            var interruptedWork = work;
+            assertThrows(java.io.UncheckedIOException.class, () -> steps.processOwnedTickStep(interruptedWork));
+            assertCompactAnswer(fixture.first(), "one", "received");
+            assertEquals(secondReceived, Files.readString(fixture.second()));
+            assertPendingInput(fixture);
+            owner = replaceOwnedInputWorker(owner);
+            work = queue.findOwnedRun(owner, runId).orElseThrow().fence();
+            if (interruption == InputInterruption.COMPACT_RETRY) {
+                assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work));
+                assertAppliedCompactInput(fixture, "received");
+                assertInputSources(fixture, firstDraft, secondDraft);
+                return;
+            }
+            Files.writeString(fixture.second(), "unrelated edit");
+        }
+
+        if (interruption != InputInterruption.COMPACT_CONFLICT) {
+            boolean fullReset = interruption == InputInterruption.RESET_COMPLETE_RETRY;
+            boolean stop = interruption == InputInterruption.RESET_STOP;
+            Path resetFile = fullReset ? fixture.second() : fixture.first();
+            byte[] expectedDraft = (fullReset ? secondDraft : firstDraft).getBytes(StandardCharsets.UTF_8);
+            interruptAfterInputWrite(resetFile, bytes -> java.util.Arrays.equals(bytes, expectedDraft), runId, stop);
+            if (stop) {
+                assertEquals(Outcome.UNCHANGED, steps.processOwnedTickStep(work));
+                assertEquals(firstDraft, Files.readString(fixture.first()));
+                assertEquals("unrelated edit", Files.readString(fixture.second()));
+                assertStoppedInputFiles(fixture, owner, "PENDING", "CONFLICT");
+                assertInputSources(fixture, firstDraft, secondDraft);
+                return;
+            }
+            var interruptedWork = work;
+            assertThrows(java.io.UncheckedIOException.class, () -> steps.processOwnedTickStep(interruptedWork));
+            assertPendingInput(fixture);
+            assertEquals(firstDraft, Files.readString(fixture.first()));
+            assertEquals(fullReset || invalid ? secondDraft : "unrelated edit", Files.readString(fixture.second()));
+            owner = replaceOwnedInputWorker(owner);
+            work = queue.findOwnedRun(owner, runId).orElseThrow().fence();
+            if (fullReset) {
+                assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(work));
+                assertAppliedCompactInput(fixture, "received");
+                assertInputSources(fixture, firstDraft, secondDraft);
+                return;
+            }
+        }
+
+        assertEquals(Outcome.PAUSED, steps.processOwnedTickStep(work));
+        assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
+        assertTrue(gateInputFiles.pendingGateId(runId).isEmpty());
+        assertEquals(firstDraft, Files.readString(fixture.first()));
+        assertEquals(secondDraft, Files.readString(fixture.second()));
+        var payload = gatePayload(gateId);
+        var history = payload.path("worker_commands");
+        assertEquals(1, history.size());
+        assertEquals(invalid ? "INVALID" : "CONFLICT", history.get(0).path("status").asText());
+        if (!invalid) {
+            assertEquals("CONFLICT", history.get(0).path("file_outcomes").get(1).path("status").asText());
+        }
+        var artifacts = payload.path("human_input_artifacts");
+        assertEquals(firstDraft, artifacts.get(0).path("content").asText());
+        assertEquals(secondDraft, artifacts.get(1).path("content").asText());
+        assertEquals(ChecksumUtil.sha256(firstDraft), artifacts.get(0).path("expected_previous_sha").asText());
+        assertEquals(ChecksumUtil.sha256(secondDraft), artifacts.get(1).path("expected_previous_sha").asText());
+        assertEquals(0, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'gate_input_submitted'
+                """, Integer.class, runId));
+        assertInputSources(fixture, firstDraft, secondDraft);
+
+        long gateVersion = jdbcTemplate.queryForObject("SELECT resource_version FROM gate_instances WHERE id = ?",
+                Long.class, gateId);
+        submitTwoInputFiles(gateId, gateVersion, UUID.randomUUID().toString(), "revised", true, false)
+                .andExpect(status().isAccepted());
+        assertEquals(Outcome.ADVANCED, steps.processOwnedTickStep(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        assertCompactAnswer(fixture.first(), "one", "revised");
+        assertCompactAnswer(fixture.second(), "two", "revised");
+        assertEquals(2, gatePayload(gateId).path("worker_commands").size());
+        assertEquals("APPLIED", gatePayload(gateId).path("worker_commands").get(1).path("status").asText());
+        assertInputSources(fixture, firstDraft, secondDraft);
+    }
+
+    private void interruptAfterInputWrite(Path path, java.util.function.Predicate<byte[]> match,
+            UUID runId, boolean stop) throws Exception {
+        var interrupt = new AtomicBoolean(true);
+        doAnswer(call -> {
+            byte[] content = call.getArgument(1);
+            boolean matches = match.test(content);
+            var prepared = (WorkspacePort.PreparedAtomicWrite) call.callRealMethod();
+            return new WorkspacePort.PreparedAtomicWrite() {
+                @Override
+                public void replace() throws java.io.IOException {
+                    prepared.replace();
+                    if (!matches || !interrupt.getAndSet(false)) {
+                        return;
+                    }
+                    if (stop) {
+                        try {
+                            mockMvc.perform(post("/api/runs/{runId}/cancel", runId)
+                                            .header("Authorization", "Bearer " + token))
+                                    .andExpect(status().isAccepted());
+                        } catch (Exception failure) {
+                            throw new AssertionError(failure);
+                        }
+                    } else {
+                        throw new java.io.IOException("Simulated interruption after writing an input file");
+                    }
+                }
+
+                @Override
+                public void close() throws java.io.IOException {
+                    prepared.close();
+                }
+            };
+        }).when(workspace).prepareAtomicWrite(eq(path), any(byte[].class));
+    }
+
+    private void assertPendingInput(TwoInputFiles fixture) throws Exception {
+        assertEquals(RunStatus.QUEUED, runRepository.findById(fixture.runId()).orElseThrow().getStatus());
+        assertEquals(fixture.gateId(), gateInputFiles.pendingGateId(fixture.runId()).orElseThrow());
+        var history = gatePayload(fixture.gateId()).path("worker_commands");
+        assertEquals(1, history.size());
+        assertEquals("ACCEPTED", history.get(0).path("status").asText());
+    }
+
+    private void assertStoppedInputFiles(TwoInputFiles fixture, Identity owner, String firstStatus,
+            String secondStatus) throws Exception {
+        UUID runId = fixture.runId();
+        assertEquals(RunStatus.STOPPING, runRepository.findById(runId).orElseThrow().getStatus());
+        var stopping = queue.findOwnedRun(owner, runId).orElseThrow().fence();
+        new OwnedRunStopHandler(Runnable::run, (fence, timeout) -> true, mock(AcpProcessLifecyclePort.class),
+                stopFinalizer, Duration.ofSeconds(1)).accept(stopping);
+        assertEquals(RunStatus.CANCELLED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertTrue(gateInputFiles.pendingGateId(runId).isEmpty());
+        var history = gatePayload(fixture.gateId()).path("worker_commands");
+        assertEquals(1, history.size());
+        var command = history.get(0);
+        assertEquals("CANCELLED", command.path("status").asText());
+        var outcomes = command.path("file_outcomes");
+        assertEquals(2, outcomes.size());
+        assertEquals(firstStatus, outcomes.get(0).path("status").asText());
+        assertEquals(secondStatus, outcomes.get(1).path("status").asText());
+        assertEquals(ChecksumUtil.sha256(Files.readAllBytes(fixture.first())), outcomes.get(0).path("sha256").asText());
+        assertEquals(ChecksumUtil.sha256(Files.readAllBytes(fixture.second())), outcomes.get(1).path("sha256").asText());
+    }
+
+    private void assertAppliedCompactInput(TwoInputFiles fixture, String answerPrefix) throws Exception {
+        UUID runId = fixture.runId();
+        assertTrue(gateInputFiles.pendingGateId(runId).isEmpty());
+        assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertEquals("SUBMITTED", jdbcTemplate.queryForObject("SELECT status FROM gate_instances WHERE id = ?",
+                String.class, fixture.gateId()));
+        var history = gatePayload(fixture.gateId()).path("worker_commands");
+        assertEquals(1, history.size());
+        assertEquals("APPLIED", history.get(0).path("status").asText());
+        assertCompactAnswer(fixture.first(), "one", answerPrefix);
+        assertCompactAnswer(fixture.second(), "two", answerPrefix);
+        for (Path path : List.of(fixture.first(), fixture.second())) {
+            var version = jdbcTemplate.queryForMap("""
+                    SELECT checksum, size_bytes FROM artifact_versions WHERE run_id = ? AND path = ? AND kind = 'HUMAN_INPUT'
+                    """, runId, path.toString());
+            assertEquals(ChecksumUtil.sha256(Files.readAllBytes(path)), version.get("checksum"));
+            assertEquals(Files.size(path), ((Number) version.get("size_bytes")).longValue());
+        }
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'gate_input_submitted'
+                """, Integer.class, runId));
+    }
+
+    private void assertCompactAnswer(Path path, String name, String prefix) throws Exception {
+        JsonNode expected = objectMapper.readTree("""
+                [{"question":"Question %s","answer":"%s %s"}]
+                """.formatted(name, prefix, name));
+        assertEquals(expected, objectMapper.readTree(Files.readString(path)));
+    }
+
+    private void assertInputSources(TwoInputFiles fixture, String firstDraft, String secondDraft) throws Exception {
+        Path source = Path.of(runRepository.findById(fixture.runId()).orElseThrow().getWorkspaceRoot())
+                .resolve(".hgsdlc/nodes/prepare/attempt-1");
+        assertEquals(firstDraft, Files.readString(source.resolve(fixture.first().getFileName())));
+        assertEquals(secondDraft, Files.readString(source.resolve(fixture.second().getFileName())));
     }
 
     @Test
@@ -3168,6 +3395,12 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private TwoInputFiles prepareTwoOwnedInputFiles(boolean failFirstAcceptance) throws Exception {
+        return prepareTwoOwnedInputFiles(failFirstAcceptance, false, false);
+    }
+
+    private TwoInputFiles prepareTwoOwnedInputFiles(boolean failFirstAcceptance, boolean json,
+            boolean unchangedSecond) throws Exception {
+        String suffix = json ? ".json" : ".txt";
         flow = createPublishedFlow("owned-two-inputs", """
                 id: owned-two-inputs
                 version: "1.0"
@@ -3181,8 +3414,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     title: Prepare both answers
                     type: command
                     instruction: |
-                      printf 'draft one' > one.txt
-                      printf 'draft two' > two.txt
+                      printf '%s' > .hgsdlc/nodes/prepare/attempt-1/one.txt
+                      printf '%s' > .hgsdlc/nodes/prepare/attempt-1/two.txt
                     execution_context: []
                     produced_artifacts:
                       - {scope: run, path: one.txt, required: true}
@@ -3211,7 +3444,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []
-                """, "prepare").getCanonicalName();
+                """.formatted(twoInputContent("one", "draft", json), twoInputContent("two", "draft", json))
+                .replace("one.txt", "one" + suffix).replace("two.txt", "two" + suffix), "prepare").getCanonicalName();
         var worker = registerWorker("worker-1", "compatible", settingsRevision());
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
@@ -3226,7 +3460,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var gateId = (UUID) gate.get("id");
         long gateVersion = ((Number) gate.get("resource_version")).longValue();
         String key = UUID.randomUUID().toString();
-        Path root = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot()).resolve("main");
+        Path root = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot())
+                .resolve(".hgsdlc/nodes/input/attempt-1");
         if (failFirstAcceptance) {
             var once = new AtomicBoolean(true);
             OwnedGateInputRepository target = AopTestUtils.getUltimateTargetObject(gateInputFiles);
@@ -3248,22 +3483,43 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertEquals("draft one", Files.readString(root.resolve("one.txt")));
             assertEquals("draft two", Files.readString(root.resolve("two.txt")));
         }
-        submitTwoInputFiles(gateId, gateVersion, key, "received").andExpect(status().isAccepted());
-        return new TwoInputFiles(worker, runId, gateId, root.resolve("one.txt"), root.resolve("two.txt"));
+        submitTwoInputFiles(gateId, gateVersion, key, "received", json, unchangedSecond)
+                .andExpect(status().isAccepted());
+        return new TwoInputFiles(worker, runId, gateId, root.resolve("one" + suffix), root.resolve("two" + suffix));
     }
 
     private org.springframework.test.web.servlet.ResultActions submitTwoInputFiles(
             UUID gateId, long gateVersion, String key, String answerPrefix) throws Exception {
+        return submitTwoInputFiles(gateId, gateVersion, key, answerPrefix, false, false);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions submitTwoInputFiles(
+            UUID gateId, long gateVersion, String key, String answerPrefix, boolean json,
+            boolean unchangedSecond) throws Exception {
         var submission = objectMapper.createObjectNode().put("expected_gate_version", gateVersion);
         var files = submission.putArray("artifacts");
         for (String name : List.of("one", "two")) {
-            String answer = answerPrefix + " " + name;
-            files.addObject().put("artifact_key", name).put("path", name + ".txt").put("scope", "run")
+            String answer = twoInputContent(name, unchangedSecond && name.equals("two") ? "draft" : answerPrefix, json);
+            files.addObject().put("artifact_key", name).put("path", name + (json ? ".json" : ".txt")).put("scope", "run")
                     .put("content_base64", Base64.getEncoder().encodeToString(answer.getBytes(StandardCharsets.UTF_8)));
         }
         return mockMvc.perform(post("/api/gates/{gateId}/submit-input", gateId)
                 .header("Authorization", "Bearer " + token).header("Idempotency-Key", key)
                 .contentType("application/json").content(submission.toString()));
+    }
+
+    private String twoInputContent(String name, String prefix, boolean json) {
+        if (!json) {
+            return prefix + " " + name;
+        }
+        var form = objectMapper.createObjectNode().put("kind", "human-form");
+        var field = form.putArray("fields").addObject().put("id", name).put("label", "Question " + name);
+        if (prefix.equals("draft")) {
+            field.putNull("value");
+        } else {
+            field.put("value", prefix + " " + name);
+        }
+        return form.toString();
     }
 
     @Test
@@ -4055,7 +4311,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     private record TwoInputFiles(Identity worker, UUID runId, UUID gateId, Path first, Path second) {}
 
     private enum InputInterruption {
-        RETRY, CONFLICT, STOP, RESTART_DURING_STOP, UNSUPPORTED_SCHEMA, ACCEPT_ROLLBACK
+        RETRY, CONFLICT, STOP, RESTART_DURING_STOP, UNSUPPORTED_SCHEMA, ACCEPT_ROLLBACK,
+        COMPACT_RETRY, COMPACT_STOP, COMPACT_CONFLICT, RESET_PARTIAL_RETRY, RESET_COMPLETE_RETRY, RESET_STOP,
+        INVALID_RESET_RETRY
     }
 
     @Test

@@ -54,6 +54,11 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
         return repository.findById(key);
     }
 
+    /** Несколько настроек одним запросом; отсутствующие ключи в результат не входят. */
+    public List<SystemSetting> findSettings(List<String> keys) {
+        return keys.isEmpty() ? List.of() : repository.findAllById(keys);
+    }
+
     public Optional<Long> findExecutionRevision() {
         return findSetting(SETTINGS_REVISION_KEY).map(ExecutionSettingsRevisions::parse);
     }

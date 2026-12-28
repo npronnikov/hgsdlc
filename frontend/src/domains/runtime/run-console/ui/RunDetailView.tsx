@@ -559,7 +559,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
       case 'retry-publish': return { ...action, icon: <ArrowUpOutlined />, label: t('runConsole.retryPublish') };
       case 'failure-snapshot': return { ...action, icon: <ArrowUpOutlined />, label: run.failure_snapshot_available === null
         ? t('runConsole.failureSnapshotWorkerUnavailable')
-        : t('runConsole.failureSnapshotAction', { branch: `failure/${runId}` }) };
+        : t('runConsole.failureSnapshotAction') };
       case 'recover-run': return { ...action, label: t('runConsole.recoverRun') };
       case 'retry-node': return { ...action, icon: <ReloadOutlined />, label: t('runConsole.retryNode') };
       case 'repeat-run': return { ...action, onClick: followMenuLinkOnEnter, icon: <ReloadOutlined />,

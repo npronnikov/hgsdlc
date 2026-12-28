@@ -737,6 +737,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         var body = objectMapper.createObjectNode().put("expected_gate_version", gate.getResourceVersion())
                 .put("request_id", UUID.randomUUID().toString());
         var answers = body.putObject("answers").put("answer", "\u00a0");
+        clearInvocations(workerTransport);
 
         mockMvc.perform(post("/api/gates/{gateId}/answer-clarification", gate.getId())
                         .header("Authorization", "Bearer " + token)
@@ -752,6 +753,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(gate.getResourceVersion(), question.gate().resourceVersion());
         assertTrue(question.canAnswer());
         assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, AuditEvent.GATE_INPUT_SUBMITTED));
+        verifyNoInteractions(workerTransport);
 
         answers.put("answer", "keep");
         mockMvc.perform(post("/api/gates/{gateId}/answer-clarification", gate.getId())
@@ -759,6 +761,12 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON).content(body.toString()))
                 .andExpect(status().isOk());
         assertQueued(runRepository, runId, gate.getId());
+        verify(workerTransport).wake(runId);
+        mockMvc.perform(post("/api/gates/{gateId}/answer-clarification", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.toString()))
+                .andExpect(status().isOk());
+        verifyNoMoreInteractions(workerTransport);
         drive(runId, RunStatus.COMPLETED);
         assertEquals(List.of(1, 2), originalProbe.turns(runId));
     }

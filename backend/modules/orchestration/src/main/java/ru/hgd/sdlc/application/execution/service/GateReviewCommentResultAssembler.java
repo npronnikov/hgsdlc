@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.StoredVisualReviewContext;
 import ru.hgd.sdlc.application.execution.support.ReviewDisplayNames;
 import ru.hgd.sdlc.application.execution.result.GateReviewCommentResult;
 import ru.hgd.sdlc.application.execution.result.GateReviewReplyResult;
@@ -17,9 +19,11 @@ import java.util.UUID;
 @Component
 public class GateReviewCommentResultAssembler {
     private final ReviewDisplayNames displayNames;
+    private final JsonPayloads json;
 
-    public GateReviewCommentResultAssembler(ReviewDisplayNames displayNames) {
+    public GateReviewCommentResultAssembler(ReviewDisplayNames displayNames, JsonPayloads json) {
         this.displayNames = displayNames;
+        this.json = json;
     }
 
     public List<GateReviewCommentResult> comments(List<GateReviewCommentEntity> roots) {
@@ -50,7 +54,7 @@ public class GateReviewCommentResultAssembler {
                 root.getReplies().stream().map(reply -> reply(reply, names)).toList(),
                 root.getArtifactPath() == null ? null : new ru.hgd.sdlc.application.execution.result.RunArtifactContext(
                         root.getArtifactPath(), root.getArtifactContentSha256(), root.getProducerNodeId(),
-                        root.getProducerNodeExecutionId(), root.getProducerAttemptNo()));
+                        root.getProducerNodeExecutionId(), root.getProducerAttemptNo()), StoredVisualReviewContext.read(root, json));
     }
 
     private GateReviewReplyResult reply(GateReviewReplyEntity reply, Map<UUID, String> names) {

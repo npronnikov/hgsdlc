@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.http.auth;
 
+import lombok.RequiredArgsConstructor;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,6 +11,7 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
@@ -27,6 +29,7 @@ import java.util.List;
  * Порядок в цепочке: после ApiKeyAuthFilter, до TokenAuthFilter (opaque-сессии):
  * детекция по форме credential — две точки = JWT (сессии — UUID без точек).
  */
+@RequiredArgsConstructor
 public class JwtAuthFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(JwtAuthFilter.class);
     private static final String BEARER_PREFIX = "Bearer ";
@@ -34,11 +37,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private final JwtDecoder jwtDecoder;
     private final OidcUserResolver userResolver;
     private final JsonAuthErrorHandler errorHandler;
+    /** Слушатель событий аутентификации; null — в этой роли его нет (журнал действий не собран). */
+    private final AuthenticationEvents events;
 
     public JwtAuthFilter(JwtDecoder jwtDecoder, OidcUserResolver userResolver, JsonAuthErrorHandler errorHandler) {
-        this.jwtDecoder = jwtDecoder;
-        this.userResolver = userResolver;
-        this.errorHandler = errorHandler;
+        this(jwtDecoder, userResolver, errorHandler, null);
     }
 
     @Override
@@ -63,19 +66,27 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         // поэтому невалидный/неузнанный JWT — сразу 401 (в общем API-конверте),
         // без падения в anonymous и без ненужного lookup'а сессии.
         User user;
+        Jwt jwt;
         try {
-            user = userResolver.resolve(jwtDecoder.decode(token));
+            jwt = jwtDecoder.decode(token);
+            user = userResolver.resolve(jwt);
         } catch (JwtException e) {
-            log.debug("JWT rejected: {} ({})", e.getMessage(), e.getClass().getSimpleName());
+            // текст декодера собран из знаков предъявленного токена: в журнал приложения идёт только тип отказа,
+            // а в журнал действий — причина, которую выбирает сам журнал по исключению
+            log.warn("JWT rejected: {}", e.getClass().getSimpleName());
+            if (events != null) {
+                events.providerTokenRejected(request, HttpServletResponse.SC_UNAUTHORIZED, token, e);
+            }
             writeUnauthorized(request, response);
             return;
         } catch (AccountDisabledException e) {
-            log.debug("JWT login denied: account disabled");
+            log.warn("JWT login denied: account disabled");
             writeUnauthorized(request, response);
             return;
         }
         if (user == null) {
-            log.debug("JWT not mapped to a user (JIT disabled or no identity link)");
+            // отклонение записано распознавателем: у токена нет издателя или субъекта, либо личность не привязана
+            log.warn("JWT not mapped to a user (no issuer or subject, or no identity link)");
             writeUnauthorized(request, response);
             return;
         }
@@ -86,7 +97,22 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 new UsernamePasswordAuthenticationToken(user, token, authorities);
         authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
         SecurityContextHolder.getContext().setAuthentication(authentication);
-        filterChain.doFilter(request, response);
+        boolean firstRequestOfTheToken = false;
+        if (events != null) {
+            events.recognized(request, AuthenticationEvents.OIDC, null);
+            // токен запоминается до обработки запроса: параллельные запросы интерфейса после входа
+            // не оставляют вторую строку входа
+            firstRequestOfTheToken = events.firstRequest(jwt);
+        }
+        try {
+            filterChain.doFilter(request, response);
+        } finally {
+            // событие входа — после обработки запроса, с настоящим кодом ответа: первый запрос с токеном
+            // мог получить и 403, и 404, а не только 200
+            if (firstRequestOfTheToken) {
+                events.loggedIn(user, jwt, request, response.getStatus());
+            }
+        }
     }
 
     private void writeUnauthorized(HttpServletRequest request, HttpServletResponse response) throws IOException {

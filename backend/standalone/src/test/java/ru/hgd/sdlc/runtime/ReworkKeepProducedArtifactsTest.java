@@ -21,7 +21,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.annotation.DirtiesContext;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -37,7 +36,6 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class ReworkKeepProducedArtifactsTest extends RuntimeIntegrationTestBase {
 

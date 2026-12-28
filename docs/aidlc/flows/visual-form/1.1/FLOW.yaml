@@ -3,8 +3,8 @@ version: "1.1"
 canonical_name: visual-form@1.1
 title: Тест human-form — вопросы и ответы
 description: |
-  Минимальный тестовый флоу для проверки функционала human-form: AI генерирует questions.form.json, пользователь заполняет форму в gate UI, заполненный файл сохраняется с выбранными ответами.
-  
+  Минимальный тестовый флоу для проверки функционала human-form: AI генерирует questions.form.json, пользователь заполняет форму в gate UI, результат сохраняется в артефакте Human Input как массив вопросов и ответов.
+
 start_node_id: ai-generate-questions
 failure_node_id: terminal-complete
 fail_on_missing_declared_output: true
@@ -27,14 +27,14 @@ nodes:
       </#if>
 
       Прочитай запрос пользователя.
-      Строго следуй подключённому скиллу: сформулируй уточняющие вопросы
-      и сохрани их в файл questions.form.json в рабочей директории.
-      
+      Строго следуй подключённому скиллу: сформулируй уточняющие вопросы.
 
       <#if humanFillForm.rework_instruction?has_content>
       Важно: при выполнении инструкции учти следующее: ${humanFillForm.rework_instruction}
       </#if>
       </#if>
+      Сохрани вопросы в файл questions.form.json по пути run-scope артефакта текущей
+      попытки, указанному runtime в списке выходных файлов.
     skill_refs:
       - generate-visual-form@1.0
     produced_artifacts:
@@ -58,7 +58,7 @@ nodes:
         modifiable: true
     instruction: |
       Заполни форму с уточняющими вопросами и нажми Submit.
-      
+
     allowed_roles:
       - PRODUCT_OWNER
     produced_artifacts:

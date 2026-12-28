@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpModelCatalogProbe;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -71,7 +72,8 @@ public final class AcpAgentModelProbe implements AcpModelCatalogProbe {
                 if (workspaceBootstrap != null) {
                     workspaceBootstrap.materializeAgentSettingsJson(codingAgent, workspace);
                 }
-                started = launcher.start(codingAgent, workspace, slot, remaining(deadline));
+                var environment = launcher.modelProbeEnvironment(TextUtil.normalize(codingAgent), workspace);
+                started = launcher.startTransient(codingAgent, workspace, slot, environment, remaining(deadline));
                 AcpClientSideConnection.SessionResult session = started.connection()
                         .newSession(workspace, remaining(deadline));
                 List<AcpClientSideConnection.ModelInfo> models = session.models() == null

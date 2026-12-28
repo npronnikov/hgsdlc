@@ -161,6 +161,17 @@ public class OwnedGateAdmission implements GateCommandUseCase {
                 locked -> new OperationGateway.Response<>(200, save.apply(locked))).body();
     }
 
+    <P, T> T acceptPreparedDiscussionMessage(UUID gateId, String operation, UUID requestId, User user,
+            Object command, Class<T> responseType, Runnable requireAccess, java.util.function.Supplier<P> prepare,
+            java.util.function.Consumer<P> lockPrerequisite, Function<LockedGate, T> save) {
+        String scope = "owned_gate_" + operation + ":" + gateId + ":" + user.getId();
+        var request = gateRequest(requestId.toString(), scope, gateId, "message", command, responseType);
+        return gateway.commandPrepared(request, requireAccess, prepare, prepared -> {
+            lockPrerequisite.accept(prepared);
+            return lockGate(gateId);
+        }, (locked, prepared) -> new OperationGateway.Response<>(200, save.apply(locked))).body();
+    }
+
     OperationGateway.Response<ReviewVoteSnapshot> acceptReviewVote(UUID gateId, SubmitGateReviewDecisionCommand command,
             User voter, Runnable requireAccess, Function<LockedGate, OperationGateway.Response<ReviewVoteSnapshot>> vote) {
         String scope = "owned_gate_vote:" + gateId + ":" + voter.getId();
@@ -424,14 +435,8 @@ public class OwnedGateAdmission implements GateCommandUseCase {
             var match = matchArtifact(allowed, artifact.request());
             String workspacePath = match.path("workspace_path").asText();
             Path relative = Path.of(workspacePath);
-            String targetScope = match.path("target_scope").asText("run");
-            String alias = match.path("repository_alias").asText(null);
-            boolean validTarget = switch (targetScope) {
-                case "run" -> alias == null && relative.startsWith(".hgsdlc");
-                case "project" -> alias != null && relative.startsWith(alias);
-                default -> false;
-            };
-            if (relative.isAbsolute() || !relative.normalize().equals(relative) || !validTarget
+            if (relative.isAbsolute() || !relative.normalize().equals(relative)
+                    || !"run".equals(match.path("scope").asText()) || !relative.startsWith(".hgsdlc/nodes")
                     || relative.getNameCount() <= 1 || !paths.add(workspacePath)) {
                 throw new ConflictException("The Gate has an invalid or repeated input file path");
             }
@@ -440,7 +445,7 @@ public class OwnedGateAdmission implements GateCommandUseCase {
             }
             int fileNo = result.size();
             var ref = new FileRef(fileNo, match.path("artifact_key").asText(), match.path("scope").asText(),
-                    match.path("path").asText(), workspacePath, targetScope, alias,
+                    match.path("path").asText(), workspacePath,
                     match.path("expected_previous_sha").asText(null), ChecksumUtil.sha256(artifact.bytes()));
             result.add(new BoundFile(ref, new AcceptedFile(fileNo, relative.getFileName().toString(), artifact.bytes())));
         }

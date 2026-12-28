@@ -35,6 +35,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -84,7 +85,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> POSTGRES = TestPostgres.migratedDatabase();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -163,6 +164,7 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
             } finally {
                 release.countDown();
             }
+            mvc.getAsyncResult(30_000L);
             mockMvc.perform(asyncDispatch(mvc)).andExpect(status().isOk());
             verify(acp).askStreaming(eq(conversation.toString()), anyString(), eq("selected-model"), any());
             assertThat(mvc.getResponse().getContentAsString()).contains("\"type\":\"done\"");

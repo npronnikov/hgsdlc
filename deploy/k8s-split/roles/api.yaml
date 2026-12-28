@@ -69,13 +69,87 @@ spec:
                 secretKeyRef:
                   name: split-postgres
                   key: password
+            # База журнала действий — своё подключение; без адреса — та же база (схема audit).
+            # Необязательные переменные: адрес — ключ audit-db-url в configMap split-runtime, учётные данные —
+            # ключи username и password в секрете hgsdlc-audit-postgres; задаются, когда журнал выносят в отдельную базу
+            - name: USER_AUDIT_DB_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: split-runtime
+                  key: audit-db-url
+                  optional: true
+            - name: USER_AUDIT_DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-audit-postgres
+                  key: username
+                  optional: true
+            - name: USER_AUDIT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-audit-postgres
+                  key: password
+                  optional: true
+            # Роль очистки журнала: удаляет строки очистка, роль приложения их не удаляет. Необязательные
+            # переменные: адрес — ключ audit-db-maintenance-url в configMap split-runtime, учётные данные —
+            # ключи maintenance-username и maintenance-password в секрете hgsdlc-audit-postgres; без них
+            # удаление идёт ролью приложения, и база ему отказывает
+            - name: USER_AUDIT_DB_MAINTENANCE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: split-runtime
+                  key: audit-db-maintenance-url
+                  optional: true
+            - name: USER_AUDIT_DB_MAINTENANCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-audit-postgres
+                  key: maintenance-username
+                  optional: true
+            - name: USER_AUDIT_DB_MAINTENANCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-audit-postgres
+                  key: maintenance-password
+                  optional: true
             - name: HGSDLC_SECRET_STORE_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
                   name: split-secret-store
                   key: encryption-key
+            # Необязательный ключ audit-trusted-proxies configMap split-runtime — адреса или CIDR
+            # обратных прокси (ingress-контроллера), чьему X-Forwarded-For доверяет журнал действий;
+            # без него в журнал идёт адрес самого прокси. Диапазон зависит от кластера, поэтому
+            # умолчания в манифесте нет
+            - name: USER_AUDIT_TRUSTED_PROXIES
+              valueFrom:
+                configMapKeyRef:
+                  name: split-runtime
+                  key: audit-trusted-proxies
+                  optional: true
+            # Журнал действий, профиль prod: необязательные ключи configMap split-runtime — явные
+            # разрешения политики. audit-purge-without-archive=true — удалять истёкшие строки без
+            # архивной копии (без него с prod строки остаются, а очистка пишет предупреждение);
+            # audit-allow-empty-mandatory-categories=true — принять пустой список обязательных
+            # категорий (без него экземпляр с таким списком не стартует)
+            - name: USER_AUDIT_PURGE_WITHOUT_ARCHIVE
+              valueFrom:
+                configMapKeyRef:
+                  name: split-runtime
+                  key: audit-purge-without-archive
+                  optional: true
+            - name: USER_AUDIT_ALLOW_EMPTY_MANDATORY_CATEGORIES
+              valueFrom:
+                configMapKeyRef:
+                  name: split-runtime
+                  key: audit-allow-empty-mandatory-categories
+                  optional: true
             - name: LOGGING_FILE_NAME
               value: /tmp/hgsdlc-app.log
+            # Журнал действий: каталог состояния доставки — метка потерянных событий после сбоя.
+            # Лежит на отдельном emptyDir, который живёт, пока жив Pod, и переживает перезапуск контейнера.
+            - name: USER_AUDIT_STATE_DIR
+              value: /var/lib/hgsdlc/user-activity-state
           startupProbe:
             httpGet:
               path: /actuator/health/liveness
@@ -95,6 +169,10 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: user-activity-state
+              mountPath: /var/lib/hgsdlc/user-activity-state
       volumes:
         - name: tmp
+          emptyDir: {}
+        - name: user-activity-state
           emptyDir: {}

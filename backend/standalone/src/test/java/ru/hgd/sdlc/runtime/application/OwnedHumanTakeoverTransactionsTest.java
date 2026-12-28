@@ -33,7 +33,6 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.PreparedCheckpoint;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.application.execution.HumanTakeoverTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -65,7 +64,6 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
 class OwnedHumanTakeoverTransactionsTest extends RuntimeIntegrationTestBase {
     @Autowired private RunWorkerQueueRepository queue;

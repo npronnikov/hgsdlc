@@ -7,6 +7,7 @@ import {
   RequireRunConsole,
   RequireRunList,
   RequireBenchmark,
+  LandingRedirect,
 } from '@shared/index';
 import { AppShell } from '@app/shell';
 import { FirstRunSetupEntry } from '@domains/platform/first-run';
@@ -50,6 +51,8 @@ const UsersPage = lazyWithRetry(() => import('@domains/project').then((m) => ({ 
 const AnalyticsPage = lazyWithRetry(() => import('@domains/analytics').then((m) => ({ default: m.AnalyticsPage })));
 const FirstRunSetupPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.FirstRunSetupPage })));
 const SettingsPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.SettingsPage })));
+// Журнал действий — только администратору и аудитору
+const UserActivityPage = lazyWithRetry(() => import('@domains/activity').then((m) => ({ default: m.UserActivityPage })));
 const BenchmarkRegistryPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.RegistryPage })));
 const BenchmarkWizardPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.WizardPage })));
 const BenchmarkDefinitionPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.BenchmarkDefinitionPage })));
@@ -78,9 +81,10 @@ export function AppRoutes(): JSX.Element {
           </RequireAuth>
         }
       >
-        <Route index element={<Navigate to="/overview" replace />} />
+        <Route index element={<LandingRedirect />} />
         <Route path="overview" element={<FirstRunSetupEntry><OverviewPage /></FirstRunSetupEntry>} />
         <Route path="first-run-setup" element={<FirstRunSetupPage />} />
+        <Route path="user-activity" element={<RequirePermission permission="user_activity_view"><UserActivityPage /></RequirePermission>} />
         <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="projects/:projectId/rules" element={<LegacyProjectRulesRedirect />} />
@@ -286,7 +290,7 @@ export function AppRoutes(): JSX.Element {
         />
         <Route path="publication-queue" element={<Navigate to="/requests" replace />} />
       </Route>
-      <Route path="*" element={<Navigate to="/overview" replace />} />
+      <Route path="*" element={<LandingRedirect />} />
     </Routes>
   );
 }

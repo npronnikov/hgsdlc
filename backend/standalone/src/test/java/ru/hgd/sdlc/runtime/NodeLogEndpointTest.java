@@ -19,7 +19,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
@@ -37,7 +36,6 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @Import(RuntimeIntegrationTestConfig.class)
-@DirtiesContext
 class NodeLogEndpointTest extends RuntimeIntegrationTestBase {
     @Autowired
     private ExecutionNodeExecutionRepository nodeExecutionRepository;

@@ -49,15 +49,6 @@ class AcpCompletionProtocolTest {
     }
 
     @Test
-    void openCodeNegotiatesChildUpdatesAndWaitsForNestedChildCallbacks() throws Exception {
-        try (var connection = connect("opencode", "opencode")) {
-            var result = connection.prompt("root", "start", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(4));
-            assertEquals("initialfinalized", result.text());
-            assertEquals("child result", Files.readString(workspace.resolve("b.txt")));
-        }
-    }
-
-    @Test
     void historicalIdleOnLoadDoesNotProveThatRestoredChildrenStopped() throws Exception {
         try (var connection = connect("codex", "codex-replay")) {
             connection.loadSession(workspace, "root", Duration.ofSeconds(3));
@@ -125,8 +116,8 @@ class AcpCompletionProtocolTest {
     }
 
     @Test
-    void unsupportedOpenCodeFailsBeforeModelWorkButAskKeepsItsPolicy() throws Exception {
-        try (var connection = connect("opencode", "qwen")) {
+    void incompatibleClaudeBridgeFailsBeforeModelWorkButAskKeepsItsPolicy() throws Exception {
+        try (var connection = connect("claude", "codex")) {
             var error = assertThrows(AcpRuntimeException.class,
                     () -> connection.prompt("root", "start", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(3)));
             assertEquals("ACP_COMPLETION_UNSUPPORTED", error.getErrorCode());

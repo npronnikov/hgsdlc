@@ -71,7 +71,7 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
     void launchFailureDeletesWorkspaceWithoutClaimingProcessOwnership() throws Exception {
         SettingsService settings = settings();
         AcpProcessLauncher launcher = mock(AcpProcessLauncher.class);
-        when(launcher.start(any(), any(), any(), any(Duration.class)))
+        when(launcher.startTransient(any(), any(), any(), any(), any(Duration.class)))
                 .thenThrow(new AcpRuntimeException("ACP_PROCESS_START_FAILED", "fixture launch failure"));
         AcpProcessManager manager = mock(AcpProcessManager.class);
         SkillMaterializerPort skills = mock(SkillMaterializerPort.class);
@@ -92,7 +92,7 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
         AcpClientSideConnection connection = mock(AcpClientSideConnection.class);
         Process process = mock(Process.class);
         AcpProcessLauncher launcher = mock(AcpProcessLauncher.class);
-        when(launcher.start(any(), any(), any(), any(Duration.class)))
+        when(launcher.startTransient(any(), any(), any(), any(), any(Duration.class)))
                 .thenReturn(new AcpProcessLauncher.StartedAcpProcess("fixture", process, connection));
         when(connection.newSession(any(), any()))
                 .thenThrow(new AcpRuntimeException("ACP_REQUEST_FAILED", "fixture session failure"));

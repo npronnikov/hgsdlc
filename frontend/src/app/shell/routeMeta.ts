@@ -25,6 +25,7 @@ export const routeMeta: Record<string, RouteMetaEntry> = {
   '/schedule': { title: 'route.schedule', menuKey: '/schedule' },
   '/run-console': { title: 'route.runConsoleBreadcrumb', menuKey: '/run-console' },
   '/settings': { title: 'route.settings', menuKey: '/settings' },
+  '/user-activity': { title: 'route.userActivity', menuKey: '/user-activity' },
   '/gates-inbox': { title: 'route.gatesInbox', menuKey: '/run-console' },
   '/human-gate': { title: 'route.humanGate', menuKey: '/run-console' },
   '/gate-input': { title: 'route.gateInput', menuKey: '/run-console' },

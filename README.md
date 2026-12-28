@@ -19,7 +19,7 @@ Human Guided SDLC (HG SDLC) управляет выполнением задач
 - [Раздельный стенд](docs/user-guide/getting-started/docker-installation.md#раздельный-запуск-двух-api-и-двух-worker) с двумя API и двумя воркерами в Docker Compose или [Kubernetes](deploy/k8s/README.md).
 
 > [!IMPORTANT]
-> Текущий backend Docker image устанавливает только Qwen CLI. Claude, GigaCode, Codex и OpenCode поддерживаются runtime при локальной установке соответствующего CLI/ACP adapter, но готовых контейнерных образов для них в репозитории нет.
+> Текущий backend Docker image устанавливает только Qwen CLI. Claude, GigaCode и Codex поддерживаются runtime при локальной установке соответствующего CLI/ACP adapter, но готовых контейнерных образов для них в репозитории нет.
 
 После установки войдите как администратор и пройдите [первичную настройку](docs/user-guide/getting-started/first-run.md). Затем [выполните первый Flow](docs/user-guide/tutorials/run-sample-flow.md).
 
@@ -31,7 +31,6 @@ Human Guided SDLC (HG SDLC) управляет выполнением задач
 | Claude | `claude` | Да | Нет |
 | GigaCode | `gigacode` | Да | Нет |
 | Codex | `codex` | Да | Нет |
-| OpenCode | `opencode` | Да | Нет |
 
 Flow, Skills, Subagents и ветка тестового каталога должны соответствовать выбранному Runtime ID.
 
@@ -48,6 +47,7 @@ Flow, Skills, Subagents и ветка тестового каталога дол
 - [Полное руководство пользователя](docs/user-guide/README.md)
 - [Установка и первый запуск](docs/user-guide/getting-started/README.md)
 - [Учебные сценарии](docs/user-guide/tutorials/README.md)
+- [Discovery Workflow и визуальное ревью HTML](docs/user-guide/tutorials/product-design-review.md)
 - [Бенчмарки: сравнение Flow на завершённых Run](docs/user-guide/benchmarks/benchmark-runs.md)
 - [Создание Flow, Skill и Subagent](docs/user-guide/flow-authoring/README.md)
 - [Пользователи, команды и области видимости](docs/user-guide/team-setup/README.md)

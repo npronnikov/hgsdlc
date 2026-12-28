@@ -4,8 +4,7 @@ public enum SubagentProvider {
     QWEN,
     GIGACODE,
     CLAUDE,
-    CODEX,
-    OPENCODE;
+    CODEX;
 
     public static SubagentProvider from(String value) {
         if (value == null) {

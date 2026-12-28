@@ -29,6 +29,7 @@ import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.serverstate.port.out.LocalWorkerObservability;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -49,7 +50,7 @@ import static org.mockito.Mockito.doAnswer;
 @DirtiesContext
 class ApiRoleHttpTest {
     @Container
-    static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> DATABASE = TestPostgres.migratedDatabase();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {

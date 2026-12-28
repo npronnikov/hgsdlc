@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useInlineCodeThreadNavigation } from '@domains/runtime/code';
 import type { GateReviewComment } from '../model/commentTypes';
 import type { UseGateReviewCommentsResult } from '../hooks/useGateReviewComments';
-import { GateReviewAvatar, GateReviewIcon } from './GateReviewPrimitives';
+import { GateReviewAvatar, GateReviewDeleteButton, GateReviewIcon } from './GateReviewPrimitives';
 
 export function GateInlineReviewThread({ comment, controller, outdated = false, originalContext }: {
   comment: GateReviewComment;
@@ -18,7 +18,7 @@ export function GateInlineReviewThread({ comment, controller, outdated = false, 
   const [expanded, setExpanded] = useState(true);
   const id = `gate-inline-thread-${comment.id}`;
   const messages = [comment, ...(comment.replies ?? [])];
-  const lines = <>{comment.context_type === 'RUN_ARTIFACT' ? comment.artifact_context?.workspace_path : comment.diff_side} · {comment.range?.start_line}–{comment.range?.end_line}</>;
+  const lines = comment.context_type === 'VISUAL' ? <>{comment.visual_context?.element_id ?? comment.visual_context?.element_path ?? t('designReview.entireImage')} · {comment.visual_context?.viewport.width} × {comment.visual_context?.viewport.height}</> : <>{comment.context_type === 'RUN_ARTIFACT' ? comment.artifact_context?.workspace_path : comment.diff_side} · {comment.range?.start_line}–{comment.range?.end_line}</>;
   const jumpLabel = t('gate.review.comments.jumpToCode', {
     side: comment.context_type === 'RUN_ARTIFACT' ? comment.artifact_context?.workspace_path : comment.diff_side, start: comment.range?.start_line, end: comment.range?.end_line,
   });
@@ -46,7 +46,7 @@ export function GateInlineReviewThread({ comment, controller, outdated = false, 
           <Typography.Text strong>{message.author_display_name?.trim() || message.author_username}</Typography.Text>
           <Tag>{message.author_role}</Tag><span className="gate-inline-comment-kind" title={new Date(message.created_at).toLocaleString()}>
             {t(`gate.review.comments.${index ? 'replyKind' : 'commentKind'}`)}
-          </span></header>
+          </span><GateReviewDeleteButton message={message} controller={controller} /></header>
         <Typography.Paragraph className="gate-discussion-body">{message.body}</Typography.Paragraph>
       </article>)}
       {controller?.replyErrors[comment.id] && <Alert type="error" message={controller.replyErrors[comment.id]?.message} />}

@@ -9,10 +9,11 @@ import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
+import ru.hgd.sdlc.application.execution.support.VisualGateProofInvalidation;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional(RuntimeRole.class)
-@Import({RunCodeViewService.class, RunCodeEditService.class,
+@Import({RunCodeViewService.class, RunCodeEditService.class, VisualGateProofInvalidation.class,
         NodeLogService.class, RunArtifactContentService.class, RunPrStateService.class,
         RunUserFileService.class, WorkerGateReviewConfiguration.class})
 public class WorkerRunWorkspaceConfiguration {

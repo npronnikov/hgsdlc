@@ -1,0 +1,15 @@
+entity_type: skill
+id: design-system-authoring
+version: "1.0"
+canonical_name: design-system-authoring@1.0
+display_name: Создание и развитие дизайн-системы
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+name: design-system-authoring
+description: Создание и развитие дизайн-системы
+skill_kind: analysis
+source_path: "skills/design-system-authoring/1.0"
+checksum: "b7fbda36101c0995152dff7b9118b8240d9192994d27268ad587875cef0b641b"

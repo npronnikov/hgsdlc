@@ -38,6 +38,7 @@ import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.io.IOException;
 import java.net.URI;
@@ -77,7 +78,7 @@ class ApiCatalogClusterPostgresTest extends RuntimeIntegrationTestBase {
     private static final String REPAIR = "/api/settings/catalog/repair";
 
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> POSTGRES = TestPostgres.migratedDatabase();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {

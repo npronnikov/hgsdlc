@@ -41,4 +41,6 @@ public class GateReviewReplyEntity {
     @Column(name = "client_request_id", nullable = false, updatable = false)
     private UUID clientRequestId;
 
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
 }

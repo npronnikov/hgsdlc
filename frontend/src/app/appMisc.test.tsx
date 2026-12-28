@@ -81,6 +81,7 @@ vi.mock('@domains/project', () => ({
   UsersPage: page('Users page'),
 }));
 vi.mock('@domains/platform', () => ({ SettingsPage: page('Settings page') }));
+vi.mock('@domains/activity', () => ({ UserActivityPage: page('User activity page') }));
 
 // Импорт после vi.mock — иначе routes.tsx подтянет настоящие страницы.
 const { AppRoutes } = await import('./routes');
@@ -89,7 +90,8 @@ const operatorPermissions = { catalog_view: true, catalog_edit: true, publicatio
 const memberPermissions = { catalog_view: true, catalog_edit: false, run_console: true, run_list: true, product_launch: false, benchmark: false, project_settings_edit: true, flow_debug: false };
 // Captured server response fixtures, never the production frontend policy.
 const serverPermissions: Record<string, AuthUser['permissions']> = {
-  ADMIN: { ...operatorPermissions, users_manage: true },
+  ADMIN: { ...operatorPermissions, users_manage: true, user_activity_view: true },
+  AUDITOR: { user_activity_view: true },
   FLOW_CONFIGURATOR: { ...operatorPermissions, users_manage: false },
   PRODUCT_OWNER: { catalog_view: true, catalog_edit: false, product_launch: true, run_list: true, run_console: false, project_settings_edit: false },
   TEAM_MEMBER: memberPermissions, DEV: memberPermissions, QA: memberPermissions, SA: memberPermissions,
@@ -311,6 +313,22 @@ describe('Catalog access RBAC (v2 guards)', () => {
       expect(container.querySelector('.ant-spin')).toBeInTheDocument();
       expect(screen.queryByText('Skill detail page')).not.toBeInTheDocument();
       expect(screen.queryByText('Login page')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('user activity journal route', () => {
+    it('is closed to a regular user', () => {
+      expectAccessDenied(renderAt('/user-activity').container);
+    });
+
+    it('opens for the auditor, who lands on the journal, and for the administrator', async () => {
+      setUser(['AUDITOR']);
+      const auditor = renderAt('/');
+      expect(await screen.findByText('User activity page')).toBeInTheDocument();
+      auditor.unmount();
+      setUser(['ADMIN']);
+      renderAt('/user-activity');
+      expect(await screen.findByText('User activity page')).toBeInTheDocument();
     });
   });
 

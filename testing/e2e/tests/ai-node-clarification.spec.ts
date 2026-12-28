@@ -19,7 +19,9 @@ interface Clarification {
   turn_no: number;
   can_answer: boolean;
   answered_by: string | null;
-  form: { fields: Array<{ id: string; value: string | null }> };
+  form: { fields: Array<{ id: string; type?: string; options?: string[]; value: string | null }> };
+  original_form: Clarification['form'];
+  filled_form: Clarification['form'] | null;
 }
 
 async function openFromInbox(page: Page, gateId: string): Promise<void> {
@@ -74,12 +76,15 @@ test('two AI clarifications continue the same attempt and route once', async ({ 
 
   const firstGate = await world.waitForGate('ai_clarification');
   const first = await getClarification(firstGate);
+  const firstOptions = ['Create a new request', 'Reject the duplicate'];
   expect(first).toMatchObject({
     gate_kind: 'ai_clarification', node_id: 'implement', assignee_role: 'PRODUCT_OWNER',
     turn_no: 1, can_answer: true,
+    form: { fields: [{ id: 'duplicate_request', type: 'radio', options: firstOptions, value: null }] },
   });
   await openFromInbox(page, firstGate);
-  await page.getByTestId('human-input-input-duplicate_request').fill('Return existing request');
+  await page.getByTestId('human-input-custom-duplicate_request').click();
+  await page.getByTestId('human-input-custom-value-duplicate_request').fill('Return existing request');
   await page.getByTestId('ai-clarification-answer').click();
 
   const secondGate = await world.waitForGate((gate) =>
@@ -113,6 +118,11 @@ test('two AI clarifications continue the same attempt and route once', async ({ 
       can_answer: false, answered_by: 'admin', form: { fields: [{ id: field, value: answer }] },
     });
   }
+  const answeredFirst = await getClarification(firstGate);
+  expect(answeredFirst.original_form).toEqual(first.original_form);
+  expect(answeredFirst.filled_form).toMatchObject({
+    fields: [{ id: 'duplicate_request', options: firstOptions, value: 'Return existing request' }],
+  });
 
   await test.step('Scroll the node clarification history in a short viewport', async () => {
     await page.setViewportSize({ width: 1280, height: 600 });
@@ -120,6 +130,8 @@ test('two AI clarifications continue the same attempt and route once', async ({ 
     await page.locator('.react-flow__node[data-id="implement"]').click();
     await page.getByRole('tab', { name: 'Clarifications', exact: true }).click();
     const history = page.getByRole('tabpanel', { name: 'Clarifications' });
+    await history.getByRole('tab', { name: /\bClarification 1\b/ }).click();
+    await expect(history.getByText('Return existing request', { exact: true })).toBeVisible();
     await history.getByRole('tab', { name: /\bClarification 2\b/ }).click();
     await expect(history.getByText('Owner only', { exact: true })).toBeVisible();
     await expect.poll(() => history.evaluate((panel) => panel.scrollHeight - panel.clientHeight)).toBeGreaterThan(0);

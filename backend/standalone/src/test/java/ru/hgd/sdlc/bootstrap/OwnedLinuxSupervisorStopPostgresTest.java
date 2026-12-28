@@ -176,7 +176,7 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
         var identity = resources.processes().identity();
         var tickets = new LaunchTicketStore(resources.lease().launchDirectory(), VOLUME_ID,
                 identity.workerId(), objectMapper);
-        var started = acp.start("qwen", workspace, contextId, Duration.ofSeconds(5));
+        var started = acp.startTransient("qwen", workspace, contextId, Map.of(), Duration.ofSeconds(5));
         long payload;
         try {
             var session = started.connection().newSession(workspace, Duration.ofSeconds(5));
@@ -222,7 +222,7 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
 
                 try (var executor = Executors.newSingleThreadExecutor()) {
                     try {
-                        var agent = acp.start("qwen", workspaceA, runA, Duration.ofSeconds(5));
+                        var agent = acp.startTransient("qwen", workspaceA, runA, Map.of(), Duration.ofSeconds(5));
                         assertThat(agent.connection().newSession(workspaceA, Duration.ofSeconds(5)).sessionId())
                                 .isEqualTo("fixture-session");
                         Path gitPid = probeA.resolve("git.pid");

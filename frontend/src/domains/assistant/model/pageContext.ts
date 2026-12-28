@@ -28,6 +28,7 @@ export enum AssistantScreen {
   DeltaSummary = 'DELTA_SUMMARY',
   Settings = 'SETTINGS',
   Users = 'USERS',
+  UserActivity = 'USER_ACTIVITY',
   Unknown = 'UNKNOWN',
 }
 
@@ -132,6 +133,7 @@ export const ROUTE_SCREEN_MAP: Record<string, AssistantScreen> = {
   '/artifacts': AssistantScreen.Artifacts,
   '/delta-summary': AssistantScreen.DeltaSummary,
   '/users': AssistantScreen.Users,
+  '/user-activity': AssistantScreen.UserActivity,
   '/flow-debug': AssistantScreen.FlowDebug,
 };
 

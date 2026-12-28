@@ -78,7 +78,9 @@ public class StandaloneTestEnvironment implements ApplicationContextInitializer<
             var workspace = Files.createTempDirectory("hgsdlc-test-");
             var role = ApplicationRole.read(context.getEnvironment());
             var database = new DriverManagerDataSource("jdbc:h2:mem:" + workspace.getFileName()
-                    + ";DB_CLOSE_DELAY=-1;MODE=PostgreSQL", "sa", "");
+                    // LOCK_TIMEOUT — ожидание блокировки строки (у H2 по умолчанию 2 с): запись в журнал действий ждёт
+                    // голову цепочки, которую до коммита держит транзакция другой нити
+                    + ";DB_CLOSE_DELAY=-1;MODE=PostgreSQL;LOCK_TIMEOUT=10000", "sa", "");
             var lease = new AtomicReference<WorkerWorkspaceLease>();
             var beans = context.getDefaultListableBeanFactory();
             beans.addBeanPostProcessor(new BeanPostProcessor() {

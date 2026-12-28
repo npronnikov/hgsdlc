@@ -21,6 +21,7 @@ export const SETTINGS_SECTIONS = [
   { key: 'mcp', titleKey: 'settingsPage.sectionMcp', descKey: 'settingsPage.sectionMcpDesc' },
   { key: 'api-keys', titleKey: 'settingsPage.sectionApiKeys', descKey: 'settingsPage.sectionApiKeysDesc' },
   { key: 'cleanup-metrics', titleKey: 'settingsPage.sectionServerSettings', descKey: 'settingsPage.sectionServerSettingsDesc' },
+  { key: 'user-activity', titleKey: 'settingsPage.sectionUserActivity', descKey: 'settingsPage.sectionUserActivityDesc' },
   { key: 'background-jobs', titleKey: 'settingsPage.sectionBackgroundJobs', descKey: 'settingsPage.sectionBackgroundJobsDesc' },
   { key: 'workers', titleKey: 'settingsPage.sectionWorkers', descKey: 'settingsPage.sectionWorkersDesc' },
 ] as const;
@@ -30,7 +31,6 @@ export function defaultAgentLaunchCommand(agent: string | null | undefined): str
   if (n === 'claude') return 'npx -y @agentclientprotocol/claude-agent-acp';
   if (n === 'gigacode') return 'gigacode --acp';
   if (n === 'codex') return 'npx -y @agentclientprotocol/codex-acp';
-  if (n === 'opencode') return 'opencode acp';
   return 'qwen --acp';
 }
 
@@ -63,8 +63,14 @@ export function defaultAgentSettingsJsonTemplate(agent: string | null | undefine
   const n = String(agent || '').trim().toLowerCase();
   if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';
   if (n === 'gigacode') return '{\n  "agent": "gigacode",\n  "approval_mode": "auto-edit",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
-  if (n === 'codex') return '{\n  "env": {\n    "OPENAI_API_KEY": "${OPENAI_API_KEY}",\n    "CODEX_MODEL": "o4-mini"\n  }\n}\n';
-  if (n === 'opencode') return '{\n  "$schema": "https://opencode.ai/config.json",\n  "permission": {\n    "edit": "allow",\n    "bash": "allow",\n    "skill": {\n      "*": "allow"\n    }\n  }\n}\n';
+  if (n === 'codex') {
+    return JSON.stringify({
+      model: 'o4-mini',
+      approval_policy: 'never',
+      sandbox_mode: 'workspace-write',
+      project_doc_fallback_filenames: ['CODEX.md'],
+    }, null, 2);
+  }
   return '{\n  "agent": "qwen",\n  "approval_mode": "yolo",\n  "channel": "CI",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
 }
 

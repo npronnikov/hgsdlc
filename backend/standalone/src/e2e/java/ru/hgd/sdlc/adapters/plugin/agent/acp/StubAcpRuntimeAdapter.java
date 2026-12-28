@@ -95,12 +95,18 @@ public class StubAcpRuntimeAdapter implements AcpRuntimePort {
                     if (!prompt.contains(relativeSummaryPath.toString()) || !prompt.contains("\"form\": {")) {
                         throw new IllegalStateException("Prompt is missing the embedded clarification example");
                     }
-                    writeQuestion(summaryPath, nodeId, attempt, "duplicate_request", "What should happen on a duplicate request?");
+                    writeQuestion(summaryPath, nodeId, attempt, """
+                            {"id":"duplicate_request","type":"radio","label":"What should happen on a duplicate request?",
+                             "required":true,"options":["Create a new request","Reject the duplicate"],"value":null}
+                            """);
                 }
                 case 2 -> {
                     requireResume(request, sessionId, "Return existing request");
                     firstClarificationAnswers.put(executionId, turn.reply());
-                    writeQuestion(summaryPath, nodeId, attempt, "notification", "Who should receive the notification?");
+                    writeQuestion(summaryPath, nodeId, attempt, """
+                            {"id":"notification","type":"text","label":"Who should receive the notification?",
+                             "required":true,"value":null}
+                            """);
                 }
                 case 3 -> {
                     requireResume(request, sessionId, "Owner only");
@@ -127,14 +133,14 @@ public class StubAcpRuntimeAdapter implements AcpRuntimePort {
         }
     }
 
-    private static void writeQuestion(Path summaryPath, String nodeId, int attempt, String field, String label) throws IOException {
+    private static void writeQuestion(Path summaryPath, String nodeId, int attempt, String fieldJson) throws IOException {
         Files.writeString(summaryPath, """
                 {"step_id":"%s","attempt":%d,"status":"needs_input","actions":[],"clarification":{
                   "form":{"kind":"human-form","version":"1","title":"Implementation question","fields":[
-                    {"id":"%s","type":"text","label":"%s","required":true,"value":null}
+                    %s
                   ]}
                 }}
-                """.formatted(nodeId, attempt, field, label));
+                """.formatted(nodeId, attempt, fieldJson.strip()));
     }
 
     @Override

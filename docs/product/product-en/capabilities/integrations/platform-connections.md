@@ -25,7 +25,7 @@ SCM and MCP use the shared encrypted integration secret store. When an MCP secre
 
 ## Agent runtime environment
 
-Qwen, Claude, GigaCode, Codex, and OpenCode are supported. The selected agent's CLI/ACP adapter must be installed and authenticated separately. The application itself can start without GigaCode; the agent is required for AI workflows that use it.
+Qwen, Claude, GigaCode, and Codex are supported. The selected agent's CLI/ACP adapter must be installed and authenticated separately. The application itself can start without GigaCode; the agent is required for AI workflows that use it.
 
 A platform operator configures the agent launch command, ACP process limits, timeouts, and the default model. At launch, the system retrieves the model catalog, runs preflight checks, and records both the requested model and the model actually selected.
 

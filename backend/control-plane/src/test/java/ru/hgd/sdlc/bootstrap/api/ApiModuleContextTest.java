@@ -157,6 +157,7 @@ class ApiModuleContextTest {
                     .containsExactlyInAnyOrder(SchedulerJobName.RUN_SCHEDULE_DISPATCH,
                             SchedulerJobName.CATALOG_PR_QUEUE, SchedulerJobName.ASSISTANT_CHAT_EXPIRY,
                             SchedulerJobName.SYSTEM_DATA_PRUNE, SchedulerJobName.BENCHMARK_REPORT,
+                            SchedulerJobName.USER_ACTIVITY_CLEANUP,
                             SchedulerJobName.NOTIFICATION_DELIVERY, SchedulerJobName.SCHEDULER_WORKER_SYNC,
                             SchedulerJobName.RUN_RETENTION_PURGE);
             assertThat(context.getEnvironment().getRequiredProperty("hgsdlc.application.role")).isEqualTo("api");
@@ -456,6 +457,7 @@ class ApiModuleContextTest {
         assertThat(context.getBeansOfType(DataSource.class)).containsOnlyKeys("dataSource");
         assertThat(context.getBeansOfType(EntityManagerFactory.class)).containsOnlyKeys("entityManagerFactory");
         var entities = context.getBean(EntityManagerFactory.class).getMetamodel().getEntities();
+        // журнал действий читает и пишет свои строки через JDBC (AuditStore): в persistence unit платформы его нет
         assertThat(entities).hasSize(51);
         assertThat(context.getBeansOfType(PlatformTransactionManager.class)).containsOnlyKeys("transactionManager");
         assertThat(context.getBeansOfType(RepositoryFactoryInformation.class).values()).hasSize(50)
@@ -655,7 +657,7 @@ class ApiModuleContextTest {
         String requestKey = UUID.randomUUID().toString();
         Instant now = Instant.now();
         context.getBean(FailureSnapshotRepository.class).createIfAbsent(FailureSnapshotOperationEntity.builder()
-                .id(operationId).runId(runId).requestKey(requestKey).branchName("failure/test")
+                .id(operationId).runId(runId).requestKey(requestKey).branchName("failure/" + runId)
                 .requestedBy("role_test_admin").status(FailureSnapshotStatus.SUCCEEDED)
                 .repositoryStatesJson("""
                         {"main":{"status":"PUSHED","snapshot_sha":"snapshot","push_status":"PUSHED"}}

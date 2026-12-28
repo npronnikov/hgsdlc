@@ -20,6 +20,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot")
     implementation("org.springframework:spring-tx")
     implementation("jakarta.annotation:jakarta.annotation-api")
+    implementation("org.jsoup:jsoup:1.21.2")
 
     compileOnly("org.projectlombok:lombok:1.18.42")
     annotationProcessor("org.projectlombok:lombok:1.18.42")

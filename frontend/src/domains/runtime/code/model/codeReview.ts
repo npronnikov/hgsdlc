@@ -70,8 +70,8 @@ export function baseName(path?: string | null): string {
 /**
  * Path-matching helpers shared with the human gate: a git-relative path (e.g. from the run's
  * changed-files list) may be longer than the "editable path" declared by a gate artifact
- * (workspace-relative), so a match is either an exact string match or a path-suffix match in
- * either direction. Semantics kept identical to HumanGatePanel's original (pre-extraction) copy.
+ * (workspace-relative), so project paths may use a suffix match. Run-scope files are identified
+ * by their exact workspace path, which includes the producing node and attempt.
  */
 export function normalizePath(path?: string | null): string {
   return String(path ?? '').replaceAll('\\', '/');
@@ -81,6 +81,7 @@ export function matchesEditablePath(gitPath?: string | null, editablePath?: stri
   if (!gitPath || !editablePath) return false;
   const g = normalizePath(gitPath).replace(/^\.\/+/, '');
   const e = normalizePath(editablePath).replace(/^\.\/+/, '');
+  if (g.startsWith('.hgsdlc/') || e.startsWith('.hgsdlc/')) return g === e;
   return g === e || g.endsWith(`/${e}`);
 }
 
@@ -89,9 +90,8 @@ export function matchesAnyEditablePath(
   editablePaths?: string[] | null,
 ): boolean {
   if (!gitPath || !Array.isArray(editablePaths) || editablePaths.length === 0) return false;
-  // .hgsdlc/** — рантайм-staged-копии артефактов (видны в Changes после включения показа .hgsdlc),
-  // но НЕ являются целью редактирования: submit пишет реальный файл workspace. Иначе staged-копия
-  // ложно суффикс-совпадает с editable-путём и дублирует реальный артефакт в списке Editable.
+  // Run-scope артефакты гейта редактируются по точному пути собственной попытки;
+  // остальные файлы .hgsdlc не входят в список Editable.
   const g0 = normalizePath(gitPath).replace(/^\.\/+/, '');
   if (g0 === '.hgsdlc' || g0.startsWith('.hgsdlc/')) {
     if (g0 === '.hgsdlc' || !g0.startsWith('.hgsdlc/nodes/')) return false;

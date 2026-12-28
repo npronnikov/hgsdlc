@@ -6,13 +6,54 @@ x-build-args: &build-args
 x-backend-environment: &backend-environment
   SPRING_PROFILES_ACTIVE: prod,postgres
   DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
-  DB_USERNAME: ${POSTGRES_USER}
-  DB_PASSWORD: ${POSTGRES_PASSWORD}
+  # Без роли приложения — как прежде, владельцем базы (он же выполняет миграции)
+  DB_USERNAME: ${POSTGRES_APP_USER:-${POSTGRES_USER}}
+  DB_PASSWORD: ${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}
   HGSDLC_SECRET_STORE_ENCRYPTION_KEY: ${HGSDLC_SECRET_STORE_ENCRYPTION_KEY:?Set a persistent Base64-encoded 32-byte key}
   HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL: ${HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL:-}
   HGSDLC_EXTERNAL_GATE_HTTP_TIMEOUT: ${HGSDLC_EXTERNAL_GATE_HTTP_TIMEOUT:-15s}
   HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS: ${HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS:-3}
   HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY: ${HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY:-10s}
+
+# Журнал действий — только сервис backend (роль API): воркер не получает модулей журнала,
+# его переменных и подключений к базе журнала. Переменные и дефолты — те же, что в сервисе
+# backend комплекта compose.prod.yml и в обоих файлах .env: изменяйте набор во всех местах сразу.
+x-journal-environment: &journal-environment
+  # База журнала действий — своё подключение. По умолчанию это та же база (схема audit); задайте
+  # адрес (и при необходимости учётные данные), чтобы вынести журнал в отдельную базу
+  USER_AUDIT_DB_URL: ${USER_AUDIT_DB_URL:-}
+  USER_AUDIT_DB_USERNAME: ${USER_AUDIT_DB_USERNAME:-}
+  USER_AUDIT_DB_PASSWORD: ${USER_AUDIT_DB_PASSWORD:-}
+  # Роль очистки журнала: отдельная учётная запись с правом удалять строки (роль приложения не удаляет).
+  # Пусто — удаление идёт ролью приложения, и база ему отказывает (deploy/sql/app-role.sh).
+  USER_AUDIT_DB_MAINTENANCE_URL: ${USER_AUDIT_DB_MAINTENANCE_URL:-}
+  USER_AUDIT_DB_MAINTENANCE_USERNAME: ${USER_AUDIT_DB_MAINTENANCE_USERNAME:-}
+  USER_AUDIT_DB_MAINTENANCE_PASSWORD: ${USER_AUDIT_DB_MAINTENANCE_PASSWORD:-}
+  # Настройки пула журнала и пределы запросов (docs/user-guide/operations/activity-journal.md).
+  USER_AUDIT_DB_DRIVER_CLASS_NAME: ${USER_AUDIT_DB_DRIVER_CLASS_NAME:-}
+  USER_AUDIT_DB_POOL_MAX_SIZE: ${USER_AUDIT_DB_POOL_MAX_SIZE:-8}
+  USER_AUDIT_DB_CONNECTION_TIMEOUT_MS: ${USER_AUDIT_DB_CONNECTION_TIMEOUT_MS:-5000}
+  USER_AUDIT_DB_QUERY_TIMEOUT_MS: ${USER_AUDIT_DB_QUERY_TIMEOUT_MS:-5000}
+  USER_AUDIT_DB_READ_TIMEOUT_MS: ${USER_AUDIT_DB_READ_TIMEOUT_MS:-30000}
+  USER_AUDIT_DB_MAINTENANCE_TIMEOUT_MS: ${USER_AUDIT_DB_MAINTENANCE_TIMEOUT_MS:-900000}
+  # Политика журнала действий. С профилем prod истёкшие строки не удаляются без архивной копии, а
+  # пустой список обязательных категорий не принимается; переменные ниже разрешают то и другое
+  # явно, пусто — запрет (docs/user-guide/getting-started/docker-installation.md).
+  USER_AUDIT_PURGE_WITHOUT_ARCHIVE: ${USER_AUDIT_PURGE_WITHOUT_ARCHIVE:-}
+  USER_AUDIT_ALLOW_EMPTY_MANDATORY_CATEGORIES: ${USER_AUDIT_ALLOW_EMPTY_MANDATORY_CATEGORIES:-}
+  # Прочая политика журнала и записыватель — те же переменные, что и в compose.prod.yml.
+  USER_AUDIT_MANDATORY_CATEGORIES: ${USER_AUDIT_MANDATORY_CATEGORIES-auth,admin,export,user_mutation,api_key_used,system,user_view}
+  USER_AUDIT_MIN_RETENTION_DAYS: ${USER_AUDIT_MIN_RETENTION_DAYS-365}
+  USER_AUDIT_EVENTS_USER_VIEW_ENABLED: ${USER_AUDIT_EVENTS_USER_VIEW_ENABLED:-true}
+  USER_AUDIT_STORAGE_MAX_ROWS: ${USER_AUDIT_STORAGE_MAX_ROWS:-0}
+  USER_AUDIT_SOURCE_NODE: ${USER_AUDIT_SOURCE_NODE:-}
+  USER_AUDIT_SINK: ${USER_AUDIT_SINK:-jdbc}
+  USER_AUDIT_KAFKA_TOPIC: ${USER_AUDIT_KAFKA_TOPIC:-user-activity-events}
+  USER_AUDIT_KAFKA_CONSUMER_GROUP_ID: ${USER_AUDIT_KAFKA_CONSUMER_GROUP_ID:-user-activity-audit}
+  USER_AUDIT_KAFKA_BOOTSTRAP_SERVERS: ${USER_AUDIT_KAFKA_BOOTSTRAP_SERVERS:-}
+  # Каталог состояния доставки журнала: единственный след потерь после сбоя. Без тома он жил бы
+  # в tmpdir контейнера и исчезал при пересоздании; файл метки назван именем узла (USER_AUDIT_SOURCE_NODE).
+  USER_AUDIT_STATE_DIR: /var/lib/hgsdlc/user-activity-state
 
 x-worker-environment: &worker-environment
   <<: *backend-environment
@@ -78,8 +119,16 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-}
+      # Необязательная роль очистки журнала действий: когда имя задано, sql/app-role.sh выдаёт этой роли
+      # права читать и удалять строки журнала. Саму учётную запись для входа создаёт владелец базы;
+      # роль выдаётся только вместе с ролью приложения (POSTGRES_APP_USER / POSTGRES_APP_PASSWORD).
+      # Пусто — прав не выдаётся, удаление идёт ролью приложения.
+      USER_AUDIT_DB_MAINTENANCE_USERNAME: ${USER_AUDIT_DB_MAINTENANCE_USERNAME:-}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./sql/app-role.sh:/docker-entrypoint-initdb.d/20-app-role.sh:ro
     healthcheck:
       test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 10s
@@ -100,8 +149,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      # база и рабочие узлы — в общей сети; запросы из браузера приходят только через ingress
+      - default
+      - ingress
     environment:
-      <<: *backend-environment
+      <<: [*backend-environment, *journal-environment]
       HGSDLC_APPLICATION_ROLE: api
       AUTH_INITIALIZATION_MODE: bootstrap
       AUTH_OIDC_JWK_SET_URI: ${AUTH_OIDC_JWK_SET_URI:-}
@@ -109,6 +162,20 @@ services:
       AUTH_OIDC_AUDIENCE: ${AUTH_OIDC_AUDIENCE:-hgsdlc-backend}
       AUTH_OIDC_CLIENT_ID: ${AUTH_OIDC_CLIENT_ID:-hgsdlc-frontend}
       AUTH_OIDC_JIT_PROVISION_ENABLED: ${AUTH_OIDC_JIT_PROVISION_ENABLED:-true}
+      # Журнал действий: обратные прокси, которым доверяем X-Forwarded-For. По умолчанию —
+      # единственный адрес контейнера frontend в сети ingress: подсеть и адрес заданы явно.
+      # "${VAR-…}" без двоеточия: пустая переменная отключает доверие.
+      USER_AUDIT_TRUSTED_PROXIES: ${USER_AUDIT_TRUSTED_PROXIES-${AUDIT_PROXY_ADDRESS:-10.253.254.3}}
+      # Архив строк перед удалением: очистку ведёт этот сервис (роль api). Каталог внутри контейнера —
+      # /var/lib/hgsdlc/audit-archive, его указывают в USER_AUDIT_ARCHIVE_DIR. Пусто — под prod
+      # истёкшие строки не удаляются, пока не задан архив или USER_AUDIT_PURGE_WITHOUT_ARCHIVE=true.
+      USER_AUDIT_ARCHIVE_DIR: ${USER_AUDIT_ARCHIVE_DIR:-}
+    volumes:
+      # архив общий для реплик сервиса: имена пакетов уникальны, читает их любой экземпляр
+      - audit_archive:/var/lib/hgsdlc/audit-archive
+      # Журнал действий: метка состояния доставки переживает пересоздание контейнера
+      # (USER_AUDIT_STATE_DIR); у каждого узла свой файл в общем каталоге.
+      - user_activity_state:/var/lib/hgsdlc/user-activity-state
     healthcheck: *backend-healthcheck
 
   frontend:
@@ -121,6 +188,12 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    # frontend ходит только к backend, поэтому состоит только в сети ingress: адрес соединения,
+    # который видит backend, всегда из доверенной подсети
+    networks:
+      ingress:
+        # фиксированный адрес: журналу backend доверяет X-Forwarded-For только с него
+        ipv4_address: ${AUDIT_PROXY_ADDRESS:-10.253.254.3}
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
     volumes:
@@ -207,3 +280,15 @@ services:
 volumes:
   postgres_data:
   workspace:
+  audit_archive:
+  user_activity_state:
+
+# Сеть между frontend (nginx) и backend. Подсеть и адрес frontend заданы явно, поэтому они
+# не меняются при пересоздании сети, и журнал доверяет X-Forwarded-For только этому адресу.
+# Подсеть не должна совпадать с сетями узла: другая задаётся переменными AUDIT_PROXY_SUBNET
+# и AUDIT_PROXY_ADDRESS вместе (.env.split) — адрес должен лежать в подсети.
+networks:
+  ingress:
+    ipam:
+      config:
+        - subnet: ${AUDIT_PROXY_SUBNET:-10.253.254.0/29}

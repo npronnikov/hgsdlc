@@ -5,6 +5,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.GateTxService;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
+import ru.hgd.sdlc.application.execution.support.VisualHtmlAnchor;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Locale;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentContext;
 import ru.hgd.sdlc.application.execution.result.RunArtifactContext;
@@ -30,12 +39,18 @@ public class LocalGateReviewCommentContext implements GateReviewCommentContext {
     private final GitReviewService sources;
     private final GateTxService gateTransactions;
     private final GateReviewCommentContextSnapshot contexts;
+    private final Optional<WorkerRegistrationSession> registration;
+    private final RunWorkerQueueRepository ownerQueue;
+    private final RunWorkflowLockService workflowLocks;
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @Override
     public String confirmContext(GateInstanceEntity gate, RunEntity run, CreateGateReviewCommentCommand selection,
             User actor, BiConsumer<RunEntity, GateInstanceEntity> requireAccess) {
         UUID gateId = gate.getId();
+        if (selection != null && selection.visualContext() != null && actor.getId() != null) {
+            return workflowLocks.withLock(run.getId(), () -> confirmVisualContext(gate, run, selection, actor, requireAccess));
+        }
         if (selection == null || selection.selectedText() == null || selection.range() == null
                 || actor.getId() == null) {
             throw new ValidationException("A file selection and actor identity are required");
@@ -60,6 +75,39 @@ public class LocalGateReviewCommentContext implements GateReviewCommentContext {
         String signature = contexts.signature(proof);
         gateTransactions.confirmCommentContext(run.getId(), gateId, signature, proof,
                 requireAccess);
+        return signature;
+    }
+
+    private String confirmVisualContext(GateInstanceEntity gate, RunEntity run,
+            CreateGateReviewCommentCommand command, User actor, BiConsumer<RunEntity, GateInstanceEntity> requireAccess) {
+        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL || !run.getId().equals(gate.getRunId())) {
+            throw new ValidationException("Visual context requires a Human Approval gate");
+        }
+        if (command.range() != null || command.selectedText() != null) {
+            throw new ValidationException("Visual anchor and line selection cannot be combined");
+        }
+        var owner = registration.filter(WorkerRegistrationSession::canAccessOwnedWorkspace)
+                .orElseThrow(() -> new RunWorkerUnavailableException("Worker workspace is unavailable"));
+        var work = ownerQueue.findOwnedRun(owner.identity(), run.getId())
+                .filter(owned -> owned.status() == RunStatus.WAITING_GATE)
+                .map(RunWorkerQueueRepository.OwnedRun::fence)
+                .orElseThrow(() -> new RunWorkerUnavailableException("The active visual review owner is unavailable"));
+        if (!run.getId().equals(work.runId()) || work.attemptId() == null
+                || !work.attemptId().equals(gate.getNodeExecutionId()) || !Objects.equals(work.nodeId(), gate.getNodeId())) {
+            throw new ConflictException("The active visual review gate has changed");
+        }
+        var artifact = command.artifactContext() == null ? null : new RunArtifactContext(command.artifactContext().workspacePath(),
+                command.artifactContext().contentSha256(), null, null, null);
+        var source = sources.readVisualSource(gate, run, new GitReviewService.VisualSourceRequest(command.repositoryAlias(),
+                command.filePath(), command.diffSide(), command.baseSha(), command.headSha(), artifact), actor);
+        String path = artifact == null ? command.filePath() : artifact.workspacePath();
+        var confirmed = path.toLowerCase(Locale.ROOT).endsWith(".svg")
+                ? VisualHtmlAnchor.confirmSvg(source.bytes(), command.visualContext())
+                : VisualHtmlAnchor.confirm(source.bytes(), command.visualContext());
+        var proof = contexts.confirmVisual(gate.getId(), actor.getId(), command, source.artifact(), confirmed, work);
+        String signature = contexts.signature(proof);
+        if (!owner.canAccessOwnedWorkspace()) throw new RunWorkerUnavailableException("Worker workspace is unavailable");
+        gateTransactions.confirmOwnedVisualCommentContext(work, gate.getId(), signature, proof, requireAccess);
         return signature;
     }
 

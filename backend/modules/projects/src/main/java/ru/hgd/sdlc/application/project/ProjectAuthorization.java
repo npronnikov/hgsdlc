@@ -10,6 +10,7 @@ import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.ForeignObjectDeniedException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.util.List;
@@ -53,18 +54,20 @@ public class ProjectAuthorization implements ProjectAccess {
         if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
             UUID teamId = requireTeamId(user);
             if (requestedTeamId != null && !requestedTeamId.equals(teamId)) {
-                throw new ForbiddenException("PRODUCT_OWNER can create projects only in own team");
+                throw new ForbiddenException("PRODUCT_OWNER can create projects only in own team",
+                        IdentityAuthorization.PLATFORM_OPERATORS);
             }
             return teamId;
         }
         if (hasTeamMemberCapabilities(user)) {
             UUID teamId = requireTeamId(user);
             if (requestedTeamId != null && !requestedTeamId.equals(teamId)) {
-                throw new ForbiddenException("TEAM_MEMBER can create projects only in own team");
+                throw new ForbiddenException("TEAM_MEMBER can create projects only in own team",
+                        IdentityAuthorization.PLATFORM_OPERATORS);
             }
             return teamId;
         }
-        throw new ForbiddenException("Actor is not allowed to create projects");
+        throw new ForbiddenException("Actor is not allowed to create projects", IdentityAuthorization.ANY_ROLE_BUT_AUDITOR);
     }
 
     public Project requireProjectView(UUID projectId, User user) {
@@ -78,7 +81,7 @@ public class ProjectAuthorization implements ProjectAccess {
     public Project requireProjectExternalGateManage(UUID projectId, User user) {
         Project project = requireProjectEdit(projectId, user);
         if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot manage external gates");
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage external gates", IdentityAuthorization.OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -86,7 +89,7 @@ public class ProjectAuthorization implements ProjectAccess {
     public Project requireProjectMcpManage(UUID projectId, User user) {
         Project project = requireProjectEdit(projectId, user);
         if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot manage project MCP servers");
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage project MCP servers", IdentityAuthorization.OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -94,7 +97,7 @@ public class ProjectAuthorization implements ProjectAccess {
     public Project requireProjectWebhookManage(UUID projectId, User user) {
         Project project = requireProjectEdit(projectId, user);
         if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot manage project webhooks");
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage project webhooks", IdentityAuthorization.OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -102,7 +105,7 @@ public class ProjectAuthorization implements ProjectAccess {
     public Project requireProjectRulesEdit(UUID projectId, User user) {
         Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
         if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot edit project rules");
+            throw new ForbiddenException("PRODUCT_OWNER cannot edit project rules", IdentityAuthorization.OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -110,7 +113,7 @@ public class ProjectAuthorization implements ProjectAccess {
     public Project requireProjectPublicationTemplateEdit(UUID projectId, User user) {
         Project project = requireProjectEdit(projectId, user);
         if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot edit project publication templates");
+            throw new ForbiddenException("PRODUCT_OWNER cannot edit project publication templates", IdentityAuthorization.OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -122,7 +125,8 @@ public class ProjectAuthorization implements ProjectAccess {
     public Project requireLaunchFromProductUi(UUID projectId, User user) {
         Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
         if (!canUseProductLaunch(user)) {
-            throw new ForbiddenException("TEAM_MEMBER cannot launch from product UI");
+            throw new ForbiddenException("TEAM_MEMBER cannot launch from product UI",
+                    IdentityAuthorization.PLATFORM_OPERATORS + ", PRODUCT_OWNER");
         }
         return project;
     }
@@ -130,7 +134,7 @@ public class ProjectAuthorization implements ProjectAccess {
     public Project requireLaunchFromRunConsole(UUID projectId, User user) {
         Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
         if (!canUseRunConsole(user)) {
-            throw new ForbiddenException("PRODUCT_OWNER cannot launch from run console");
+            throw new ForbiddenException("PRODUCT_OWNER cannot launch from run console", IdentityAuthorization.OPERATOR_OR_TEAM_MEMBER);
         }
         return project;
     }
@@ -142,7 +146,12 @@ public class ProjectAuthorization implements ProjectAccess {
                     .orElseThrow(() -> new NotFoundException(notFoundMessage));
         }
         return projectRepository.findByIdAndTeamId(projectId, requireTeamId(user))
-                .orElseThrow(() -> new NotFoundException(notFoundMessage));
+                // объект есть, но не в команде актёра: ответ тот же, а журнал узнаёт об отказе
+                .orElseThrow(() -> foreignDenied(projectRepository.findById(projectId).isPresent(), notFoundMessage));
+    }
+
+    private static NotFoundException foreignDenied(boolean exists, String notFoundMessage) {
+        return exists ? new ForeignObjectDeniedException(notFoundMessage) : new NotFoundException(notFoundMessage);
     }
 
     private void ensureTeamExists(UUID teamId) {

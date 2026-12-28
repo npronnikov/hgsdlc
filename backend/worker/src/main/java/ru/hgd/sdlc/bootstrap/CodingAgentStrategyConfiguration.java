@@ -5,7 +5,6 @@ import org.springframework.context.annotation.Configuration;
 import ru.hgd.sdlc.adapters.plugin.agent.ClaudeCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.CodexCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.GigacodeCodingAgentStrategy;
-import ru.hgd.sdlc.adapters.plugin.agent.OpenCodeCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.QwenCodingAgentStrategy;
 import ru.hgd.sdlc.application.catalog.skill.port.in.SkillVersionQueries;
 import ru.hgd.sdlc.application.catalog.subagent.port.in.SubagentVersionQueries;
@@ -84,25 +83,6 @@ public class CodingAgentStrategyConfiguration {
             WorkspacePort workspacePort
     ) {
         return new GigacodeCodingAgentStrategy(
-                skillRepository,
-                subagentRepository,
-                auditTxService,
-                agentPromptBuilder,
-                catalogContentResolver,
-                workspacePort
-        );
-    }
-
-    @Bean
-    public CodingAgentPort openCodeCodingAgentPort(
-            SkillVersionQueries skillRepository,
-            SubagentVersionQueries subagentRepository,
-            AuditTxService auditTxService,
-            AgentPromptBuilder agentPromptBuilder,
-            CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort
-    ) {
-        return new OpenCodeCodingAgentStrategy(
                 skillRepository,
                 subagentRepository,
                 auditTxService,

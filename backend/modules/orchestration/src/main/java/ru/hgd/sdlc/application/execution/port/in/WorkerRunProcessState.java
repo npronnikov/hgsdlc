@@ -10,7 +10,7 @@ import java.util.UUID;
 
 /** Execution facts for process admission and legacy fixture telemetry. Managed process writes use the owner fence. */
 public interface WorkerRunProcessState {
-    record RunState(RunStatus status, RunLaunchSource launchSource) {}
+    record RunState(RunStatus status, RunLaunchSource launchSource, boolean cleared) {}
 
     Optional<RunState> find(UUID runId);
 

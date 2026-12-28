@@ -69,6 +69,9 @@ export const TESTIDS = {
     new: 'projects-new',
     card: 'project-card', // generic-repeatable; filter по имени
     team: 'project-team', // корень AntD Select для lib/antd.js
+    search: 'project-search',
+    teamFilter: 'project-team-filter', // корень AntD Select для lib/antd.js
+    grid: 'project-grid', // data-count — длина отфильтрованного списка (в DOM только видимые карточки)
   },
 
   /** Страница отладки флоу (FlowDebugger*). */
@@ -90,6 +93,7 @@ export const TESTIDS = {
    *  центральные вкладки Graph/Code/Gate (key — 'graph' | 'code' | 'gate'). */
   run: {
     status: 'run-status',
+    snapshotBranch: 'run-snapshot-branch',
     codeEditor: 'run-code-editor',
     centerTab: (key: string) => `run-center-tab-${key}`,
     panel: (side: string) => `run-panel-${side}`,
@@ -140,9 +144,46 @@ export const TESTIDS = {
     ramBadge: 'server-state-ram-badge', // легенда RAM: имя + used/total
   },
 
-  /** Внешние гейты проекта и панель в run detail. */
+  /** Внешние гейты проекта и панель в run detail; секция журнала действий в Settings. */
   settings: {
     externalGatesTable: 'external-gates-table', // Table адаптеров в Settings
+    userActivityRow: 'settings-user-activity-row', // generic-repeatable; filter по имени типа
+    userActivitySwitch: 'settings-user-activity-switch', // generic-repeatable (по строке типа)
+    userActivityRetention: 'settings-user-activity-retention', // generic-repeatable (по строке типа)
+  },
+
+  /** Журнал действий пользователей (/user-activity). */
+  userActivity: {
+    search: 'user-activity-search',
+    typeSelect: 'user-activity-type-select',
+    resultSelect: 'user-activity-result-select',
+    preset: (preset: string) => `user-activity-preset-${preset}`,
+    presets: 'user-activity-presets', // строка быстрых фильтров внутри карточки таблицы
+    table: 'user-activity-table',
+    tableCard: 'user-activity-table-card', // карточка таблицы
+    row: 'user-activity-row', // generic-repeatable
+    eventOpen: 'user-activity-event-open', // generic-repeatable — кнопка-подпись в строке: открывает карточку, в том числе с клавиатуры
+    pagination: 'user-activity-pagination', // пагинатор под таблицей: страницы и размер страницы
+    exportCsv: 'user-activity-export-csv', // только при полном журнале
+    resetFilters: 'user-activity-reset-filters', // текстовая кнопка в пустом состоянии
+    toolbarReset: 'user-activity-toolbar-reset', // «Сбросить фильтры» в строке инструментов таблицы
+    drawer: 'user-activity-drawer',
+    drawerLoading: 'user-activity-drawer-loading', // карточка ещё читается с сервера: показана строка списка
+    drawerMissing: 'user-activity-drawer-missing', // строки больше нет (404)
+    drawerFailed: 'user-activity-drawer-failed', // карточку не удалось прочитать — с «Повторить»
+    drawerRetry: 'user-activity-drawer-retry', // «Повторить» в объяснении о сбое
+    userSelect: 'user-activity-user-select', // фильтр по пользователю с подсказками
+    empty: 'user-activity-empty',
+    alertDisabled: 'user-activity-disabled-alert',
+    alertPending: 'user-activity-pending-alert', // запись отстаёт: события ждут хранилища (pending_writes > 0), потеряны им (lost_writes > 0) или не дошли до него (dropped_writes > 0), когда ничего не ждёт
+    alertSummary: 'user-activity-summary-alert', // сводка не обновилась, показаны прежние значения
+    alertMasked: 'user-activity-masked-alert', // журнал без контекста: читатель — не аудитор, видит только факт записи
+    drawerAlertMasked: 'user-activity-drawer-masked-alert', // то же объяснение в карточке события
+    viewsSwitch: 'user-activity-views-switch', // «Показывать просмотры»: включение записи просмотров
+    scopeFilters: 'user-activity-scope-filters', // фильтры, заданные ссылкой (строка инструментов)
+    scopeFilter: (field: string) => `user-activity-scope-${field}`, // generic-repeatable (user | entity | project)
+    scopeFilterClose: (field: string) => `user-activity-scope-${field}-close`, // generic-repeatable — снять фильтр из ссылки
+    history: (scope: string) => `user-activity-history-${scope}`, // generic-repeatable (entity | project) — ссылка на историю из карточки
   },
   runDetail: {
     externalGatePanel: 'external-gate-panel', // панель статуса внешнего гейта в NodeDetailPanel

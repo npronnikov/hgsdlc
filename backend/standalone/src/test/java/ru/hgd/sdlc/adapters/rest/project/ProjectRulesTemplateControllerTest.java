@@ -8,7 +8,6 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
@@ -22,7 +21,6 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 class ProjectRulesTemplateControllerTest extends RuntimeIntegrationTestBase {
 
     @Test
@@ -52,17 +50,17 @@ class ProjectRulesTemplateControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void teamMemberCanLoadOpenCodeProjectRulesTemplate() throws Exception {
+    void teamMemberCanLoadCodexProjectRulesTemplate() throws Exception {
         Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
-        String username = "team_member_opencode_rules_template_" + Instant.now().toEpochMilli();
+        String username = "team_member_codex_rules_template_" + Instant.now().toEpochMilli();
         createTeamUser(username, "admin", TeamRole.TEAM_MEMBER, ownTeam.getId());
         String token = login(username, "admin");
-        Project project = createProject("https://example.com/opencode-rules-template-load.git", ownTeam.getId());
+        Project project = createProject("https://example.com/codex-rules-template-load.git", ownTeam.getId());
 
-        mockMvc.perform(get("/api/projects/{projectId}/rules/templates/{provider}", project.getId(), "opencode")
+        mockMvc.perform(get("/api/projects/{projectId}/rules/templates/{provider}", project.getId(), "codex")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.provider").value("opencode"))
+                .andExpect(jsonPath("$.data.provider").value("codex"))
                 .andExpect(jsonPath("$.data.target_file").value("AGENTS.md"))
                 .andExpect(jsonPath("$.data.template").value(org.hamcrest.Matchers.containsString("runtime_file: AGENTS.md")));
     }

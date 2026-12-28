@@ -12,7 +12,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
@@ -23,7 +22,6 @@ import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 class SkillTemplateControllerTest {
 
     @Autowired
@@ -59,18 +57,6 @@ class SkillTemplateControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.provider").value("codex"))
                 .andExpect(jsonPath("$.data.template").isString())
-                .andExpect(jsonPath("$.data.frontmatterSummary").isArray());
-    }
-
-    @Test
-    void getTemplateForOpenCodeProviderReturnsContent() throws Exception {
-        String token = loginAsTestUser();
-
-        mockMvc.perform(get("/api/skill-templates/opencode")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.provider").value("opencode"))
-                .andExpect(jsonPath("$.data.template").value(org.hamcrest.Matchers.containsString("name:")))
                 .andExpect(jsonPath("$.data.frontmatterSummary").isArray());
     }
 

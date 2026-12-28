@@ -7,6 +7,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
+import ru.hgd.sdlc.application.auth.port.in.ApiKeyAuthentication;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
@@ -66,7 +67,8 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
                 allowedProjectIds
         );
         repository.save(entity);
-        log.info("API key created: id={} name={} createdBy={}", entity.getId(), name, createdBy);
+        // имя ключа вводит пользователь, в нём бывает секрет: в журнал приложения оно не пишется
+        log.info("API key created: id={} createdBy={}", entity.getId(), createdBy);
         return new CreateApiKeyResult(entity, plaintext);
     }
 
@@ -116,8 +118,15 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
     // gets a short repo TX; last_used_at is telemetry and is touched by a bulk update.
     @Override
     public Optional<ApiKeyEntity> authenticateApiKey(String rawToken) {
-        Optional<ApiKeyEntity> result = IdentityAuthentication.authenticateApiKey(repository, passwordEncoder, rawToken);
-        result.ifPresent(entity -> repository.touchLastUsed(entity.getId(), Instant.now()));
+        return IdentityAuthentication.accepted(checkApiKey(rawToken));
+    }
+
+    @Override
+    public ApiKeyAuthentication checkApiKey(String rawToken) {
+        ApiKeyAuthentication result = IdentityAuthentication.checkApiKey(repository, passwordEncoder, rawToken);
+        if (result.authenticated()) {
+            repository.touchLastUsed(result.key().getId(), Instant.now());
+        }
         return result;
     }
 }

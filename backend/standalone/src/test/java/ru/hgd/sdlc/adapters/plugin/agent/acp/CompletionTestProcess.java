@@ -42,12 +42,6 @@ final class CompletionTestProcess extends Process {
                 "state", "idle".equals(state) ? Map.of("state", state, "stopReason", "end_turn") : Map.of("state", state)));
     }
 
-    private void openCodeChild(String parent, String child, String status) throws IOException {
-        send(Map.of("jsonrpc", "2.0", "method", "opencode/session/child_update", "params",
-                Map.of("rootSessionId", "root", "parentSessionId", parent, "childSessionId", child,
-                        "depth", "root".equals(parent) ? 1 : 2, "type", "status", "status", status)));
-    }
-
     private void serve(String mode, Path workspace) {
         boolean started = false;
         int polls = 0;
@@ -75,16 +69,10 @@ final class CompletionTestProcess extends Process {
                     continue;
                 }
                 if ("initialize".equals(method)) {
-                    result = Map.of("protocolVersion", 1, "agentInfo", "opencode".equals(mode)
-                            ? Map.of("name", "OpenCode", "version", "2.3.0") : "claude".equals(mode)
+                    result = Map.of("protocolVersion", 1, "agentInfo", "claude".equals(mode)
                             ? Map.of("name", "claude-agent-acp", "version", "0.107.0")
                             : Map.of("name", "codex-acp", "version", "2.6.0"),
-                            "agentCapabilities", "opencode".equals(mode)
-                                    ? Map.of("_meta", Map.of("opencode/child-session-updates", true)) : Map.of());
-                    if ("opencode".equals(mode) && !request.path("params").path("clientCapabilities")
-                            .path("_meta").path("opencode/child-session-updates").asBoolean()) {
-                        throw new IOException("Client did not negotiate OpenCode child updates");
-                    }
+                            "agentCapabilities", Map.of());
                     if ("claude".equals(mode) && request.path("params").path("clientCapabilities")
                             .path("_meta").has("jetbrains")) {
                         throw new IOException("Client must preserve Claude synchronous completion");
@@ -101,10 +89,6 @@ final class CompletionTestProcess extends Process {
                     if ("codex".equals(mode) && promptCount == 1) {
                         child("root", "a", "running");
                         child("a", "b", "running");
-                    }
-                    if ("opencode".equals(mode) && promptCount == 1) {
-                        openCodeChild("root", "a", "created");
-                        openCodeChild("a", "b", "running");
                     }
                     update("root", Map.of("sessionUpdate", "agent_message_chunk", "content",
                             Map.of("type", "text", "text", promptCount == 1 ? "initial" : "finalized")));
@@ -160,14 +144,6 @@ final class CompletionTestProcess extends Process {
                     child("root", "a", "idle");
                     Thread.sleep(100);
                     child("a", "b", "idle");
-                }
-                if ("session/prompt".equals(method) && "opencode".equals(mode) && promptCount == 1) {
-                    Thread.sleep(100);
-                    openCodeChild("root", "a", "completed");
-                    Thread.sleep(100);
-                    send(Map.of("jsonrpc", "2.0", "id", "child-write", "method", "fs/write_text_file", "params",
-                            Map.of("sessionId", "b", "path", workspace.resolve("b.txt").toString(), "content", "child result")));
-                    openCodeChild("a", "b", "completed");
                 }
             }
         } catch (IOException | InterruptedException ignored) {

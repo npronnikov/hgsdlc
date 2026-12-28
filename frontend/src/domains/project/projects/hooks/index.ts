@@ -1,6 +1,13 @@
 export {
   useProjects,
   useFilteredProjects,
+  emptyProjectFilters,
+  parseProjectFilters,
+  projectFilterParams,
+  resolveProjectFilters,
+  matchesProjectFilters,
+  type ProjectFilters,
+  type ProjectStatusFilter,
   deriveRepositoryAlias,
   repositoriesForForm,
   repositoriesForCard,

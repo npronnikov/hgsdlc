@@ -98,11 +98,15 @@ class AgentPromptBuilderTest {
         AgentPromptBuilder builder = clarificationPromptBuilder(settings);
         FlowModel flow = FlowModel.builder().startNodeId("implement").build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder().nodeId("implement").attemptNo(1).build();
+        String customAnswerRule = "ru".equals(language)
+                ? "Для вопросов с выбором вариантов пользователь может ввести свой ответ."
+                : "For choice questions, the user can enter their own answer.";
         for (RunGateMode mode : RunGateMode.values()) {
             RunEntity run = RunEntity.builder().workspaceRoot(tempDir.toString()).gateMode(mode).build();
             NodeModel node = NodeModel.builder().id("implement").type("ai").routingType("static").build();
             String ordinary = builder.build(run, flow, node, execution, List.of(), List.of()).prompt();
             Assertions.assertFalse(ordinary.contains("needs_input"));
+            Assertions.assertFalse(ordinary.contains(customAnswerRule));
             node.setClarification(new AiClarificationConfig(false, "PRODUCT_OWNER"));
             Assertions.assertEquals(ordinary, builder.build(run, flow, node, execution, List.of(), List.of()).prompt());
             for (var config : List.of(new AiClarificationConfig(true, "PRODUCT_OWNER"),
@@ -112,6 +116,7 @@ class AgentPromptBuilderTest {
                 boolean available = mode == RunGateMode.REQUIRE_ALL_GATES
                         || mode == RunGateMode.REQUIRE_PO_GATES_ONLY && "PRODUCT_OWNER".equals(config.assignee());
                 Assertions.assertEquals(available, prompt.contains("needs_input"), mode + " " + config);
+                Assertions.assertEquals(available, prompt.contains(customAnswerRule), mode + " " + config);
                 String missingDataFallback = "ru".equals(language)
                         ? "сформируйте минимально возможный результат" : "produce the safest minimal result";
                 Assertions.assertEquals(!available, prompt.contains(missingDataFallback), mode + " " + config);

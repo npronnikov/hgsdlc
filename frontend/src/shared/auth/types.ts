@@ -3,7 +3,7 @@ export type Role = string;
 export const PERMISSION_KEYS = [
   'catalog_view', 'catalog_edit', 'publication_view', 'settings_edit', 'mcp_settings_edit',
   'users_manage', 'product_launch', 'run_console', 'run_list', 'benchmark', 'project_create',
-  'project_settings_edit', 'project_team_assign', 'cross_team_view', 'flow_debug',
+  'project_settings_edit', 'project_team_assign', 'cross_team_view', 'flow_debug', 'user_activity_view',
 ] as const;
 
 export type PermissionKey = typeof PERMISSION_KEYS[number];

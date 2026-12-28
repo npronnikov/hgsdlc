@@ -2,23 +2,24 @@ import { useEffect, useState } from 'react';
 import type { UseGateReviewCommentsResult } from '../hooks/useGateReviewComments';
 import { Alert, Button, Card, Checkbox, Input, Space, Spin, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
-import type { FileDiffContext, FileSelectionContext } from '@domains/runtime/code';
+import type { FileDiffContext } from '@domains/runtime/code';
 import { matchesSelection, sameFile, selectionLabel } from '@domains/runtime/code';
-import { commentSelection } from '../model/commentTypes';
-import type { GateReviewComment } from '../model/commentTypes';
+import { commentSelection, visualCommentTarget, commentTargetLabel } from '../model/commentTypes';
+import type { GateReviewComment, GateReviewCommentTarget } from '../model/commentTypes';
+import { GateReviewDeleteButton } from './GateReviewPrimitives';
 export interface GateReviewCommentsProps {
   comments: GateReviewComment[];
   replyController?: UseGateReviewCommentsResult;
   loading?: boolean;
   error?: Error | null;
   currentContext?: FileDiffContext | null;
-  onJump?: (context: FileSelectionContext) => void;
+  onJump?: (context: GateReviewCommentTarget) => void;
 }
 export function GateReviewComments({ comments, loading, error, currentContext, onJump, replyController }: GateReviewCommentsProps) {
   const { t } = useTranslation();
   const [selectedOnly, setSelectedOnly] = useState(false);
   useEffect(() => { setSelectedOnly(false); }, [replyController?.generalSavedVersion]);
-  const visible = selectedOnly ? comments.filter((root) => { const context = commentSelection(root); return !context || sameFile(context, currentContext); }) : comments;
+  const visible = selectedOnly ? comments.filter((root) => { const visual = visualCommentTarget(root); const context = commentSelection(root); return visual ? sameFile(visual.revision, currentContext) : !context || sameFile(context, currentContext); }) : comments;
   return <section aria-label={t('gate.review.comments.title')}>
     <Typography.Title level={5}>{t('gate.review.comments.title')}</Typography.Title>
     {loading && <Spin size="small" />}
@@ -28,11 +29,20 @@ export function GateReviewComments({ comments, loading, error, currentContext, o
     <Space direction="vertical" className="gate-discussion-threads" style={{ width: '100%' }}>
       {visible.map((comment) => {
         const selection = commentSelection(comment);
+        const visual = visualCommentTarget(comment);
         const exact = !!selection && matchesSelection(selection, currentContext);
         const historical = !!selection && !exact && (!currentContext || sameFile(selection, currentContext));
         return <Card key={comment.id} id={`gate-comment-${comment.id}`} size="small" data-comment-id={comment.id} className="gate-discussion-thread">
           <header className="gate-discussion-author"><Typography.Text strong>{comment.author_display_name?.trim() ? comment.author_display_name : comment.author_username}</Typography.Text><Tag>{comment.author_role}</Tag>
-            <time dateTime={comment.created_at}>{comment.created_at}</time></header>
+            <time dateTime={comment.created_at}>{comment.created_at}</time><GateReviewDeleteButton message={comment} controller={replyController} /></header>
+          {visual && <>
+            <div className="gate-discussion-context">{onJump
+              ? <a className="gate-discussion-file-link" href={`#gate-comment-${comment.id}`} onClick={event => { event.preventDefault(); onJump(visual); }}>{commentTargetLabel(visual)}</a>
+              : <Typography.Text>{commentTargetLabel(visual)}</Typography.Text>}</div>
+            <Typography.Text type="secondary">{visual.visualContext.viewport.width} × {visual.visualContext.viewport.height}</Typography.Text>
+            {visual.visualContext.quote ? <pre className="gate-discussion-code"><code>{visual.visualContext.quote}</code></pre>
+              : !visual.visualContext.element_id && !visual.visualContext.element_path && <div>{t('designReview.entireImage')}</div>}
+          </>}
           {selection && <>
             <div className="gate-discussion-context">{onJump
               ? <a className="gate-discussion-file-link" href={`#gate-comment-${comment.id}`} onClick={(event) => { event.preventDefault(); onJump(selection); }}>
@@ -45,7 +55,7 @@ export function GateReviewComments({ comments, loading, error, currentContext, o
           </>}
           <Typography.Paragraph className="gate-discussion-body">{comment.body}</Typography.Paragraph>
           {(comment.replies ?? []).map((reply) => <div key={reply.id} className="gate-discussion-reply">
-            <header className="gate-discussion-author"><Typography.Text strong>{reply.author_display_name?.trim() ? reply.author_display_name : reply.author_username}</Typography.Text><Tag>{reply.author_role}</Tag><time dateTime={reply.created_at}>{reply.created_at}</time></header>
+            <header className="gate-discussion-author"><Typography.Text strong>{reply.author_display_name?.trim() ? reply.author_display_name : reply.author_username}</Typography.Text><Tag>{reply.author_role}</Tag><time dateTime={reply.created_at}>{reply.created_at}</time><GateReviewDeleteButton message={reply} controller={replyController} /></header>
             <Typography.Paragraph className="gate-discussion-body">{reply.body}</Typography.Paragraph>
           </div>)}
           {replyController?.replyErrors[comment.id] && <Alert type="error" message={replyController.replyErrors[comment.id]?.message} />}

@@ -37,6 +37,7 @@ import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -64,7 +65,7 @@ class CatalogPublicationGuardPostgresTest {
     private static final String REPLACEMENT = "https://example.test/team/replacement.git";
 
     @Container
-    static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> DATABASE = TestPostgres.migratedDatabase();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {

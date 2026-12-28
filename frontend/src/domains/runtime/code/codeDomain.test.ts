@@ -202,6 +202,17 @@ describe('createGateCodeDataSource', () => {
     expect(res.modified_content).toBe('m');
   });
 
+  it.each([
+    ['styles.css', 'css'],
+    ['logo.SVG', 'xml'],
+    ['index.html', 'html'],
+    ['details.htm', 'html'],
+  ])('provides the Monaco language for %s in Gate Source', async (path, language) => {
+    vi.mocked(apiRequest).mockResolvedValue({ modified_content: 'content' });
+    const ds = createGateCodeDataSource('gate-1');
+    expect(await ds.loadFile(path)).toMatchObject({ language });
+  });
+
   it('loadDiff помечает isForm: true, когда modified_content — human-form JSON', async () => {
     const formContent = JSON.stringify({ kind: 'human-form', fields: [] });
     vi.mocked(apiRequest).mockResolvedValueOnce({

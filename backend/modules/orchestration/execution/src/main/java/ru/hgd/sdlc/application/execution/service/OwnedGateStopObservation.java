@@ -58,7 +58,7 @@ public class OwnedGateStopObservation {
             String path = file.ref().workspacePath();
             try {
                 String sha = inputFiles.checksum(root, file.path());
-                result.add(new FileObservation(path, sha, inputFiles.status(file.ref(), sha), null));
+                result.add(new FileObservation(path, sha, inputFiles.status(file, sha), null));
             } catch (IOException unavailable) {
                 result.add(new FileObservation(path, null, "UNKNOWN", null));
             }

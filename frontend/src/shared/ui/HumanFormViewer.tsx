@@ -1,5 +1,6 @@
-import { Checkbox, Form, Input, InputNumber, Radio, Select, Typography } from 'antd';
-import { useId } from 'react';
+import { Button, Checkbox, Form, Input, InputNumber, Radio, Select, Typography } from 'antd';
+import { useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { i18n } from '@shared/i18n';
 
 /**
@@ -65,9 +66,10 @@ interface FieldInputProps {
   inputId: string;
   onChange: (fieldId: string, value: unknown) => void;
   readOnly: boolean;
+  disabled?: boolean;
 }
 
-function FieldInput({ field, inputId, onChange, readOnly }: FieldInputProps): JSX.Element {
+function FieldInput({ field, inputId, onChange, readOnly, disabled }: FieldInputProps): JSX.Element {
   const { id, type, options = [], value } = field;
 
   if (readOnly) {
@@ -84,6 +86,7 @@ function FieldInput({ field, inputId, onChange, readOnly }: FieldInputProps): JS
           data-testid={`human-input-input-${id}`}
           autoSize={{ minRows: 4, maxRows: 12 }}
           value={(value as string) || ''}
+          disabled={disabled}
           onChange={(e) => onChange(id, e.target.value)}
         />
       );
@@ -94,6 +97,7 @@ function FieldInput({ field, inputId, onChange, readOnly }: FieldInputProps): JS
           name={inputId}
           data-testid={`human-input-group-${id}`}
           value={(value as string) ?? null}
+          disabled={disabled}
           onChange={(e) => onChange(id, e.target.value)}
           style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
         >
@@ -108,6 +112,7 @@ function FieldInput({ field, inputId, onChange, readOnly }: FieldInputProps): JS
           {...groupProps}
           data-testid={`human-input-group-${id}`}
           value={(value as string[]) ?? []}
+          disabled={disabled}
           onChange={(vals) => onChange(id, vals)}
           style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
         >
@@ -123,6 +128,7 @@ function FieldInput({ field, inputId, onChange, readOnly }: FieldInputProps): JS
           data-testid={`human-input-input-${id}`}
           style={{ width: '100%' }}
           value={(value as string) ?? undefined}
+          disabled={disabled}
           onChange={(val) => onChange(id, val)}
           options={options.map((opt) => ({ value: opt, label: opt }))}
         />
@@ -134,6 +140,7 @@ function FieldInput({ field, inputId, onChange, readOnly }: FieldInputProps): JS
           data-testid={`human-input-input-${id}`}
           style={{ width: '100%' }}
           value={(value as number) ?? null}
+          disabled={disabled}
           onChange={(val) => onChange(id, val)}
         />
       );
@@ -143,19 +150,92 @@ function FieldInput({ field, inputId, onChange, readOnly }: FieldInputProps): JS
           id={inputId}
           data-testid={`human-input-input-${id}`}
           value={(value as string) || ''}
+          disabled={disabled}
           onChange={(e) => onChange(id, e.target.value)}
         />
       );
   }
 }
 
+function CustomAnswerField({ field, inputId, onChange, disabled }: Omit<FieldInputProps, 'readOnly'>): JSX.Element {
+  const { t } = useTranslation();
+  const { id, type, options = [], value } = field;
+  const multiple = type === 'checkbox';
+  const values = Array.isArray(value) ? value : [value];
+  const regularChoices = values.filter((item): item is string => typeof item === 'string' && options.includes(item));
+  const [customText, setCustomText] = useState<string | null>(() =>
+    values.find((item): item is string =>
+      typeof item === 'string' && !options.includes(item) && /\P{White_Space}/u.test(item)) ?? null);
+  // Отмеченные варианты сохраняются отдельно, даже если собственный ответ совпадает с одним из них.
+  const [checkedChoices, setCheckedChoices] = useState(regularChoices);
+  const customOpen = customText !== null;
+
+  function updateAnswer(text: string | null, choices: string[]): void {
+    setCustomText(text);
+    setCheckedChoices(choices);
+    const customValue = text !== null && /\P{White_Space}/u.test(text) ? text : null;
+    if (multiple) {
+      const answer = customValue === null ? choices : [...new Set([...choices, customValue])];
+      onChange(id, answer);
+    } else {
+      onChange(id, customValue);
+    }
+  }
+
+  function handleChoiceChange(fieldId: string, choice: unknown): void {
+    if (multiple && customOpen) {
+      updateAnswer(customText, choice as string[]);
+    } else {
+      setCustomText(null);
+      onChange(fieldId, choice);
+    }
+  }
+
+  return (
+    <>
+      <FieldInput
+        field={{ ...field, value: customOpen ? (multiple ? checkedChoices : null) : value }}
+        inputId={inputId}
+        onChange={handleChoiceChange}
+        readOnly={false}
+        disabled={disabled}
+      />
+      {customOpen && (
+        <Input.TextArea
+          id={`${inputId}-custom`}
+          data-testid={`human-input-custom-value-${id}`}
+          aria-label={t('humanForm.customAnswerLabel', { field: field.label || id })}
+          autoFocus
+          autoSize={{ minRows: 2, maxRows: 12 }}
+          style={{ marginTop: 8 }}
+          disabled={disabled}
+          value={customText}
+          onChange={(e) => updateAnswer(e.target.value, checkedChoices)}
+        />
+      )}
+      <Button
+        type="link"
+        style={{ paddingInline: 0 }}
+        data-testid={customOpen ? `human-input-custom-cancel-${id}` : `human-input-custom-${id}`}
+        aria-expanded={customOpen}
+        aria-controls={customOpen ? `${inputId}-custom` : undefined}
+        disabled={disabled}
+        onClick={() => customOpen ? updateAnswer(null, checkedChoices) : updateAnswer('', regularChoices)}
+      >
+        {t(customOpen ? 'humanForm.cancelCustomAnswer' : 'humanForm.customAnswer')}
+      </Button>
+    </>
+  );
+}
+
 export interface HumanFormViewerProps {
   formJson: HumanFormPayload | null;
   onChange?: (json: string) => void;
   readOnly?: boolean;
+  allowCustomAnswers?: boolean;
 }
 
-export function HumanFormViewer({ formJson, onChange, readOnly = false }: HumanFormViewerProps): JSX.Element {
+export function HumanFormViewer({ formJson, onChange, readOnly = false, allowCustomAnswers = false }: HumanFormViewerProps): JSX.Element {
   const formId = useId();
   const fields = formJson?.fields || [];
 
@@ -186,7 +266,9 @@ export function HumanFormViewer({ formJson, onChange, readOnly = false }: HumanF
               label={<Text strong id={`${inputId}-label`}>{field.label || field.id}</Text>}
               required={!readOnly && field.required}
             >
-              <FieldInput field={field} inputId={inputId} onChange={handleChange} readOnly={readOnly} />
+              {allowCustomAnswers && !readOnly && (isGroup || field.type === 'select')
+                ? <CustomAnswerField field={field} inputId={inputId} onChange={handleChange} disabled={!onChange} />
+                : <FieldInput field={field} inputId={inputId} onChange={handleChange} readOnly={readOnly} disabled={allowCustomAnswers && !onChange ? true : undefined} />}
             </Form.Item>
           );
         })}

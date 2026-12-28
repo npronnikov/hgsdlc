@@ -16,7 +16,6 @@
 | Claude | `claude` |
 | GigaCode | `gigacode` |
 | Codex | `codex` |
-| OpenCode | `opencode` |
 
 Например, для runtime `codex` используйте repository URL каталога и ref/branch `codex`.
 
@@ -51,6 +50,21 @@ subagents/<subagent-id>/<version>/
 ```
 
 Ветки содержат семантически одинаковый smoke-сценарий, но agent-specific metadata, инструкции и формат Subagent могут различаться. Codex использует TOML-definition, остальные поддерживаемые агенты — provider-specific Markdown/config формат согласно содержимому ветки.
+
+## Discovery Workflow для Qwen
+
+Каталожные пакеты в `docs/aidlc/` включают четыре Flow версии `1.0`.
+
+| Flow | Назначение |
+|---|---|
+| `product-design@1.0` | PRD и HTML-макеты в проекте с двумя согласованиями |
+| `project-design-system@1.0` | Создание и согласование системы дизайна проекта |
+| `product-design-pilot@1.0` | Пробный запуск в отдельной директории проекта |
+| `html-design@1.0` | Автономный HTML для тестирования визуального гейта и Rework |
+
+Импортируйте шесть Skills и два Subagents версии `1.0` вместе со всеми `references/`, затем четыре Flow с точными ссылками на зависимости. Используйте обычную публикацию каталога для Qwen. Примеры metadata указывают `scope: team`, `team_code: Demo`; при развёртывании настройте целевую команду. Проверьте контрольные суммы и статус published зависимостей. В общих профилях запуска укажите соответствующий Flow версии `1.0`.
+
+[Настройка общих профилей PO и визуальное ревью](product-design-review.md).
 
 ## Что проверяет smoke Flow
 

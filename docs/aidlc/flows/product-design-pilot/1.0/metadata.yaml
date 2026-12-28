@@ -1,0 +1,15 @@
+entity_type: flow
+id: product-design-pilot
+version: "1.0"
+canonical_name: product-design-pilot@1.0
+display_name: Пилот PRD и HTML-макетов
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+flow_kind: delivery
+risk_level: low
+description: Пробный PRD и визуальные макеты в отдельной директории репозитория.
+source_path: flows/product-design-pilot/1.0
+checksum: "691089e11be4dd92d8db8ccf9fafc54daddce91700f23de459d5827ba5950036"

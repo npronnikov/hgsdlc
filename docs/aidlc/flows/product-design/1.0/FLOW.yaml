@@ -1,0 +1,113 @@
+id: product-design
+version: "1.0"
+canonical_name: product-design@1.0
+title: Спроектировать фичу
+description: PRD и визуальные макеты в репозитории с двумя продуктовыми согласованиями.
+status: draft
+start_node_id: build_prd
+failure_node_id: failed
+multirepository: false
+nodes:
+  - id: build_prd
+    title: Подготовить PRD
+    type: ai
+    routing_type: static
+    execution_context: []
+    skill_refs:
+      - product-requirements@1.0
+    subagent_refs:
+      - product-spec-reviewer@1.0
+    instruction: |-
+      Запрос PO: ${run.feature_request!""}
+      <#assign review = step["review_prd"]!{} />
+      <#if review.rework_instruction?has_content>
+      Доработай PRD по замечаниям: ${review.rework_instruction}
+      </#if>
+      Изучи проект и уточни существенные требования. Выбери новую папку с понятным названием
+      фичи внутри docs/product/ выбранного репозитория. Сохрани в ней prd.md.
+      Все изменения ограничь этой папкой; общую дизайн-систему проекта только читай.
+      При Rework используй папку предыдущей попытки, указанную в её step summary:
+      ${(step["build_prd"].feature_directory)!""}.
+      Запиши относительный путь к папке фичи в поле feature_directory стандартного step summary,
+      чтобы следующая нода могла найти согласованный PRD.
+      Вызови product-spec-reviewer для проверки PRD, исправь блокирующие замечания.
+      Если вызов Subagent недоступен до старта, проверь PRD самостоятельно и отметь это в документе.
+    clarification:
+      enabled: true
+      assignee: PRODUCT_OWNER
+    on_success:
+      transition: review_prd
+  - id: review_prd
+    title: Согласовать PRD
+    type: human_approval
+    assignee: PRODUCT_OWNER
+    allowed_actions:
+      - approve
+      - rework
+    execution_context: []
+    instruction: Согласуйте результат в гейте или отправьте замечания на доработку.
+    on_approve:
+      transition: build_product_package
+    on_rework:
+      transition: build_prd
+  - id: build_product_package
+    title: Подготовить HTML-макеты
+    type: ai
+    routing_type: static
+    execution_context: []
+    skill_refs:
+      - project-design-context@1.0
+      - html-product-prototype@1.0
+      - visual-design-review@1.0
+    subagent_refs:
+      - design-system-reviewer@1.0
+    instruction: |-
+      Запрос PO: ${run.feature_request!""}
+      Папка согласованного PRD: ${(step["build_prd"].feature_directory)!""}.
+      Найди prd.md в этой директории проекта. Если путь отсутствует в summary, определи папку
+      по PRD, созданному нодой build_prd в текущей ветке внутри docs/product/.
+      При неоднозначности уточни путь через clarification.
+      <#assign review = step["review_product"]!{} />
+      <#if review.rework_instruction?has_content>
+      Доработай проектные макеты по замечаниям: ${review.rework_instruction}
+      Сохрани согласованный PRD и внесённые ранее правки.
+      </#if>
+      Найди общую дизайн-систему проекта и используй её правила, токены и ресурсы напрямую.
+      Если системы нет, уточни путь через clarification. Для создания системы используй отдельный Flow
+      project-design-system, который должен быть согласован до проектирования фичи.
+      Создай HTML-макеты прямо в папке согласованного prd.md. Основной экран — index.html,
+      остальные файлы и ресурсы размести в этой папке по необходимости.
+      Подключай общую систему относительными ссылками на её исходные файлы. Не создавай копию
+      дизайн-системы и не изменяй её файлы. Все изменения ограничь папкой фичи.
+      Подготовь quality-report.md рядом с prd.md. Проверь макеты, вызови design-system-reviewer для одного
+      независимого ревью, исправь дефекты и обнови отчёт.
+      Если вызов Subagent недоступен до старта, выполни проверку самостоятельно и укажи это в отчёте.
+      При Rework обновляй ту же папку фичи. Перед завершением проверь Git-изменения:
+      в них должны быть только файлы фичи. Общую систему проекта меняет отдельный Flow.
+      Публикацию выполняет платформа в соответствии с режимом запуска.
+    clarification:
+      enabled: true
+      assignee: PRODUCT_OWNER
+    on_success:
+      transition: review_product
+  - id: review_product
+    title: Согласовать макеты
+    type: human_approval
+    assignee: PRODUCT_OWNER
+    allowed_actions:
+      - approve
+      - rework
+    execution_context: []
+    instruction: Согласуйте результат в гейте или отправьте замечания на доработку.
+    on_approve:
+      transition: done
+    on_rework:
+      transition: build_product_package
+  - id: done
+    title: Завершение
+    type: terminal
+    execution_context: []
+  - id: failed
+    title: Ошибка
+    type: terminal
+    execution_context: []

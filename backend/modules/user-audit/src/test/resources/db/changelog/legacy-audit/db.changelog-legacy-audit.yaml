@@ -1,0 +1,10 @@
+# Фиксатор прежней раскладки: журнал действий вёл выпуск, у которого ещё не было своей схемы
+# и своего changelog — таблицы журнала лежали в основной схеме базы, а их изменения входили
+# в общий changelog платформы. На такой базе проверяется переезд в схему audit.
+databaseChangeLog:
+  - include:
+      file: db/changelog/legacy-audit/165-user-activity-events.sql
+  - include:
+      file: db/changelog/legacy-audit/166-user-activity-event-contract.sql
+  - include:
+      file: db/changelog/legacy-audit/168-user-activity-job-lease.sql

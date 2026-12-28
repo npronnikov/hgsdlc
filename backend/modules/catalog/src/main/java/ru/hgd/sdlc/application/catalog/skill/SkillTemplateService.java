@@ -51,10 +51,6 @@ public class SkillTemplateService implements SkillTemplateQueryUseCase {
                 new FrontmatterField("name", "Skill name"),
                 new FrontmatterField("description", "What the skill does and when to use it")
         ));
-        summary.put(SkillProvider.OPENCODE, List.of(
-                new FrontmatterField("name", "Skill name"),
-                new FrontmatterField("description", "What the skill does and when to use it")
-        ));
         summary.put(SkillProvider.CLAUDE, List.of(
                 new FrontmatterField("name", "Skill name"),
                 new FrontmatterField("description", "What the skill does and when to use it"),
@@ -74,7 +70,6 @@ public class SkillTemplateService implements SkillTemplateQueryUseCase {
         Map<SkillProvider, List<String>> required = new EnumMap<>(SkillProvider.class);
         required.put(SkillProvider.QWEN, List.of("name", "description"));
         required.put(SkillProvider.GIGACODE, List.of("name", "description"));
-        required.put(SkillProvider.OPENCODE, List.of("name", "description"));
         required.put(SkillProvider.CLAUDE, List.of());
         return required;
     }

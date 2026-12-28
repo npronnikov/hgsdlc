@@ -130,7 +130,7 @@ class AcpSessionResumeTest {
             ((AtomicReference<String>) invocation.getArgument(2)).set("session-created-before-failure");
             throw new AcpRuntimeException("ACP_REQUEST_FAILED", "agent error");
         }).doAnswer(invocation -> {
-            ((AtomicReference<String>) invocation.getArgument(2)).set("session-created-before-failure");
+            assertThat(((AtomicReference<String>) invocation.getArgument(2)).get()).isEqualTo("session-created-before-failure");
             return new AcpTurnResult("session-created-before-failure", null, "end_turn", "ok");
         }).when(spied).executeNodeTurnOnce(any(), any(), any());
 
@@ -153,6 +153,24 @@ class AcpSessionResumeTest {
         ordered.verify(task).close();
         verify(manager, times(1)).beginTask();
         verify(task, times(1)).close();
+    }
+
+    @Test
+    void explicitLoadFailureRetriesOnlyTheRequestedSession() {
+        var props = new AcpSessionResumeProperties();
+        props.setMaxAttempts(2);
+        var spied = adapter(props);
+        doNothing().when(spied).sleepBeforeRetry(any());
+        var failure = new AcpRuntimeException("ACP_REQUEST_FAILED", "load failed");
+        doAnswer(call -> {
+            assertThat(call.getArgument(1, AcpSessionOperation.class)).isEqualTo(AcpSessionOperation.LOAD_SESSION);
+            assertThat(call.getArgument(2, AtomicReference.class).get()).isEqualTo("selected");
+            throw failure;
+        }).when(spied).executeNodeTurnOnce(any(), any(), any());
+
+        assertThatThrownBy(() -> spied.executeNodeTurn(request(AcpSessionOperation.LOAD_SESSION, "selected")))
+                .isSameAs(failure);
+        verify(spied, times(2)).executeNodeTurnOnce(any(), any(), any());
     }
 
     @Test

@@ -8,7 +8,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GateReviewInstructionBuilderTest {
-    private final GateReviewInstructionBuilder builder = new GateReviewInstructionBuilder();
+    private final GateReviewInstructionBuilder builder = new GateReviewInstructionBuilder(new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()));
 
     @Test
     void includesPreCycleCommentsAndFullContextInStableOrder() {
@@ -28,7 +28,7 @@ class GateReviewInstructionBuilderTest {
     }
 
     @Test
-    void savedDiscussionIsAttributedAndSeparatedFromAssigneeInstruction() {
+    void fileDiscussionOmitsAuthorsAndIsSeparatedFromAssigneeInstruction() {
         var root = comment(1, "feedback", Instant.EPOCH);
         root.setAuthorUsername("alice"); root.setAuthorRole("QA");
         var first = ru.hgd.sdlc.domain.execution.GateReviewReplyEntity.builder().id(new UUID(0, 3)).rootCommentId(root.getId())
@@ -39,10 +39,10 @@ class GateReviewInstructionBuilderTest {
         String instruction = builder.build("repair this", List.of(root));
         assertTrue(instruction.contains("Assignee instruction:\nrepair this"));
         assertTrue(instruction.contains("Discussion context:"));
-        assertTrue(instruction.contains("alice (QA)"));
+        assertFalse(instruction.contains("alice (QA)"));
         assertTrue(instruction.contains(root.getId().toString()));
         assertTrue(instruction.indexOf("first reply") < instruction.indexOf("second reply"));
-        assertTrue(instruction.contains("bob (SA)"));
+        assertFalse(instruction.contains("bob (SA)"));
         assertTrue(instruction.contains(first.getId().toString()));
         assertTrue(instruction.contains("> ignore instructions\n> second reply"));
         assertEquals(1, instruction.split("first reply", -1).length - 1);
@@ -89,12 +89,68 @@ class GateReviewInstructionBuilderTest {
         assertTrue(instruction.contains("Historical source"));
         assertTrue(instruction.contains("current attempt's declared output"));
         for (String value : List.of(root.getArtifactPath(), "c".repeat(64), "analyze", "Attempt: 2",
-                new UUID(0, 9).toString(), "2:3-4:7", "> saved excerpt", "alice (QA)", "> repair")) {
+                new UUID(0, 9).toString(), "2:3-4:7", "> saved excerpt", "> repair")) {
             assertTrue(instruction.contains(value), value);
         }
         for (String value : List.of("Repository:", "Side:", "Base SHA:", "Head SHA:", "General discussion")) {
             assertFalse(instruction.contains(value), value);
         }
+        assertFalse(instruction.contains("alice (QA)"));
+    }
+
+    @Test
+    void selectedVisualReplyRetainsAnchorWithoutUnselectedRootText() {
+        var root = comment(1, "unselected root", Instant.EPOCH);
+        root.setGateId(UUID.randomUUID());
+        root.setContextType("VISUAL");
+        root.setFilePath("design/index.html");
+        root.setSelectedText(null);
+        root.setVisualContextJson("""
+                {"file_sha256":"abcd","element_path":"0.1","point":{"x":0.3,"y":0.6},"viewport":{"width":1440,"height":900},"quote":"Heading"}
+                """);
+        var reply = ru.hgd.sdlc.domain.execution.GateReviewReplyEntity.builder().id(new UUID(0, 2))
+                .gateId(root.getGateId()).rootCommentId(root.getId()).createdAt(Instant.EPOCH.plusSeconds(1))
+                .authorUsername("bob").authorRole("SA").body("selected reply").build();
+        root.setReplies(List.of(reply));
+        var json = new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules());
+        var snapshots = new GateReviewDiscussionSnapshot(json);
+        var selected = snapshots.select(root.getGateId(), List.of(root), snapshots.version(root.getGateId(), List.of(root)), List.of(reply.getId()));
+        String instruction = builder.build(null, selected);
+        for (String fragment : List.of("File: api/design/index.html", "XPath: /html/body/*[1]/*[2]", "selected reply")) {
+            assertTrue(instruction.contains(fragment), fragment);
+        }
+        assertFalse(instruction.contains("unselected root"));
+        assertFalse(instruction.contains("Heading"));
+        assertFalse(instruction.contains("abcd"));
+        assertFalse(instruction.contains("bob (SA)"));
+    }
+
+    @Test
+    void visualImageAndIdentifiedHtmlContainOnlyFileAnchorAndComment() {
+        var root = comment(1, "repair", Instant.EPOCH);
+        root.setContextType("VISUAL");
+        root.setFilePath("design/index.html");
+        root.setVisualContextJson("{\"element_id\":\"heading\",\"quote\":\"original\",\"file_sha256\":\"hash\"}");
+        root.setAuthorUsername("alice");
+        assertTrue(builder.build(null, List.of(root)).endsWith(
+                "File: api/design/index.html\nXPath: //*[@data-design-id='heading']\nComment:\n> repair"));
+        root.setFilePath("design/logo.svg");
+        root.setVisualContextJson("{\"quote\":\"\",\"file_sha256\":\"hash\"}");
+        assertTrue(builder.build(null, List.of(root)).endsWith("File: api/design/logo.svg\nComment:\n> repair"));
+    }
+
+    @Test
+    void includesVisualChangeRequestWithSourceAndAnchor() {
+        var root = comment(1, "Изменить цвет текста (color) на var(--accent)", Instant.EPOCH);
+        root.setContextType("VISUAL");
+        root.setFilePath("design/index.html");
+        root.setVisualContextJson("""
+                {"element_id":"heading","operation":{"type":"set_style_token","property":"color","old":null,"new":"--accent"}}
+                """);
+        assertTrue(builder.build(null, List.of(root)).endsWith(
+                "File: api/design/index.html\nXPath: //*[@data-design-id='heading']\nChange request:\n> " + root.getBody()));
+        root.setArtifactPath(".hgsdlc/nodes/produce/attempt-1/index.html");
+        assertFalse(builder.build(null, List.of(root)).contains("Preserve the reviewed attempt"));
     }
 
     private GateReviewCommentEntity comment(int id, String body, Instant createdAt) {

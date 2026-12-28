@@ -875,7 +875,7 @@ for (const closed of [true]) {
     await body.fill('Separate newer draft');
     if (closed) {
       model.state = { ...model.state, phase: 'APPROVED', permissions: { ...model.state.permissions, can_comment: false } };
-      await expect(page.getByText('Show diff', { exact: true })).toBeVisible({ timeout: 15000 });
+      await expect(page.getByRole('button', { name: 'Back to gate', exact: true })).toBeVisible({ timeout: 15000 });
       await expect(dialog.getByRole('button', { name: /Save comment$/ })).toBeDisabled();
     }
     await retry.click(); await expect(retry).toHaveCount(0);

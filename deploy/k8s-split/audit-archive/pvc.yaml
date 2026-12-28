@@ -1,0 +1,13 @@
+# Том архивных пакетов журнала действий. ReadWriteOnce: к нему подключён один Pod роли API.
+# Класс хранения — тот же, что у остальных томов комплекта; замените на класс кластера с нужным
+# временем хранения: reclaimPolicy Retain не удаляет данные вместе с томом.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: audit-archive
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: hgsdlc-local-retain
+  resources:
+    requests:
+      storage: 8Gi

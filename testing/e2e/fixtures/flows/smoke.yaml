@@ -24,6 +24,18 @@ nodes:
     execution_context: []
     instruction: |
       set -e
+      current="$(pwd)/$(ls -dt .hgsdlc/nodes/command-seed-changes/attempt-* | head -n 1)"
+      repository=main
+      if [ ! -e "$repository/.git" ]; then
+        for candidate in */; do
+          if [ -e "$candidate/.git" ]; then
+            repository="$candidate"
+            break
+          fi
+        done
+      fi
+      test -e "$repository/.git"
+      cd "$repository"
       mkdir -p src/demo docs/demo input
 
       # --- Кодовый файл: дифф / редактирование / Source / rework-декорации ---
@@ -106,6 +118,17 @@ nodes:
         ]
       }
       EOF
+
+      # Run-scope результаты принадлежат текущей попытке ноды. Файлы в checkout
+      # отдельно используются для проверки Git diff, Source и Preview.
+      mkdir -p "$current/src/demo" "$current/docs/demo" "$current/input"
+      cp src/demo/Sample.java "$current/src/demo/"
+      cp docs/demo/notes.md docs/demo/diagram.mmd docs/demo/schema.dbml docs/demo/logo.svg "$current/docs/demo/"
+      cp input/questionnaire.json "$current/input/"
+      # Одноимённый JSON в checkout отличается от run-scope формы, чтобы
+      # проверка гейта обнаруживала открытие неправильной копии.
+      sed 's/"label": "Change summary", "required": true, "value": ""/"label": "Checkout-only summary", "required": true, "value": "checkout draft"/' \
+        "$current/input/questionnaire.json" > input/questionnaire.json
 
       printf 'STEP_SUMMARY:\n```json\n'
       cat <<'EOF'
@@ -201,6 +224,7 @@ nodes:
          Это ЕДИНСТВЕННЫЙ обязательный для изменения артефакт.
       2) (Опционально) Открой src/demo/Sample.java — отредактируй в Monaco (вкладка Source), Revert.
       3) Нажми Submit input — уйдут только изменённые артефакты (base64).
+         При успехе run-scope копия опросника содержит массив вопросов и ответов.
       Rework отправит артефакты AI-ноде на доработку (нужен кодинг-агент).
     allowed_roles:
       - PRODUCT_OWNER

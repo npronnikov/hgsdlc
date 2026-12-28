@@ -1,0 +1,25 @@
+entity_type: flow
+id: human-input-questions
+version: "1.0"
+canonical_name: human-input-questions@1.0
+display_name: Вопросы в JSON и Markdown
+description: >
+  Qwen генерирует вопросы в двух форматах, оператор отвечает на них в Human Input,
+  после чего Qwen объединяет все вопросы и ответы в один Markdown-файл.
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+tags: [example, human-input, human-form, markdown]
+flow_kind: analysis
+risk_level: low
+scope: organization
+approval_status: draft
+approved_by: ''
+approved_at: ''
+published_at: ''
+source_ref: main
+source_path: flows/human-input-questions/1.0
+lifecycle_status: active
+forked_from: ''
+forked_by: ''
+checksum: "f0d480197c00ca572003e2f9550f39ca0c9e85d98ee017cca375387250be68e0"

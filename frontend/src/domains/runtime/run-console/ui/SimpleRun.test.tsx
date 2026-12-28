@@ -26,6 +26,17 @@ function view(status: string, patch: RunLike = {}, diagnosis?: SimpleProps['diag
 }
 
 describe('Simple run summary', () => {
+  it('links to the full review only while the approval gate is accessible', () => {
+    const approval = (can_open: boolean) => view('waiting_gate', {
+      current_gate: { gate_id: 'gate', gate_kind: 'human_approval', can_open },
+    });
+    const { rerender } = render(approval(true));
+    expect(screen.getByRole('link', { name: /open review/i })).toHaveAttribute('href',
+      '/gate-approval?runId=private-id&gateId=gate&gateKind=human_approval&returnTo=run-console');
+    rerender(approval(false));
+    expect(screen.queryByRole('link', { name: /open review/i })).not.toBeInTheDocument();
+  });
+
   it('keeps the last five checkmarks in order and preserves the expanded choice as the run advances', () => {
     const steps = (count: number, status = 'running', gateVisible = false) => view(status, {}, undefined, gateVisible, [
       { node_id: 'old', status: 'succeeded', current_line: false },

@@ -1,0 +1,15 @@
+entity_type: flow
+id: project-design-system
+version: "1.0"
+canonical_name: project-design-system@1.0
+display_name: Создать или обновить дизайн-систему
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+scope: team
+lifecycle_status: active
+flow_kind: delivery
+risk_level: low
+description: Создание системы в репозитории и визуальное согласование.
+source_path: flows/project-design-system/1.0
+checksum: "d655bdcae4f6f82a3bec801440d2ba6d1a562dc9a9c0f8e8ab616537d8ed498e"

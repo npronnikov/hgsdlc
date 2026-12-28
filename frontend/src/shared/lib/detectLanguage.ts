@@ -12,6 +12,14 @@ export type DetectedLanguage =
   | 'typescript'
   | 'java'
   | 'python'
+  | 'xml'
+  | 'html'
+  | 'css'
+  | 'scss'
+  | 'sql'
+  | 'shell'
+  | 'go'
+  | 'rust'
   | 'plaintext';
 
 export function detectLanguage(path: string | null | undefined): DetectedLanguage {
@@ -23,5 +31,13 @@ export function detectLanguage(path: string | null | undefined): DetectedLanguag
   if (p.endsWith('.ts') || p.endsWith('.tsx')) return 'typescript';
   if (p.endsWith('.java')) return 'java';
   if (p.endsWith('.py')) return 'python';
+  if (p.endsWith('.xml') || p.endsWith('.svg')) return 'xml';
+  if (p.endsWith('.html') || p.endsWith('.htm')) return 'html';
+  if (p.endsWith('.css')) return 'css';
+  if (p.endsWith('.scss')) return 'scss';
+  if (p.endsWith('.sql')) return 'sql';
+  if (p.endsWith('.sh')) return 'shell';
+  if (p.endsWith('.go')) return 'go';
+  if (p.endsWith('.rs')) return 'rust';
   return 'plaintext';
 }

@@ -44,6 +44,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
+import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -170,7 +171,7 @@ class GateAskProcessOwnershipTest {
         var adapter = new AcpRuntimeAdapter(processes, settings, mapper);
         var continuationProcess = stubProcess(continuation, attempt.getAgentSessionId());
         var chatProcess = stubProcess(chat, OLD_SESSION);
-        doReturn(chatProcess, continuationProcess).when(launcher).start(eq("claude"), eq(workspace), eq(run.getId()),
+        doReturn(chatProcess, continuationProcess).when(launcher).startRun(eq("claude"), eq(workspace), eq(run.getId()),
                 nullable(Path.class));
         var users = mock(UserRepository.class);
         when(users.findByUsername(actor.getUsername())).thenReturn(Optional.of(actor));
@@ -189,7 +190,8 @@ class GateAskProcessOwnershipTest {
         var reviews = mock(ExecutionGateReviewUseCase.class);
         var clarificationAccess = new AiClarificationAccessPolicy(null, null, gates, executions, mapper);
         var clarifications = new AiClarificationGateService(runs, mock(ExecutionRunScheduleRepository.class), executions, gates,
-                null, clarificationAccess, mock(AuditTxService.class), mock(AfterCommitHookDispatcher.class), Instant::now, mapper, queue);
+                null, clarificationAccess, mock(AuditTxService.class), mock(AfterCommitHookDispatcher.class), Instant::now, mapper, queue,
+                mock(RunWakeUseCase.class));
         var resume = new OwnedAcpClarification(clarifications, queue, processes, adapter);
         dispatcher = new OwnedRunDispatcher(worker, queue, () -> true, queuedTasks::add, pending -> {
             var started = resume.resume(pending.fence(), clarificationGateId, saved -> {
@@ -226,7 +228,7 @@ class GateAskProcessOwnershipTest {
     void historicalGateEndpointsConflictWhileMcpContinuationOwnsProcess() throws Exception {
         setUp(true);
         doReturn(stubProcess(continuation, attempt.getAgentSessionId())).when(launcher)
-                .start(eq("claude"), eq(workspace), eq(run.getId()), nullable(Path.class));
+                .startRun(eq("claude"), eq(workspace), eq(run.getId()), nullable(Path.class));
         var authorization = mock(AuthorizationService.class);
         org.mockito.Mockito.doCallRealMethod().when(authorization).requireGateRespondSnapshot(eq(historicalGateId), nullable(User.class));
         when(authorization.requireGateRespond(eq(historicalGateId), nullable(User.class)))

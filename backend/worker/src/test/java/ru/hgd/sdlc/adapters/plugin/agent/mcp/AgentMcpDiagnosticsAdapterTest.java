@@ -52,13 +52,13 @@ class AgentMcpDiagnosticsAdapterTest {
     }
 
     @Test
-    void openCodeIsUnsupportedWithoutStartingAnAgentOrCreatingFiles() {
+    void unknownAgentIsUnsupportedWithoutStartingAnAgentOrCreatingFiles() {
         var settings = mock(AgentWorkspaceSettings.class);
-        when(settings.getRuntimeCodingAgent()).thenReturn("opencode");
+        when(settings.getRuntimeCodingAgent()).thenReturn("unknown");
         var adapter = new AgentMcpDiagnosticsAdapter(settings, null, null, probe);
         var result = adapter.diagnose("example", null, Map.of(), Duration.ofSeconds(2));
         assertEquals("UNSUPPORTED", result.stage());
-        assertEquals("opencode", result.agent());
+        assertEquals("unknown", result.agent());
         verifyNoInteractions(probe);
         verify(settings, never()).getRuntimeAgentLaunchCommand(anyString());
     }

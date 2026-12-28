@@ -12,7 +12,6 @@ const agents = [
   { value: 'claude', label: 'Claude Code' },
   { value: 'codex', label: 'Codex' },
   { value: 'gigacode', label: 'GigaCode' },
-  { value: 'opencode', label: 'OpenCode' },
 ];
 
 export function FirstRunAgentStep({ runtime, onConfigurationSaved, onSaved, onBack, onBusyChange }: {

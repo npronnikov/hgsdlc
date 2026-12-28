@@ -58,7 +58,7 @@
 ## Каталог не импортируется
 
 - Проверьте repository URL, branch и credentials.
-- Ветка должна называться как Runtime ID: `qwen`, `claude`, `gigacode`, `codex` или `opencode`.
+- Ветка должна называться как Runtime ID: `qwen`, `claude`, `gigacode` или `codex`.
 - Проверьте совпадение `coding_agent` в Flow и metadata зависимостей.
 - Используйте repair/import повторно только после исправления первопричины.
 

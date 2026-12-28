@@ -219,6 +219,7 @@ export function extractArtifacts(gate: Gate | null): GateArtifact[] {
 interface GateReviewDiscussion {
   discussion_version?: string;
   confirmed_context_required?: boolean;
+  deleted_message_ids?: string[];
   comments: GateReviewComment[];
 }
 
@@ -246,4 +247,8 @@ export function createGateReviewReply(gateId: string, rootId: string, command: {
   return apiRequest(`/runtime/gates/${gateId}/review-comments/${rootId}/replies`, {
     method: 'POST', headers: { 'Idempotency-Key': command.client_request_id }, body: JSON.stringify(command),
   });
+}
+
+export function deleteGateReviewMessage(gateId: string, messageId: string): Promise<void> {
+  return apiRequest(`/runtime/gates/${gateId}/review-comments/${messageId}`, { method: 'DELETE' });
 }

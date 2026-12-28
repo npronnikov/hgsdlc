@@ -246,9 +246,8 @@ test('instruction resize: rework comment', async ({ page }) => {
   await expect.poll(() => submitted.length).toBe(1);
   // Selected review comments compose into the rework instruction (manual instruction stays empty).
   const instruction = String(submitted[0]!.instruction);
-  // Every line of the comment is quoted separately from the author's attribution.
   expect(instruction).toBe(`repo/${filePath} · HEAD · L1:1–L4:1\n`
-    + `• admin (TEAM_MEMBER):\n> ${edited.replaceAll('\n', '\n> ')}`);
+    + `Comment:\n> ${edited.replaceAll('\n', '\n> ')}`);
   expect(Object.keys(submitted[0]!).sort()).toEqual([
     'comment', 'expected_gate_version', 'instruction', 'keep_changes', 'review_comments_included',
     'reviewed_artifact_version_ids', 'session_policy',

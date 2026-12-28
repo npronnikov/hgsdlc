@@ -34,11 +34,12 @@ export interface UseGateArgs {
   onResolved?: () => void | Promise<void>;
   onSubmitted?: GateSubmission;
   onCommentSubmitted?: (gateId: string, fields: Record<string, string>) => void;
+  returnAfterApplied?: boolean;
   onRefreshComments?: () => Promise<void>;
   onSourceRefresh?: () => Promise<unknown>;
 }
 
-export function useGate({ runId, gateId, active = true, onResolved, onSubmitted, onCommentSubmitted, onRefreshComments, onSourceRefresh }: UseGateArgs) {
+export function useGate({ runId, gateId, active = true, onResolved, returnAfterApplied = false, onSubmitted, onCommentSubmitted, onRefreshComments, onSourceRefresh }: UseGateArgs) {
   const { user, token } = useAuth();
   const actorId = `${token || ''}:${typeof user?.id === 'string' ? user.id : user?.username || ''}`;
   const run = useGateRun({ runId, gateId, active, onResolved });
@@ -66,6 +67,7 @@ export function useGate({ runId, gateId, active = true, onResolved, onSubmitted,
     return updated ?? false;
   }, [onRefreshComments]);
   const review = useGateReview({ runId: selectedRunId, gateId, actorId, active, enabled: knownApproval, queued, onResolved, onSubmitted,
+    appliedCommandId: returnAfterApplied && commandStatus === 'applied' ? commandId : undefined,
     onRefreshComments: refreshComments, onReworkConflict: () => resetRework.current(), onAcceptedCommand });
   const inputDiscussionRef = useRef<{ identity: string; permissions: InputGatePermissions } | null>(null);
   const discussionIdentity = JSON.stringify([runId, gateId, actorId]);
@@ -75,7 +77,7 @@ export function useGate({ runId, gateId, active = true, onResolved, onSubmitted,
   const discussionInput = run.isInput ? run.inputPermissions ?? (inputDiscussionRef.current ? { ...inputDiscussionRef.current.permissions,
     permissions: { ...inputDiscussionRef.current.permissions.permissions, can_comment: false } } : null) : retainedInput
     ? { ...retainedInput, phase: 'closed', permissions: { ...retainedInput.permissions, can_comment: false, can_submit: false, can_rework: false } } : undefined;
-  const comments = useGateReviewComments({ runId: selectedRunId, gateId, actorId, active, enabled: knownApproval || knownInput || !!retainedInput, review: review.state, input: discussionInput,
+  const comments = useGateReviewComments({ runId: selectedRunId, gateId, actorId, currentUserId: typeof user?.id === 'string' ? user.id : undefined, active, enabled: knownApproval || knownInput || !!retainedInput, review: review.state, input: discussionInput,
     onCommentSubmitted, canSend: discussionInput ? !run.loading : review.canSend, onSaved: run.isInput ? run.refresh : review.refresh,
     onRefresh: run.isInput ? async () => { await run.refresh(); return refreshComments(true); } : async () => !!(await review.refresh({ requireComments: true })),
     onSourceRefresh,
@@ -130,9 +132,9 @@ export function useGate({ runId, gateId, active = true, onResolved, onSubmitted,
       reworkComments.reasons, reworkComments.selectedReasonIds);
   const canRework = !queued && ((run.isInput && run.canUseRework)
     || (!closed && run.isApproval && review.permissions?.can_rework === true));
-  const canSubmitRework = run.isApproval
+  const canSubmitRework = !comments.deletingId && (run.isApproval
     ? !!reworkInstructionPreview.trim()
-    : !!reworkInstructionPreview.trim() && (!run.isInput || run.canUseRework);
+    : !!reworkInstructionPreview.trim() && (!run.isInput || run.canUseRework));
 
   const refresh = async () => { await review.refresh(); await run.refresh(); };
 

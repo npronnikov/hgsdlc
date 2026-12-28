@@ -1,4 +1,9 @@
 import type { SVGProps } from 'react';
+import { DeleteOutlined } from '@ant-design/icons';
+import { Button, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
+import type { GateReviewComment, GateReviewReply } from '../model/commentTypes';
+import type { UseGateReviewCommentsResult } from '../hooks/useGateReviewComments';
 
 type ReviewIconName = 'check' | 'close' | 'user' | 'comment' | 'takeover' | 'down' | 'right' | 'file' | 'clock';
 
@@ -24,4 +29,21 @@ export function GateReviewIcon({ name, className, ...props }: SVGProps<SVGSVGEle
 export function GateReviewAvatar({ name }: { name: string }) {
   const initials = name.trim().split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((part) => Array.from(part)[0]).join('').toUpperCase();
   return <span className="gate-review-avatar" aria-hidden="true">{initials}</span>;
+}
+
+export function GateReviewDeleteButton({ message, controller }: {
+  message: GateReviewComment | GateReviewReply;
+  controller?: UseGateReviewCommentsResult;
+}) {
+  const { t } = useTranslation();
+  if (!controller?.canDelete?.(message)) return null;
+  const error = controller.deleteErrors[message.id];
+  const hasReplies = 'replies' in message && !!message.replies?.length;
+  return <>
+    <Button type="text" danger size="small" icon={<DeleteOutlined />} aria-label={t('common.delete')}
+      title={t(hasReplies ? 'gate.review.comments.cannotDeleteWithReplies' : 'common.delete')}
+      onClick={() => void controller.deleteMessage(message)}
+      disabled={hasReplies || !controller.canCreateReply} loading={controller.deletingId === message.id} />
+    {error && <Typography.Text type="danger" role="alert">{error.message}</Typography.Text>}
+  </>;
 }

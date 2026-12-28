@@ -12,9 +12,10 @@ import {
   Popover,
   Space,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
-import { CompressOutlined, ExpandOutlined, HolderOutlined, ReloadOutlined } from '@ant-design/icons';
+import { CompressOutlined, ExpandOutlined, HolderOutlined, ReloadOutlined, UndoOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { takeoverModeLabel } from '../model/gateUtils';
@@ -28,7 +29,7 @@ import { ReworkRequestList, ReworkPolicyControls, ReviewerReworkComments } from 
 import { GateReworkComments } from './GateReworkComments';
 import { GateReviewIcon } from './GateReviewPrimitives';
 import type { ReworkCommentSelectionController } from '../hooks/useReworkComments';
-import type { FileSelectionContext } from '@domains/runtime/code';
+import type { GateReviewCommentTarget } from '../model/commentTypes';
 
 const { Text } = Typography;
 
@@ -47,11 +48,12 @@ const TAKEOVER_COMPLETION_MODE_BY_MENU_KEY: Record<string, TakeoverCompletionMod
 // вызывает колбэки/сеттеры открытия — сами drawer'ы takeover/chat остаются в GatePanel.
 export interface GateActionRailProps {
   participants?: ReactNode;
+  discussionHistory?: { count: number; open: boolean; onToggle: () => void };
   canReviewDecide?: boolean;
   onReviewApproveOpen?: () => void;
   onReviewReworkOpen?: () => void;
   reworkComments?: ReworkCommentSelectionController;
-  onJumpToComment?: (context: FileSelectionContext) => void;
+  onJumpToComment?: (context: GateReviewCommentTarget) => void;
   summary: {
     files_changed?: number;
     added_lines?: number;
@@ -83,6 +85,7 @@ export interface GateActionRailProps {
   onApproveOpen: () => void;
   onReworkOpen: () => void;
   onSubmitInput: () => void;
+  onRevertInputFile?: () => void;
   onTakeoverStart: (mode: TakeoverStartMode) => void;
   onTakeoverEnd: (completionMode: TakeoverCompletionMode) => void;
   activeActionPanel: 'approve' | 'rework' | null;
@@ -115,6 +118,7 @@ export interface GateActionRailProps {
 
 export function GateActionRail({
   participants,
+  discussionHistory,
   canReviewDecide = false,
   onReviewApproveOpen,
   onReviewReworkOpen,
@@ -140,6 +144,7 @@ export function GateActionRail({
   onApproveOpen,
   onReworkOpen,
   onSubmitInput,
+  onRevertInputFile,
   onTakeoverStart,
   onTakeoverEnd,
   activeActionPanel,
@@ -181,11 +186,16 @@ export function GateActionRail({
   const approveViaReview = canStartReview && approveIntent === 'review';
   const reworkViaReview = canStartReview && reworkIntent === 'review';
   const isApprovalRework = isApproval && activeActionPanel === 'rework';
-  const actionLabel = (label: string, testId?: string) => <span className="gate-review-action-copy" aria-label={label} data-testid={testId}>
+  const actionLabel = (label: string, testIdProps?: { 'data-testid'?: string }) => <span className="gate-review-action-copy" aria-label={label} {...testIdProps}>
     {label}
   </span>;
   const actionItems: MenuProps['items'] = [];
-  if (!isTakeoverInProgress && canApprove && canStartReview) actionItems.push({
+  if (isInput && (canSubmitInput === true || canRetryInput)) actionItems.push({
+    key: 'submit', disabled: actionsDisabled,
+    icon: <GateReviewIcon name="check" className="gate-review-outline-icon is-approve" />,
+    label: actionLabel(t(canRetryInput ? 'gate.review.retry' : 'gate.submitInput'), { 'data-testid': TESTIDS.gate.submitInput }),
+  });
+  if (isApproval && !isTakeoverInProgress && canApprove && canStartReview) actionItems.push({
     key: 'approve', disabled: actionsDisabled,
     icon: <GateReviewIcon name="check" className="gate-review-outline-icon is-approve" />,
     label: actionLabel(t('gate.review.actionApprove')),
@@ -196,12 +206,12 @@ export function GateActionRail({
         label: <span data-testid={TESTIDS.gate.approveOpen}>{t('gate.review.withoutReview')}</span> },
     ],
   });
-  else if (!isTakeoverInProgress && (canApprove || canReviewDecide)) actionItems.push({
+  else if (isApproval && !isTakeoverInProgress && (canApprove || canReviewDecide)) actionItems.push({
     key: 'approve', disabled: actionsDisabled,
     icon: <GateReviewIcon name="check" className="gate-review-outline-icon is-approve" />,
-    label: actionLabel(t('gate.review.actionApprove'), canApprove ? TESTIDS.gate.approveOpen : undefined),
+    label: actionLabel(t('gate.review.actionApprove'), { 'data-testid': canApprove ? TESTIDS.gate.approveOpen : undefined }),
   });
-  if (!isTakeoverInProgress && canRework && canStartReview) actionItems.push({
+  if (isApproval && !isTakeoverInProgress && canRework && canStartReview) actionItems.push({
     key: 'rework', disabled: actionsDisabled,
     icon: <GateReviewIcon name="close" className="gate-review-outline-icon is-rework" />,
     label: actionLabel(t('gate.review.actionRework')),
@@ -212,19 +222,28 @@ export function GateActionRail({
         label: <span data-testid={TESTIDS.gate.reworkOpen}>{t('gate.review.withoutReview')}</span> },
     ],
   });
-  else if (!isTakeoverInProgress && (canRework || canReviewDecide)) actionItems.push({
+  else if (!isTakeoverInProgress && (canRework || canReviewDecide || (isInput && canRetryRework))) actionItems.push({
     key: 'rework', disabled: actionsDisabled,
     icon: <GateReviewIcon name="close" className="gate-review-outline-icon is-rework" />,
-    label: actionLabel(t('gate.review.actionRework'), canRework ? TESTIDS.gate.reworkOpen : undefined),
+    label: actionLabel(t(isInput && canRetryRework ? 'gate.retryRework' : 'gate.review.actionRework'), {
+      'data-testid': canRework || (isInput && canRetryRework) ? TESTIDS.gate.reworkOpen : undefined,
+    }),
   });
+  if (isInput && canSubmitInput) {
+    if (actionItems.length) actionItems.push({ type: 'divider' });
+    actionItems.push({
+      key: 'revert-input-file', icon: <UndoOutlined aria-hidden="true" />, disabled: actionsDisabled || !onRevertInputFile,
+      label: actionLabel(t('gate.revertInputFile')),
+    });
+  }
   if ((canStartTakeover || canContinueTakeover) && actionItems.length) actionItems.push({ type: 'divider' });
   if (canStartTakeover) actionItems.push({ key: 'takeover', icon: <GateReviewIcon name="takeover" />,
-    label: actionLabel(t('gate.humanTakeover'), TESTIDS.gate.takeoverStart), children: [
+    label: actionLabel(t('gate.humanTakeover'), { 'data-testid': TESTIDS.gate.takeoverStart }), children: [
     { key: 'takeover:local', label: t(takeoverModeLabel('local')), disabled: actionsDisabled },
     { key: 'takeover:ide', label: t(takeoverModeLabel('ide')), disabled: actionsDisabled },
   ] });
   if (canContinueTakeover) actionItems.push({ key: 'continue', icon: <GateReviewIcon name="takeover" />,
-    label: actionLabel(t('gate.endTakeover'), TESTIDS.gate.takeoverEnd), children: [
+    label: actionLabel(t('gate.endTakeover'), { 'data-testid': TESTIDS.gate.takeoverEnd }), children: [
     { key: 'continue:with_approval', label: t('gate.endTakeoverWithApproval'), disabled: actionsDisabled },
     { key: 'continue:without_approval', label: t('gate.endTakeoverWithoutApproval'), disabled: actionsDisabled },
   ] });
@@ -240,12 +259,18 @@ export function GateActionRail({
     if (!visible) return;
     if (key === 'refresh' && isTakeoverInProgress && !loading) { onPullDiff(); return; }
     if (actionsDisabled) return;
-    if (key === 'approve:review' && canStartReview) { setApproveIntent('review'); onApproveOpen(); }
+    if (key === 'submit' && isInput && (canSubmitInput === true || canRetryInput)) onSubmitInput();
+    else if (key === 'revert-input-file' && isInput && canSubmitInput) onRevertInputFile?.();
+    else if (key === 'approve:review' && canStartReview) { setApproveIntent('review'); onApproveOpen(); }
     else if (key === 'approve:direct') { setApproveIntent('direct'); onApproveOpen(); }
     else if (key === 'approve') { if (canReviewDecide) onReviewApproveOpen?.(); else if (canApprove) { setApproveIntent('direct'); onApproveOpen(); } }
     else if (key === 'rework:review' && canRework && canStartReview) { setReworkIntent('review'); onReworkOpen(); }
     else if (key === 'rework:direct' && canRework) { setReworkIntent('direct'); onReworkOpen(); }
-    else if (key === 'rework') { if (canReviewDecide) onReviewReworkOpen?.(); else if (canRework) { setReworkIntent('direct'); onReworkOpen(); } }
+    else if (key === 'rework') {
+      if (isInput && canRetryRework) onRequestRework();
+      else if (canReviewDecide) onReviewReworkOpen?.();
+      else if (canRework) { setReworkIntent('direct'); onReworkOpen(); }
+    }
     else if (key.startsWith('takeover:') && canStartTakeover) {
       const mode = TAKEOVER_START_MODE_BY_MENU_KEY[key.slice('takeover:'.length)];
       if (mode) onTakeoverStart(mode);
@@ -269,6 +294,16 @@ export function GateActionRail({
     effectiveSessionPolicy={effectiveSessionPolicy}
     isSharedRunSessionMode={isSharedRunSessionMode}
   />;
+  const discussionHistoryButton = discussionHistory && discussionHistory.count > 0 && (
+    <Tooltip title={t('gate.review.comments.history')} trigger={['hover', 'focus']}
+      open={visible ? undefined : false} getPopupContainer={() => getContainer || document.body}>
+      <Button icon={<GateReviewIcon name="comment" />} size={isApproval ? 'middle' : 'small'}
+        type={discussionHistory.open ? 'primary' : 'default'} aria-label={t('gate.review.comments.history')}
+        aria-pressed={discussionHistory.open} onClick={discussionHistory.onToggle}>
+        {discussionHistory.count}
+      </Button>
+    </Tooltip>
+  );
   return (
     <>
       <Card className="human-approval-summary" data-testid={TESTIDS.gate.summaryCard}>
@@ -289,106 +324,24 @@ export function GateActionRail({
               </span>
             )}
           </Space>
-          {isApproval ? <Space className="human-approval-summary-actions">
-            {participants && <Popover trigger="click" placement="bottomRight" arrow={false}
+          <Space className="human-approval-summary-actions">
+            {discussionHistoryButton}
+            {isApproval && participants && <Popover trigger="click" placement="bottomRight" arrow={false}
               align={{ overflow: { shiftX: true, adjustX: true, adjustY: true } }}
               open={visible ? undefined : false} content={participants} overlayClassName="gate-participants-popover"
               getPopupContainer={() => getContainer || document.body}>
               <Button className="gate-review-people-button" aria-label={t('gate.review.participants')} icon={<GateReviewIcon name="user" />} />
             </Popover>}
-            {(!isGateWaitingForAnotherRole || canReviewDecide) && actionItems.length > 0 && <Dropdown
+            {(!isGateWaitingForAnotherRole || canReviewDecide || (isInput && (canRetryInput || canRetryRework))) && actionItems.length > 0 && <Dropdown
               overlayClassName="gate-review-actions-menu"
               destroyOnHidden
               trigger={['click']} open={visible ? undefined : false} menu={{ items: actionItems, onClick: onAction, triggerSubMenuAction: 'hover' }}
               getPopupContainer={() => getContainer || document.body}>
-              <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>{t('gate.review.actions')} <GateReviewIcon name="down" /></Button>
+              <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}
+                loading={isInput && (submitting === 'submit' || submitting === 'rework')}
+                disabled={isInput && actionsDisabled}>{t('gate.review.actions')} <GateReviewIcon name="down" /></Button>
             </Dropdown>}
-          </Space> : (!isGateWaitingForAnotherRole || (isInput && (canRetryInput || canRetryRework))) && (
-            <Space className="human-approval-summary-actions">
-              {isApproval && canApprove && !isTakeoverInProgress && (
-                <Button
-                  size="small"
-                  type="primary"
-                  data-testid={TESTIDS.gate.approveOpen}
-                  onClick={onApproveOpen}
-                >
-                  {t('common.approve')}
-                </Button>
-              )}
-              {isInput && (canSubmitInput === true || canRetryInput) && (
-                <Button
-                  size="small"
-                  data-testid={TESTIDS.gate.submitInput}
-                  onClick={onSubmitInput}
-                  loading={submitting === 'submit'}
-                  disabled={actionsDisabled}
-                  type="primary"
-                >
-                  {canRetryInput ? t('gate.review.retry') : t('gate.submitInput')}
-                </Button>
-              )}
-              {(canRework || canRetryRework) && !isTakeoverInProgress && (
-                <Button
-                  size="small"
-                  type="default"
-                  danger
-                  data-testid={TESTIDS.gate.reworkOpen}
-                  onClick={canRetryRework ? onRequestRework : onReworkOpen}
-                  loading={submitting === 'rework'}
-                  disabled={actionsDisabled}
-                >
-                  {t(canRetryRework ? 'gate.retryRework' : 'gate.rework')}
-                </Button>
-              )}
-              {canStartTakeover && (
-                <Dropdown
-                  trigger={['hover']}
-                  menu={{
-                    items: [
-                      { key: 'local', label: t(takeoverModeLabel('local')) },
-                      { key: 'ide', label: t(takeoverModeLabel('ide')) },
-                    ] satisfies MenuProps['items'],
-                    onClick: ({ key }) => {
-                      const takeoverStartMode = TAKEOVER_START_MODE_BY_MENU_KEY[key];
-                      if (takeoverStartMode) onTakeoverStart(takeoverStartMode);
-                    },
-                  }}
-                >
-                  <Button size="small" data-testid={TESTIDS.gate.takeoverStart}>
-                    {t('gate.humanTakeover')}
-                  </Button>
-                </Dropdown>
-              )}
-              {canContinueTakeover && (
-                <Dropdown
-                  trigger={['click']}
-                  menu={{
-                    items: [
-                      { key: 'with_approval', label: t('gate.endTakeoverWithApproval') },
-                      { key: 'without_approval', label: t('gate.endTakeoverWithoutApproval') },
-                    ] satisfies MenuProps['items'],
-                    onClick: ({ key }) => {
-                      const completionMode = TAKEOVER_COMPLETION_MODE_BY_MENU_KEY[key];
-                      if (completionMode) onTakeoverEnd(completionMode);
-                    },
-                  }}
-                >
-                  <Button size="small" type="primary" data-testid={TESTIDS.gate.takeoverEnd}>
-                    {t('gate.endTakeover')}
-                  </Button>
-                </Dropdown>
-              )}
-              {isTakeoverInProgress && <Dropdown
-                overlayClassName="gate-review-actions-menu"
-                destroyOnHidden
-                trigger={['click']}
-                open={visible ? undefined : false}
-                menu={{ items: [refreshAction], onClick: onAction }}
-                getPopupContainer={() => getContainer || document.body}>
-                <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>{t('gate.review.actions')} <GateReviewIcon name="down" /></Button>
-              </Dropdown>}
-            </Space>
-          )}
+          </Space>
         </div>
       </Card>
 

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -90,52 +92,53 @@ class RunWorkspaceBootstrapTest {
         Assertions.assertFalse(Files.exists(settingsPath));
     }
 
+    private RunWorkspaceBootstrap bootstrap(AgentWorkspaceSettings settings) {
+        var workspace = new DefaultWorkspaceAdapter();
+        var fs = new WorkspaceFs(workspace);
+        var json = new ObjectMapper();
+        return new RunWorkspaceBootstrap(Mockito.mock(WorkBranchService.class), settings, fs, workspace,
+                Mockito.mock(ProjectRepository.class), Mockito.mock(AuditTxService.class), new JsonPayloads(json), json,
+                new RunWorkspacePaths(tempDir::toString, fs), Mockito.mock(RunRepositoryWorkspaceService.class),
+                Mockito.mock(RunRepositoryRepository.class), new RepositoryRulesBootstrapSection());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode", "codex", "claude"})
+    void eachRunGetsFreshRuntimeSettingsUntilDisabled(String agent) throws Exception {
+        var settings = Mockito.mock(AgentWorkspaceSettings.class);
+        Mockito.when(settings.isRuntimeAgentSettingsJsonEnabled(agent)).thenReturn(true, true, true, true, false);
+        String initial = "{\"mode\":\"initial\",\"remove\":1}";
+        String updated = "{\"mode\":\"updated\"}";
+        Mockito.when(settings.getRuntimeAgentSettingsJson(agent)).thenReturn(initial, initial, updated, " ");
+        var bootstrap = bootstrap(settings);
+        Path a = tempDir.resolve("a");
+        Path b = tempDir.resolve("b");
+        Path path = bootstrap.materializeAgentSettingsJson(agent, a);
+        Path other = bootstrap.materializeAgentSettingsJson(agent, b);
+        Assertions.assertEquals(a.resolve("." + agent + "/settings.json"), path);
+        Assertions.assertEquals(initial, Files.readString(path));
+        Files.writeString(path, "{bad local data");
+        bootstrap.materializeAgentSettingsJson(agent, a);
+        Assertions.assertEquals(updated, Files.readString(path));
+        bootstrap.materializeAgentSettingsJson(agent, a);
+        Assertions.assertEquals("{}", Files.readString(path));
+        Assertions.assertNull(bootstrap.materializeAgentSettingsJson(agent, a));
+        Assertions.assertFalse(Files.exists(path));
+        Assertions.assertEquals(initial, Files.readString(other));
+    }
+
     @Test
-    void materializeAgentSettingsJsonWritesOpenCodeProjectConfig() throws Exception {
-        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(agentSettings.isRuntimeAgentSettingsJsonEnabled("opencode")).thenReturn(true);
-        Mockito.when(agentSettings.getRuntimeAgentSettingsJson("opencode")).thenReturn("{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n");
-        AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
-
-        WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
-        RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
-                Mockito.mock(WorkBranchService.class),
-                agentSettings,
-                workspaceFs,
-                workspacePort,
-                Mockito.mock(ProjectRepository.class),
-                auditTxService,
-                new JsonPayloads(new ObjectMapper()),
-                new ObjectMapper(),
-                new RunWorkspacePaths(tempDir::toString, workspaceFs),
-                Mockito.mock(RunRepositoryWorkspaceService.class),
-                Mockito.mock(RunRepositoryRepository.class),
-                new RepositoryRulesBootstrapSection()
-        );
-
-        Path projectRoot = tempDir.resolve("opencode-project");
-        Files.createDirectories(projectRoot);
-        RunEntity run = RunEntity.builder()
-                .id(UUID.randomUUID())
-                .flowSnapshotJson("{\"coding_agent\":\"opencode\"}")
-                .build();
-
-        bootstrap.materializeAgentSettingsJson(run, projectRoot);
-
-        Path opencodeConfigPath = projectRoot.resolve("opencode.json");
-        Assertions.assertTrue(Files.exists(opencodeConfigPath));
-        Assertions.assertEquals("{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n", Files.readString(opencodeConfigPath));
-        Assertions.assertFalse(Files.exists(projectRoot.resolve(".opencode/settings.json")));
-        Mockito.verify(auditTxService).appendAudit(
-                Mockito.eq(run.getId()),
-                Mockito.isNull(),
-                Mockito.isNull(),
-                Mockito.eq("agent_settings_json_materialized"),
-                Mockito.eq(ActorType.SYSTEM),
-                Mockito.eq("runtime"),
-                Mockito.argThat(payload -> ((java.util.Map<?, ?>) payload).get("path").toString().endsWith("opencode.json"))
-        );
+    void claudeProjectSettingsKeepExplicitKeyButDoNotClearWorkerLogin() throws Exception {
+        var settings = Mockito.mock(AgentWorkspaceSettings.class);
+        Mockito.when(settings.isRuntimeAgentSettingsJsonEnabled("claude")).thenReturn(true);
+        var json = new ObjectMapper();
+        var bootstrap = bootstrap(settings);
+        String explicit = "{\"env\":{\"ANTHROPIC_API_KEY\":\"explicit\",\"TEAM\":\"keep\"}}";
+        Mockito.when(settings.getRuntimeAgentSettingsJson("claude")).thenReturn(explicit.replace("explicit", " "), explicit);
+        Path path = bootstrap.materializeAgentSettingsJson("claude", tempDir);
+        Assertions.assertEquals(json.readTree("{\"env\":{\"TEAM\":\"keep\"}}"), json.readTree(path.toFile()));
+        bootstrap.materializeAgentSettingsJson("claude", tempDir);
+        Assertions.assertEquals(explicit, Files.readString(path));
     }
 
     @org.junit.jupiter.params.ParameterizedTest

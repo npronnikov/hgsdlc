@@ -4,7 +4,7 @@ import java.util.Set;
 
 public final class CodingAgents {
 
-    public static final Set<String> SUPPORTED = Set.of("claude", "qwen", "gigacode", "codex", "opencode");
+    public static final Set<String> SUPPORTED = Set.of("claude", "qwen", "gigacode", "codex");
 
     private CodingAgents() {}
 

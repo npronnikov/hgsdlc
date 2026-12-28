@@ -3,7 +3,7 @@ package ru.hgd.sdlc.scheduler;
 import com.zaxxer.hikari.HikariDataSource;
 import java.util.UUID;
 
-class SchedulerJournalH2Test extends SchedulerRecoveryContracts {
+class SchedulerJournalH2Test extends SchedulerJournalContracts {
     @Override HikariDataSource datasource() {
         var ds = new HikariDataSource();
         ds.setJdbcUrl("jdbc:h2:mem:scheduler-" + UUID.randomUUID() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");

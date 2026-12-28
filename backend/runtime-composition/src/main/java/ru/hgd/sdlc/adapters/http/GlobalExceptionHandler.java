@@ -3,17 +3,23 @@ package ru.hgd.sdlc.adapters.http;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.util.DisconnectedClientHelper;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
@@ -171,6 +177,35 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.BAD_REQUEST, "validation_error", message);
     }
 
+    @ExceptionHandler({MissingServletRequestParameterException.class, MissingServletRequestPartException.class})
+    public ResponseEntity<ApiError> handleMissingRequestValue(Exception ex) {
+        String message = ex instanceof MissingServletRequestParameterException parameter
+                ? "Missing required parameter: " + parameter.getParameterName()
+                : "Missing required part: " + ((MissingServletRequestPartException) ex).getRequestPartName();
+        return error(HttpStatus.BAD_REQUEST, "validation_error", message);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiError> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException ex) {
+        // Spring повторяет в тексте Content-Type запроса: клиенту и журналу достаточно факта отказа
+        return clientError(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type", "Unsupported media type");
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<ApiError> handleNotAcceptable(HttpMediaTypeNotAcceptableException ex) {
+        return clientError(HttpStatus.NOT_ACCEPTABLE, "not_acceptable", "Not acceptable");
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiError> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex) {
+        ResponseEntity.BodyBuilder response =
+                ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).contentType(MediaType.APPLICATION_JSON);
+        if (ex.getSupportedMethods() != null) {
+            response.header(HttpHeaders.ALLOW, String.join(", ", ex.getSupportedMethods()));
+        }
+        return response.body(ApiError.of("method_not_allowed", "Method not allowed"));
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiError> handleIllegalArgument(IllegalArgumentException ex) {
         return error(HttpStatus.BAD_REQUEST, "validation_error", ex.getMessage());
@@ -198,6 +233,15 @@ public class GlobalExceptionHandler {
 
     private ResponseEntity<ApiError> error(HttpStatus status, String code, String message) {
         return ResponseEntity.status(status).body(ApiError.of(code, message));
+    }
+
+    /**
+     * Запрос с несогласованным Accept или чужим Content-Type: тело ошибки согласуется с теми же
+     * заголовками и может быть отвергнуто, поэтому пишется как JSON независимо от них.
+     */
+    private static ResponseEntity<ApiError> clientError(HttpStatus status, String code, String message) {
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON)
+                .body(ApiError.of(code, message));
     }
 
     private static long retryAfterSeconds(Map<String, Object> details) {

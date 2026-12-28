@@ -6,7 +6,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import ru.hgd.sdlc.application.auth.command.CreateUserCommand;
@@ -36,7 +35,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
 class IdempotencyServiceConcurrencyTest {
     @Autowired OperationGateway operations;
     @Autowired IdempotencyRepository receipts;

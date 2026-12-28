@@ -9,7 +9,7 @@
 | Запуск | Flow, model, branch, publish mode, env, debug | Run Launch / Product Pipeline |
 | Оркестрация | AI/command/human/terminal ноды, static/dynamic routing, cycles | Flow editor |
 | Контекст | Артефакты run/project, by-ref/by-value, ожидаемые изменения | Flow YAML |
-| Агент | Qwen, Claude, GigaCode, Codex, OpenCode; model и ACP command | Settings → Runtime |
+| Агент | Qwen, Claude, GigaCode, Codex; model и ACP command | Settings → Runtime |
 | Расширения | Skills, Subagents, MCP servers, Project Rules | Catalog / Settings / Project |
 | Human-in-loop | Input, approval, rework, diff, chat, takeover | Gate inbox / Run |
 | Публикация кода | Branch, direct push, Pull Request | Run launch / Project |

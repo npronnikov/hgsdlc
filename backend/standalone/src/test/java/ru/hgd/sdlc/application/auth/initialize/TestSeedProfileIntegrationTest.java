@@ -19,7 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
-@DirtiesContext
+// проверяет состав учётных записей первичной настройки целиком: нужен свежий контекст со своей базой —
+// соседи по общему контексту создают пользователей
+@DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_CLASS)
 class TestSeedProfileIntegrationTest {
     @Autowired
     private UserRepository userRepository;
@@ -27,7 +29,7 @@ class TestSeedProfileIntegrationTest {
     @Test
     void testProfileCreatesOnlyTestSeedUsers() {
         assertEquals(
-                Set.of("admin", "test"),
+                Set.of("admin", "auditor", "test"),
                 userRepository.findAllByOrderByCreatedAtAsc().stream()
                         .map(User::getUsername)
                         .collect(Collectors.toSet())

@@ -1,0 +1,141 @@
+id: human-input-questions
+version: "1.0"
+canonical_name: human-input-questions@1.0
+title: Вопросы в JSON и Markdown
+description: >
+  Qwen генерирует вопросы в двух форматах, оператор отвечает на них в Human Input,
+  после чего Qwen объединяет все вопросы и ответы в один Markdown-файл.
+status: draft
+start_node_id: generate-questions
+failure_node_id: failed
+fail_on_missing_declared_output: true
+fail_on_missing_expected_mutation: false
+
+nodes:
+  - id: generate-questions
+    title: Сформулировать вопросы
+    type: ai
+    routing_type: static
+    execution_context: []
+    instruction: |
+      <#if (run.feature_request)?? && run.feature_request?has_content>
+      Тема вопросов: ${run.feature_request}
+      <#else>
+      Тема вопросов: организация командного мероприятия.
+      </#if>
+
+      Сформулируй шесть разных уточняющих вопросов на русском языке по этой теме.
+      Три вопроса оформи в интерактивной форме, ещё три открытых вопроса — в Markdown.
+      Вопросы в двух файлах должны дополнять друг друга.
+
+      Создай questions.form.json в формате human-form:
+      - kind: "human-form", version: "1", title и массив fields;
+      - у каждого поля должны быть уникальный id, label с текстом вопроса,
+        required: true и value: null;
+      - используй типы radio, checkbox и textarea;
+      - для radio и checkbox укажи подходящие строковые варианты в options.
+
+      Создай questions.md с тремя другими вопросами. Для каждого вопроса
+      используй отдельный заголовок с номером и текстом вопроса, под ним оставь
+      строку **Ответ:** для заполнения оператором.
+
+      Запиши оба файла по путям run-scope артефактов текущей попытки,
+      указанным runtime в списке выходных файлов. Ответы вводит оператор на следующем гейте.
+    produced_artifacts:
+      - scope: run
+        path: questions.form.json
+        required: true
+      - scope: run
+        path: questions.md
+        required: true
+    expected_mutations: []
+    on_success:
+      transition: answer-questions
+
+  - id: answer-questions
+    title: Ответить на вопросы
+    type: human_input
+    allowed_roles: [PRODUCT_OWNER]
+    execution_context:
+      - type: artifact_ref
+        node_id: generate-questions
+        scope: run
+        path: questions.form.json
+        required: true
+        transfer_mode: by_ref
+        modifiable: true
+      - type: artifact_ref
+        node_id: generate-questions
+        scope: run
+        path: questions.md
+        required: true
+        transfer_mode: by_ref
+        modifiable: true
+    instruction: |
+      Заполни интерактивную JSON-форму. Затем открой questions.md и впиши ответ
+      под каждым вопросом. Когда оба файла заполнены, нажми Submit.
+    produced_artifacts:
+      - scope: run
+        path: questions.form.json
+        required: true
+      - scope: run
+        path: questions.md
+        required: true
+    expected_mutations: []
+    on_submit:
+      transition: collect-answers
+    on_rework:
+      transition: generate-questions
+
+  - id: collect-answers
+    title: Собрать вопросы и ответы
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        node_id: answer-questions
+        scope: run
+        path: questions.form.json
+        required: true
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: answer-questions
+        scope: run
+        path: questions.md
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      Прочитай оба артефакта, полученных от Human Input, по путям,
+      указанным в execution context.
+
+      В questions.form.json находится массив объектов с полями question и answer.
+      В questions.md находятся открытые вопросы и ответы оператора.
+      Собери все вопросы и фактически полученные ответы в файл questions-and-answers.md.
+      Сначала запиши вопросы из формы, затем вопросы из Markdown. Для каждого
+      вопроса сохрани его исходный текст и ответ пользователя. Ответы-массивы
+      представь списком, отсутствующий ответ обозначь как «Ответ не предоставлен».
+      Сохрани смысл и свободный текст ответов без изменений.
+
+      Запиши единственный итоговый Markdown-файл по пути run-scope артефакта
+      текущей попытки, указанному runtime в списке выходных файлов.
+    produced_artifacts:
+      - scope: run
+        path: questions-and-answers.md
+        required: true
+    expected_mutations: []
+    on_success:
+      transition: done
+
+  - id: done
+    title: Готово
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+
+  - id: failed
+    title: Ошибка
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

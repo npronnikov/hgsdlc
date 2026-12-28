@@ -2,6 +2,7 @@ import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { createElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiRequestError, idempotencyHeader, message } from '@shared/index';
+import { FailureSnapshotForm } from '../ui/FailureSnapshotForm';
 import type { CaptureFailureSnapshotResponse } from '@domains/runtime/lib';
 import {
   cancelRun, createFailureSnapshot, recoverRun, retryPublish, retryRun,
@@ -46,7 +47,7 @@ export function useRunDetailActions({
   const { t } = useTranslation();
   const [recoveringOwner, setRecoveringOwner] = useState<string | null>(null);
   const [snapshotBusyOwner, setSnapshotBusyOwner] = useState<string | null>(null);
-  const snapshotKey = useRef<string>();
+  const snapshotKey = useRef<{ branch?: string; key: string }>();
   const snapshotBusyRef = useRef<string | null>(null);
   const snapshotConfirmationOpenRef = useRef(false);
   const actionOwnerRef = useRef<string | null>(null);
@@ -158,13 +159,16 @@ export function useRunDetailActions({
 
   const sendSnapshot = async (
     action: { owns: () => boolean; owner: string },
+    branch?: string,
   ): Promise<void> => {
     if (!action.owns() || snapshotBusyRef.current === action.owner) return;
     snapshotBusyRef.current = action.owner;
     setSnapshotBusyOwner(action.owner);
     try {
-      snapshotKey.current ??= idempotencyHeader();
-      const result = await createFailureSnapshot(action.owner, snapshotKey.current);
+      if (!snapshotKey.current || snapshotKey.current.branch !== branch) {
+        snapshotKey.current = { branch, key: idempotencyHeader() };
+      }
+      const result = await createFailureSnapshot(action.owner, snapshotKey.current.key, branch);
       if (!action.owns()) return;
       snapshotKey.current = undefined;
       showSnapshotResult(result);
@@ -188,17 +192,18 @@ export function useRunDetailActions({
     if (!snapshotAvailable || snapshotConfirmationOpenRef.current || snapshotBusyRef.current === runId) return;
     const action = startAction();
     if (!action) return;
-    const branch = `failure/${action.owner}`;
-    const repositoryRows = repositories.map((repository) => createElement('li',
-      { key: repository.alias ?? '' }, `${repository.alias ?? '?'} → ${branch}`));
+    let branch: string | undefined;
+    const content = (disabled: boolean) => createElement(FailureSnapshotForm, {
+      repositories, defaultBranch: `failure/${action.owner}`, disabled,
+      onChange: value => { branch = value; },
+    });
     let submitted = false;
     snapshotConfirmationOpenRef.current = true;
     confirmationRef.current?.destroy?.();
     const dialog = modal.confirm({
+      width: 540,
       title: t('runConsole.failureSnapshotTitle'),
-      content: createElement('div', null,
-        createElement('p', null, t('runConsole.failureSnapshotContent')),
-        createElement('ul', { style: { listStyleType: 'none', paddingInlineStart: 0 } }, repositoryRows)),
+      content: content(false),
       okText: t('runConsole.failureSnapshotConfirm'),
       cancelText: t('common.cancel'),
       onCancel: () => { snapshotConfirmationOpenRef.current = false; },
@@ -207,7 +212,8 @@ export function useRunDetailActions({
         submitted = true;
         snapshotConfirmationOpenRef.current = false;
         if (!action.owns()) return;
-        await sendSnapshot(action);
+        dialog.update({ content: content(true) });
+        await sendSnapshot(action, branch);
       },
     });
     confirmationRef.current = dialog;

@@ -12,6 +12,7 @@ import org.springframework.web.context.request.async.CallableProcessingIntercept
 import org.springframework.web.context.request.async.WebAsyncUtils;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.http.ApiError;
+import ru.hgd.sdlc.adapters.rest.useractivity.ActivityStreamOutcome;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantTurns.Reply;
@@ -25,6 +26,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -82,12 +84,13 @@ public class WorkerAssistantConversationClient {
             throw failure;
         }
         return output -> {
-            try (upstream) {
+            // Поток отвечает 200: исход хода называет его терминальная строка — она остаётся в запросе журнала действий.
+            try (upstream; OutputStream tracked = new ActivityStreamOutcome.TrackedOutput(output, caller)) {
                 byte[] buffer = new byte[8192];
                 int length;
                 while ((length = upstream.read(buffer)) != -1) {
-                    output.write(buffer, 0, length);
-                    output.flush();
+                    tracked.write(buffer, 0, length);
+                    tracked.flush();
                 }
             }
         };

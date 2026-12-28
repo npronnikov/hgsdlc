@@ -104,6 +104,12 @@ public class OwnedGateInputTransitions {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean returnToGate(RunWork work, OwnedGateInputCommand expected, String outcome,
             List<FileObservation> observations, List<String> errors) {
+        return returnToGate(work, expected, outcome, observations, observations, errors);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean returnToGate(RunWork work, OwnedGateInputCommand expected, String outcome,
+            List<FileObservation> observations, List<FileObservation> restored, List<String> errors) {
         var locked = lockPending(work, expected);
         if (locked.isEmpty()) {
             return false;
@@ -117,7 +123,7 @@ public class OwnedGateInputTransitions {
         current.entry().set("file_outcomes", inputState.fileOutcomes(observations));
         current.entry().set("errors", objectMapper.valueToTree(errors));
         for (var artifact : payload.path("human_input_artifacts")) {
-            for (var observed : observations) {
+            for (var observed : restored) {
                 if (observed.workspacePath().equals(artifact.path("workspace_path").asText())
                         && artifact instanceof ObjectNode item) {
                     item.put("expected_previous_sha", observed.sha256());

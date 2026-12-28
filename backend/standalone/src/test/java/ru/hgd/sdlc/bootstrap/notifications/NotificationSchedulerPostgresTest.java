@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.net.InetSocketAddress;
 import java.time.Duration;
@@ -41,7 +42,7 @@ import static org.awaitility.Awaitility.await;
 @DirtiesContext
 @Testcontainers(disabledWithoutDocker = true)
 class NotificationSchedulerPostgresTest extends RuntimeIntegrationTestBase {
-    @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final PostgreSQLContainer<?> POSTGRES = TestPostgres.migratedDatabase();
 
     @DynamicPropertySource static void database(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);

@@ -18,21 +18,23 @@ import java.nio.file.Path;
 @Profile("e2e")
 public class E2eStubCodingAgentSeed implements ApplicationRunner {
 
-    private static final String E2E_CODING_AGENT = "claude";
     private static final String E2E_SEED_ACTOR = "e2e-seed";
 
     private final SystemSettingStore systemSettingStore;
     private final String configuredWorkspaceRoot;
+    private final String configuredCodingAgent;
     private final ObjectProvider<CodingAgentCheckService> checks;
 
     public E2eStubCodingAgentSeed(
             SystemSettingStore systemSettingStore,
             ObjectProvider<CodingAgentCheckService> checks,
-            @Value("${HGSDLC_E2E_WORKSPACE_ROOT:}") String configuredWorkspaceRoot
+            @Value("${HGSDLC_E2E_WORKSPACE_ROOT:}") String configuredWorkspaceRoot,
+            @Value("${HGSDLC_E2E_CODING_AGENT:claude}") String configuredCodingAgent
     ) {
         this.systemSettingStore = systemSettingStore;
         this.checks = checks;
         this.configuredWorkspaceRoot = configuredWorkspaceRoot;
+        this.configuredCodingAgent = configuredCodingAgent;
     }
 
     @Override
@@ -48,7 +50,7 @@ public class E2eStubCodingAgentSeed implements ApplicationRunner {
             workspaceRoot = Files.createDirectories(workspaceRoot).toRealPath();
         }
         systemSettingStore.updateWorkspaceRoot(workspaceRoot.toString(), E2E_SEED_ACTOR);
-        systemSettingStore.updateRuntimeCodingAgent(E2E_CODING_AGENT, E2E_SEED_ACTOR);
+        systemSettingStore.updateRuntimeCodingAgent(configuredCodingAgent, E2E_SEED_ACTOR);
     }
 
     @EventListener(ApplicationReadyEvent.class)

@@ -1,4 +1,4 @@
-import { type PermissionHaver } from '@shared/rbac/roleModel';
+import { canUseRunList, type PermissionHaver } from '@shared/rbac/roleModel';
 /**
  * Построители путей к рантайм-страницам. Перенесено из frontend/src/auth/roleModel.js
  * (getRunsListPath / getRunDetailPath) — это path-builders, не RBAC-функции,
@@ -6,8 +6,9 @@ import { type PermissionHaver } from '@shared/rbac/roleModel';
  */
 
 type Params = Record<string, string | number | null | undefined>;
+type GateReturnTo = 'run-console' | 'gates-inbox';
 
-export function getGateDetailPath(gate: { run_id: string; gate_id: string; gate_kind: string }): string {
+export function getGateDetailPath(gate: { run_id: string; gate_id: string; gate_kind: string }, returnTo?: GateReturnTo): string {
   const gatePaths: Record<string, string> = {
     human_input: '/gate-input',
     human_approval: '/gate-approval',
@@ -17,7 +18,15 @@ export function getGateDetailPath(gate: { run_id: string; gate_id: string; gate_
     runId: gate.run_id,
     gateId: gate.gate_id,
     gateKind: gate.gate_kind,
+    returnTo,
   });
+}
+
+export function getGateReturnDestination(user: PermissionHaver, runId: string | null, returnTo: string | null) {
+  if (returnTo === 'gates-inbox' || !canUseRunList(user)) {
+    return { pathname: '/gates-inbox', path: '/gates-inbox' };
+  }
+  return { pathname: '/run-console', path: getRunsListPath({ runId }) };
 }
 
 function buildPath(pathname: string, params: Params = {}): string {

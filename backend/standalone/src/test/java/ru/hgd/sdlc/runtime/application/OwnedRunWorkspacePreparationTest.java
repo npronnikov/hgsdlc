@@ -1,6 +1,19 @@
 package ru.hgd.sdlc.runtime.application;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
+import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
+import ru.hgd.sdlc.application.execution.support.WorkBranchService;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
+import ru.hgd.sdlc.domain.project.Project;
 import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
@@ -30,6 +43,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 
 class OwnedRunWorkspacePreparationTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode", "codex", "claude"})
+    void ownedManifestIncludesSelectedAgentSettings(String agent, @TempDir Path root) throws Exception {
+        var run = RunEntity.builder().id(UUID.randomUUID()).projectId(UUID.randomUUID()).status(RunStatus.CREATED)
+                .workspaceRoot(root.toString()).flowSnapshotJson("{\"coding_agent\":\"" + agent + "\"}").build();
+        var work = new RunWork(run.getId(), "worker", UUID.randomUUID(), 0, "draft", null);
+        var plan = new RunCheckoutPlan(1, run.getId(), "worker", Map.of());
+        var settings = mock(AgentWorkspaceSettings.class);
+        when(settings.isRuntimeAgentSettingsJsonEnabled(agent)).thenReturn(true);
+        when(settings.getRuntimeAgentSettingsJson(agent)).thenReturn("{\"model\":\"runtime\"}");
+        var projects = mock(ProjectRepository.class);
+        when(projects.findById(run.getProjectId())).thenReturn(Optional.of(Project.builder().id(run.getProjectId()).build()));
+        var workspace = new DefaultWorkspaceAdapter();
+        var fs = new WorkspaceFs(workspace);
+        var json = new ObjectMapper();
+        var bootstrap = new RunWorkspaceBootstrap(mock(WorkBranchService.class), settings, fs, workspace,
+                projects, mock(AuditTxService.class), new JsonPayloads(json), json, new RunWorkspacePaths(root::toString, fs),
+                mock(RunRepositoryWorkspaceService.class), mock(RunRepositoryRepository.class), new RepositoryRulesBootstrapSection());
+        var manifest = bootstrap.completeOwnedWorkspace(work, run, plan, List.of());
+        Path relative = Path.of("." + agent, "settings.json");
+        assertTrue(manifest.fileHashes().containsKey(relative.toString()));
+        org.junit.jupiter.api.Assertions.assertEquals("{\"model\":\"runtime\"}", java.nio.file.Files.readString(root.resolve(relative)));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void ownerPreparesOrFailsWorkspaceWithoutRunningCleanup(boolean diskFull) {

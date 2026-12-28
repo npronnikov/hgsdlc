@@ -54,7 +54,8 @@ public class WorkerFailureSnapshotController {
     ResponseEntity<CaptureFailureSnapshotOutcome> capture(@PathVariable UUID runId,
             @RequestBody WorkerFailureSnapshotRequest request, @RequestHeader("Idempotency-Key") String requestKey,
             @AuthenticationPrincipal User actor) {
-        return withWriter(runId, request, actor, owner -> snapshots.captureOwned(owner, requestKey, actor.getUsername()));
+        return withWriter(runId, request, actor,
+                owner -> snapshots.captureOwned(owner, requestKey, request.branch(), actor.getUsername()));
     }
 
     @PostMapping(WorkerFailureSnapshotRequest.PATH + "retry-push")

@@ -4,6 +4,7 @@ import {
   ApartmentOutlined,
   AlignLeftOutlined,
   AppstoreOutlined,
+  AuditOutlined,
   BarChartOutlined,
   CalendarOutlined,
   DeploymentUnitOutlined,
@@ -22,7 +23,7 @@ import {
   TeamOutlined,
   UserSwitchOutlined,
 } from '@ant-design/icons';
-import { Link, Outlet, useLocation, useMatch } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   apiRequest,
@@ -35,7 +36,9 @@ import {
   canUseRunConsole,
   canViewCatalog,
   canViewPublicationQueue,
+  canViewUserActivity,
   getCurrentLocale,
+  isAuditor,
   setLocale,
   useAuth,
   useThemeMode,
@@ -44,6 +47,7 @@ import {
 import { AssistantOverlay } from '@domains/assistant';
 import { hasCompletePermissions } from '@shared/auth/types';
 import { RunViewContext, useRunViewPreference } from '@shared/lib/runView';
+import { getGateReturnDestination } from '@shared/lib/runRoutes';
 import { routeMeta } from './routeMeta';
 import { VersionModal } from './versionModal';
 
@@ -90,9 +94,13 @@ export function buildNavItems(user: PermissionHaver, t: NavT): NavGroup[] {
   if (canUseBenchmark(user)) {
     execution.push({ key: '/benchmark', icon: <ExperimentOutlined />, label: t('nav.benchmark') });
   }
-  const management: NavItem[] = [
+  // Журнал действий — только администратору и аудитору; остальным он закрыт и в меню, и маршрутом
+  const journal: NavItem = { key: '/user-activity', icon: <AuditOutlined />, label: t('nav.userActivity') };
+  // Аудитору открыты только журнал и вход: остальные разделы закрывает и меню, и API
+  const management: NavItem[] = isAuditor(user) ? [journal] : [
     { key: '/projects', icon: <AppstoreOutlined />, label: t('nav.projects') },
     { key: '/analytics', icon: <BarChartOutlined />, label: t('nav.analytics') },
+    ...(canViewUserActivity(user) ? [journal] : []),
   ];
   const catalog: NavItem[] = [];
   // Пункты каталога показываем только тем, кто может открыть карточку: иначе пользователь
@@ -181,6 +189,7 @@ export function AppShell(): JSX.Element {
   const runIdFromQuery = searchParams.get('runId');
   const isRunConsoleRoute = location.pathname === '/run-console';
   const gateKindFromQuery = (searchParams.get('gateKind') || '').toLowerCase();
+  const gateReturn = getGateReturnDestination(user, runIdFromQuery, searchParams.get('returnTo'));
   const humanGateTitles: Record<string, string> = {
     ai_clarification: 'clarification.title',
     human_approval: 'route.humanApprovalGate',
@@ -197,15 +206,16 @@ export function AppShell(): JSX.Element {
     || (isSubagentEditorRoute ? { title: 'route.subagents', menuKey: '/subagents' } : null)
     || (isFlowEditorRoute ? { title: 'route.flows', menuKey: '/flows' } : null)
     || { title: 'route.overview', menuKey: '/overview' };
-  const selectedKey = meta.menuKey;
+  const selectedKey = isHumanGateRoute ? gateReturn.pathname : meta.menuKey;
   const title = t(meta.title);
   const initials = user?.username ? user.username.slice(0, 2).toUpperCase() : t('brand.logoFallback');
   const showSkillIdCrumb = isSkillEditorRoute && skillIdFromPath && skillIdFromPath !== 'create';
   const showSubagentIdCrumb = isSubagentEditorRoute && subagentIdFromPath && subagentIdFromPath !== 'create';
   const showFlowIdCrumb = isFlowEditorRoute && flowIdFromPath && flowIdFromPath !== 'create';
   const displayName = user?.username || t('user.fallbackName');
+  const auditorOnly = isAuditor(user);
   const bottomNavItems: NavItem[] = [
-    { key: '/settings', icon: <SettingOutlined />, label: t('nav.settings') },
+    ...(auditorOnly ? [] : [{ key: '/settings', icon: <SettingOutlined />, label: t('nav.settings') }]),
     ...(canManageUsers(user) ? [{ key: '/users', icon: <TeamOutlined />, label: t('nav.users') }] : []),
   ];
   const currentLocale = getCurrentLocale();
@@ -349,6 +359,30 @@ export function AppShell(): JSX.Element {
     };
   }, [logoAnimation]);
 
+  const content = (
+    <Content className="hg-content">
+      {(!hasCompletePermissions(user?.permissions) || permissionsLoading || permissionsError) && <Alert type={permissionsLoading ? 'info' : 'error'} showIcon message={permissionsError || t('auth.permissionsUnavailable')}
+        action={<Button loading={permissionsLoading} onClick={() => void refreshUser()}>{t('common.retry')}</Button>} />}
+      {/* Suspense ограничен областью контента: при ленивой загрузке страницы
+          сам каркас (Sider/Header) остаётся смонтированным, поэтому страницы
+          монтируются один раз (иначе boundary над AppShell перемонтировал
+          весь каркас и эффекты страниц срабатывали дважды). */}
+      <Suspense
+        fallback={(
+          <div style={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}>
+            <Spin size="large" />
+          </div>
+        )}
+      >
+        <RunViewContext.Provider value={runView.mode}>
+          {auditorOnly && !location.pathname.startsWith('/user-activity')
+            ? <Navigate to="/user-activity" replace />
+            : <Outlet key={user?.username} context={{ confirmLogout } satisfies ShellOutletContext} />}
+        </RunViewContext.Provider>
+      </Suspense>
+    </Content>
+  );
+
   return (
     <>
       <Layout className={`hg-layout${entering ? ' entering' : ''}`}>
@@ -452,9 +486,8 @@ export function AppShell(): JSX.Element {
                   </>
                 ) : isHumanGateRoute ? (
                   <>
-                    <Link to={runIdFromQuery ? `/run-console?runId=${runIdFromQuery}` : '/run-console'}
-                    >
-                      {t('route.runConsoleBreadcrumb')}
+                    <Link to={gateReturn.path}>
+                      {t(gateReturn.pathname === '/gates-inbox' ? 'route.gatesInbox' : 'route.runConsoleBreadcrumb')}
                     </Link>
                     <span>/</span>
                     <Link to={location.pathname + location.search}>
@@ -551,27 +584,11 @@ export function AppShell(): JSX.Element {
               <div id="hg-header-actions-root" className="hg-header-actions" />
             </div>
           </Header>
-          <AssistantOverlay username={user?.username} hidden={Boolean(clarificationRoute)}>
-            <Content className="hg-content">
-              {(!hasCompletePermissions(user?.permissions) || permissionsLoading || permissionsError) && <Alert type={permissionsLoading ? 'info' : 'error'} showIcon message={permissionsError || t('auth.permissionsUnavailable')}
-                action={<Button loading={permissionsLoading} onClick={() => void refreshUser()}>{t('common.retry')}</Button>} />}
-              {/* Suspense ограничен областью контента: при ленивой загрузке страницы
-                  сам каркас (Sider/Header) остаётся смонтированным, поэтому страницы
-                  монтируются один раз (иначе boundary над AppShell перемонтировал
-                  весь каркас и эффекты страниц срабатывали дважды). */}
-              <Suspense
-                fallback={(
-                  <div style={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}>
-                    <Spin size="large" />
-                  </div>
-                )}
-              >
-                <RunViewContext.Provider value={runView.mode}>
-                  <Outlet key={user?.username} context={{ confirmLogout } satisfies ShellOutletContext} />
-                </RunViewContext.Provider>
-              </Suspense>
-            </Content>
-          </AssistantOverlay>
+          {auditorOnly ? content : (
+            <AssistantOverlay username={user?.username} hidden={Boolean(clarificationRoute)}>
+              {content}
+            </AssistantOverlay>
+          )}
         </Layout>
       </Layout>
       <VersionModal open={versionModalOpen} onClose={() => setVersionModalOpen(false)} />

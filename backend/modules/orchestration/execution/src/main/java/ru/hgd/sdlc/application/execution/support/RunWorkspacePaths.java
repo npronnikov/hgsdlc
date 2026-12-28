@@ -9,12 +9,18 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.UUID;
 
 @Component
 public class RunWorkspacePaths {
 
     public static final String PRIMARY_REPOSITORY_SLUG = RepositoryAlias.PRIMARY;
+    public static final Map<String, String> AGENT_STORAGE = Map.of(
+            "qwen", ".qwen/runtime",
+            "gigacode", ".gigacode/runtime",
+            "claude", ".claude-profile",
+            "codex", ".codex-home");
 
     private final WorkspaceRootProvider workspaceRootProvider;
     private final WorkspaceFs workspaceFs;

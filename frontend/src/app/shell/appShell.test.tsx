@@ -15,7 +15,10 @@ import i18n from '@shared/i18n/index';
 const userPermissions = vi.hoisted(() => ({ benchmark: true, run_console: true, product_launch: false }));
 const apiRequestMock = vi.hoisted(() => vi.fn());
 
-vi.mock('@domains/assistant', () => ({ AssistantOverlay: ({ children }: PropsWithChildren) => children }));
+const roles = vi.hoisted(() => [] as string[]);
+vi.mock('@domains/assistant', () => ({
+  AssistantOverlay: ({ children }: PropsWithChildren) => <div data-testid="assistant-overlay">{children}</div>,
+}));
 
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
@@ -23,10 +26,26 @@ vi.mock('@shared/index', async () => {
     ...actual,
     apiRequest: apiRequestMock,
     message: { success: vi.fn(), error: vi.fn(), errorFrom: vi.fn() },
-    useAuth: () => ({ user: { username: 'tester', permissions: userPermissions },
+    useAuth: () => ({ user: { username: 'tester', roles, permissions: userPermissions },
       logout: vi.fn(), refreshUser: vi.fn(), permissionsLoading: false, permissionsError: null }),
     useThemeMode: () => ({ isDark: false, toggleMode: vi.fn() }),
   };
+});
+
+it('redirects auditors to the journal without mounting the assistant', async () => {
+  roles.push('AUDITOR');
+  try {
+    render(<MemoryRouter initialEntries={['/overview']}>
+      <Routes><Route element={<AppShell />}>
+        <Route path="/overview" element={<div>Overview</div>} />
+        <Route path="/user-activity" element={<div>Journal page</div>} />
+      </Route></Routes>
+    </MemoryRouter>);
+    expect(await screen.findByText('Journal page')).toBeInTheDocument();
+    expect(screen.queryByTestId('assistant-overlay')).not.toBeInTheDocument();
+  } finally {
+    roles.pop();
+  }
 });
 
 it('shows benchmark, run, and case breadcrumbs with working parent links', async () => {
@@ -39,6 +58,7 @@ it('shows benchmark, run, and case breadcrumbs with working parent links', async
   </MemoryRouter>);
 
   expect(await screen.findByRole('link', { name: 'BM-96E94D56' })).toBeInTheDocument();
+  expect(screen.getByTestId('assistant-overlay')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Benchmark Run BM-12519547' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Case 1' })).toHaveAttribute('href', '/benchmark/runs/12519547-a8f2-4de3-866c-25bce05bc17e/cases/2f111025-84ad-4cd6-a329-e3e89a7864a8');
   // jsdom cannot create browser tabs; preserve routing while suppressing its native navigation stub.
@@ -124,6 +144,7 @@ describe('AppShell navigation', () => {
         benchmark: true,
         catalog_view: true,
         publication_view: true,
+        user_activity_view: true,
       },
     }, (key) => key);
 
@@ -140,7 +161,7 @@ describe('AppShell navigation', () => {
       {
         key: 'management',
         label: 'navGroups.management',
-        children: ['/projects', '/analytics'],
+        children: ['/projects', '/analytics', '/user-activity'],
       },
       {
         key: 'catalog',
@@ -165,6 +186,20 @@ describe('AppShell navigation', () => {
     const groups = buildNavItems({ roles: ['ADMIN'] }, (key) => key);
     expect(groups.map((group) => group.key)).toEqual(['management']);
     expect(groups[0]?.children.map((item) => item.key)).toEqual(['/projects', '/analytics']);
+  });
+  it('hides the journal from a regular user: nothing audit-related is shown', () => {
+    const groups = buildNavItems({ roles: ['DEV'], permissions: {} }, (key) => key);
+    expect(groups.map((group) => group.key)).toEqual(['management']);
+    expect(groups[0]?.children.map((item) => item.key)).toEqual(['/projects', '/analytics']);
+  });
+  it('shows the journal to an administrator', () => {
+    const groups = buildNavItems({ roles: ['ADMIN'], permissions: { user_activity_view: true } }, (key) => key);
+    expect(groups.flatMap((group) => group.children.map((item) => item.key))).toContain('/user-activity');
+  });
+  it('limits the auditor to the journal alone', () => {
+    const groups = buildNavItems({ roles: ['AUDITOR'], permissions: { user_activity_view: true } }, (key) => key);
+    expect(groups.map((group) => group.key)).toEqual(['management']);
+    expect(groups[0]?.children.map((item) => item.key)).toEqual(['/user-activity']);
   });
 });
 });

@@ -166,6 +166,19 @@ export function createGateCodeDataSource(
       return apiRequestBlob(`/runs/${id}/file/raw?path=${encodeURIComponent(path)}`);
     },
 
+    async loadRegisteredArtifactPaths(producer: ArtifactContext): Promise<readonly string[]> {
+      if (!runId || !producer.producer_node_id || !producer.producer_attempt_no) return [];
+      const prefix = `.hgsdlc/nodes/${producer.producer_node_id}/attempt-${producer.producer_attempt_no}/`;
+      const artifacts = await apiRequest<{ path?: string; scope?: string; kind?: string; node_id?: string }[]>(`/runs/${runId}/artifacts`);
+      return artifacts.flatMap(artifact => {
+        if (artifact.scope !== 'run' || artifact.kind !== 'produced' || artifact.node_id !== producer.producer_node_id) return [];
+        const normalized = artifact.path?.replace(/\\/g, '/') ?? '';
+        const start = normalized.lastIndexOf(prefix);
+        if (start < 0 || (start > 0 && normalized[start - 1] !== '/')) return [];
+        return [normalized.slice(start)];
+      });
+    },
+
     // Буфер правок → submit-input. edits: [{ artifactKey, path, scope, content }].
     submitBuffer({ expectedGateVersion, comment, edits }: SubmitBufferParams): Promise<unknown> {
       return apiRequest(`/gates/${gateId}/submit-input`, {

@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 import java.util.UUID;
 
 import static ru.hgd.sdlc.adapters.plugin.assistant.AssistantOwnedSessionTestFixture.worker;
@@ -93,7 +94,7 @@ class AssistantAcpSessionStoreLaunchTest {
         AcpClientSideConnection connection = mock(AcpClientSideConnection.class);
         Process process = mock(Process.class);
         Duration timeout = Duration.ofSeconds(handshakeSeconds);
-        when(launcher.start(eq("codex"), any(), any(), eq(timeout)))
+        when(launcher.startTransient(eq("codex"), any(), any(), eq(Map.of()), eq(timeout)))
                 .thenReturn(new AcpProcessLauncher.StartedAcpProcess("fixture", process, connection));
         when(connection.newSession(any(), eq(timeout)))
                 .thenReturn(new AcpClientSideConnection.SessionResult("returned-session", null));
@@ -106,8 +107,8 @@ class AssistantAcpSessionStoreLaunchTest {
             assertEquals("returned-session", raw.sessionId());
             assertSame(connection, raw.connection());
             assertEquals(tempDir.toRealPath().resolve("assistant").resolve(conversation.toString()), raw.workspace().getParent());
-            verify(launcher).start(eq("codex"), eq(raw.workspace()),
-                    eq(AssistantAcpSessionStore.conversationActivityId(conversation)), eq(timeout));
+            verify(launcher).startTransient(eq("codex"), eq(raw.workspace()),
+                    eq(AssistantAcpSessionStore.conversationActivityId(conversation)), eq(Map.of()), eq(timeout));
             verify(connection, never()).initialize(any());
             verify(connection).newSession(raw.workspace(), timeout);
             verify(skills).materializeInto(raw.workspace().resolve(".codex/skills"));

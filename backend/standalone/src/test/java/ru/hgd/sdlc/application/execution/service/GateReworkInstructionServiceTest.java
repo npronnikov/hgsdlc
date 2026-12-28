@@ -24,7 +24,7 @@ class GateReworkInstructionServiceTest {
     private final JsonPayloads json = new JsonPayloads(new ObjectMapper());
     private final GateReworkInstructionService service = new GateReworkInstructionService(
             mock(GateReviewCycleRepository.class), mock(GateReviewSlotRepository.class),
-            json, new GateReviewInstructionBuilder(), new GateReviewDiscussionSnapshot(json));
+            json, new GateReviewInstructionBuilder(json), new GateReviewDiscussionSnapshot(json));
     private final List<GateReviewCommentEntity> comments = List.of(
             GateReviewCommentEntity.builder().id(UUID.randomUUID()).authorUsername("qa").authorRole("QA")
                     .body("unchecked general discussion").createdAt(Instant.now()).build());

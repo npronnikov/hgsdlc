@@ -19,7 +19,11 @@ public interface ExecutionGateReviewUseCase extends GateAssistantMutationAccess 
     String confirmCommentContext(UUID gateId, CreateGateReviewCommentCommand selection, User actor);
     String confirmCommentContext(UUID gateId, CreateGateReviewCommentCommand selection, User actor, String authorization);
     GateReviewCommentResult createComment(UUID gateId, CreateGateReviewCommentCommand command, User actor);
+    default GateReviewCommentResult createComment(UUID gateId, CreateGateReviewCommentCommand command, User actor, String authorization) {
+        return createComment(gateId, command, actor);
+    }
     GateReviewReplyResult createReply(UUID gateId, UUID rootId, CreateGateReviewReplyCommand command, User actor);
+    void deleteComment(UUID gateId, UUID messageId, User actor);
     List<GateReviewCommentResult> listComments(UUID gateId, User actor);
     GateReviewDiscussionResult readDiscussion(UUID gateId, User actor);
     boolean requireDecisionAccess(UUID gateId, User actor);
