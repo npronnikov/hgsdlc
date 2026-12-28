@@ -74,6 +74,57 @@ class NodeLogEndpointTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void snapshotRejectsStaleCursorsAndExcessiveRecordsWithoutReturningPartialOutput() throws Exception {
+        var run = createRun("build", "command", "qwen", true);
+        var attempt = createNodeExecution(run.getId(), "build", "command", 1, NodeExecutionStatus.RUNNING);
+        Path dir = Files.createDirectories(Path.of(run.getWorkspaceRoot(), ".hgsdlc", "nodes", "build", "attempt-1"));
+        Path file = dir.resolve("command.stdout.log");
+        String url = "/api/runs/{runId}/nodes/{attempt}/log-snapshot";
+        Files.writeString(file, "first line\n");
+        mockMvc.perform(get(url, run.getId(), attempt.getId())
+                        .header("Authorization", "Bearer " + authToken).param("cursor", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"));
+        for (boolean exists : new boolean[]{true, false}) {
+            if (!exists) Files.delete(file);
+            mockMvc.perform(get(url, run.getId(), attempt.getId())
+                            .header("Authorization", "Bearer " + authToken).param("cursor", "123"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error.code").value("conflict"))
+                    .andExpect(jsonPath("$.data").doesNotExist());
+        }
+        for (String record : new String[]{"x".repeat(2 * 1024 * 1024 + 1) + "\n", "x".repeat(3 * 1024 * 1024)}) {
+            Files.writeString(file, "private first line\n" + record);
+            var result = mockMvc.perform(get(url, run.getId(), attempt.getId())
+                            .header("Authorization", "Bearer " + authToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("validation_error"))
+                    .andExpect(jsonPath("$.data").doesNotExist())
+                    .andReturn();
+            assertThat(result.getResponse().getContentAsString()).doesNotContain("private first line", file.toString());
+        }
+    }
+
+    @Test
+    void crashedAgentKeepsReadableMaskedOutputWhenTheLastEventIsCutOff() throws Exception {
+        var run = createRun("writer", "ai", "qwen", true);
+        var attempt = createNodeExecution(run.getId(), "writer", "ai", 1, NodeExecutionStatus.FAILED);
+        Path dir = Files.createDirectories(Path.of(run.getWorkspaceRoot(), ".hgsdlc", "nodes", "writer", "attempt-1"));
+        Files.writeString(dir.resolve("agent.stdout.log"), """
+                {"type":"agent_message_chunk","data":"before\\n"}
+                {"type":"agent_message_chunk","data":{"text":"last output\\npassword=secretvalue""");
+        for (String tail : new String[]{"true", "false"}) {
+            var response = mockMvc.perform(get("/api/runs/{runId}/nodes/{attempt}/log-snapshot", run.getId(), attempt.getId())
+                            .header("Authorization", "Bearer " + authToken).param("tail", tail))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.running").value(false)).andReturn().getResponse();
+            String content = objectMapper.readTree(response.getContentAsByteArray()).path("data").path("content").asText();
+            assertThat(content).startsWith("before\nlast output\n").contains("[REDACTED:password]")
+                    .doesNotContain("secretvalue", "agent_message_chunk");
+        }
+    }
+
+    @Test
     void nodeResponseMasksSummaryAndErrorWithoutChangingTheStoredAttempt() throws Exception {
         var run = createRun("build", "command", "qwen", true);
         var attempt = createNodeExecution(run.getId(), "build", "command", 1, NodeExecutionStatus.SUCCEEDED);

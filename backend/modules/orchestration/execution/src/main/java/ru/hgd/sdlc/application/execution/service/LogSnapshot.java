@@ -3,6 +3,8 @@ package ru.hgd.sdlc.application.execution.service;
 import ru.hgd.sdlc.application.execution.log.ClaudeAgentLogParser;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.SecretText;
 
 import java.io.ByteArrayOutputStream;
@@ -44,12 +46,12 @@ final class LogSnapshot {
 
     @FunctionalInterface
     interface Renderer {
-        String render(String raw, boolean continuingLine, ClaudeAgentLogParser.State state) throws IOException;
+        String render(String raw, boolean continuingLine, ClaudeAgentLogParser.State state);
     }
 
     // Only newline-terminated raw records are committed. A live, unfinished record is
     // rendered on a copy of the mask and replaced on the next poll.
-    private void rendered(String text) throws IOException {
+    private void rendered(String text) {
         int start = 0;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
@@ -78,8 +80,12 @@ final class LogSnapshot {
         appendLine(text, start, text.length());
     }
 
-    private void appendLine(String text, int start, int end) throws IOException {
-        if (line.length() + end - start > MAX_RECORD) throw new IOException("Rendered log line too long");
+    private static void checkLineLength(int length) {
+        if (length > MAX_RECORD) throw new ValidationException("Rendered log line too long");
+    }
+
+    private void appendLine(String text, int start, int end) {
+        checkLineLength(line.length() + end - start);
         line.append(text, start, end);
     }
 
@@ -110,24 +116,30 @@ final class LogSnapshot {
                 + last.stream().mapToLong(String::length).sum());
     }
 
+    private void pinEnd(long length) {
+        // Counting and masking the tail needs the entire unread range. A full log can page before EOF.
+        if (tail && length - offset > MAX_READ) throw new ValidationException("Log snapshot read limit exceeded");
+        end = length;
+    }
+
     private NodeLogResult advance(WorkspacePort workspace, Path path, boolean running,
                                   Renderer render) throws IOException {
         long start = offset;
         while ((end < 0 || offset < end) && page.length() - pageStart < CHUNK) {
             var chunk = workspace.readChunk(path, offset, end < 0 ? CHUNK : (int) Math.min(CHUNK, end - offset));
-            if (end < 0) end = chunk.fileLength();
+            if (end < 0) pinEnd(chunk.fileLength());
             if (end == offset) break;
             if (chunk.normalizedOffset() != offset || chunk.fileLength() < end || chunk.bytesRead() <= 0) {
-                throw new IOException("Incomplete log snapshot");
+                throw new ConflictException("Incomplete log snapshot");
             }
             int size = (int) Math.min(chunk.bytesRead(), end - offset);
-            if (offset + size - start > MAX_READ) throw new IOException("Log snapshot read limit exceeded");
+            if (offset + size - start > MAX_READ) throw new ValidationException("Log snapshot read limit exceeded");
             rememberBoundary(chunk.data(), size);
             offset += size;
             int boundary = size;
             while (boundary > 0 && chunk.data()[boundary - 1] != '\n' && chunk.data()[boundary - 1] != '\r') boundary--;
             if (raw.size() + (boundary == 0 ? size : boundary) > MAX_RECORD + CHUNK) {
-                throw new IOException("Log record too long");
+                throw new ValidationException("Log record too long");
             }
             if (boundary > 0) {
                 raw.write(chunk.data(), 0, boundary);
@@ -152,10 +164,11 @@ final class LogSnapshot {
         return new NodeLogResult(content, end, running, lines + suffixLines);
     }
 
-    private void finish(Renderer render) throws IOException {
+    private void finish(Renderer render) {
         String text = line.toString();
         if (raw.size() != 0) text += render.render(raw.toString(StandardCharsets.UTF_8), !line.isEmpty(), parser.copy());
-        // The final unterminated raw record can render multiple lines too.
+        // The unfinished preview must obey the same limit without committing parser or mask state.
+        if (text.length() > MAX_RECORD) text.lines().forEach(part -> checkLineLength(part.length()));
         String suffix = mask.copy().text(text);
         unstable = suffix.length();
         suffixLines = (int) suffix.lines().count() - (cr && suffix.startsWith("\n") ? 1 : 0);
@@ -186,10 +199,10 @@ final class LogSnapshot {
             entries.keySet().removeIf(k -> k.path.equals(path));
         }
 
-        private synchronized long save(Path path, LogSnapshot state) throws IOException {
+        private synchronized long save(Path path, LogSnapshot state) {
             long cursor = state.tail && state.page.isEmpty() ? 0 : ThreadLocalRandom.current().nextLong(1, 1L << 52);
             long bytes = state.retainedBytes();
-            if (bytes > MAX_BYTES) throw new IOException("Log snapshot exceeds cache budget");
+            if (bytes > MAX_BYTES) throw new ValidationException("Log snapshot exceeds cache budget");
             while (entries.size() >= 32 || entries.values().stream().mapToLong(LogSnapshot::retainedBytes).sum()
                     + bytes > MAX_BYTES) entries.pollFirstEntry();
             state.savedAt = System.nanoTime();
@@ -212,17 +225,17 @@ final class LogSnapshot {
             }
             var stamp = workspace.fileStamp(path);
             if (state != null && (state.tail != tail || !state.unchanged(workspace, path, stamp))) state = null;
-            if (state == null && cursor != 0) throw new IOException("Log snapshot expired");
+            if (state == null && cursor != 0) throw new ConflictException("Log snapshot expired");
             if (state == null) state = new LogSnapshot(tail);
             if (state.unstable >= 0 && state.page.isEmpty()) {
                 state.end = -1;
                 state.unstable = -1;
                 state.suffixLines = 0;
             }
-            if (state.end < 0 && stamp != null) state.end = stamp.length();
+            if (state.end < 0 && stamp != null) state.pinEnd(stamp.length());
             state.stamp = stamp;
             var result = state.advance(workspace, path, running, render);
-            if (!state.unchanged(workspace, path, workspace.fileStamp(path))) throw new IOException("Log replaced during read");
+            if (!state.unchanged(workspace, path, workspace.fileStamp(path))) throw new ConflictException("Log replaced during read");
             if (tail && state.page.isEmpty()) {
                 if (stamp != null && state.retainedBytes() < MAX_BYTES) {
                     save(path, state);

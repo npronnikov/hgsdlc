@@ -158,6 +158,49 @@ class WorkerOwnerReadRoutingTest {
     }
 
     @Test
+    void snapshotKeepsValidationAndCursorErrorsAcrossTheWorkerBoundary() throws Exception {
+        var runId = UUID.randomUUID();
+        var attemptId = UUID.randomUUID();
+        var actor = mock(User.class);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
+        var queue = mock(RunWorkerQueueRepository.class);
+        var registry = mock(WorkerRegistryRepository.class);
+        var identity = new Identity("worker-0", UUID.randomUUID());
+        var mapper = new ObjectMapper();
+        var worker = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        worker.createContext("/internal/worker/runs/" + runId + "/node-log", exchange -> {
+            try (exchange) {
+                var request = mapper.readTree(exchange.getRequestBody());
+                boolean expired = request.path("offset").asLong() == 47L;
+                String message = expired ? "Log snapshot expired" : "Log record too long";
+                byte[] response = mapper.writeValueAsBytes(Map.of("error", Map.of("message", message)));
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(expired ? 409 : 400, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
+        worker.start();
+        try {
+            var endpoint = URI.create("http://127.0.0.1:" + worker.getAddress().getPort());
+            when(queue.findOwner(runId)).thenReturn(Optional.of(identity.workerId()));
+            when(registry.findRoutes()).thenReturn(List.of(new Route(identity, endpoint, State.READY)));
+            var client = new WorkerHttpClient(queue, new WorkerRouteDirectory(registry), mapper);
+            var mvc = ownerDataMvc(ownerDataQueries(Optional.of(client), "api"));
+            String url = "/api/runs/{runId}/nodes/{attempt}/log-snapshot";
+            mvc.perform(get(url, runId, attemptId).header("Authorization", "Bearer client-test-token"))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("validation_error"))
+                    .andExpect(jsonPath("$.data").doesNotExist());
+            mvc.perform(get(url, runId, attemptId).param("tail", "false").param("cursor", "47")
+                            .header("Authorization", "Bearer client-test-token"))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.error.code").value("conflict"))
+                    .andExpect(jsonPath("$.data").doesNotExist());
+            verify(authorization, times(2)).requireRunView(runId, actor);
+        } finally {
+            worker.stop(0);
+        }
+    }
+
+    @Test
     void apiWithNoRemoteWorkspaceReaderReturnsUnavailableWithoutReadingLocalFiles() throws Exception {
         var runId = UUID.randomUUID();
         var actor = mock(User.class);

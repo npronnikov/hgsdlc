@@ -24,7 +24,7 @@ export function SimpleLog({ run, attempt, ai, active, view, onViewChange, onDeni
   const { t } = useTranslation();
   const expanded = view === 'full';
   const [source, setSource] = useState('stdout');
-  const { data, full, error } = useLogSnapshot(run, attempt, source, expanded, active, onDenied);
+  const { data, full, error, refresh } = useLogSnapshot(run, attempt, source, expanded, active, onDenied);
   const rows = view === 'tail' ? logRows(data?.content ?? '') : [];
   const lines = data?.lines ?? 0;
   const showEditor = expanded && lines > 0 && !error;
@@ -58,7 +58,9 @@ export function SimpleLog({ run, attempt, ai, active, view, onViewChange, onDeni
         {t('simpleRun.first')}</Button>}
     </div>}
     {view !== 'hidden' && <div className={showEditor ? 'simple-log-editor' : 'simple-lines'}>
-      {error ? t('simpleRun.noLog') : !data ? t('common.loading') : !lines
+      {error ? <>
+        {t('simpleRun.noLog')} {refresh && <Button size="small" onClick={() => void refresh()}>{t('common.retry')}</Button>}
+      </> : !data ? t('common.loading') : !lines
         ? t(data.running ? 'simpleRun.waitLog' : 'simpleRun.emptyLog')
         : expanded ? <><MonacoEditor height="100%" language="plaintext"
           value={data.content} theme={getMonacoThemeName(isDark)} beforeMount={configureMonacoThemes}

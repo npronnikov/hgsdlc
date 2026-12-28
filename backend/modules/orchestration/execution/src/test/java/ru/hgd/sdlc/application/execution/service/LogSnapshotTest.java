@@ -9,6 +9,8 @@ import ru.hgd.sdlc.application.execution.log.ClaudeAgentLogParser;
 import ru.hgd.sdlc.application.execution.log.QwenAgentLogParser;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort.ReadChunkResult;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -25,6 +27,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class LogSnapshotTest {
@@ -100,7 +104,7 @@ class LogSnapshotTest {
                 .thenReturn(new ReadChunkResult(1, 1, new byte[0], 0));
         assertThat(new LogSnapshot.Cache().read(workspace, file, true, false, 0, UnaryOperator.identity()).content()).isEqualTo("AB");
         assertThatThrownBy(() -> new LogSnapshot.Cache().read(workspace, file, true, false, 0, UnaryOperator.identity()))
-                .isInstanceOf(IOException.class);
+                .isInstanceOf(ConflictException.class);
     }
 
     @Test
@@ -151,8 +155,8 @@ class LogSnapshotTest {
                 {"type":"agent_message_chunk","data":"before\\npassword="}
                 {"type":"agent_message_chunk","data":"fake""";
         chunks(partial);
-        assertThatThrownBy(() -> parser.parseSnapshot(partial, fallback, false, false, new ClaudeAgentLogParser.State())).isInstanceOf(IOException.class);
-        assertThatThrownBy(() -> parser.parseSnapshot(partial + "\n", fallback, false, true, new ClaudeAgentLogParser.State())).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> parser.parseSnapshot(partial + "\n", fallback, false, true, new ClaudeAgentLogParser.State()))
+                .isInstanceOf(ValidationException.class);
         var first = cache.read(workspace, file, true, false, 0, render);
         assertThat(first.content()).isEqualTo("before\n[REDACTED:password]");
         chunks(partial + "value\\nOK\"}\n");
@@ -160,6 +164,32 @@ class LogSnapshotTest {
         String resumed = first.content().substring(0, first.content().length() - first.unstable()) + next.content();
         assertThat(resumed).isEqualTo("before\n[REDACTED:password]\nOK");
         assertThat(cache.read(workspace, file, false, false, 0, render).content()).isEqualTo(resumed);
+    }
+
+    @Test
+    void stoppedAgentMasksRecoveredTextAcrossRecordsAndDoesNotExposeRawToolInput() throws IOException {
+        var mapper = new ObjectMapper();
+        var parser = new AcpAgentLogParser(mapper);
+        var fallback = new QwenAgentLogParser(mapper);
+        LogSnapshot.Renderer render = (raw, continuing, state) -> parser.parseSnapshot(raw, fallback, continuing, false, state);
+        for (boolean tail : List.of(true, false)) {
+            chunks("""
+                    {"type":"agent_message_chunk","data":"start\\npass"}
+                    {"type":"agent_message_chunk","data":"word=private""");
+            var output = new LogSnapshot.Cache().read(workspace, file, false, tail, 0, render);
+            assertThat(output.content()).isEqualTo("start\n[REDACTED:password]");
+            assertThat(output.lines()).isEqualTo(2);
+
+            chunks("{\"type\":\"agent_thought_chunk\",\"data\":\"last message\"");
+            var closedString = new LogSnapshot.Cache().read(workspace, file, false, tail, 0, render);
+            assertThat(closedString.content()).isEqualTo("last message");
+
+            chunks("""
+                    {"type":"agent_message_chunk","data":"start\\n"}
+                    {"type":"tool_call","data":{"input":"private""");
+            var unknown = new LogSnapshot.Cache().read(workspace, file, false, tail, 0, render);
+            assertThat(unknown.content()).isEqualTo("start\n[incomplete agent log record]");
+        }
     }
 
     @Test
@@ -197,7 +227,7 @@ class LogSnapshotTest {
         assertThat(delta.content()).isEqualTo("later");
         data.setLength(1);
         assertThatThrownBy(() -> cache.read(workspace, file, true, false, delta.resume(), UnaryOperator.identity()))
-                .isInstanceOf(IOException.class);
+                .isInstanceOf(ConflictException.class);
         assertThat(cache.read(workspace, file, true, true, 0, UnaryOperator.identity()).lines()).isEqualTo(1);
     }
 
@@ -217,7 +247,7 @@ class LogSnapshotTest {
         assertThat(cache.read(workspace, file, true, true, 0, UnaryOperator.identity()).content())
                 .isEqualTo("NEW INFORMATION\n".repeat(8));
         assertThatThrownBy(() -> cache.read(workspace, file, true, false, page.next(), UnaryOperator.identity()))
-                .isInstanceOf(IOException.class);
+                .isInstanceOf(ConflictException.class);
     }
 
     @Test
@@ -245,8 +275,50 @@ class LogSnapshotTest {
         chunks("x".repeat(3 * 1024 * 1024), 256 * 1024);
         for (boolean tail : List.of(true, false)) {
             assertThatThrownBy(() -> new LogSnapshot.Cache().read(workspace, file, true, tail, 0, UnaryOperator.identity()))
-                    .isInstanceOf(IOException.class);
+                    .isInstanceOf(ValidationException.class);
         }
+    }
+
+    @Test
+    void rejectsAnOversizedColdTailWithoutReadingItAndStillPagesTheFullLog() throws IOException {
+        long size = 64L * 1024 * 1024 + 1;
+        when(workspace.fileStamp(file)).thenReturn(new WorkspacePort.FileStamp("large", size,
+                java.nio.file.attribute.FileTime.fromMillis(1)));
+        var cache = new LogSnapshot.Cache();
+        assertThatThrownBy(() -> cache.read(workspace, file, true, true, 0, UnaryOperator.identity()))
+                .isInstanceOf(ValidationException.class);
+        verify(workspace, never()).readChunk(eq(file), anyLong(), anyInt());
+
+        var bytes = ("x".repeat(1023) + "\n").repeat(256).getBytes(StandardCharsets.UTF_8);
+        when(workspace.readChunk(eq(file), anyLong(), anyInt())).thenAnswer(call ->
+                new ReadChunkResult(call.getArgument(1), size, bytes, bytes.length));
+        var page = cache.read(workspace, file, true, false, 0, UnaryOperator.identity());
+        assertThat(page.offset()).isEqualTo(size);
+        assertThat(page.content()).hasSize(bytes.length);
+        assertThat(page.next()).isPositive();
+    }
+
+    @Test
+    void boundsTheLastRenderedLineEvenWithoutATerminator() throws IOException {
+        for (String end : List.of("", "\n")) {
+            chunks("output" + end);
+            assertThatThrownBy(() -> new LogSnapshot.Cache().read(workspace, file, false, true, 0,
+                    raw -> "a".repeat(2 * 1024 * 1024 + 1) + end))
+                    .isInstanceOf(ValidationException.class);
+        }
+    }
+
+    @Test
+    void lostSnapshotIsAConflictButRealIoFailureIsNotValidation() throws IOException {
+        chunks("normal\n");
+        var cache = new LogSnapshot.Cache();
+        var page = cache.read(workspace, file, true, false, 0, UnaryOperator.identity());
+        cache.read(workspace, file, true, false, page.resume(), UnaryOperator.identity());
+        assertThatThrownBy(() -> cache.read(workspace, file, true, false, page.resume(), UnaryOperator.identity()))
+                .isInstanceOf(ConflictException.class);
+        when(workspace.fileStamp(file)).thenThrow(new IOException("storage unavailable"));
+        assertThatThrownBy(() -> cache.read(workspace, file, false, true, 0, UnaryOperator.identity()))
+                .isInstanceOf(IOException.class).hasMessage("storage unavailable");
     }
 
     @Test

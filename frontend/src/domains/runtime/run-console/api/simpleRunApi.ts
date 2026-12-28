@@ -13,7 +13,7 @@ export interface Diagnosis {
 }
 
 export async function readSnapshot(run: string, attempt: string, stream: string, tail: boolean, signal: AbortSignal,
-  previous?: LogSnapshot): Promise<LogSnapshot> {
+  previous?: LogSnapshot, { restartExpired = false } = {}): Promise<LogSnapshot> {
   const base = `/runs/${run}/nodes/${attempt}/log-snapshot?source=${stream}&tail=${tail}`;
   let cursor = tail ? undefined : previous?.resume;
   const seen = new Set<number>();
@@ -26,7 +26,17 @@ export async function readSnapshot(run: string, attempt: string, stream: string,
       if (!Number.isSafeInteger(cursor) || cursor <= 0 || seen.has(cursor)) throw new Error('Invalid log cursor');
       seen.add(cursor);
     }
-    const page = await apiRequest<LogSnapshot>(base + (cursor ? `&cursor=${cursor}` : ''), { signal });
+    let page: LogSnapshot;
+    try {
+      page = await apiRequest<LogSnapshot>(base + (cursor ? `&cursor=${cursor}` : ''), { signal });
+    } catch (error) {
+      signal.throwIfAborted();
+      // Only a live view may discard the entire expired snapshot and start over once.
+      if (restartExpired && cursor != null && (error as { status?: number } | null)?.status === 409) {
+        return readSnapshot(run, attempt, stream, tail, signal);
+      }
+      throw error;
+    }
     signal.throwIfAborted();
     if (typeof page?.content !== 'string' || !Number.isSafeInteger(page.offset) || page.offset < 0
       || !Number.isSafeInteger(page.unstable ?? 0) || (page.unstable ?? 0) < 0

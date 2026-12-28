@@ -127,6 +127,22 @@ describe('Simple run summary', () => {
     expect(summary).not.toHaveTextContent('output-first');
   });
 
+  it('lets the user retry an unavailable log and copy only after recovery', async () => {
+    vi.mocked(readSnapshot).mockRejectedValueOnce({ status: 404 })
+      .mockResolvedValueOnce({ content: 'recovered', lines: 1, offset: 9, running: false });
+    render(<ThemeModeProvider>
+      {view('running', { current_node_id: 'check' }, undefined, false, [
+        { node_execution_id: 'n', node_id: 'check', node_kind: 'command', status: 'running', attempt_no: 1 },
+      ])}
+    </ThemeModeProvider>);
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.getByRole('button', { name: 'Copy all stdout' })).toBeDisabled();
+    fireEvent.click(retry);
+    expect(await screen.findByText('recovered')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy all stdout' })).toBeEnabled();
+    expect(retry).not.toBeInTheDocument();
+  });
+
   it('updates the count and copies a late log while collapsed on a new attempt', async () => {
     const step = (id: string) => <ThemeModeProvider>
       {view('running', { current_node_id: id }, undefined, false, [

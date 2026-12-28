@@ -23,10 +23,15 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
@@ -107,9 +112,10 @@ public class NodeLogService implements LocalNodeLogReader {
     // Fix the upper bound before reading. Decode only complete records so a chunk
     // boundary never splits a UTF-8 character, an agent event or a credential.
     private NodeLogResult snapshot(RunEntity run, Path path, boolean running, boolean ai, boolean tail, long cursor) {
+        if (cursor < 0) throw new ValidationException("Invalid log snapshot cursor");
         if (!workspacePort.exists(path)) {
             snapshots.invalidate(path);
-            if (cursor != 0) throw new NotFoundException("Log snapshot expired");
+            if (cursor != 0) throw new ConflictException("Log snapshot expired");
             return new NodeLogResult("", 0, running, 0);
         }
         try {
@@ -117,8 +123,13 @@ public class NodeLogService implements LocalNodeLogReader {
             var parser = resolveParser(resolveCodingAgent(run));
             return snapshots.read(workspacePort, path, running, tail, cursor,
                     (raw, continuingLine, state) -> acpAgentLogParser.parseSnapshot(raw, parser, continuingLine, running, state));
+        } catch (NoSuchFileException | FileNotFoundException ex) {
+            // RandomAccessFile can also report a permission failure as FileNotFoundException.
+            if (workspacePort.exists(path)) throw new UncheckedIOException("Cannot read log snapshot", ex);
+            snapshots.invalidate(path);
+            throw new ConflictException("Log replaced during read");
         } catch (IOException ex) {
-            throw new java.io.UncheckedIOException("Cannot read log snapshot", ex);
+            throw new UncheckedIOException("Cannot read log snapshot", ex);
         }
     }
 

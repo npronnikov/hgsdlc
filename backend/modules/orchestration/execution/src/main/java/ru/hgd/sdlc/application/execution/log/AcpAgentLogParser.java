@@ -1,10 +1,11 @@
 package ru.hgd.sdlc.application.execution.log;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.core.io.JsonEOFException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-
-import java.io.IOException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 public final class AcpAgentLogParser implements AgentLogParser {
     private final ObjectMapper objectMapper;
@@ -73,7 +74,7 @@ public final class AcpAgentLogParser implements AgentLogParser {
      * the rest of the disk buffer to be interpreted as a different protocol.
      */
     public String parseSnapshot(String raw, AgentLogParser fallback, boolean continuingLine, boolean running,
-                                ClaudeAgentLogParser.State state) throws IOException {
+                                ClaudeAgentLogParser.State state) {
         var output = new StringBuilder();
         var other = new StringBuilder();
         for (var lines = raw.lines().iterator(); lines.hasNext();) {
@@ -86,11 +87,16 @@ public final class AcpAgentLogParser implements AgentLogParser {
             JsonNode event;
             try {
                 event = objectMapper.readTree(line);
-            } catch (JsonProcessingException ignored) {
-                // A live record can end mid-value. Do not echo the raw envelope or
-                // silently omit a corrupt completed record from a successful copy.
-                if (running && !lines.hasNext() && !raw.endsWith("\n") && !raw.endsWith("\r")) break;
-                throw new IOException("Incomplete agent log record");
+            } catch (JsonProcessingException ex) {
+                if (lines.hasNext() || raw.endsWith("\n") || raw.endsWith("\r")) {
+                    throw new ValidationException("Invalid agent log record");
+                }
+                // A live fragment is retried on the next poll. After a crash it is the final output.
+                if (!running) {
+                    flushOther(output, fallback, other, state);
+                    output.append(interruptedMessage(line, ex));
+                }
+                break;
             }
             if (!isAcpEvent(event) || (!event.has("data") && event.path("type").asText().equals("error"))) {
                 other.append(line).append('\n');
@@ -101,6 +107,28 @@ public final class AcpAgentLogParser implements AgentLogParser {
         }
         flushOther(output, fallback, other, state);
         return output.toString();
+    }
+
+    // Recover only the display text of a cut-off ACP message, never raw metadata or tool input.
+    // The usual output mask still runs across this fragment and the preceding message chunks.
+    private String interruptedMessage(String line, JsonProcessingException failure) {
+        String incomplete = "[incomplete agent log record]";
+        if (!(failure instanceof JsonEOFException eof) || eof.getProcessor() == null) return incomplete;
+        // ACP carries either a scalar data string or one object containing the text.
+        var context = eof.getProcessor().getParsingContext();
+        if (!context.inObject() || context.getNestingDepth() > 2) return incomplete;
+        String quote = eof.getTokenBeingDecoded() == JsonToken.VALUE_STRING ? "\"" : "";
+        try {
+            var event = objectMapper.readTree(line + quote + "}".repeat(context.getNestingDepth()));
+            String type = event.path("type").asText();
+            if ("agent_message_chunk".equals(type) || "agent_thought_chunk".equals(type)) {
+                String fragment = text(event.path("data"));
+                if (!fragment.isEmpty()) return fragment;
+            }
+        } catch (JsonProcessingException ignored) {
+            // A partial escape sequence, for example, cannot be decoded safely.
+        }
+        return incomplete;
     }
 
     private static void flushOther(StringBuilder output, AgentLogParser fallback, StringBuilder other,
