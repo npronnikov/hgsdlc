@@ -178,12 +178,16 @@ class AcpProcessLauncherTest {
                 Map.of("CODEX_CONFIG", "{\"model\":\"home\"}", "CODEX_HOME", tempDir.resolve("worker").toString()));
         UUID id = UUID.randomUUID();
         launcher.stop(launcher.startRun("codex", root, id, null));
-        Assertions.assertEquals(Files.readString(settings), Files.readString(root.resolve("config")));
+        Assertions.assertEquals("{\"model\":\"runtime\",\"mcp_optional_startup_grace_ms\":0}",
+                Files.readString(root.resolve("config")));
         Assertions.assertFalse(Files.exists(project.resolve("config.toml")));
         Assertions.assertEquals("[features]\nmulti_agent = true\n", Files.readString(defaults));
         Files.delete(settings);
         launcher.stop(launcher.startRun("codex", root, id, null));
-        Assertions.assertEquals("{}", Files.readString(root.resolve("config")));
+        Assertions.assertEquals("{\"mcp_optional_startup_grace_ms\":0}", Files.readString(root.resolve("config")));
+        Files.writeString(settings, "{\"mcp_optional_startup_grace_ms\":5000}");
+        launcher.stop(launcher.startRun("codex", root, id, null));
+        Assertions.assertEquals(Files.readString(settings), Files.readString(root.resolve("config")));
         Files.writeString(settings, "{\"env\":{\"OPENAI_API_KEY\":\"fixture-only\"}}");
         var failure = Assertions.assertThrows(AcpRuntimeException.class, () ->
                 launcher.startRun("codex", root, id, null));

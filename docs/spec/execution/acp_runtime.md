@@ -78,6 +78,19 @@ has connected, failed or reached the agent's own limit: 30 seconds for STDIO and
 servers and Qwen names them in its stderr. This was checked with Qwen 0.20.1 and
 0.31.1. Check the variable separately for each GigaCode build.
 
+Codex Run processes get `mcp_optional_startup_grace_ms: 0` in `CODEX_CONFIG`
+unless the Runtime settings define this key. By default Codex waits one second
+for all servers together and sends the first prompt without the slower ones;
+their tools appear only in the next prompt of the session. Zero makes Codex wait
+for the startup timeout of each server. A server that never answered delayed the
+first prompt by 60 seconds for STDIO and 30 seconds for HTTP in Codex CLI
+0.180.0, and the other servers stayed available. This was checked with codex-acp
+2.6.0 and 2.18.0.
+
+Claude needs no setting. It holds the first prompt until servers connect or its
+own limit of about 30 seconds passes, and tells the model which servers are
+missing. This was checked with claude-agent-acp 0.107.0 and 0.120.1.
+
 A process can host separate sessions with different server lists. Adjacent
 nodes sharing one session must use the same list because a live agent may
 retain its original servers on `session/load`. Agent profiles can contribute

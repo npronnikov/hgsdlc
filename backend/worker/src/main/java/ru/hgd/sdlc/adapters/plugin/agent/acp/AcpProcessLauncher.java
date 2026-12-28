@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -211,7 +212,7 @@ public class AcpProcessLauncher {
             case "codex" -> {
                 linkRunCodexAuth(sourceCodexHome(worker), root, storage.resolve("auth.json"));
                 env.put("CODEX_HOME", storage.toString());
-                env.putAll(codexConfigEnvironment(root));
+                env.put("CODEX_CONFIG", waitForCodexMcp(codexConfigEnvironment(root).get("CODEX_CONFIG")));
             }
             case "qwen", "gigacode" -> {
                 configureQwenStorage(env, agent, storage);
@@ -243,6 +244,14 @@ public class AcpProcessLauncher {
             env.put("GIGACODE_HOME", profile.toString());
             env.put("GIGACODE_RUNTIME_DIR", storage.toString());
         }
+    }
+
+    /** By default Codex waits one second for all MCP servers and sends the first prompt without the slower ones. */
+    private String waitForCodexMcp(String config) throws IOException {
+        ObjectNode settings = (ObjectNode) objectMapper.readTree(config);
+        // Zero makes Codex wait for the startup timeout of each server.
+        if (!settings.has("mcp_optional_startup_grace_ms")) settings.put("mcp_optional_startup_grace_ms", 0);
+        return settings.toString();
     }
 
     private Map<String, String> codexConfigEnvironment(Path root) throws IOException {
