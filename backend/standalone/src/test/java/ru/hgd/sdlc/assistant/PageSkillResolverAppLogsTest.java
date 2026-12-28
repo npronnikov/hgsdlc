@@ -17,8 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ul>
  *   <li>стем присутствует в админской подсказке экранов SETTINGS / HUMAN_GATE /
  *       GATES_INBOX и отфильтровывается из не-админской;</li>
- *   <li>стем ОТСУТСТВУЕТ в {@link PageSkillResolver#RUN_SKILL_STEMS} и в подсказке
- *       RUN_CONSOLE — иначе скил утянется в run-воркспейсы, где снапшота лога нет;</li>
+ *   <li>стем отсутствует в подсказке RUN_CONSOLE, где нет снимка лога;</li>
  *   <li>файл материализуется ТОЛЬКО admin-вызовом materializeAdminSkillsInto
  *       (обычный materializeInto его не пишет), с нашим frontmatter.</li>
  * </ul>
@@ -39,9 +38,7 @@ class PageSkillResolverAppLogsTest {
     }
 
     @Test
-    void appLogsStemNeverReachesRunSkillStemsOrRunConsoleHint() {
-        assertFalse(PageSkillResolver.RUN_SKILL_STEMS.contains("app-logs"),
-                "run workspaces have no log snapshot; the skill must not leak there");
+    void appLogsStemNeverReachesRunConsoleHint() {
         assertFalse(resolver.stemsForScreen(AssistantScreen.RUN_CONSOLE, true).contains("app-logs"),
                 "RUN_CONSOLE hint mirrors RUN_CONSOLE_STEMS and must stay without app-logs");
     }

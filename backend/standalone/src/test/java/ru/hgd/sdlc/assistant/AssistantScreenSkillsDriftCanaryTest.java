@@ -10,12 +10,9 @@ import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.assistant.ProposalKind;
 
-import java.net.URI;
-import java.net.URL;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -81,9 +78,10 @@ class AssistantScreenSkillsDriftCanaryTest {
     void pinnedFullEnumListsInSkillsMatchJavaEnumExactly() throws Exception {
         List<Drift> drifts = new ArrayList<>();
         int pinnedCount = 0;
-        for (Path md : skillFiles()) {
-            String text = Files.readString(md, StandardCharsets.UTF_8);
-            String file = fileName(md);
+        var resources = new PathMatchingResourcePatternResolver().getResources("classpath*:assistant/skills/*.md");
+        for (var md : resources) {
+            String text = md.getContentAsString(StandardCharsets.UTF_8);
+            String file = md.getFilename();
             for (var entry : TRACKED.entrySet()) {
                 String enumName = entry.getKey();
                 Set<String> javaValues = lower(javaEnumValues(entry.getValue()));
@@ -235,22 +233,5 @@ class AssistantScreenSkillsDriftCanaryTest {
 
     private static Set<String> lower(java.util.Collection<String> values) {
         return values.stream().map(String::toLowerCase).collect(Collectors.toCollection(TreeSet::new));
-    }
-
-    private static List<Path> skillFiles() throws Exception {
-        URL dir = AssistantScreenSkillsDriftCanaryTest.class.getResource("/assistant/skills");
-        assertTrue(dir != null,
-                "assistant/skills resource directory not on classpath (run from backend module)");
-        Path skillsDir = Paths.get(URI.create(dir.toURI().toString().replace(" ", "%20")));
-        try (Stream<Path> stream = Files.list(skillsDir)) {
-            return stream
-                    .filter(p -> p.toString().endsWith(".md"))
-                    .sorted()
-                    .collect(Collectors.toList());
-        }
-    }
-
-    private static String fileName(Path p) {
-        return p.getFileName().toString();
     }
 }

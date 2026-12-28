@@ -25,19 +25,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Drives the real classpath skills through the materializer API
  * ({@link PageSkillResolver#materializeInto},
- * {@link PageSkillResolver#materializeRunSkills},
  * {@link PageSkillResolver#globalGuidance}) using the production
  * {@link DefaultWorkspaceAdapter} (a {@link WorkspacePort} over
  * {@link java.nio.file.Files}) against a throwaway temp dir.
  *
- * <p>Pins three invariants:
+ * <p>Pins two invariants:
  * <ul>
  *   <li>{@code _global.md} guidance is exposed separately and is non-empty;</li>
  *   <li>{@code materializeInto} writes one frontmatter {@code <stem>/SKILL.md}
  *       per non-underscore skill except the {@link PageSkillResolver#ADMIN_ONLY_STEMS}
- *       (and never for {@code _global}/{@code _default});</li>
- *   <li>{@code materializeRunSkills} writes exactly the six
- *       {@link PageSkillResolver#RUN_SKILL_STEMS} subdirs and nothing else.</li>
+ *       (and never for {@code _global}/{@code _default}).</li>
  * </ul>
  */
 class PageSkillResolverTest {
@@ -146,34 +143,6 @@ class PageSkillResolverTest {
                     "_global must not be materialized as a skill subdir");
             assertFalse(materialized.contains("_default"),
                     "_default must not be materialized as a skill subdir");
-        } finally {
-            deleteRecursively(tmp);
-        }
-    }
-
-    @Test
-    void materializeRunSkillsCreatesExactlyTheRunSubset() throws IOException {
-        assertEquals(RUN_STEMS, PageSkillResolver.RUN_SKILL_STEMS,
-                "RUN_SKILL_STEMS must be exactly the six run stems");
-
-        Path tmp = Files.createTempDirectory("page-skill-resolver-test");
-        try {
-            resolver.materializeRunSkills(tmp);
-
-            Set<String> materialized;
-            try (Stream<Path> children = Files.list(tmp)) {
-                materialized = children.filter(Files::isDirectory)
-                        .map(p -> p.getFileName().toString())
-                        .collect(Collectors.toSet());
-            }
-            assertEquals(RUN_STEMS, materialized,
-                    "materializeRunSkills must materialize exactly the 6 run stems, got " + materialized);
-            assertEquals(6, materialized.size(),
-                    "run subset size must be exactly 6, got " + materialized.size());
-
-            for (String stem : RUN_STEMS) {
-                assertSkillFileHasFrontmatter(tmp.resolve(stem), stem);
-            }
         } finally {
             deleteRecursively(tmp);
         }
