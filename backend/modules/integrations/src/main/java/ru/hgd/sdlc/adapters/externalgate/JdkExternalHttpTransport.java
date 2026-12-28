@@ -8,7 +8,6 @@ import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.Extern
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpResponse;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateRedactor;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameters;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -78,7 +77,6 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
 
     @Override
     public ExternalGateHttpResponse execute(ExternalGateHttpRequest request, Duration timeout) {
-        boolean redirected = false;
         try {
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(request.url()))
@@ -97,13 +95,12 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
             long start = System.nanoTime();
             var response = httpClient.send(initial, HttpResponse.BodyHandlers.ofInputStream());
             URI target = redirectTarget(request, response.statusCode(), response.headers());
-            boolean seeOther = target != null && response.statusCode() == 303;
             if (target != null) {
                 // Один переход в пределах исходного таймаута. Второй ответ получает провайдер как есть.
-                redirected = true;
                 response.body().close();
                 Duration remaining = timeout.minusNanos(System.nanoTime() - start);
                 if (!remaining.isPositive()) throw new HttpTimeoutException("redirect timeout");
+                boolean seeOther = response.statusCode() == 303;
                 var next = HttpRequest.newBuilder(initial, (name, value) -> !seeOther
                         || name.equalsIgnoreCase("Authorization") || name.equalsIgnoreCase("PRIVATE-TOKEN"))
                         .uri(target).timeout(remaining);
@@ -119,15 +116,13 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
                 }
             });
             return new ExternalGateHttpResponse(response.statusCode(), headers,
-                    readCapped(response.body(), properties.getMaxResponseBytes()),
-                    target == null ? null : target.getRawPath(), seeOther);
+                    readCapped(response.body(), properties.getMaxResponseBytes()));
         } catch (HttpTimeoutException ex) {
             throw new ExternalGateTransportException("response timeout: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (SocketTimeoutException ex) {
             throw new ExternalGateTransportException("socket timeout: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (ConnectException | UnknownHostException ex) {
-            // После редиректа первый запрос уже дошёл до сервера. Повторять trigger нельзя.
-            throw new ExternalGateTransportException("connection failed: " + ExternalGateRedactor.safeUrl(request.url()), redirected, null);
+            throw new ExternalGateTransportException("connection failed: " + ExternalGateRedactor.safeUrl(request.url()), false, null);
         } catch (BodyReadTimeoutException ex) {
             // тело зависло и наш watchdog закрыл стрим; запрос был отправлен —
             // повтор триггера небезопасен, классифицируем как «возможно ушёл»
@@ -139,7 +134,7 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
             // The provider may have accepted the request before the response wait was interrupted.
             throw new ExternalGateTransportException("interrupted: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (IllegalArgumentException ex) {
-            throw new ExternalGateTransportException("invalid url: " + ExternalGateRedactor.safeUrl(request.url()), redirected, null);
+            throw new ExternalGateTransportException("invalid url: " + ExternalGateRedactor.safeUrl(request.url()), false, null);
         }
     }
 
@@ -160,45 +155,27 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
             boolean upgrade = "http".equalsIgnoreCase(source.getScheme()) && port(source) == 80
                     && "https".equalsIgnoreCase(target.getScheme()) && port(target) == 443;
             if (!sameOrigin && !upgrade) return null;
-            boolean post = "POST".equalsIgnoreCase(request.method());
-            if (post && status != 303) {
-                target = withTriggerQuery(request, source, target);
-                if (target.toASCIIString().length() > ExternalGateRequestParameters.MAX_URL_BYTES) return null;
-            }
-            if (sameOrigin && !(post && status == 303) && requestTarget(source).equals(requestTarget(target))) return null;
-            return target;
+            if (status == 303) return target;
+            if ("POST".equalsIgnoreCase(request.method())) target = withTriggerQuery(request, source, target);
+            return source.equals(target) ? null : target;
         } catch (IllegalArgumentException invalidLocation) {
             return null;
         }
     }
 
-    // URI.equals игнорирует регистр только в %xx. Точка сохраняет начальное // как часть пути.
-    private static URI requestTarget(URI uri) {
-        String path = uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
-        URI target = URI.create("." + path + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery()));
-        return URI.create(target.toASCIIString());
-    }
-
     private static URI withTriggerQuery(ExternalGateHttpRequest request, URI source, URI target) {
+        if (source.getRawQuery() == null) return target;
         var names = new HashSet<String>();
         for (var parameter : request.privateParameters()) {
             if (parameter.in() == RequestParameter.Location.QUERY) names.add(parameter.name());
         }
-        // Переносим исходные поля без повторного кодирования. Location не может заменить параметры Run.
+        if (names.isEmpty()) return target;
+        // Переносим настроенные параметры без повторного кодирования.
         var query = new StringJoiner("&");
-        if (source.getRawQuery() != null) {
-            for (String field : source.getRawQuery().split("&")) {
-                if (names.contains(queryName(field))) query.add(field);
-            }
+        for (String field : source.getRawQuery().split("&")) {
+            if (names.contains(queryName(field))) query.add(field);
         }
         if (target.getRawQuery() != null && !target.getRawQuery().isEmpty()) {
-            // У Jenkins поля формы, включая job.parameters, делят пространство имён с query.
-            if (request.body() != null && request.headers() != null && request.headers().entrySet().stream()
-                    .anyMatch(h -> h.getKey().equalsIgnoreCase("Content-Type")
-                            && "application/x-www-form-urlencoded".equalsIgnoreCase(h.getValue().split(";", 2)[0].trim()))) {
-                for (String field : request.body().split("&")) names.add(queryName(field));
-            }
-            if (names.isEmpty()) return target;
             for (String field : target.getRawQuery().split("&")) {
                 if (!names.contains(queryName(field))) query.add(field);
             }

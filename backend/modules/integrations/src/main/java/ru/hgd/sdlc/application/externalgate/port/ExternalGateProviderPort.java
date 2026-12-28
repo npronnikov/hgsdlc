@@ -90,12 +90,7 @@ public interface ExternalGateProviderPort {
         }
     }
 
-    /** redirectPath хранит только путь фактически выполненного перехода, без query и учётных данных. */
-    record ExternalGateHttpResponse(int statusCode, Map<String, String> headers, String body,
-                                    String redirectPath, boolean followedSeeOther) {
-        public ExternalGateHttpResponse(int statusCode, Map<String, String> headers, String body) {
-            this(statusCode, headers, body, null, false);
-        }
+    record ExternalGateHttpResponse(int statusCode, Map<String, String> headers, String body) {
     }
 
     record TriggerContext(

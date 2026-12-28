@@ -293,12 +293,7 @@ public class ExternalAdapterConfigService {
                     jobName = new com.fasterxml.jackson.databind.ObjectMapper()
                             .readTree(response.body()).path("name").asText(null);
                 } catch (Exception ignored) {
-                    // При прямом ответе имя остаётся необязательным.
-                }
-                if (response.redirectPath() != null && (jobName == null || jobName.isBlank())) {
-                    // Страница входа за обратным прокси также может вернуть HTTP 200.
-                    return new TestConnectionResult(false, "UNEXPECTED_RESPONSE",
-                            "Expected job or project metadata after redirect", null);
+                    // метаданные не критичны
                 }
                 return new TestConnectionResult(true, "OK", "Connected", jobName);
             }

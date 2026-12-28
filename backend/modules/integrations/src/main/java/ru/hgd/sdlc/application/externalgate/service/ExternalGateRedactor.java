@@ -97,11 +97,8 @@ public final class ExternalGateRedactor {
             return Map.of();
         }
         Map<String, String> result = new LinkedHashMap<>();
-        headers.forEach((name, value) -> {
-            if (SENSITIVE_HEADERS.contains(name.toLowerCase(Locale.ROOT))) result.put(name, REDACTED);
-            else if ("Location".equalsIgnoreCase(name)) result.put(name, safeUrl(value));
-            else result.put(name, value);
-        });
+        headers.forEach((name, value) -> result.put(name,
+                SENSITIVE_HEADERS.contains(name.toLowerCase(Locale.ROOT)) ? REDACTED : value));
         return result;
     }
 

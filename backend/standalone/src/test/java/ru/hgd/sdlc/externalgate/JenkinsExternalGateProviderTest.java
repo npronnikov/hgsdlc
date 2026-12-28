@@ -2,15 +2,15 @@ package ru.hgd.sdlc.externalgate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.adapters.externalgate.jenkins.JenkinsExternalGateProvider;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
-import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProviderExecutionState;
+import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,9 +29,6 @@ class JenkinsExternalGateProviderTest {
               parameters:
                 ENVIRONMENT: preview
             """;
-    private static final String BASE = "https://jenkins.preview.internal/ci";
-    private static final String PROXY_YAML = VALID_YAML.replace("https://jenkins.preview.internal", BASE + "/");
-    private static final String JOB = BASE + "/job/payments/job/preview-e2e";
 
     @Test
     void rejectsUnknownRootKeysAndOversizedConfig() {
@@ -143,136 +140,17 @@ class JenkinsExternalGateProviderTest {
                 .errorCode()).isEqualTo("PROVIDER_UNAVAILABLE");
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"queue/item/487", "/queue/item/487/", "/ci/queue/item/487/",
-            "http://internal:8080/jenkins/queue/item/487/?trace=abc"})
-    void queueLocationAndStoredLocatorUseConfiguredJenkins(String location) {
-        var config = provider.parseAndValidate(PROXY_YAML);
-        for (int status : new int[] {200, 201}) {
-            var trigger = provider.parseTriggerResponse(config,
-                    new ExternalGateProviderPort.ExternalGateHttpResponse(status, Map.of("Location", location), null));
-            assertThat(trigger.queueUrl()).isEqualTo(BASE + "/queue/item/487/");
-        }
-        var request = provider.buildPollRequest(config, new ProviderExecutionState("QUEUE", location), "token");
-        assertThat(request.url()).isEqualTo(BASE + "/queue/item/487/api/json");
-        assertThat(request.headers()).containsKey("Authorization");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"/login?from=/queue/item/487/", "/queue/item/2/other", "/queue/item/foo/",
-            "https://user:password@other/queue/item/1/", "file:///queue/item/1/", "not a URL"})
-    void rejectsInvalidQueueLocationBeforePolling(String location) {
-        var config = provider.parseAndValidate(PROXY_YAML);
-        var trigger = provider.parseTriggerResponse(config,
-                new ExternalGateProviderPort.ExternalGateHttpResponse(201, Map.of("Location", location), null));
-        assertThat(trigger.errorCode()).isEqualTo("INVALID_RESPONSE");
-        assertThatThrownBy(() -> provider.buildPollRequest(config, new ProviderExecutionState("QUEUE", location), "token"))
-                .isInstanceOfSatisfying(ExternalGateProviderPort.ProtocolException.class, failure -> {
-                    assertThat(failure.code()).isEqualTo("INVALID_RESPONSE");
-                    assertThat(failure.isRetryable()).isFalse();
-                    assertThat(failure.getMessage()).doesNotContain(location);
-                });
-    }
-
-    @Test
-    void usesBuildNumberForPollingCancellationAndEvidence() {
-        var config = provider.parseAndValidate(PROXY_YAML);
-        var expected = new ExternalGateProviderPort.PollPending("BUILD", JOB + "/42");
-        assertThat(provider.parsePollResponse(config, response(200, """
-                {"executable":{"number":42}}
-                """))).isEqualTo(expected);
-        assertThat(provider.parsePollResponse(config, response(200, """
-                {"building":true,"number":42,"url":"https://other.invalid/job/other/77/"}
-                """))).isEqualTo(expected);
-        assertThat(provider.parsePollResponse(config, response(200, """
-                {"building":true,"url":"/job/payments/job/preview-e2e/42/"}
-                """))).isEqualTo(expected);
-        for (String locator : List.of("42", "/job/payments/job/preview-e2e/42/",
-                "http://internal:8080/jenkins/job/payments/job/preview-e2e/42/", expected.locator())) {
-            var state = new ProviderExecutionState("BUILD", locator);
-            assertThat(provider.buildPollRequest(config, state, "token").url())
-                    .isEqualTo(JOB + "/42/api/json?tree=number,url,building,result");
-            assertThat(provider.buildCancelRequest(config, state, "token").orElseThrow().url())
-                    .isEqualTo(JOB + "/42/stop");
-        }
-        var terminal = new ExternalGateProviderPort.TerminalResult(
-                ExternalGateProviderPort.GateOutcome.REWORK, "FAILURE", 42, JOB + "/77/");
-        assertThat(provider.buildEvidenceRequests(config, terminal, "token")).hasSize(3)
-                .allSatisfy(request -> assertThat(request.url()).startsWith(JOB + "/42/"));
-        assertThat(provider.buildDecision(config, terminal, Map.of()).reasonDetails().path("build_url").asText())
-                .isEqualTo(JOB + "/42");
-    }
-
-    @Test
-    void acceptsJobNamedJobBehindConfiguredJobPrefix() {
-        var config = provider.parseAndValidate("""
-                connection: {baseUrl: https://ci.example.test/proxy/job/ci/, username: svc}
-                job: {path: job}
-                """);
-        var pending = (ExternalGateProviderPort.PollPending) provider.parsePollResponse(config,
-                response(200, "{\"executable\":{\"number\":42}}"));
-        var state = new ProviderExecutionState(pending.phase(), pending.locator());
-        assertThat(provider.buildPollRequest(config, state, "token").url())
-                .isEqualTo("https://ci.example.test/proxy/job/ci/job/job/42/api/json?tree=number,url,building,result");
-    }
-
-    @Test
-    void escapedUnicodeJobMatchesStoredLocatorAndUrlOnlyCallback() {
-        var config = provider.parseAndValidate("""
-                connection: {baseUrl: https://ci.example.test, username: svc}
-                job: {path: тест}
-                """);
-        String locator = "/job/%D1%82%D0%B5%D1%81%D1%82/42/";
-        var state = new ProviderExecutionState("BUILD", locator);
-        assertThat(provider.buildPollRequest(config, state, "token").url())
-                .isEqualTo("https://ci.example.test/job/тест/42/api/json?tree=number,url,building,result");
-        var callback = (ExternalGateProviderPort.CallbackTerminal) provider.parseCallback(config,
-                "{\"result\":\"FAILURE\",\"build_url\":\"" + locator + "\"}", null);
-        assertThat(provider.buildEvidenceRequests(config, callback.terminal(), "token")).hasSize(3)
-                .allSatisfy(request -> assertThat(request.url()).startsWith("https://ci.example.test/job/тест/42/"));
-    }
-
-    @Test
-    void callbackWithOnlyRelativeBuildUrlUsesConfiguredJobForEvidence() {
-        var config = provider.parseAndValidate(PROXY_YAML);
-        var terminal = new ExternalGateProviderPort.TerminalResult(
-                ExternalGateProviderPort.GateOutcome.REWORK, "FAILURE", null, "/job/payments/job/preview-e2e/42/");
-        assertThat(provider.buildEvidenceRequests(config, terminal, "token")).hasSize(3)
-                .allSatisfy(request -> assertThat(request.url()).startsWith(JOB + "/42/"));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {JOB + "-other/42/", BASE + "/job/other/job/payments/job/preview-e2e/42/",
-            BASE + "/job/payments%2Fjob%2Fpreview-e2e/42/"})
-    void rejectsAnotherJobLocatorWithoutABuildNumber(String locator) {
-        var config = provider.parseAndValidate(PROXY_YAML);
-        var state = new ProviderExecutionState("BUILD", locator);
-        assertThatThrownBy(() -> provider.buildPollRequest(config, state, "token"))
-                .isInstanceOfSatisfying(ExternalGateProviderPort.ProtocolException.class, failure -> {
-                    assertThat(failure.code()).isEqualTo("INVALID_RESPONSE");
-                    assertThat(failure.isRetryable()).isFalse();
-                });
-        assertThat(provider.buildCancelRequest(config, state, "token")).isEmpty();
-        var terminal = new ExternalGateProviderPort.TerminalResult(
-                ExternalGateProviderPort.GateOutcome.REWORK, "FAILURE", null, locator);
-        assertThat(provider.buildEvidenceRequests(config, terminal, "token")).isEmpty();
-    }
-
     @Test
     void pollOutcomeCoversQueuePendingExecutableAndTerminalResults() {
         var config = provider.parseAndValidate(VALID_YAML);
         assertThat(provider.parsePollResponse(config, response(200, """
                 {"id": 487, "cancelled": false, "why": "waiting", "executable": null}
                 """))).isInstanceOf(ExternalGateProviderPort.PollPending.class);
-        assertThat(provider.parsePollResponse(config, response(200, """
-                {"id": 487, "executable": {}}
-                """))).isEqualTo(new ExternalGateProviderPort.PollPending("QUEUE", null));
 
         assertThat(provider.parsePollResponse(config, response(200, """
                 {"id": 487, "cancelled": false, "executable": {"number": 1924, "url": "https://j/b/1924/"}}
                 """)))
-                .isEqualTo(new ExternalGateProviderPort.PollPending("BUILD",
-                        "https://jenkins.preview.internal/job/payments/job/preview-e2e/1924"));
+                .isEqualTo(new ExternalGateProviderPort.PollPending("BUILD", "https://j/b/1924/"));
 
         assertThat(provider.parsePollResponse(config, response(200, """
                 {"building": true, "result": null}

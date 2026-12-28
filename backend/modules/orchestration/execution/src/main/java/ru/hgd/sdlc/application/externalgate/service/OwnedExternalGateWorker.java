@@ -118,11 +118,6 @@ public class OwnedExternalGateWorker implements OwnedExternalGateAction {
         ExternalGateHttpResponse response = null;
         try {
             response = transport.execute(request, properties.getHttpTimeout());
-            // A failed GET after 303 says nothing about whether the server accepted the POST.
-            if (response.followedSeeOther() && response.statusCode() >= 300) {
-                return new TriggerObservation(Delivery.UNKNOWN, response, null, "DELIVERY_UNKNOWN",
-                        "GET after trigger redirect returned HTTP " + response.statusCode(), elapsedMs(start));
-            }
             var outcome = prepared.provider().parseTriggerResponse(prepared.config(), response);
             boolean accepted = outcome.accepted() && outcome.queueUrl() != null && !outcome.queueUrl().isBlank();
             if (accepted) {
@@ -148,16 +143,9 @@ public class OwnedExternalGateWorker implements OwnedExternalGateAction {
         var prepared = prepare(work, candidate);
         if (prepared == null || !gates.isDue(work, candidate)) return;
         var gate = candidate.gate();
-        ExternalGateHttpRequest request;
-        try {
-            request = prepared.provider().buildPollRequest(prepared.config(),
-                    new ExternalGateProviderPort.ProviderExecutionState(gate.getExternalPhase(), gate.getExternalLocator()),
-                    prepared.secret());
-        } catch (ProtocolException failure) {
-            // An invalid saved locator cannot recover like a temporarily missing queue item (HTTP 404).
-            gates.savePollError(work, candidate, failure.code(), failure.getMessage(), null, null);
-            return;
-        }
+        var request = prepared.provider().buildPollRequest(prepared.config(),
+                new ExternalGateProviderPort.ProviderExecutionState(gate.getExternalPhase(), gate.getExternalLocator()),
+                prepared.secret());
         ExternalGateHttpResponse response = null;
         try {
             response = transport.execute(request, properties.getHttpTimeout());

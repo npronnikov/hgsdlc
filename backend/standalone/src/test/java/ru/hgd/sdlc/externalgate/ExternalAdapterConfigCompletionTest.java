@@ -23,7 +23,6 @@ class ExternalAdapterConfigCompletionTest {
     private ExternalAdapterConfigService service;
     private FakeRepo repo;
     private ExternalGateProviderPort.ProviderConfig providerConfig;
-    private final ExternalHttpTransportPort transport = mock(ExternalHttpTransportPort.class);
 
     @BeforeEach
     void setUp() {
@@ -38,7 +37,7 @@ class ExternalAdapterConfigCompletionTest {
         when(provider.parseAndValidate(anyString())).thenReturn(providerConfig);
         bindings = mock(RunExternalGateBindingRepository.class);
         service = new ExternalAdapterConfigService(repo, bindings,
-                new ExternalGateProviderRegistry(List.of(provider)), transport,
+                new ExternalGateProviderRegistry(List.of(provider)), mock(ExternalHttpTransportPort.class),
                 new SecretStorePort() {
                     public String store(byte[] value) { return "mem://secret"; }
                     public byte[] resolve(String ref) { return new byte[0]; }
@@ -49,22 +48,6 @@ class ExternalAdapterConfigCompletionTest {
     private ExternalAdapterConfigService.CreateCommand command(ExternalGateCompletionMode mode) {
         return new ExternalAdapterConfigService.CreateCommand(UUID.randomUUID(), "jenkins", "Jenkins",
                 "connection: {}", "outbound-secret", true, mode, null);
-    }
-
-    @Test
-    void connectionCheckDistinguishesRedirectedMetadataFromLoginPage() {
-        var adapter = service.create(command(ExternalGateCompletionMode.POLLING));
-        when(transport.execute(any(), eq(properties.getHttpTimeout())))
-                .thenReturn(new ExternalGateProviderPort.ExternalGateHttpResponse(
-                        200, Map.of(), "<html>Sign in</html>", "/login", false))
-                .thenReturn(new ExternalGateProviderPort.ExternalGateHttpResponse(
-                        200, Map.of(), "{\"name\":\"catalog\"}", "/job/catalog/api/json", false));
-        var login = service.testConnection(adapter.getId());
-        assertThat(login.ok()).isFalse();
-        assertThat(login.code()).isEqualTo("UNEXPECTED_RESPONSE");
-        var metadata = service.testConnection(adapter.getId());
-        assertThat(metadata.ok()).isTrue();
-        assertThat(metadata.jobInfo()).isEqualTo("catalog");
     }
 
     @Test
