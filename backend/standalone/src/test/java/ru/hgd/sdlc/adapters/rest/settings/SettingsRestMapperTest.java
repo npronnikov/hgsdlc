@@ -113,7 +113,6 @@ class SettingsRestMapperTest {
                 "qwen --acp",
                 "{}",
                 "{}",
-                true,
                 false,
                 "bench-judge@1.0",
                 "https://git.example.com/catalog.git",

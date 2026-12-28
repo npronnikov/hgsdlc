@@ -388,9 +388,9 @@ public class RunWorkspaceBootstrap {
     }
 
     private String runtimeSettings(String agent) {
-        if (!CodingAgents.isSupported(agent) || !agentSettings.isRuntimeAgentSettingsJsonEnabled(agent)) return null;
+        if (!CodingAgents.isSupported(agent)) return null;
         String json = agentSettings.getRuntimeAgentSettingsJson(agent);
-        if (json.isBlank()) return "{}";
+        if (json == null || json.isBlank()) return null;
         if ("qwen".equals(agent) || "gigacode".equals(agent)) {
             return McpWorkspaceMaterializer.withoutWorkspaceServers(objectMapper, json);
         }

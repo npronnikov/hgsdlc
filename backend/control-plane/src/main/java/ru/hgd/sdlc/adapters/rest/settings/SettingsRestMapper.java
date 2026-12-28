@@ -53,7 +53,6 @@ public class SettingsRestMapper {
                 request.promptLanguage(),
                 resolvedAgentLaunchCommand,
                 request.agentSettingsJson(),
-                request.agentSettingsJsonEnabled(),
                 request.agentLoginShellEnabled(),
                 request.benchJudgeFlow(),
                 request.runEventsEnabled(),
@@ -108,7 +107,6 @@ public class SettingsRestMapper {
                 settings.agentLaunchCommand(),
                 settings.agentSettingsJson(),
                 settings.agentSettingsJsonTemplate(),
-                settings.agentSettingsJsonEnabled(),
                 settings.agentLoginShellEnabled(),
                 settings.benchJudgeFlow(),
                 settings.catalogRepoUrl(),
@@ -161,8 +159,7 @@ public class SettingsRestMapper {
                 commandResult.codingAgent(),
                 commandResult.agentLaunchCommand(),
                 commandResult.agentSettingsJson(),
-                commandResult.agentSettingsJsonTemplate(),
-                commandResult.agentSettingsJsonEnabled()
+                commandResult.agentSettingsJsonTemplate()
         );
     }
 }

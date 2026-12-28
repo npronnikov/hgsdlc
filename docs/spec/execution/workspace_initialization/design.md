@@ -81,9 +81,9 @@ runWorkspaceBootstrap.materializeAgentSettingsJson(run, projectRoot);
 Метод:
 
 - проверяет, что coding agent поддерживается;
-- читает флаги из `SettingsService`;
-- при включённой опции пишет `.<agent>/settings.json`;
-- добавляет audit `agent_settings_json_materialized`.
+- читает сохранённый JSON выбранного агента из настроек рантайма;
+- записывает `.<agent>/settings.json` или удаляет файл, если поле пустое;
+- после записи добавляет событие `agent_settings_json_materialized`.
 
 ---
 

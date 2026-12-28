@@ -58,15 +58,13 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
             String codingAgent,
             String agentLaunchCommand,
             String agentSettingsJson,
-            boolean agentSettingsJsonEnabled,
             boolean agentLoginShellEnabled
     ) {
         static ModelCatalogFingerprint from(SettingsService.RuntimeSettings settings) {
             return new ModelCatalogFingerprint(
                     settings.codingAgent(),
                     settings.agentLaunchCommand(),
-                    settings.agentSettingsJsonEnabled() ? settings.agentSettingsJson() : "",
-                    settings.agentSettingsJsonEnabled(),
+                    settings.agentSettingsJson(),
                     settings.agentLoginShellEnabled()
             );
         }
@@ -93,7 +91,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
 
         String launchKey = agentTemplateLoader.agentLaunchCommandKey(codingAgent);
         String settingsJsonKey = agentTemplateLoader.agentSettingsJsonKey(codingAgent);
-        String settingsJsonEnabledKey = agentTemplateLoader.agentSettingsJsonEnabledKey(codingAgent);
 
         String launchRaw = str(all, launchKey, null);
         String launchCommand = (launchRaw != null && !launchRaw.isBlank())
@@ -127,7 +124,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                 launchCommand,
                 strOr(all, settingsJsonKey, ""),
                 agentTemplateLoader.loadTemplate(codingAgent),
-                boolOr(all, settingsJsonEnabledKey, false),
                 boolOr(all, SettingsService.AGENT_LOGIN_SHELL_ENABLED_KEY, true),
                 strOr(all, SettingsService.BENCH_JUDGE_FLOW_KEY, null),
                 strOr(all, SettingsService.CATALOG_REPO_URL_KEY, ""),
@@ -157,8 +153,7 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                 normalizedAgent,
                 systemSettingStore.getRuntimeAgentLaunchCommand(normalizedAgent),
                 systemSettingStore.getRuntimeAgentSettingsJson(normalizedAgent),
-                systemSettingStore.getRuntimeAgentSettingsJsonTemplate(normalizedAgent),
-                systemSettingStore.isRuntimeAgentSettingsJsonEnabled(normalizedAgent)
+                systemSettingStore.getRuntimeAgentSettingsJsonTemplate(normalizedAgent)
         );
     }
 
@@ -176,7 +171,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
             String promptLanguage,
             String agentLaunchCommand,
             String agentSettingsJson,
-            Boolean agentSettingsJsonEnabled,
             Boolean agentLoginShellEnabled,
             String actorId
     ) {
@@ -203,7 +197,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                 promptLanguage,
                 agentLaunchCommand,
                 agentSettingsJson,
-                agentSettingsJsonEnabled,
                 agentLoginShellEnabled,
                 null,
                 null,
@@ -235,7 +228,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
             String promptLanguage,
             String agentLaunchCommand,
             String agentSettingsJson,
-            Boolean agentSettingsJsonEnabled,
             Boolean agentLoginShellEnabled,
             String benchJudgeFlow,
             Boolean runEventsEnabled,
@@ -350,21 +342,11 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
             SystemSetting launchCommandSetting = systemSettingStore.updateRuntimeAgentLaunchCommand(
                     normalizedAgent, resolvedAgentLaunchCommand, actorId);
 
-            String normalizedAgentSettingsJson = agentSettingsJson != null
-                    ? normalizer.normalizeAgentSettingsJson(agentSettingsJson)
-                    : systemSettingStore.getRuntimeAgentSettingsJson(normalizedAgent);
-            boolean normalizedAgentSettingsJsonEnabled = agentSettingsJsonEnabled != null
-                    ? agentSettingsJsonEnabled
-                    : systemSettingStore.isRuntimeAgentSettingsJsonEnabled(normalizedAgent);
-            if ("codex".equals(normalizedAgent) && normalizedAgentSettingsJsonEnabled
-                    && (agentSettingsJson != null || Boolean.TRUE.equals(agentSettingsJsonEnabled)
-                    || !normalizedAgent.equals(before.codingAgent()))) {
-                CodexRuntimeSettings.normalize(normalizedAgentSettingsJson);
+            if (agentSettingsJson != null) {
+                systemSettingStore.updateRuntimeAgentSettingsJson(normalizedAgent, agentSettingsJson, actorId);
+            } else if ("codex".equals(normalizedAgent) && !normalizedAgent.equals(before.codingAgent())) {
+                CodexRuntimeSettings.normalize(systemSettingStore.getRuntimeAgentSettingsJson(normalizedAgent));
             }
-            SystemSetting settingsJsonSetting = systemSettingStore.updateRuntimeAgentSettingsJson(
-                    normalizedAgent, normalizedAgentSettingsJson, actorId);
-            SystemSetting settingsJsonEnabledSetting = systemSettingStore.updateRuntimeAgentSettingsJsonEnabled(
-                    normalizedAgent, normalizedAgentSettingsJsonEnabled, actorId);
             boolean normalizedAgentLoginShellEnabled = agentLoginShellEnabled != null
                     ? agentLoginShellEnabled
                     : systemSettingStore.isAgentLoginShellEnabled();
@@ -386,7 +368,6 @@ public class RuntimeSettingsAssembler implements ru.hgd.sdlc.application.setting
                     diskMinFreeGbSetting, workspaceRetentionDaysTerminalSetting, workspaceRetentionDaysActiveSetting,
                     workspaceCleanupCronSetting, serverMetricIntervalSecondsSetting, serverMetricRetentionDaysSetting,
                     allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
-                    settingsJsonSetting, settingsJsonEnabledSetting,
                     loginShellEnabledSetting, benchJudgeFlowSetting
             );
 

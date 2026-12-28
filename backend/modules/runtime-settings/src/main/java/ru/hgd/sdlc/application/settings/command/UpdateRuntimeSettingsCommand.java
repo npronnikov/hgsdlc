@@ -23,7 +23,6 @@ public record UpdateRuntimeSettingsCommand(
         String promptLanguage,
         String agentLaunchCommand,
         String agentSettingsJson,
-        Boolean agentSettingsJsonEnabled,
         Boolean agentLoginShellEnabled,
         String benchJudgeFlow,
         Boolean runEventsEnabled,

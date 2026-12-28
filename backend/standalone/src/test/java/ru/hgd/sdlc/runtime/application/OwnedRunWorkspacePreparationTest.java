@@ -51,7 +51,6 @@ class OwnedRunWorkspacePreparationTest {
         var work = new RunWork(run.getId(), "worker", UUID.randomUUID(), 0, "draft", null);
         var plan = new RunCheckoutPlan(1, run.getId(), "worker", Map.of());
         var settings = mock(AgentWorkspaceSettings.class);
-        when(settings.isRuntimeAgentSettingsJsonEnabled(agent)).thenReturn(true);
         when(settings.getRuntimeAgentSettingsJson(agent)).thenReturn("{\"model\":\"runtime\"}");
         var projects = mock(ProjectRepository.class);
         when(projects.findById(run.getProjectId())).thenReturn(Optional.of(Project.builder().id(run.getProjectId()).build()));

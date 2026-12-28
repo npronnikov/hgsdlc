@@ -14,8 +14,7 @@ Runtime settings влияют на все новые запуски. Измен�
 | `coding_agent` | Агент по умолчанию |
 | `default_coding_model` | Модель по умолчанию |
 | `agent_launch_command` | ACP-команда запуска; поддерживает model placeholder |
-| `agent_settings_json` | Настройки, материализуемые в workspace |
-| `agent_settings_json_enabled` | Включает materialization settings |
+| `agent_settings_json` | JSON для `.<agent>/settings.json` в папке запуска. Пустое поле убирает файл. |
 | `agent_login_shell_enabled` | Запуск через login shell |
 | `allow_parallel_runs` | Разрешает параллельные Run проекта |
 | `prompt_language` | Язык runtime prompt |

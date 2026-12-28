@@ -99,16 +99,16 @@ last_updated: 2026-12-12
 
 ### REQ-004: Agent settings JSON materialize перед AI execution
 
-Runtime ДОЛЖЕН materialize optional `settings.json` только для поддерживаемых coding agents и только если это включено в настройках.
+Для поддерживаемых агентов Runtime ДОЛЖЕН формировать `settings.json` из настроек рантайма без копирования файла из домашнего каталога агента.
 
-#### Сценарий: Settings JSON включён
+#### Сценарий: JSON задан
 - **КОГДА** runtime входит в AI-ноду
-- **И** для текущего coding agent включён `agent_settings_json_enabled`
+- **И** для текущего агента задан непустой `agent_settings_json`
 - **ТОГДА** runtime записывает `.<agent>/settings.json`
 
-#### Сценарий: Settings JSON выключен
-- **КОГДА** опция выключена
-- **ТОГДА** runtime не пишет `settings.json`
+#### Сценарий: JSON не задан
+- **КОГДА** поле пустое или содержит только пробелы
+- **ТОГДА** runtime удаляет `.<agent>/settings.json`, если файл существует
 
 ---
 

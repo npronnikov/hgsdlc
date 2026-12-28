@@ -69,7 +69,7 @@ export function SettingsPage(): JSX.Element {
     scmProviderOptions,
     scmProviderConfigs,
     codingAgentValue,
-    agentSettingsDefaults,
+    commandAgent,
     repairModalOpen,
     setRepairModalOpen,
     providerModalOpen,
@@ -103,6 +103,7 @@ export function SettingsPage(): JSX.Element {
   );
 
   const isFormSection = showRuntimeSettings || activeSection === 'catalog' || activeSection === 'git';
+  const runtimeReadOnly = isReadOnlySettings || !savedAgentConfiguration || commandAgent !== codingAgentValue;
 
   const handleOpenProviderModal = (provider: typeof editingProvider) => {
     const defaultProviderType =
@@ -142,7 +143,7 @@ export function SettingsPage(): JSX.Element {
                   }
                 }}
                 loading={saving}
-                disabled={isReadOnlySettings}
+                disabled={showRuntimeSettings ? runtimeReadOnly : isReadOnlySettings}
               >
                 {t('common.save')}
               </Button>
@@ -189,13 +190,13 @@ export function SettingsPage(): JSX.Element {
             >
               {showRuntimeSettings && (
                 <RuntimeSettingsSection
-                  readOnly={isReadOnlySettings}
+                  readOnly={runtimeReadOnly}
                   saving={saving}
                   savedAgentConfiguration={savedAgentConfiguration}
                   codingAgentValue={codingAgentValue}
                   onCodingAgentChange={handleCodingAgentChange}
                   workerSelection={workerSelection}
-                  agentSettingsDefaults={agentSettingsDefaults}
+                  commandAgent={commandAgent}
                   monacoTheme={monacoTheme}
                   onLoadAgentCommandDefaults={loadAgentCommandDefaults}
                   onLoadAgentSettingsDefaults={loadAgentSettingsDefaults}

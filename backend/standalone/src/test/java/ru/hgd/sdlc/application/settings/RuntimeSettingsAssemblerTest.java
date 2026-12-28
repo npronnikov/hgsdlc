@@ -55,7 +55,6 @@ class RuntimeSettingsAssemblerTest {
         Mockito.when(settings.defaultCodingModel()).thenReturn(defaultModel);
         Mockito.when(settings.agentLaunchCommand()).thenReturn(launchCommand);
         Mockito.when(settings.agentSettingsJson()).thenReturn("{}");
-        Mockito.when(settings.agentSettingsJsonEnabled()).thenReturn(true);
         Mockito.when(settings.agentLoginShellEnabled()).thenReturn(true);
         return settings;
     }

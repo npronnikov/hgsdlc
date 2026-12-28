@@ -49,7 +49,6 @@ export interface UseSettingsResult {
   scmProviderOptions: ScmProviderOption[];
   scmProviderConfigs: ScmProviderConfig[];
   codingAgentValue: string;
-  agentSettingsDefaults: string;
   commandAgent: string | null;
   isReadOnlySettings: boolean;
   repairModalOpen: boolean;
@@ -163,10 +162,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
           'agent_settings_json',
           typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '',
         );
-        formInstance?.setFieldValue(
-          'agent_settings_json_enabled',
-          Boolean(data?.agent_settings_json_enabled),
-        );
         setAgentSettingsDefaults(
           data?.agent_settings_json_template ||
             defaultAgentSettingsJsonTemplate(codingAgentValue),
@@ -176,14 +171,11 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         );
       } catch (err) {
         if (!active) return;
-        formInstance?.setFieldValue(
-          'agent_launch_command',
-          defaultAgentLaunchCommand(codingAgentValue),
-        );
-        formInstance?.setFieldValue('agent_settings_json', '');
-        formInstance?.setFieldValue('agent_settings_json_enabled', false);
-        setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate(codingAgentValue));
-        setCommandAgent(String(codingAgentValue).trim().toLowerCase());
+        // A failed switch must not replace the target agent's saved JSON with defaults.
+        if (commandAgent) {
+          formInstance?.setFieldValue('coding_agent', commandAgent);
+          setCodingAgentValue(commandAgent);
+        }
         message.errorFrom(err as Error, t('settingsPage.failedLoadAgentCommands'));
       }
     };
@@ -198,11 +190,12 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
   }, []);
 
   const handleSaveRuntime = useCallback(async () => {
-    if (isReadOnlySettings || !formInstance) return;
+    if (isReadOnlySettings || !formInstance || !savedAgentConfiguration || commandAgent !== codingAgentValue) return;
     setSaving(true);
     try {
       const values = await formInstance.validateFields();
       const agent = values.coding_agent || 'qwen';
+      if (agent !== commandAgent) return;
       const saved = await updateRuntimeSettings({
         ...values,
         coding_agent: agent,
@@ -216,7 +209,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     } finally {
       setSaving(false);
     }
-  }, [formInstance, isReadOnlySettings, t]);
+  }, [codingAgentValue, commandAgent, formInstance, isReadOnlySettings, savedAgentConfiguration, t]);
 
   const reportCatalogMutationError = useCallback((error: unknown, fallback: string) => {
     if (error instanceof ApiRequestError && error.code === 'catalog_pr_pending') {
@@ -417,7 +410,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     scmProviderOptions,
     scmProviderConfigs,
     codingAgentValue,
-    agentSettingsDefaults,
     commandAgent,
     isReadOnlySettings,
     repairModalOpen,

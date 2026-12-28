@@ -14,7 +14,6 @@ function configuration(data: RuntimeSettingsData) {
     agent_launch_command: data.agent_launch_command,
     agent_login_shell_enabled: data.agent_login_shell_enabled,
     agent_settings_json: data.agent_settings_json,
-    agent_settings_json_enabled: data.agent_settings_json_enabled ?? false,
   });
 }
 
@@ -61,7 +60,6 @@ export function useFirstRunAgent(
       coding_agent: codingAgent,
       agent_launch_command: defaultAgentLaunchCommand(codingAgent),
       agent_settings_json: '',
-      agent_settings_json_enabled: false,
       agent_settings_json_template: '',
     });
     try {

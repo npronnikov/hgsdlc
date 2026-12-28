@@ -3184,8 +3184,6 @@
     "launchCommandHint": "ACP server command; prompt and model are sent through ACP, not shell placeholders",
     "agentSettingsJson": "Agent Settings JSON",
     "agentSettingsJsonHint": "Written to .qwen/settings.json, .claude/settings.json, .gigacode/settings.json, or .codex/settings.json inside the run workspace",
-    "enableSettingsInit": "Enable settings.json initialization",
-    "enableSettingsInitHint": "Copies agent settings to the run workspace on startup",
     "switchOn": "On",
     "switchOff": "Off",
     "repository": "Repository",

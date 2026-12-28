@@ -43,7 +43,6 @@ class RunWorkspaceBootstrapTest {
     void bootstrapDoesNotMaterializeCodexSettingsJsonBeforeAiNodeExecution() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(agentSettings.isRuntimeAgentSettingsJsonEnabled("codex")).thenReturn(true);
         Mockito.when(agentSettings.getRuntimeAgentSettingsJson("codex")).thenReturn("{\n  \"env\": {}\n}\n");
 
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
@@ -104,12 +103,11 @@ class RunWorkspaceBootstrapTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"qwen", "gigacode", "codex", "claude"})
-    void eachRunGetsFreshRuntimeSettingsUntilDisabled(String agent) throws Exception {
+    void eachRunUsesRuntimeJsonUntilCleared(String agent) throws Exception {
         var settings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(settings.isRuntimeAgentSettingsJsonEnabled(agent)).thenReturn(true, true, true, true, false);
         String initial = "{\"mode\":\"initial\",\"remove\":1}";
         String updated = "{\"mode\":\"updated\"}";
-        Mockito.when(settings.getRuntimeAgentSettingsJson(agent)).thenReturn(initial, initial, updated, " ");
+        Mockito.when(settings.getRuntimeAgentSettingsJson(agent)).thenReturn(initial, initial, updated, "{}", " ");
         var bootstrap = bootstrap(settings);
         Path a = tempDir.resolve("a");
         Path b = tempDir.resolve("b");
@@ -130,7 +128,6 @@ class RunWorkspaceBootstrapTest {
     @Test
     void claudeProjectSettingsKeepExplicitKeyButDoNotClearWorkerLogin() throws Exception {
         var settings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(settings.isRuntimeAgentSettingsJsonEnabled("claude")).thenReturn(true);
         var json = new ObjectMapper();
         var bootstrap = bootstrap(settings);
         String explicit = "{\"env\":{\"ANTHROPIC_API_KEY\":\"explicit\",\"TEAM\":\"keep\"}}";
@@ -145,7 +142,6 @@ class RunWorkspaceBootstrapTest {
     @org.junit.jupiter.params.provider.ValueSource(strings = {"qwen", "gigacode"})
     void runtimeTemplateDoesNotWriteWorkspaceMcpServers(String agent) throws Exception {
         var settings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(settings.isRuntimeAgentSettingsJsonEnabled(agent)).thenReturn(true);
         Mockito.when(settings.getRuntimeAgentSettingsJson(agent)).thenReturn("""
                 {"mode":"runtime","mcpServers":{"legacy":{"command":"obsolete"}},"mcp":{"allowed":["legacy"]}}
                 """);
@@ -166,7 +162,6 @@ class RunWorkspaceBootstrapTest {
     void checkoutBootstrapDoesNotTransitionWorkspaceIntoAgentRuntimeView() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
-        Mockito.when(agentSettings.isRuntimeAgentSettingsJsonEnabled("qwen")).thenReturn(true);
         Mockito.when(agentSettings.getRuntimeAgentSettingsJson("qwen")).thenReturn("{\"mode\":\"runtime\"}\n");
 
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);

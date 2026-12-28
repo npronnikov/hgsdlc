@@ -11,14 +11,9 @@ import java.nio.charset.StandardCharsets;
 public class AgentTemplateLoader {
     public static final String AGENT_LAUNCH_COMMAND_KEY_PREFIX = "runtime.agent_launch_command.";
     public static final String AGENT_SETTINGS_JSON_KEY_PREFIX = "runtime.agent_settings_json.";
-    public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = "runtime.agent_settings_json_enabled.";
 
     public String agentLaunchCommandKey(String codingAgent) {
         return AGENT_LAUNCH_COMMAND_KEY_PREFIX + normalizeCodingAgent(codingAgent);
-    }
-
-    public String agentSettingsJsonEnabledKey(String codingAgent) {
-        return AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX + normalizeCodingAgent(codingAgent);
     }
 
     public String agentSettingsJsonKey(String codingAgent) {

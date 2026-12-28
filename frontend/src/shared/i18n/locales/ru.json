@@ -3190,8 +3190,6 @@
     "launchCommandHint": "Команда ACP-сервера; промпт и модель передаются через ACP, а не через shell-плейсхолдеры",
     "agentSettingsJson": "JSON настроек агента",
     "agentSettingsJsonHint": "Записывается в .qwen/settings.json, .claude/settings.json, .gigacode/settings.json или .codex/settings.json внутри рабочего пространства запуска",
-    "enableSettingsInit": "Включить инициализацию settings.json",
-    "enableSettingsInitHint": "Копирует настройки агента в рабочее пространство запуска при старте",
     "switchOn": "Вкл",
     "switchOff": "Выкл",
     "repository": "Репозиторий",

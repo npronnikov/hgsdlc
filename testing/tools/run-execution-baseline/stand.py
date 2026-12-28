@@ -318,7 +318,7 @@ class Stand:
     def setup(self):
         settings = self.api('PUT', '/api/settings/runtime', {
             'coding_agent': 'qwen', 'default_coding_model': 'fixture-model', 'agent_launch_command': 'node /fixture/agent.cjs',
-            'agent_login_shell_enabled': False, 'agent_settings_json_enabled': False, 'acp_max_live_processes': 3,
+            'agent_login_shell_enabled': False, 'agent_settings_json': '', 'acp_max_live_processes': 3,
             'assistant_max_sessions': 1, 'benchmark_max_sessions': 1, 'allow_parallel_runs': True,
             'ai_timeout_seconds': 150, 'assistant_turn_timeout_seconds': 150, 'disk_min_free_gb': 1})
         check = self.api('POST', '/api/settings/coding-agent/check')

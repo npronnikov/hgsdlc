@@ -87,14 +87,6 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
         return repository.findById(agentTemplateLoader.agentLaunchCommandKey(normalizer.normalizeCodingAgent(codingAgent)));
     }
 
-    public boolean isRuntimeAgentSettingsJsonEnabled(String codingAgent) {
-        return agentWorkspaceSettings.isRuntimeAgentSettingsJsonEnabled(codingAgent);
-    }
-
-    public Optional<SystemSetting> getRuntimeAgentSettingsJsonEnabledSetting(String codingAgent) {
-        return repository.findById(agentTemplateLoader.agentSettingsJsonEnabledKey(normalizer.normalizeCodingAgent(codingAgent)));
-    }
-
     public String getRuntimeAgentSettingsJsonTemplate(String codingAgent) {
         return agentTemplateLoader.loadTemplate(normalizer.normalizeCodingAgent(codingAgent));
     }
@@ -416,14 +408,10 @@ public class SystemSettingStore implements ServerMetricSettings, CatalogSettings
         return upsert(agentTemplateLoader.agentLaunchCommandKey(normalizedAgent), normalizedCommand, actorId);
     }
 
-    public SystemSetting updateRuntimeAgentSettingsJsonEnabled(String codingAgent, boolean enabled, String actorId) {
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
-        return upsert(agentTemplateLoader.agentSettingsJsonEnabledKey(normalizedAgent), Boolean.toString(enabled), actorId);
-    }
-
     public SystemSetting updateRuntimeAgentSettingsJson(String codingAgent, String settingsJson, String actorId) {
         String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
         String normalizedValue = normalizer.normalizeAgentSettingsJson(settingsJson);
+        if ("codex".equals(normalizedAgent)) CodexRuntimeSettings.normalize(normalizedValue);
         return upsert(agentTemplateLoader.agentSettingsJsonKey(normalizedAgent), normalizedValue, actorId);
     }
 

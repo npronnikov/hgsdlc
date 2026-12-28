@@ -43,7 +43,6 @@ export interface AgentConfiguration {
 export function getAgentConfiguration(values: Partial<import('../model').SettingsFormValues>): AgentConfiguration | null {
   const codingAgent = values.coding_agent?.trim().toLowerCase();
   if (!codingAgent) return null;
-  const settingsEnabled = values.agent_settings_json_enabled ?? false;
   const settingsJson = values.agent_settings_json ?? '';
   const launchCommand = values.agent_launch_command?.trim() || defaultAgentLaunchCommand(codingAgent);
   return {
@@ -52,8 +51,7 @@ export function getAgentConfiguration(values: Partial<import('../model').Setting
     key: JSON.stringify([
       codingAgent,
       launchCommand,
-      settingsEnabled,
-      settingsEnabled && settingsJson.trim() ? settingsJson : '',
+      settingsJson.trim() ? settingsJson : '',
       values.agent_login_shell_enabled ?? true,
     ]),
   };
@@ -88,7 +86,6 @@ export function defaultSettingsFormValues(agent: string): import('../model').Set
     prompt_language: 'en',
     agent_launch_command: defaultAgentLaunchCommand(agent),
     agent_settings_json: '',
-    agent_settings_json_enabled: false,
     agent_login_shell_enabled: true,
     catalog_repo_url: DEFAULT_CATALOG_REPO_URL,
     catalog_default_branch: 'main',
@@ -128,7 +125,6 @@ export function runtimeDataToFormValues(
     prompt_language: data?.prompt_language || 'en',
     agent_launch_command: data?.agent_launch_command || defaultAgentLaunchCommand(agent),
     agent_settings_json: typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '',
-    agent_settings_json_enabled: Boolean(data?.agent_settings_json_enabled),
     agent_login_shell_enabled: data?.agent_login_shell_enabled ?? true,
     catalog_repo_url: data?.catalog_repo_url || DEFAULT_CATALOG_REPO_URL,
     catalog_default_branch: data?.catalog_default_branch || 'main',

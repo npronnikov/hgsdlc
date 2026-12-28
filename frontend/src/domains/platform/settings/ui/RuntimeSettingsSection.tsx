@@ -23,7 +23,7 @@ interface RuntimeSettingsSectionProps {
   codingAgentValue: string;
   onCodingAgentChange: (value: string) => void;
   workerSelection: WorkerSelection;
-  agentSettingsDefaults: string;
+  commandAgent: string | null;
   monacoTheme: string;
   onLoadAgentCommandDefaults: () => void;
   onLoadAgentSettingsDefaults: () => void;
@@ -36,13 +36,12 @@ export function RuntimeSettingsSection({
   codingAgentValue,
   onCodingAgentChange,
   workerSelection,
-  agentSettingsDefaults,
+  commandAgent,
   monacoTheme,
   onLoadAgentCommandDefaults,
   onLoadAgentSettingsDefaults,
 }: RuntimeSettingsSectionProps): JSX.Element {
   const { t } = useTranslation();
-  void agentSettingsDefaults;
 
   const savedConfigurationKey = savedAgentConfiguration?.key ?? null;
   const currentConfiguration = Form.useWatch(getAgentConfiguration, { preserve: true });
@@ -269,6 +268,7 @@ export function RuntimeSettingsSection({
                   getValueProps={(v: unknown) => ({ value: (v ?? '') as string })}
                 >
                   <Editor
+                    key={commandAgent}
                     height="260px"
                     language="json"
                     beforeMount={configureMonacoThemes}
@@ -277,11 +277,6 @@ export function RuntimeSettingsSection({
                   />
                 </Form.Item>
               </div>
-              <SettingRow label={t('settingsPage.enableSettingsInit')} hint={t('settingsPage.enableSettingsInitHint')}>
-                <Form.Item name="agent_settings_json_enabled" noStyle valuePropName="checked">
-                  <Switch />
-                </Form.Item>
-              </SettingRow>
             </div>
           </div>
         </div>

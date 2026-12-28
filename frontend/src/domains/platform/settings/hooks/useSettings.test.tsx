@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { FormInstance } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest, ApiRequestError, message } from '@shared/index';
+import { apiRequest, ApiRequestError, fetchRuntimeSettingsLookup, message } from '@shared/index';
 import { i18n } from '@shared/i18n/index';
 import type { SettingsFormValues } from '../model';
 import { useSettings } from './useSettings';
@@ -52,6 +52,48 @@ describe('useSettings catalog save', () => {
     const body = JSON.parse(String(put?.[1]?.body)) as Record<string, unknown>;
     expect(body).not.toHaveProperty('catalog_verify_checksum');
     expect(body).toMatchObject({ local_git_username: 'git-bot', local_git_email: 'git@example.com' });
+  });
+
+  it('does not save empty defaults after a failed settings load and allows retry', async () => {
+    vi.mocked(fetchRuntimeSettingsLookup).mockRejectedValueOnce(new Error('unavailable'));
+    const { result } = renderHook(() => useSettings(false));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const form = {
+      validateFields: vi.fn().mockResolvedValue({ coding_agent: 'qwen', agent_settings_json: '' }),
+      setFieldsValue: vi.fn(),
+    } as unknown as FormInstance<SettingsFormValues>;
+    act(() => result.current.setFormInstance(form));
+    await act(async () => result.current.handleSaveRuntime());
+    expect(apiRequest).not.toHaveBeenCalled();
+    expect(result.current.savedAgentConfiguration).toBeNull();
+    vi.mocked(fetchRuntimeSettingsLookup).mockResolvedValueOnce({ coding_agent: 'claude', agent_settings_json: '{}' });
+    await act(async () => result.current.load());
+    expect(result.current.commandAgent).toBe('claude');
+    expect(result.current.initialValues?.agent_settings_json).toBe('{}');
+  });
+
+  it('cannot save the previous agent JSON while loading another agent or after a failed switch', async () => {
+    const { result } = renderHook(() => useSettings(false));
+    await waitFor(() => expect(result.current.commandAgent).toBe('qwen'));
+    const setFieldValue = vi.fn();
+    const form = {
+      validateFields: vi.fn().mockResolvedValue({ coding_agent: 'claude', agent_settings_json: '{"from":"qwen"}' }),
+      setFieldsValue: vi.fn(), setFieldValue,
+    } as unknown as FormInstance<SettingsFormValues>;
+    act(() => result.current.setFormInstance(form));
+    let rejectLoad!: (error: Error) => void;
+    vi.mocked(apiRequest).mockReturnValueOnce(new Promise((_, reject) => { rejectLoad = reject; }));
+    act(() => result.current.handleCodingAgentChange('claude'));
+    await act(async () => result.current.handleSaveRuntime());
+    expect(vi.mocked(apiRequest).mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false);
+    await act(async () => rejectLoad(new Error('unavailable')));
+    expect(setFieldValue).toHaveBeenCalledWith('coding_agent', 'qwen');
+    expect(setFieldValue).not.toHaveBeenCalledWith('agent_settings_json', '');
+    expect(result.current.codingAgentValue).toBe('qwen');
+    vi.mocked(apiRequest).mockResolvedValueOnce({ coding_agent: 'claude', agent_settings_json: '{"from":"claude"}' });
+    await act(async () => result.current.handleCodingAgentChange('claude'));
+    expect(setFieldValue).toHaveBeenCalledWith('agent_settings_json', '{"from":"claude"}');
+    expect(result.current.commandAgent).toBe('claude');
   });
 
   it('updates the catalog key only when the server saves a different agent configuration', async () => {

@@ -220,7 +220,7 @@ class SettingsControllerTest {
         try {
             settingsService.updateRuntimeSettings(new ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand(
                     null, null, null, null, null, assistant, benchmark,
-                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test"));
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test"));
             return true;
         } catch (ru.hgd.sdlc.domain.shared.ValidationException | org.springframework.dao.DataAccessException expected) {
             return false;
@@ -290,6 +290,7 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.status").value("ok"))
                 .andExpect(jsonPath("$.data.workspace_root").exists())
                 .andExpect(jsonPath("$.data.coding_agent").exists())
+                .andExpect(jsonPath("$.data.agent_settings_json_enabled").doesNotExist())
                 .andExpect(jsonPath("$.data.agent_init_command").doesNotExist());
 
         mockMvc.perform(get("/api/settings/runtime/agent-command")
@@ -299,6 +300,7 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.status").value("ok"))
                 .andExpect(jsonPath("$.data.coding_agent").value("qwen"))
                 .andExpect(jsonPath("$.data.agent_launch_command").exists())
+                .andExpect(jsonPath("$.data.agent_settings_json_enabled").doesNotExist())
                 .andExpect(jsonPath("$.data.agent_init_command").doesNotExist());
     }
 
@@ -328,6 +330,22 @@ class SettingsControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void invalidAgentJsonIsRejectedWithoutReplacingSettingsOrEchoingInput() throws Exception {
+        String token = loginAsAdmin();
+        String agent = "qwen";
+        String original = settingsService.getRuntimeAgentSettingsJson(agent);
+        for (String invalid : List.of("{\"token\":\"private-marker\"", "[]", "null", "{} {}", "false", "{\"x\":1,\"x\":2}")) {
+            String response = mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsBytes(Map.of(
+                                    "coding_agent", agent, "agent_settings_json", invalid))))
+                    .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+            assertThat(response).doesNotContain("private-marker");
+            assertThat(settingsService.getRuntimeAgentSettingsJson(agent)).isEqualTo(original);
+        }
     }
 
     @Test

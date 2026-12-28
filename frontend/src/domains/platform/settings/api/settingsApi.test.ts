@@ -55,8 +55,15 @@ describe('updateCatalogSettings', () => {
   });
 });
 
-describe('updateRuntimeSettings capacity', () => {
+describe('updateRuntimeSettings', () => {
   beforeEach(() => requestMock.mockReset());
+  it.each(['{"enabled":false}', ''])('sends agent JSON "%s" without an activation flag', async (json) => {
+    await updateRuntimeSettings({ coding_agent: 'qwen', agent_settings_json: json });
+    const body = JSON.parse(String(requestMock.mock.calls[0]![1]?.body));
+    expect(body.agent_settings_json).toBe(json);
+    expect(body).not.toHaveProperty('agent_settings_json_enabled');
+  });
+
   it('sends all three capacity settings together and preserves zero sublimits', async () => {
     await updateRuntimeSettings({ acp_max_live_processes: 1, assistant_max_sessions: 0, benchmark_max_sessions: 0 });
     const [path, options] = vi.mocked(apiRequest).mock.calls[0]!;

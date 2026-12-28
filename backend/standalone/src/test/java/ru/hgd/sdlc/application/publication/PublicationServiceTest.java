@@ -922,7 +922,6 @@ class PublicationServiceTest {
                 null,
                 null,
                 false,
-                false,
                 null,
                 "https://example.com/catalog.git",
                 "main",

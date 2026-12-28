@@ -1,5 +1,10 @@
 package ru.hgd.sdlc.application.settings;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Component;
@@ -12,6 +17,8 @@ import java.util.Locale;
 @Component
 public class SettingsNormalizer implements PromptLanguagePolicy {
 
+    private static final ObjectReader AGENT_SETTINGS = new ObjectMapper().readerFor(ObjectNode.class)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
     private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
     private static final String DEFAULT_CATALOG_PUBLISH_MODE = "pr";
     private static final String DEFAULT_CATALOG_SCM_PROVIDER = "github";
@@ -373,6 +380,13 @@ public class SettingsNormalizer implements PromptLanguagePolicy {
         if (settingsJson == null || settingsJson.isBlank()) {
             return "";
         }
-        return settingsJson;
+        try {
+            if (AGENT_SETTINGS.readValue(settingsJson) != null) {
+                return settingsJson;
+            }
+        } catch (JsonProcessingException ignored) {
+            // Parser messages can include credentials from the input.
+        }
+        throw new ValidationException("agent_settings_json must be a JSON object");
     }
 }

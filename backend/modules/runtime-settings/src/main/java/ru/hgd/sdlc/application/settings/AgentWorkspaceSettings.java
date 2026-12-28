@@ -30,16 +30,6 @@ public class AgentWorkspaceSettings implements AgentWorkspaceConfiguration {
                 .orElseGet(() -> templates.defaultAgentLaunchCommand(normalizedAgent));
     }
 
-    public boolean isRuntimeAgentSettingsJsonEnabled(String codingAgent) {
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
-        return repository.findById(templates.agentSettingsJsonEnabledKey(normalizedAgent))
-                .map(SystemSetting::getSettingValue)
-                .map(String::trim)
-                .filter(value -> !value.isBlank())
-                .map(Boolean::parseBoolean)
-                .orElse(false);
-    }
-
     public String getRuntimeAgentSettingsJson(String codingAgent) {
         String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
         return repository.findById(templates.agentSettingsJsonKey(normalizedAgent))

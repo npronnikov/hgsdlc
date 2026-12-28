@@ -16,7 +16,11 @@ vi.mock('../api', () => ({
   startCodingAgentCheck: vi.fn(),
   getCodingAgentCheck: vi.fn(),
 }));
-vi.mock('@shared/ui/MonacoEditor', () => ({ MonacoEditor: () => null }));
+vi.mock('@shared/ui/MonacoEditor', () => ({
+  MonacoEditor: ({ language, value, onChange }: {
+    language: string; value: string; onChange: (text: string) => void;
+  }) => <textarea aria-label={language} value={value} onChange={(event) => onChange(event.target.value)} />,
+}));
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -45,7 +49,7 @@ describe('runtime settings scope', () => {
         selectedWorker: undefined,
         selectWorker: vi.fn(),
       }}
-      agentSettingsDefaults=""
+      commandAgent="qwen"
       monacoTheme="vs-dark"
       onLoadAgentCommandDefaults={vi.fn()}
       onLoadAgentSettingsDefaults={vi.fn()}
@@ -81,7 +85,7 @@ function renderAgentSettings(command = savedLaunchCommand, readOnly = false) {
         selectedWorker: undefined,
         selectWorker: vi.fn(),
       }}
-      agentSettingsDefaults=""
+      commandAgent="qwen"
       monacoTheme="vs-dark"
       onLoadAgentCommandDefaults={vi.fn()}
       onLoadAgentSettingsDefaults={vi.fn()}
@@ -89,6 +93,18 @@ function renderAgentSettings(command = savedLaunchCommand, readOnly = false) {
   </Form>);
   return screen.getByRole('button', { name: 'Check agent availability' });
 }
+
+it('applies JSON without a switch and requires saving changes before the agent check', async () => {
+  await i18n.changeLanguage('en');
+  const check = renderAgentSettings();
+  const editor = screen.getByRole('textbox', { name: 'json' });
+  expect(check).toBeEnabled();
+  fireEvent.change(editor, { target: { value: '{"ui":{"hideTips":false}}' } });
+  expect(check).toBeDisabled();
+  fireEvent.change(editor, { target: { value: '  ' } });
+  expect(check).toBeEnabled();
+  expect(screen.queryByText('Enable settings.json initialization')).not.toBeInTheDocument();
+});
 
 it.each([
   { command: 'qwen --acp --draft', readOnly: false },
