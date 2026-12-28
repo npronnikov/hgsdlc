@@ -229,11 +229,10 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
   const clarificationGateId = run?.current_gate?.gate_kind === 'ai_clarification'
     ? run.current_gate.gate_id : run?.queued_reason === 'ai_clarification' ? run.queued_gate_id : null;
   const displayedGateId = run?.current_gate?.gate_id ?? clarificationGateId ?? null;
-  // A new version of the same review can arrive before its permissions are refreshed.
+  // A new version of the same Gate can arrive before its permissions are refreshed.
   // Keep the draft mounted but hide the panel and its portals until the full response.
   const retainGate = gateAllowed || (simple && mountedGateId === displayedGateId && !!mountedGateId
-    && run?.current_gate?.gate_kind === 'human_approval' && run.current_gate.can_open === true
-    && run.current_gate.event_payload_pending === true);
+    && run?.current_gate?.can_open === true && run.current_gate.event_payload_pending === true);
   const gateOpen = !!displayedGateId && ['waiting_gate', 'human_takeover', 'queued'].includes(run?.status);
   const simplePanel = selection?.gateId === displayedGateId
     && (!gateOpen || (selection?.panel === 'gate' ? retainGate : gateAllowed)) ? selection?.panel : null;
