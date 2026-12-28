@@ -1542,6 +1542,21 @@ class UserActivityHttpInterceptorTest {
     }
 
     @Test
+    void diagnosisViewNamesTheRunWithoutCopyingFailureDetails() throws Exception {
+        record Diagnosis(String message, String evidence) {}
+        begin("GET", "/api/runs/{runId}/diagnosis", Map.of("runId", RUN_ID));
+        ActivityResponseFacts.capture(request, new Diagnosis("failure message", "audit excerpt"));
+        finish(200, null, null);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getType()).isEqualTo(UserActivityType.USER_VIEW);
+        assertThat(event.getAction()).isEqualTo("runs.diagnosis");
+        assertThat(event.getEntityType()).isEqualTo("run");
+        assertThat(event.getEntityId()).isEqualTo(RUN_ID);
+        assertThat(event.getDetails()).isEqualTo(Map.of("run_id", RUN_ID, "view_kind", "resource"));
+    }
+
+    @Test
     void auditEventViewNamesTheEventInsideTheRun() throws Exception {
         complete("GET", "/api/runs/{runId}/audit/{eventId}", Map.of("runId", RUN_ID, "eventId", SERVER_ID), 200, null);
 
@@ -1610,7 +1625,8 @@ class UserActivityHttpInterceptorTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "/api/settings/mcp-servers", "/api/runtime/server-state/workers", "/api/runs/{runId}",
-            "/api/runs/{runId}/nodes/{nodeExecutionId}/log", "/api/events/runs", "/api/projects"})
+            "/api/runs/{runId}/nodes/{nodeExecutionId}/log", "/api/runs/{runId}/nodes/{nodeExecutionId}/log-snapshot",
+            "/api/events/runs", "/api/projects"})
     void readOutsideTheViewListLeavesNoViewEvent(String pattern) throws Exception {
         complete("GET", pattern, Map.of("runId", RUN_ID, "nodeExecutionId", "n-1"), 200, null);
 

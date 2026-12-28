@@ -111,6 +111,7 @@ class UserActivityRoutesTest {
             "settings/first-run|" + UserActivityRoutes.NOT_VIEW_SERVICE,
             "runs/{}|" + UserActivityRoutes.NOT_VIEW_POLLED,
             "runs/{}/nodes/{}/log|" + UserActivityRoutes.NOT_VIEW_POLLED,
+            "runs/{}/nodes/{}/log-snapshot|" + UserActivityRoutes.NOT_VIEW_POLLED,
             "events/runs|" + UserActivityRoutes.NOT_VIEW_POLLED,
             "projects|" + UserActivityRoutes.NOT_VIEW_LIST,
             "user-activity/summary|" + UserActivityRoutes.NOT_VIEW_JOURNAL,

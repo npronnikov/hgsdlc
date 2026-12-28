@@ -138,6 +138,8 @@ public final class UserActivityRoutes {
      * поток журнала приложения. Списки, справочники и опрашиваемое состояние журнал не пишет.
      */
     public static final Set<String> VIEW_ROUTES = Set.of(
+            // Диагностику консоль открывает при ошибке запуска. Текст ответа в журнал не попадает.
+            "runs/{}/diagnosis",
             "runs/{}/file", "runs/{}/file/raw", "runs/{}/diff", "runs/{}/changes", "runs/{}/tree",
             "runs/{}/artifacts", "runs/{}/artifacts/{}/content", "runs/{}/audit/{}", "runs/{}/audit/query",
             "gates/{}/changes", "gates/{}/diff", "gates/{}/chat", "gates/{}/clarification",
@@ -186,7 +188,9 @@ public final class UserActivityRoutes {
                 "runtime/workspace-cleanup/log", "runtime/workspace-cleanup/queue", "runtime/acp/processes",
                 "runtime/gates/{}/permissions", "auth/role-catalog");
         exclude(excluded, NOT_VIEW_POLLED,
-                "runs/{}", "runs/{}/nodes", "runs/{}/nodes/{}/log", "runs/{}/audit", "runs/{}/audit/count",
+                // Оба варианта лога консоль опрашивает до завершения шага.
+                "runs/{}", "runs/{}/nodes", "runs/{}/nodes/{}/log", "runs/{}/nodes/{}/log-snapshot",
+                "runs/{}/audit", "runs/{}/audit/count",
                 "runs/{}/gates", "runs/{}/gates/current", "runs/{}/external-gates", "runs/{}/pr-states",
                 "runs/{}/outbound-records", "runs/{}/launch-params", "runs/{}/failure-snapshots",
                 "runs/{}/failure-snapshots/availability", "runs/{}/failure-snapshots/by-request/{}",
