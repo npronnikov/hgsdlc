@@ -969,9 +969,9 @@ for (const method of ['direct', 'start-review'] as const) {
       'Manual rework instruction',
       '',
       'main/src/review.ts · HEAD · L1:1–L1:17',
-      '• developer (DEV):',
+      'Comment:',
       '> Root context',
-      '  ↳ analyst (SA):',
+      'Reply:',
       '> Keep selected reply',
     ].join('\n');
     await capture(page, `rework-${method}-preview`);

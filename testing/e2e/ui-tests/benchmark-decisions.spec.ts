@@ -47,9 +47,16 @@ for (const scenario of ['recommended', 'notRecommended', 'tie', 'partial', 'stal
       if (endpoint === '/auth/me') data = { username: 'reviewer', roles: ['ADMIN'],
         permissions: Object.fromEntries(PERMISSION_KEYS.map(key => [key, true])) };
       else if (endpoint === '/projects') data = [project];
-      else if (endpoint === '/benchmark/benchmarks') data = [{ id: benchmarkId, projectId: project.id,
-        updatedAt: '2026-11-11T09:00:00Z', basket: { referenceFlow: 'reference@1', cases },
-        config: { challengerFlow: 'candidate@2', gateMode: 'AUTOMATIC' }, runs: [report.run] }];
+      else if (endpoint === '/benchmark/benchmarks/registry') data = {
+        projects: [project],
+        benchmarks: [{
+          id: benchmarkId, projectId: project.id, updatedAt: report.run.finishedAt,
+          referenceFlow: report.run.referenceFlow, challengerFlow: report.run.challengerFlow,
+          gateMode: report.run.gateMode, basketCaseCount: cases.length, runCount: 1,
+          completedRunCount: 1, runCaseCount: cases.length, assistanceRequiredRunCount: 0,
+          latestHealthCheck: null, lastRunStatus: report.run.status, hasRunningRun: false,
+        }],
+      };
       else if (endpoint.endsWith('/report')) data = report;
       else if (endpoint.endsWith('/decisions')) {
         submissions++;
