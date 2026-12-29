@@ -70,6 +70,7 @@ x-worker-environment: &worker-environment
   HGSDLC_AGENT_PROFILE_FILE: /run/secrets/hgsdlc-agents/profile.yaml
   HGSDLC_AGENT_AUTH_MODE: profile
 
+# Optional read-only SSH directory for both workers: add -f compose.split.git-ssh.yaml.
 x-worker: &worker
   image: &worker-image hgsdlc-worker-v2/worker-runtime:${HGSDLC_WORKER_IMAGE_TAG:-${HGSDLC_IMAGE_TAG:?Set the shared image tag}}
   restart: unless-stopped

@@ -52,6 +52,19 @@ stage and errno. The owner waits for evidence that the whole tree stopped.
   container network policy. A login shell in local mode can introduce new
   variables, commands and credentials through its startup scripts.
 
+### Git over SSH
+
+A split worker with Landlock can mount a dedicated read-only directory such as
+`HGSDLC_WORKER_GIT_SSH_DIR=/home/app/.ssh`. Leave the setting empty or unset to
+disable the grant. Supply a passphrase-free `id_ed25519` owned by the worker
+(mode 0400 or 0600) and a verified `known_hosts`. Mount regular files outside
+the workspace. The worker validates the directory at startup.
+
+Platform Git, ACP agents and Shell steps use `GIT_SSH_COMMAND` with explicit
+paths, batch mode and strict host key checking. Each launch keeps its private
+HOME. Every Run on the worker can read and copy the key. Restart all affected
+workers after rotating the files. Merge Request operations still use the SCM API token.
+
 ### Child process environment
 
 The worker replaces the JVM environment before launching Bash, Git, an ACP

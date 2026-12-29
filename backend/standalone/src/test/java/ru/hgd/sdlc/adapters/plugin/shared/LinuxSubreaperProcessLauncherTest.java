@@ -298,6 +298,8 @@ class LinuxSubreaperProcessLauncherTest {
                 set -eu
                 read -r message
                 test "$message" = ping
+                test -z "${HGSDLC_WORKER_GIT_SSH_DIR+x}"
+                test -r "$3/id_ed25519"
                 test "$(cat ../credentials)" = test-only
                 echo saved > ../result
                 if cat outside >/dev/null 2>&1; then exit 31; fi
@@ -315,10 +317,16 @@ class LinuxSubreaperProcessLauncherTest {
                 "check", envFile.toString()).start();
         assertTrue(baseline.waitFor(5, TimeUnit.SECONDS));
         System.out.println("JVM environ open permitted without Landlock = " + (baseline.exitValue() == 0));
-        open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")), ignored -> {}, true, repo);
+        var sshDir = Files.createDirectory(workspace.resolve("git keys"));
+        Files.createFile(sshDir.resolve("known_hosts"));
+        Files.createFile(sshDir.resolve("id_ed25519"), PosixFilePermissions.asFileAttribute(
+                PosixFilePermissions.fromString("r--------")));
+        var gitSsh = WorkerGitSsh.load(sshDir.toString(), true, run);
+        open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")), ignored -> {}, true, repo, gitSsh);
         var command = List.of("/bin/bash", "-lc", "exec \"$@\"", "probe", program.toString(),
-                envFile.toString(), "/var/cache/hgsdlc/dependencies");
-        var request = new ProcessExecutionRequest(ticket.runId(), command, repo, Map.of("HOME", state.toString()),
+                envFile.toString(), "/var/cache/hgsdlc/dependencies", sshDir.toString());
+        var request = new ProcessExecutionRequest(ticket.runId(), command, repo,
+                Map.of("HOME", state.toString(), WorkerGitSsh.ENV, other.toString()),
                 0, null, ticket.stderrPath(), false).withSandbox(
                         new Sandbox(Sandbox.project(run).purpose(), run, state, List.of(), true));
         Process process = launcher.spawn(ticket, request);
@@ -340,11 +348,12 @@ class LinuxSubreaperProcessLauncherTest {
         open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")));
         var command = List.of("/bin/sh", "-c",
                 "test -z \"${HGSDLC_ENV_CANARY+x}${HGSDLC_SUPERVISOR_NONCE+x}\" || exit 41; "
+                        + "test -z \"${HGSDLC_WORKER_GIT_SSH_DIR+x}\" || exit 43; "
                         + "test -n \"$HGSDLC_PROCESS_LAUNCH_ID\" || exit 42; "
                         + "setsid /bin/sh -c 'echo $$ > writer; exec sleep 60' & "
                         + "while [ ! -s writer ]; do sleep 0.02; done; printf native; exit 37");
         var request = new ProcessExecutionRequest(ticket.runId(), command, workspace,
-                Map.of(), 0, null, ticket.stderrPath(), false);
+                Map.of(WorkerGitSsh.ENV, "/tmp/untrusted"), 0, null, ticket.stderrPath(), false);
         Process process = launcher.spawn(ticket, request);
         assertTrue(process.waitFor(5, TimeUnit.SECONDS));
         assertEquals(37, process.exitValue());
@@ -494,6 +503,11 @@ class LinuxSubreaperProcessLauncherTest {
     }
 
     private void open(Path executable, Consumer<String> quarantine, boolean landlock, Path cwd) throws Exception {
+        open(executable, quarantine, landlock, cwd, null);
+    }
+
+    private void open(Path executable, Consumer<String> quarantine, boolean landlock, Path cwd, WorkerGitSsh ssh)
+            throws Exception {
         var mapper = new ObjectMapper();
         ticket = new LaunchTicket(UUID.randomUUID(), "worker-test", UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), cwd, null, workspace.resolve("stderr.txt"));
@@ -501,7 +515,7 @@ class LinuxSubreaperProcessLauncherTest {
         tickets.persist(ticket);
         controlRoot = Files.createTempDirectory(Path.of("/tmp"), "hg-test-",
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-        launcher = LinuxSubreaperProcessLauncher.open(executable, controlRoot, tickets, mapper, quarantine, landlock);
+        launcher = LinuxSubreaperProcessLauncher.open(executable, controlRoot, tickets, mapper, quarantine, landlock, ssh);
     }
 
     private static String quote(String value) {

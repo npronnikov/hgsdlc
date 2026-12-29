@@ -42,6 +42,7 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+      # render-workloads.sh adds the git-ssh component when HGSDLC_WORKER_GIT_SSH_DIR is set.
       initContainers:
         - name: workspace-identity
           image: hgsdlc-worker-v2/worker-runtime:d4-local

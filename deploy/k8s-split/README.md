@@ -64,7 +64,7 @@ kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/database
 kubectl --context "$ctx" -n "$ns" rollout status sts/split-postgres --timeout=180s
 kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/smoke
 kubectl --context "$ctx" -n "$ns" rollout status deploy/hgsdlc-control-plane --timeout=240s
-kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/workloads
+deploy/k8s-split/render-workloads.sh | kubectl --context "$ctx" -n "$ns" apply -f -
 kubectl --context "$ctx" -n "$ns" rollout status deploy/hgsdlc-control-plane --timeout=240s
 kubectl --context "$ctx" -n "$ns" rollout status sts/hgsdlc-worker --timeout=240s
 ```
@@ -90,6 +90,22 @@ kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker
 3. Дождитесь READY всех worker и нажмите «Проверить агента» в Runtime. Общий список моделей обновляется после проверки. Запустите новый Run и проверьте источник входа по журналу поставщика без значений ключей.
 4. Если проверка не прошла, верните `split-agents-v1` в шаблон, примените overlay и дождитесь rollout. Если неготовый Pod блокирует откат StatefulSet, после возврата шаблона пересоздайте этот Pod. Проверьте агента повторно.
 5. После успешной проверки новой версии отзовите прежний ключ у провайдера и удалите `split-agents-v1` из namespace.
+
+## Git по SSH
+
+При пустой или отсутствующей `HGSDLC_WORKER_GIT_SSH_DIR` скрипт собирает обычный `workloads/`. Для SSH на всех репликах задайте путь внутри worker перед сборкой. Каждый Run может скопировать общий ключ. [Подготовьте ключ без пароля и проверенный known_hosts](../../docs/user-guide/team-setup/scm-providers.md#git-по-ssh-на-worker). Для Merge Request сохраните API-токен.
+
+После создания namespace укажите в `WORKER_GIT_SSH_SOURCE` локальный каталог файлов. Выполните эти команды до применения workloads.
+
+```bash
+export HGSDLC_WORKER_GIT_SSH_DIR=/home/app/.ssh
+kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-worker-git-ssh \
+  --from-file=id_ed25519="$WORKER_GIT_SSH_SOURCE/id_ed25519" \
+  --from-file=known_hosts="$WORKER_GIT_SSH_SOURCE/known_hosts" \
+  --dry-run=client -o yaml | kubectl --context "$ctx" -n "$ns" apply -f -
+```
+
+При включённой настройке [компонент git-ssh](git-ssh/) требует оба файла Secret. Init-контейнер с UID 10001 копирует их с правами `0400` в отдельный `emptyDir` в памяти. Worker читает копии через том только для чтения. После замены файлов обновите Secret командой выше и выполните `kubectl --context "$ctx" -n "$ns" rollout restart statefulset/hgsdlc-worker`. Для отключения выполните `unset HGSDLC_WORKER_GIT_SSH_DIR` и повторно примените результат сборки.
 
 ## Публичный frontend
 

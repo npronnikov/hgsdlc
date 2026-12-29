@@ -1,7 +1,7 @@
 use crate::fd;
 use crate::linux::{self, Reap};
 use crate::protocol::{peer_credentials, Identity, MAX_FRAME, VERSION};
-use crate::supervisor::NONCE_ENV;
+use crate::supervisor::{GIT_SSH_DIR_ENV, NONCE_ENV};
 use serde_json::{json, Value};
 use std::ffi::{CString, OsString};
 use std::fmt::Write as _;
@@ -114,6 +114,10 @@ impl Probe {
           set -eu
           test -s "$1"
           if ( : < "$1" ) 2>/dev/null; then exit 90; fi
+          if test -n "$2"; then
+            : < "$2/id_ed25519"
+            : < "$2/known_hosts"
+          fi
           echo ok > own
           read -r line < own
           test "$line" = ok
@@ -121,9 +125,10 @@ impl Probe {
         "#,
           "probe",
         ])
-        .arg(&denied);
+        .arg(&denied)
+        .arg(std::env::var_os(GIT_SSH_DIR_ENV).unwrap_or_default());
     } else {
-      command.args(["--", "/bin/cat"]);
+      command.env_remove(GIT_SSH_DIR_ENV).args(["--", "/bin/cat"]);
     }
     let child = command
       .env(NONCE_ENV, &identity.nonce)

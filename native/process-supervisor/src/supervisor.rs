@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 pub(crate) const NONCE_ENV: &str = "HGSDLC_SUPERVISOR_NONCE";
+pub(crate) const GIT_SSH_DIR_ENV: &str = "HGSDLC_WORKER_GIT_SSH_DIR";
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 const TERM_GRACE: Duration = Duration::from_secs(2);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -171,7 +172,9 @@ impl Supervisor {
         return Ok(Some(Finish::Confirm(Reason::NeverStarted)));
       }
       if let Some(policy) = commands.start {
-        self.permissions = policy.prepare()?;
+        let ssh_dir = std::env::var_os(GIT_SSH_DIR_ENV).filter(|dir| !dir.is_empty());
+        std::env::remove_var(GIT_SSH_DIR_ENV);
+        self.permissions = policy.prepare(ssh_dir.as_deref().map(Path::new))?;
         if Instant::now() >= deadline {
           break;
         }

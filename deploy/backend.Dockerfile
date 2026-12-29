@@ -170,7 +170,7 @@ COPY --from=gradle-toolchain /opt/gradle /opt/gradle
 COPY --from=maven-toolchain /usr/share/maven /usr/share/maven
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl bash git tini unzip xz-utils \
+    && apt-get install -y --no-install-recommends ca-certificates curl bash git openssh-client tini unzip xz-utils \
     && arch="$(dpkg --print-architecture)" \
     && case "${arch}" in \
         amd64) node_arch='x64' ;; \

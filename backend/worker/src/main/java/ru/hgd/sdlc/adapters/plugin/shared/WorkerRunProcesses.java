@@ -36,6 +36,7 @@ import java.util.concurrent.locks.ReentrantLock;
 public final class WorkerRunProcesses implements RunStopProcessPort {
     private static final Logger log = LoggerFactory.getLogger(WorkerRunProcesses.class);
     private final boolean landlock;
+    private final WorkerGitSsh gitSsh;
     private final WorkerWorkspaceLease workspace;
     private final UUID instanceId;
     private final Identity worker;
@@ -70,6 +71,13 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
     public WorkerRunProcesses(WorkerWorkspaceLease workspace, UUID instanceId, Identity worker,
             ManagedProcessController controller, PreviousWriterFence writerFence, WorkerRecycle recycle,
             WorkerRecoveryState recoveryRegistry, boolean landlock) {
+        this(workspace, instanceId, worker, controller, writerFence, recycle, recoveryRegistry, landlock, null);
+    }
+
+    public WorkerRunProcesses(WorkerWorkspaceLease workspace, UUID instanceId, Identity worker,
+            ManagedProcessController controller, PreviousWriterFence writerFence, WorkerRecycle recycle,
+            WorkerRecoveryState recoveryRegistry, boolean landlock, WorkerGitSsh gitSsh) {
+        this.gitSsh = gitSsh;
         this.landlock = landlock;
         this.workspace = workspace;
         this.instanceId = instanceId;
@@ -278,7 +286,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         return landlock;
     }
 
-    private ProcessExecutionRequest prepareSandbox(ProcessExecutionRequest request) throws IOException {
+    ProcessExecutionRequest prepareSandbox(ProcessExecutionRequest request) throws IOException {
         if (!landlock) {
             return request.withSandbox(Sandbox.service());
         }
@@ -294,6 +302,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
             throw new IOException("Command outside its workspace");
         }
         var env = new java.util.HashMap<>(request.environment());
+        if (gitSsh != null) env.put("GIT_SSH_COMMAND", gitSsh.command());
         Path state = permissions.state();
         if (permissions.purpose() == Purpose.PROJECT) {
             state = Files.createTempDirectory("hgsdlc-command-").toRealPath();

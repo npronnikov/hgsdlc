@@ -16,6 +16,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.PreviousWriterFence;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerGitSsh;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRecycle;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
@@ -91,6 +92,7 @@ public class WorkerProcessConfiguration {
         }
         var identity = new Identity(workerId, UUID.randomUUID());
         var root = mount.toRealPath();
+        var gitSsh = WorkerGitSsh.load(environment.getProperty(WorkerGitSsh.ENV, ""), landlock, root);
         var lease = WorkerWorkspaceLease.acquire(root, volumeId, identity.workerId());
         try {
             var incumbent = registry.findByWorkerId(workerId).orElse(null);
@@ -106,10 +108,10 @@ public class WorkerProcessConfiguration {
                 throw new IllegalStateException("Process adapter cannot bypass an unresolved supervisor generation");
             }
             var platform = openPlatform(role, delegatedCgroup, supervisorPath,
-                    controlRoot, root, lease, tickets, mapper, recycle, landlock);
+                    controlRoot, root, lease, tickets, mapper, recycle, landlock, gitSsh);
             var processes = new WorkerRunProcesses(lease, volumeId, identity,
                     new ManagedProcessController(tickets, platform), recycle == null ? null : fence, recycle,
-                    operatorRecoveryEnabled ? registry : null, landlock);
+                    operatorRecoveryEnabled ? registry : null, landlock, gitSsh);
             // Keep the channel reachable through JVM termination, even if Spring has
             // already destroyed the beans while native or Java cleanup is still running.
             JVM_LEASES.add(lease);
@@ -173,7 +175,7 @@ public class WorkerProcessConfiguration {
 
     private ManagedProcessController.PlatformProcessGroups openPlatform(ApplicationRole role, String delegatedCgroup,
             String supervisorPath, String controlRoot, Path workspace, WorkerWorkspaceLease lease, LaunchTicketStore tickets,
-            ObjectMapper mapper, WorkerRecycle recycle, boolean landlock) throws IOException, InterruptedException {
+            ObjectMapper mapper, WorkerRecycle recycle, boolean landlock, WorkerGitSsh gitSsh) throws IOException, InterruptedException {
         if (role == ApplicationRole.STANDALONE && Platform.isMac()) {
             return new MacOsProcessGroups(tickets);
         }
@@ -199,7 +201,7 @@ public class WorkerProcessConfiguration {
         if (directory.toRealPath().startsWith(workspace)) {
             throw new IllegalStateException("Supervisor control sockets require a directory outside the worker workspace");
         }
-        return LinuxSubreaperProcessLauncher.open(executable, directory, tickets, mapper, recycle::quarantine, landlock);
+        return LinuxSubreaperProcessLauncher.open(executable, directory, tickets, mapper, recycle::quarantine, landlock, gitSsh);
     }
 
     record WorkerProcessResources(Path root, WorkerWorkspaceLease lease, WorkerRunProcesses processes) {}

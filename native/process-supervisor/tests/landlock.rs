@@ -11,6 +11,8 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use support::{request, Launch};
 
+const SSH_ENV: &str = "HGSDLC_WORKER_GIT_SSH_DIR";
+
 struct Pair(PathBuf);
 
 impl Pair {
@@ -31,7 +33,15 @@ impl Pair {
   }
 
   fn launch(&self, argv: &[&str], cwd: &str, policy: Value) {
+    self.launch_with_ssh(argv, cwd, policy, None);
+  }
+
+  fn launch_with_ssh(&self, argv: &[&str], cwd: &str, policy: Value, ssh: Option<&Path>) {
     let mut launch = Launch::spawn_with(argv, |cmd| {
+      cmd.env_remove(SSH_ENV);
+      if let Some(path) = ssh {
+        cmd.env(SSH_ENV, path);
+      }
       cmd
         .current_dir(self.0.join(cwd))
         .stdin(Stdio::piped())
@@ -250,4 +260,105 @@ fn shared_dependency_is_read_only() {
   if temporary {
     fs::remove_file(marker).unwrap();
   }
+}
+
+#[test]
+fn worker_ssh_grant_is_read_only_and_independent_of_the_profile() {
+  let pair = Pair::create();
+  fs::write(pair.0.join("neighbor"), "private").unwrap();
+  let ssh = pair.0.join("git ssh's directory");
+  fs::create_dir(&ssh).unwrap();
+  fs::write(ssh.join("id_ed25519"), "fake-key").unwrap();
+  fs::write(ssh.join("known_hosts"), "fake-host").unwrap();
+  let script = r#"
+    test -z "${HGSDLC_WORKER_GIT_SSH_DIR+x}"
+    if ( : < ../neighbor ) 2>/dev/null; then exit 70; fi
+    if test "$2" = enabled; then
+      test "$(cat "$1/id_ed25519")" = fake-key
+      test "$(cat "$1/known_hosts")" = fake-host
+      if (echo changed > "$1/id_ed25519") 2>/dev/null; then exit 71; fi
+      if mv "$1/id_ed25519" "$1/renamed" 2>/dev/null; then exit 72; fi
+      if rm "$1/id_ed25519" 2>/dev/null; then exit 73; fi
+    else
+      if ( : < "$1/id_ed25519" ) 2>/dev/null; then exit 74; fi
+    fi
+    read -r msg; printf %s "$msg"
+  "#;
+  let mut judge = pair.profile(true);
+  judge["readOnlyRoots"] = json!([pair.0.join("judge"), pair.0.join("base")]);
+  fs::create_dir(pair.0.join("base")).unwrap();
+  let mut profiles = vec![pair.profile(false), pair.profile(true), judge];
+  let cache = Path::new("/var/cache/hgsdlc/dependencies");
+  if cache.is_dir() {
+    let mut project = pair.profile(false);
+    project["cache"] = json!(cache);
+    profiles.push(project);
+  }
+  for policy in profiles {
+    for (mode, setting) in [("disabled", None), ("enabled", Some(ssh.as_path()))] {
+      pair.launch_with_ssh(
+        &[
+          "/bin/sh",
+          "-ec",
+          script,
+          "probe",
+          ssh.to_str().unwrap(),
+          mode,
+        ],
+        "one",
+        policy.clone(),
+        setting,
+      );
+    }
+  }
+}
+
+#[test]
+fn invalid_ssh_directory_fails_before_start() {
+  let pair = Pair::create();
+  symlink("two", pair.0.join("link")).unwrap();
+  for path in [
+    PathBuf::from("relative"),
+    PathBuf::from("/"),
+    PathBuf::from("/usr/lib"),
+    PathBuf::from("/home/app"),
+    pair.0.clone(),
+    pair.0.join("one"),
+    pair.0.join("state"),
+    pair.0.join("missing"),
+    pair.0.join("two/probe"),
+    pair.0.join("link"),
+    pair.0.join("./two"),
+    pair.0.join("one/../two"),
+  ] {
+    let mut launch = Launch::spawn_with(&["/bin/true"], |cmd| {
+      cmd.current_dir(pair.0.join("one")).env(SSH_ENV, &path);
+    });
+    launch.ready();
+    let mut frame: Value = serde_json::from_slice(&request("START")).unwrap();
+    frame["sandbox"] = pair.profile(false);
+    launch.write(format!("{frame}\n").as_bytes());
+    launch.receive("ERROR");
+    assert!(!launch.wait().success(), "{path:?}");
+  }
+}
+
+#[test]
+fn self_check_requires_access_to_both_ssh_files() {
+  let pair = Pair::create();
+  let ssh = pair.0.join("two");
+  let check = || {
+    support::binary()
+      .args(["self-check", "landlock"])
+      .env(SSH_ENV, &ssh)
+      .output()
+      .unwrap()
+  };
+  fs::write(ssh.join("id_ed25519"), "fake-key").unwrap();
+  assert!(!check().status.success());
+  fs::write(ssh.join("known_hosts"), "fake-host").unwrap();
+  let result = check();
+  assert!(result.status.success(), "{result:?}");
+  fs::remove_file(ssh.join("id_ed25519")).unwrap();
+  assert!(!check().status.success());
 }

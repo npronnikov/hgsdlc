@@ -133,10 +133,12 @@ kubectl --context "$ctx" -n "$ns" port-forward svc/frontend 18080:80
 
 Скрипт повторно выдаёт права PostgreSQL: worker обновляет собственные исполнения, ревизии Run, локальный benchmark и очередь доставки уведомлений. Календарь, глобальная история Scheduler, публикация отчётов benchmark, удаление метрик, управление каталогом и пользователями принадлежат Control Plane. Для журнала Scheduler действует политика RLS: Control Plane подключается от владельца таблиц, worker может обновлять только адресованные исполнения. При откате к версии до перехода на Scheduler необходимо также применить файл выдачи прав той ревизии до старта worker; новая роль лишена права выбора лидера расписания и прежних глобальных записей.
 
+Для Git по SSH на обеих репликах задайте `HGSDLC_WORKER_GIT_SSH_DIR=/home/app/.ssh` через `export` и [создайте Secret в namespace стенда](../k8s-split/README.md#git-по-ssh). Используйте ключ без парольной фразы и проверенный `known_hosts`. Каждый Run на worker может скопировать ключ. Для Merge Request сохраните API-токен. При смене ключа обновите Secret и перезапустите StatefulSet worker. При пустой настройке скрипт собирает базовый комплект `deploy/k8s`.
+
 Откройте [frontend](http://127.0.0.1:18080/), войдите с bootstrap-учётной записью и в другом терминале примените обычный набор.
 
 ```bash
-kubectl --context "$ctx" apply -k deploy/k8s
+deploy/k8s-split/render-workloads.sh main | kubectl --context "$ctx" apply -f -
 kubectl --context "$ctx" -n "$ns" rollout status deployment/hgsdlc-control-plane --timeout=180s
 kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker --timeout=180s
 kubectl --context "$ctx" -n "$ns" rollout status deployment/frontend --timeout=120s

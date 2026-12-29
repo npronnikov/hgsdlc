@@ -95,7 +95,7 @@ fn rule(set: &OwnedFd, path: OwnedFd, rights: u64, directory: bool) -> io::Resul
 }
 
 impl Sandbox {
-  pub fn prepare(self) -> io::Result<Option<OwnedFd>> {
+  pub fn prepare(self, ssh_dir: Option<&Path>) -> io::Result<Option<OwnedFd>> {
     let Self::Landlock {
       workspace,
       state,
@@ -117,28 +117,25 @@ impl Sandbox {
     {
       return Err(io::Error::other("invalid workspace policy"));
     }
-    let mut paths = vec![&workspace, &state];
-    paths.extend(&roots);
-    paths.extend(&cache);
-    for (i, p) in paths.iter().enumerate() {
+    let mut paths = vec![workspace.as_path(), state.as_path()];
+    paths.extend(roots.iter().map(PathBuf::as_path));
+    paths.extend(cache.as_deref());
+    // Landlock unions grants. Keep the SSH directory disjoint from all profile
+    // paths, including both writable trees, even when it is their ancestor.
+    for (i, p) in paths.iter().copied().chain(ssh_dir).enumerate() {
+      let is_ssh_dir = i == paths.len();
       if !p.is_absolute()
         || ["/tmp/workspace", "/home/app", "/tmp/runs", "/tmp/assistant"]
           .iter()
-          .any(|base| p.as_path() == Path::new(base))
+          .any(|base| p == Path::new(base))
         || [
-          "/proc",
-          "/sys",
-          "/usr",
-          "/etc",
-          "/dev",
-          "/opt",
-          "/app",
-          "/var/run",
-          "/run",
-          "/home/app",
+          "/proc", "/sys", "/usr", "/etc", "/dev", "/opt", "/app", "/var/run", "/run", "/bin",
+          "/sbin", "/lib", "/lib64", "/boot",
         ]
         .iter()
         .any(|base| p.starts_with(base))
+        || (!is_ssh_dir && p.starts_with("/home/app"))
+        || (is_ssh_dir && p.parent() == Some(Path::new("/home")))
         || p
           .components()
           .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -193,6 +190,9 @@ impl Sandbox {
     rule(&set, work, ABI3 & !DEVICES, true)?;
     rule(&set, pin(&state)?, ABI3 & !DEVICES, true)?;
     for path in roots.iter().chain(cache.iter()) {
+      rule(&set, pin(path)?, READ, true)?;
+    }
+    if let Some(path) = ssh_dir {
       rule(&set, pin(path)?, READ, true)?;
     }
     for path in [

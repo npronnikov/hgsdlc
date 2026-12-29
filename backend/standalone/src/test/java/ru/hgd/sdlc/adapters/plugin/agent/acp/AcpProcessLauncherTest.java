@@ -21,6 +21,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerGitSsh;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -969,13 +970,18 @@ class AcpProcessLauncherTest {
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
         var worker = new Identity("worker-test", UUID.randomUUID());
         var control = Files.createTempDirectory(Path.of("/tmp"), "acp-ll-");
+        var sshDir = Files.createDirectory(control.resolve("git keys"));
+        Files.createFile(sshDir.resolve("known_hosts"));
+        Files.createFile(sshDir.resolve("id_ed25519"), java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                java.nio.file.attribute.PosixFilePermissions.fromString("r--------")));
+        var gitSsh = WorkerGitSsh.load(sshDir.toString(), true, volume);
         try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, worker.workerId())) {
             var mapper = new ObjectMapper();
             var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, worker.workerId(), mapper);
             var platform = LinuxSubreaperProcessLauncher.open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")),
-                    control, tickets, mapper, ignored -> Assertions.fail("Worker quarantined"), true);
+                    control, tickets, mapper, ignored -> Assertions.fail("Worker quarantined"), true, gitSsh);
             var groups = new WorkerRunProcesses(lease, instanceId, worker,
-                    new ManagedProcessController(tickets, platform), null, null, null, true);
+                    new ManagedProcessController(tickets, platform), null, null, null, true, gitSsh);
             groups.recoverPreviousLaunches(Duration.ofSeconds(4));
             var provider = agent.equals("gigacode") || agent.equals("qwen");
             var source = Files.writeString(volume.resolve("identity"), provider
@@ -1024,11 +1030,14 @@ class AcpProcessLauncherTest {
                         set -eu
                         %s
                         grep -q synthetic fake-auth
+                        test -z "${HGSDLC_WORKER_GIT_SSH_DIR+x}"
+                        test -r "%s/id_ed25519"
+                        printf '%%s' "$GIT_SSH_COMMAND" > observed-ssh
                         if cat ../%s/fake-auth >/dev/null 2>&1; then exit 31; fi
                         if cat ../../identity >/dev/null 2>&1; then exit 32; fi
                         printf x >> "%s/history-probe"
                         printf '%%s' "$HOME" > observed-home
-                        """.formatted(verify, other.getFileName(), history);
+                        """.formatted(verify, sshDir, other.getFileName(), history);
                 var cli = Files.writeString(root.resolve("fixture-cli"), script
                         + AcpShellFixture.command(root.resolve("peer"), "prompt-ok") + "\n");
                 Assertions.assertTrue(cli.toFile().setExecutable(true));
@@ -1038,6 +1047,7 @@ class AcpProcessLauncherTest {
                 } finally {
                     launcher.stop(started);
                 }
+                Assertions.assertEquals(gitSsh.command(), Files.readString(root.resolve("observed-ssh")));
                 var home = Path.of(Files.readString(root.resolve("observed-home")));
                 org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> Files.notExists(home));
             }
