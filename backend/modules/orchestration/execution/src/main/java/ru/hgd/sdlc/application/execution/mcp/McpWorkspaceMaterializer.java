@@ -21,6 +21,8 @@ import java.util.function.BiFunction;
 
 @Service
 public class McpWorkspaceMaterializer {
+    public static final String CODEX_DEFAULTS_TOML = "[features]\nmulti_agent = true\n";
+
     private final ObjectMapper objectMapper;
     private final McpSecretValueResolver secretValueResolver;
 
@@ -127,7 +129,7 @@ public class McpWorkspaceMaterializer {
             }
             if (codex) {
                 Files.createDirectories(file.getParent());
-                Files.writeString(file, "[features]\nmulti_agent = true\n");
+                Files.writeString(file, CODEX_DEFAULTS_TOML);
             } else if (Files.exists(file)) {
                 // A resumed Run can still have settings written by an older worker.
                 String original = Files.readString(file);

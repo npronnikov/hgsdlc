@@ -306,9 +306,22 @@ docker compose --env-file .env.prod -f compose.prod.yml down
 
 Сервис `control-plane` запускает две реплики Control Plane с ролью `api`. Frontend проксирует запросы `/api/` на `control-plane:8080`. Два воркера используют одну PostgreSQL и общий workspace с отдельными каталогами сессий Qwen. Для штатного drain нужен Docker Compose с поддержкой `pre_stop`. [Lifecycle hooks в Docker Compose](https://docs.docker.com/compose/how-tos/lifecycle/)
 
-В чистом checkout скопируйте `deploy/.env.split.example` в отдельный файл вне репозитория и укажите абсолютный путь к нему в `compose_env_file`. В этом файле задайте `HGSDLC_BUILD_COMMIT` и `HGSDLC_IMAGE_TAG` равными результату `git rev-parse HEAD`. Заполните настройки PostgreSQL, постоянный ключ `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`, постоянный UUID `HGSDLC_WORKER_WORKSPACE_VOLUME_ID` и `QWEN_SETTINGS_FILE`. Используйте служебный Qwen-профиль, читаемый UID `10001`.
+В чистом checkout скопируйте `deploy/.env.split.example` в отдельный файл вне репозитория и укажите абсолютный путь к нему в `compose_env_file`. В этом файле задайте `HGSDLC_BUILD_COMMIT` и `HGSDLC_IMAGE_TAG` равными результату `git rev-parse HEAD`. Заполните настройки PostgreSQL, постоянный ключ `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` и постоянный UUID `HGSDLC_WORKER_WORKSPACE_VOLUME_ID`.
 
-В split и standalone интерфейс и preflight читают один каталог моделей из PostgreSQL. Воркеры, запускающие одного агента, должны получать одинаковый список моделей. После настройки команды в Runtime нажмите «Проверить агента». При обновлении существующей установки согласованно переключите Control Plane и воркеры на новую версию. Каталог заполнится при следующей проверке или запросе списка.
+Создайте за пределами репозитория отдельный каталог для профиля агентов. Для встроенного в образ Qwen подготовьте служебный файл `qwen.json` с заполненными `security.auth.selectedType` и `security.auth.apiKey`. Укажите путь к нему в первой команде. [Другие варианты авторизации](coding-agents.md#пример-profileyaml)
+
+```bash
+qwen_file=/path/to/qwen.json
+agent_dir=/opt/hgsdlc/secrets/agents
+sudo install -d -o 10001 -g 10001 -m 700 "$agent_dir"
+sudo install -o 10001 -g 10001 -m 600 "$qwen_file" "$agent_dir/qwen.json"
+printf '%s\n' 'qwen: {auth: {type: settingsFile, file: qwen.json}}' |
+  sudo install -o 10001 -g 10001 -m 600 /dev/stdin "$agent_dir/profile.yaml"
+```
+
+В файле `compose_env_file` задайте `AGENT_PROFILE_DIR=/opt/hgsdlc/secrets/agents`. Compose монтирует этот каталог в оба воркера только для чтения. Убедитесь, что пользователь с UID `10001` может прочитать `profile.yaml` и все указанные в нём файлы.
+
+В split и standalone интерфейс и preflight читают один каталог моделей из PostgreSQL. Воркеры, запускающие одного агента, должны получать одинаковый список моделей. После настройки команды в Runtime нажмите «Проверить агента». Каталог заполнится при проверке или запросе списка.
 
 Из корня репозитория выполните проверку, затем соберите теги набора. Проверка образов извлекает фактические JAR, записывает их SHA-256 и сверяет версии сборки и Qwen.
 

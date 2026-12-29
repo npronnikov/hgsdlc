@@ -268,6 +268,27 @@ class AcpProcessLauncherTest {
     }
 
     @Test
+    void codexProfileRunExposesOnlyManagedDefaultsInPrivateHome() throws Exception {
+        Path root = tempDir.resolve("run");
+        Path storage = Files.createDirectories(root.resolve(".codex-home"));
+        Files.writeString(storage.resolve("config.toml"), "[features]\nmulti_agent = true\nmodel = \"stale\"\n");
+        Files.writeString(tempDir.resolve("key"), "fixture");
+        Path yaml = Files.writeString(tempDir.resolve("profile.yaml"), "codex: {auth: {type: apiKeyFile, file: key}}");
+        var profile = AgentProfileLoader.load(yaml.toString(), "profile", true);
+        var cli = fixtureCli("""
+                [[ ! "$CODEX_HOME" -ef .codex-home ]] || exit 1
+                cat "$CODEX_HOME/config.toml" > observed-config
+                """);
+        var launcher = peerWithCommands(Map.of("codex", cli.toString()), Map.of(), profile);
+        var process = launcher.startRun("codex", root, UUID.randomUUID(), null);
+        try {
+            Assertions.assertEquals("[features]\nmulti_agent = true\n", Files.readString(root.resolve("observed-config")));
+        } finally {
+            launcher.stop(process);
+        }
+    }
+
+    @Test
     void codexRunAppliesOnlyRuntimeConfigAndKeepsAgentDefaults() throws Exception {
         Path root = tempDir.resolve("run");
         Path project = Files.createDirectories(root.resolve(".codex"));

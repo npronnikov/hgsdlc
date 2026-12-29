@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.util.FileSystemUtils;
 
 import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
+import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -120,6 +121,7 @@ public final class AgentLaunchProfile implements AutoCloseable {
         if (diagnostic) {
             diagnosticSettings(env);
         } else if ("codex".equals(agent)) {
+            Files.writeString(home.resolve("config.toml"), McpWorkspaceMaterializer.CODEX_DEFAULTS_TOML);
             linkHistory(root.resolve(".codex-home"), "sessions");
             linkHistory(root.resolve(".codex-home"), "archived_sessions");
         } else if ("claude".equals(agent)) {
