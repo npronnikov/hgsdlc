@@ -25,6 +25,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.useractivity.model.UserActivitySettingsChangedEvent;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository.UserActivityEventFilter;
+import ru.hgd.sdlc.application.useractivity.service.UserActivityWriter;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.project.Project;
@@ -42,6 +43,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -73,12 +75,17 @@ class JournalMaskingIntegrationTest {
     @Autowired
     private UserActivityRepository activityRepository;
     @Autowired
+    private UserActivityWriter writer;
+    @Autowired
     private ApplicationEventPublisher eventPublisher;
     @Autowired
     private ProjectRepository projectRepository;
 
     @BeforeEach
     void resetJournal() {
+        // Записи из finally предыдущего теста могут ещё находиться в пакете писателя.
+        UUID probe = JournalProbe.enqueue(writer);
+        await().atMost(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS).until(() -> JournalProbe.written(activityRepository, probe));
         jdbcTemplate.update("DELETE FROM audit.user_activity_events");
         jdbcTemplate.update("DELETE FROM system_settings WHERE setting_key LIKE 'audit.user_activity.%'");
         eventPublisher.publishEvent(new UserActivitySettingsChangedEvent());
@@ -494,8 +501,8 @@ class JournalMaskingIntegrationTest {
                             .content(objectMapper.writeValueAsString(Map.of("git_certificate", certificate))))
                     .andExpect(status().isOk());
 
-            awaitCount(UserActivityType.ADMIN_SETTINGS_CHANGED, 1);
-            UserActivityEventEntity event = latest(UserActivityType.ADMIN_SETTINGS_CHANGED, "settings.catalog.update");
+            UserActivityEventEntity event = awaitAction("settings.catalog.update");
+            assertThat(event.getEventType()).isEqualTo(UserActivityType.ADMIN_SETTINGS_CHANGED);
             assertThat(event.getResult()).isEqualTo(ActivityResult.SUCCESS);
             // сертификат — содержимое настройки, а не её параметр: виден только факт сохранения
             assertThat(journalText(event)).doesNotContain("MIICanary").doesNotContain("BEGIN CERTIFICATE")
