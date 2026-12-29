@@ -68,6 +68,13 @@ public class GateInstanceRepositoryImpl implements ExecutionGateInstanceReposito
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public List<GateReviewerRow> findLatestWithPendingReviewers(Collection<UUID> runIds, Collection<GateStatus> statuses) {
+        if (runIds == null || runIds.isEmpty() || statuses.isEmpty()) return List.of();
+        return repository.findLatestWithPendingReviewers(runIds, statuses);
+    }
+
+    @Override
     public long countByStatusIn(Collection<GateStatus> statuses) {
         return repository.countByStatusIn(statuses);
     }

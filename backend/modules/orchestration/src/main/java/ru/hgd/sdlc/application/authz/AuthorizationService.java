@@ -202,9 +202,7 @@ public class AuthorizationService implements RunAccess {
     }
 
     public GateView visibleGate(GateView gate, RunView run, User user) {
-        if (gate == null || !user.hasTeamRole(TeamRole.PRODUCT_OWNER) || isPlatformOperator(user)) {
-            return gate;
-        }
+        if (gate == null || !GateVisibility.requiresFiltering(user)) return gate;
         if (!gate.runId().equals(run.id())) {
             throw new NotFoundException("Gate does not belong to this run");
         }

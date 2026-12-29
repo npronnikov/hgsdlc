@@ -18,6 +18,12 @@ public class GateReviewSlotRepositoryImpl implements GateReviewSlotRepository {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public List<PendingReviewer> findPendingReviewersByGateId(UUID gateId) {
+        return repository.findPendingReviewersByGateId(gateId);
+    }
+
+    @Override
     public List<GateReviewSlotEntity> findByCycleId(UUID cycleId) {
         return repository.findByReviewCycleIdOrderByReviewerRoleAsc(cycleId);
     }

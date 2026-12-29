@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.execution.port.in;
 
 import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
-import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.RepositoryView;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.NodeView;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,13 +45,6 @@ public interface ExecutionRunReadUseCase extends RunContextReadUseCase, RuntimeR
     @Transactional(readOnly = true)
     default List<RunView> findDebugRunViews(String canonicalName, int limit, User user) {
         return findDebugRuns(canonicalName, limit, user).stream().map(RuntimeViewMapper::run).toList();
-    }
-
-    @Transactional(readOnly = true)
-    default Map<UUID, GateView> findCurrentGateViews(Collection<UUID> runIds) {
-        Map<UUID, GateView> views = new LinkedHashMap<>();
-        findCurrentGates(runIds).forEach((runId, gate) -> views.put(runId, RuntimeViewMapper.gate(gate)));
-        return views;
     }
 
     @Transactional(readOnly = true)

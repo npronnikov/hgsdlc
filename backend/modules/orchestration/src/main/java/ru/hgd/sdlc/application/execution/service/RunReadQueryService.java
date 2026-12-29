@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.authz.GateVisibility;
 import ru.hgd.sdlc.application.authz.port.in.RunAccess;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
@@ -12,10 +13,13 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository.PendingReviewer;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
 import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -28,6 +32,7 @@ import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -54,6 +59,7 @@ public class RunReadQueryService implements ExecutionRunReadUseCase {
     private final RunRepositoryRepository runRepositoryRepository;
     private final RunWorkerQueueRepository workerQueue;
     private final RunAccess authorizationService;
+    private final GateVisibility gateVisibility;
     private final RuntimeRetryProperties runtimeRetryProperties;
     private final RunLaunchParamsService runLaunchParamsService;
 
@@ -121,6 +127,30 @@ public class RunReadQueryService implements ExecutionRunReadUseCase {
         }
         return gateInstanceRepository.findLatestByRunIdInAndStatusIn(runIds, OPEN_GATE_STATUSES).stream()
                 .collect(Collectors.toMap(GateInstanceEntity::getRunId, gate -> gate));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, GateView> findCurrentGateViews(List<RunView> runs, User user) {
+        if (runs.isEmpty()) return Map.of();
+        var runIds = runs.stream().map(RunView::id).toList();
+        var views = new LinkedHashMap<UUID, GateView>();
+        if (!GateVisibility.requiresFiltering(user)) {
+            findCurrentGates(runIds).forEach((id, gate) -> views.put(id, RuntimeViewMapper.gate(gate)));
+            return views;
+        }
+
+        var rowsByRun = gateInstanceRepository.findLatestWithPendingReviewers(runIds, OPEN_GATE_STATUSES)
+                .stream().collect(Collectors.groupingBy(row -> row.gate().getRunId()));
+        for (var run : runs) {
+            var rows = rowsByRun.get(run.id());
+            if (rows == null) continue;
+            var gate = RuntimeViewMapper.gate(rows.getFirst().gate());
+            var pending = rows.stream().filter(row -> row.reviewerRole() != null)
+                    .map(row -> new PendingReviewer(row.reviewerRole(), row.reviewerUserId())).toList();
+            views.put(run.id(), gateVisibility.forProductOwner(gate, run, user, pending));
+        }
+        return views;
     }
 
     @Override

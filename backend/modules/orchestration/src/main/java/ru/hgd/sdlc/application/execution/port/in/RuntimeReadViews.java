@@ -16,7 +16,8 @@ import java.util.UUID;
 public interface RuntimeReadViews extends RunContextReadViews {
     RunView findRunView(UUID runId);
     List<RunView> findDebugRunViews(String canonicalName, int limit, User user);
-    Map<UUID, GateView> findCurrentGateViews(Collection<UUID> runIds);
+    // The caller supplies an authorized Run page. The current Gate is filtered for the viewer.
+    Map<UUID, GateView> findCurrentGateViews(List<RunView> runs, User user);
     Map<UUID, List<RepositoryView>> findRepositoryViewsByRunIds(Collection<UUID> runIds);
     List<NodeView> findNodeViews(UUID runId);
     Optional<String> findRunWorkerId(UUID runId);

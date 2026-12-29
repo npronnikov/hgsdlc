@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
 import ru.hgd.sdlc.application.execution.port.in.GateRunLookup;
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 
@@ -30,6 +31,11 @@ public interface ExecutionGateInstanceRepository extends GateRunLookup {
     );
 
     List<GateInstanceEntity> findLatestByRunIdInAndStatusIn(Collection<UUID> runIds, Collection<GateStatus> statuses);
+
+    /** A null reviewer role keeps a current gate with no pending review slots in the result. */
+    record GateReviewerRow(GateInstanceEntity gate, TeamRole reviewerRole, UUID reviewerUserId) {}
+
+    List<GateReviewerRow> findLatestWithPendingReviewers(Collection<UUID> runIds, Collection<GateStatus> statuses);
 
     long countByStatusIn(Collection<GateStatus> statuses);
 

@@ -225,7 +225,7 @@ public class RuntimeController {
         Map<UUID, AuthorizationService.ProjectTeamRef> teamRefsByProjectId = authorizationService.resolveProjectTeamRefs(
                 runs.stream().map(RunView::projectId).toList()
         );
-        Map<UUID, GateView> currentGateByRunId = executionQueryUseCase.findCurrentGateViews(runIds);
+        Map<UUID, GateView> currentGateByRunId = executionQueryUseCase.findCurrentGateViews(runs, user);
         Map<UUID, List<RepositoryView>> repositoriesByRunId = executionQueryUseCase.findRepositoryViewsByRunIds(runIds);
         boolean includeAcpProcessMetadata = authorizationService.isPlatformOperator(user);
         return runs.stream()
@@ -234,7 +234,7 @@ public class RuntimeController {
                     List<RepositoryView> repositories = repositoriesByRunId.getOrDefault(run.id(), List.of());
                     return mapper.toRunResponse(
                             run,
-                            authorizationService.visibleGate(currentGateByRunId.get(run.id()), run, user),
+                            currentGateByRunId.get(run.id()),
                             team.teamId(),
                             team.teamName(),
                             repositories,
