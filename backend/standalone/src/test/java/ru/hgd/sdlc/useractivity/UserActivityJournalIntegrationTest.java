@@ -768,8 +768,7 @@ class UserActivityJournalIntegrationTest {
                     .andExpect(status().isForbidden());
         }
 
-        mockMvc.perform(get("/api/user-activity/export").header("Authorization", "Bearer " + auditorToken))
-                .andExpect(status().isOk());
+        export(auditorToken);
     }
 
     @Test
@@ -1108,8 +1107,7 @@ class UserActivityJournalIntegrationTest {
 
         mockMvc.perform(get("/api/user-activity").param("types", "LOGIN")
                 .header("Authorization", "Bearer " + token)).andExpect(status().isOk());
-        mockMvc.perform(get("/api/user-activity/export").param("types", "LOGIN")
-                .header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        export("LOGIN", token);
         // переключение самого журнала записывается и при выключенной категории admin
         mockMvc.perform(patch("/api/settings/user-activity/assistant")
                 .header("Authorization", "Bearer " + token)

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -28,6 +29,19 @@ import static org.mockito.Mockito.when;
 
 /** Isolated database and workspace fixtures shared by complete Standalone, API and Worker tests. */
 public class StandaloneTestEnvironment implements ApplicationContextInitializer<GenericApplicationContext> {
+    /** CI supplies the native binary. Local composition tests only need the startup handshake. */
+    public static Path standaloneSupervisor(Path directory) throws IOException {
+        String configured = System.getProperty("hgsdlc.process-supervisor.path", "");
+        if (!configured.isBlank()) {
+            return Path.of(configured).toAbsolutePath();
+        }
+        var stub = Files.writeString(directory.resolve("supervisor"), """
+                #!/bin/sh
+                test "$#" -eq 2 && test "$1" = self-check && test "$2" = off
+                """);
+        return Files.setPosixFilePermissions(stub, PosixFilePermissions.fromString("rwx------"));
+    }
+
     static String workerProfile() {
         try {
             var directory = Files.createTempDirectory("worker-agents-");

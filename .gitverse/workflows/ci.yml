@@ -149,8 +149,6 @@ jobs:
           from xml.etree import ElementTree
 
           migrations = 'standalone/build/test-results/postgresMigrationTest'
-          # Two cases in WorkerModelCatalogPostgresTest are @EnabledOnOs(OS.MAC): on Linux they are skipped by design.
-          linux_skips = {'WorkerModelCatalogPostgresTest': 2}
           suites = (
               (migrations, 'ExternalAdapterProjectMigrationPostgresTest'),
               (migrations, 'AiClarificationMigrationPostgresTest'),
@@ -178,10 +176,10 @@ jobs:
               suite = ElementTree.parse(reports[0]).getroot()
               tests = int(suite.attrib['tests'])
               skipped = int(suite.attrib['skipped'])
-              if tests == 0 or skipped > linux_skips.get(name, 0):
+              if tests == 0 or skipped:
                   raise SystemExit(f'{reports[0].name}: {tests} tests, {skipped} skipped')
-              executed += tests - skipped
-          print(f'PostgreSQL gate: {executed} tests executed on Linux, no unexpected skips')
+              executed += tests
+          print(f'PostgreSQL gate: {executed} tests executed on Linux, 0 skipped')
           PY
 
   process-supervisor-linux:
@@ -235,9 +233,9 @@ jobs:
       # Docker. The predecessor fence test uses a separate database and workspace.
       - name: Test Java owner and Stop with the real Linux supervisor
         working-directory: backend
-        env:
-          HGSDLC_ENV_CANARY: synthetic-only
         run: |
+          export HGSDLC_ENV_CANARY=synthetic-only
+          unset QWEN_TEST_CLI
           export HGSDLC_TEST_SUPERVISOR_BINARY="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
           test -x "$HGSDLC_TEST_SUPERVISOR_BINARY"
           mkdir -p /var/cache/hgsdlc/dependencies
@@ -295,7 +293,6 @@ jobs:
             :standalone:test --rerun "${filters[@]}" :worker:test --rerun "${worker_filters[@]}"
 
           python3 - "${classes[@]}" -- "${worker_classes[@]}" <<'PY'
-          import os
           import sys
           from pathlib import Path
           from xml.etree import ElementTree
@@ -305,12 +302,7 @@ jobs:
               (Path('standalone/build/test-results/test'), sys.argv[1:separator]),
               (Path('worker/build/test-results/test'), sys.argv[separator + 1:]),
           )
-          # Only the real Qwen CLI probes are optional on the supervisor runner.
-          optional = set()
-          if not os.environ.get('QWEN_TEST_CLI'):
-              optional = {('AcpProcessLauncherTest', 'qwenLoopback()'), ('AcpProcessLauncherTest', 'qwenLandlock()')}
           executed = 0
-          optional_skips = 0
           for results, classes in suites:
               for test_class in classes:
                   reports = sorted(results.glob(f'TEST-*.{test_class}.xml'))
@@ -320,14 +312,10 @@ jobs:
                       suite = ElementTree.parse(report).getroot()
                       tests = int(suite.attrib['tests'])
                       skipped = int(suite.attrib['skipped'])
-                      skipped_names = [case.attrib['name'] for case in suite.findall('testcase')
-                                       if case.find('skipped') is not None]
-                      unexpected = [name for name in skipped_names if (test_class, name) not in optional]
-                      if tests <= skipped or len(skipped_names) != skipped or unexpected:
-                          sys.exit(f'{report.name}: {tests} tests, {skipped} skipped: {skipped_names}')
-                      executed += tests - skipped
-                      optional_skips += skipped
-          print(f'Linux supervisor gate: {executed} Java tests executed, {optional_skips} optional Qwen CLI tests skipped')
+                      if tests == 0 or skipped:
+                          sys.exit(f'{report.name}: {tests} tests, {skipped} skipped')
+                      executed += tests
+          print(f'Linux supervisor gate: {executed} Java tests, 0 skipped')
           PY
 
           runuser -u postgres -- "$pg_bin/createdb" -h "$pg_work" -p "$pg_port" -U s7 s7_fence

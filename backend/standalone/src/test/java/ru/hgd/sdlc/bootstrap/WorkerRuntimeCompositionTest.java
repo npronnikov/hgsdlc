@@ -43,7 +43,6 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -85,11 +84,7 @@ class WorkerRuntimeCompositionTest {
     @Test
     @EnabledOnOs({OS.MAC, OS.LINUX})
     void localStandaloneCreatesAndReopensTheDefaultWorkspaceWithoutWorkerConfiguration() throws Exception {
-        var supervisor = Files.writeString(volume.resolve("supervisor"), """
-                #!/bin/sh
-                test "$#" -eq 1 && test "$1" = self-check
-                """);
-        Files.setPosixFilePermissions(supervisor, PosixFilePermissions.fromString("rwx------"));
+        var supervisor = StandaloneTestEnvironment.standaloneSupervisor(volume);
         var registry = mock(WorkerRegistryRepository.class);
         Path root = volume.resolve("workspace");
         var runner = new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())

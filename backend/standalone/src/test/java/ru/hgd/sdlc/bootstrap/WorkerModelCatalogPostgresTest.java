@@ -2,7 +2,7 @@ package ru.hgd.sdlc.bootstrap;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -26,6 +26,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
@@ -284,7 +285,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    @EnabledOnOs(OS.MAC)
+    @EnabledIf("hasProcessSupervisor")
     void codexOnlyWorkerIsReadyBeforeSelectionAndSurvivesMissingQwenCheck() throws Exception {
         jdbcTemplate.update("DELETE FROM run_workers WHERE worker_id LIKE 'fixture-%' AND worker_id NOT IN "
                 + "(SELECT worker_id FROM runs WHERE worker_id IS NOT NULL)");
@@ -344,7 +345,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    @EnabledOnOs(OS.MAC)
+    @EnabledIf("hasProcessSupervisor")
     void firstPreflightAfterExpiryRefreshesOnTheRemoteWorker() throws Exception {
         Path peer = Files.createDirectory(tempDir.resolve("catalog-peer"));
         var bridge = Files.writeString(peer.resolve("qwen"), "#!/bin/bash\n" + AcpShellFixture.command(peer, "normal") + "\n");
@@ -412,7 +413,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    @EnabledOnOs(OS.MAC)
+    @EnabledIf("hasProcessSupervisor")
     void standaloneRefreshesExpiredSnapshotThroughTheLocalAdapter() throws Exception {
         Path peer = Files.createDirectory(tempDir.resolve("standalone-catalog-peer"));
         settingsService.updateRuntimeAgentLaunchCommand("qwen", AcpShellFixture.command(peer, "normal"), "test");
@@ -889,6 +890,14 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         return worker;
     }
 
+    static boolean hasProcessSupervisor() {
+        return OS.MAC.isCurrentOs() || OS.LINUX.isCurrentOs() && Files.isExecutable(supervisorPath());
+    }
+
+    private static Path supervisorPath() {
+        return Path.of(System.getProperty("hgsdlc.process-supervisor.path", "/usr/local/bin/hgsdlc-process-supervisor"));
+    }
+
     private DiscoveryWorker startDiscoveryWorker(ApplicationRole role) throws Exception {
         return startDiscoveryWorker(role, null);
     }
@@ -907,8 +916,10 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         try {
             lease.bindWorkspace(null, false);
             var tickets = new LaunchTicketStore(lease.launchDirectory(), volume, workerId, objectMapper);
+            var platform = OS.MAC.isCurrentOs() ? new MacOsProcessGroups(tickets)
+                    : LinuxSubreaperProcessLauncher.open(supervisorPath(), tempDir.resolve("control"), tickets, objectMapper);
             var processes = new WorkerRunProcesses(lease, volume, new Identity(workerId, UUID.randomUUID()),
-                    new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
+                    new ManagedProcessController(tickets, platform));
             var resources = new WorkerProcessConfiguration.WorkerProcessResources(root, lease, processes);
             var application = role == ApplicationRole.WORKER ? WorkerApplication.class : HgdSdlcApplication.class;
             var context = StandaloneTestEnvironment.application(application)

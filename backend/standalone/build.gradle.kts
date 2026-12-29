@@ -136,6 +136,10 @@ fun Test.withRoleWorkspaceFixtureClasspaths() {
 }
 
 tasks.named<Test>("test") {
+    // Real Qwen CLI probes are opt-in. The Linux supervisor gate requires every selected test to run.
+    if (providers.environmentVariable("QWEN_TEST_CLI").orNull.isNullOrBlank()) {
+        useJUnitPlatform { excludeTags("qwen-cli") }
+    }
     postgresMigrationTests.forEach { exclude("**/$it.class") }
     // Поднимают Kafka в контейнере: отдельно от основного прогона, как миграции на Postgres
     exclude("**/UserActivityKafkaRoundTripTest*.class")

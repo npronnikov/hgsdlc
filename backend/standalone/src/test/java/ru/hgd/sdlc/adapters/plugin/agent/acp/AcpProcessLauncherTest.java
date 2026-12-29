@@ -2,6 +2,7 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.DisabledOnOs;
@@ -592,12 +593,14 @@ class AcpProcessLauncherTest {
     }
 
     @Test
+    @Tag("qwen-cli")
     @EnabledIfEnvironmentVariable(named = "QWEN_TEST_CLI", matches = ".+")
     void qwenLoopback() throws Exception {
         verifyQwen(null, false);
     }
 
     @Test
+    @Tag("qwen-cli")
     @EnabledOnOs(OS.LINUX)
     @EnabledIfEnvironmentVariable(named = "HGSDLC_TEST_SUPERVISOR_BINARY", matches = ".+")
     @EnabledIfEnvironmentVariable(named = "QWEN_TEST_CLI", matches = ".+")
