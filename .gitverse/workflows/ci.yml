@@ -238,6 +238,7 @@ jobs:
         run: |
           export HGSDLC_TEST_SUPERVISOR_BINARY="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
           test -x "$HGSDLC_TEST_SUPERVISOR_BINARY"
+          mkdir -p /var/cache/hgsdlc/dependencies
 
           pg_ctl=$(find /usr/lib/postgresql -path '*/bin/pg_ctl' -type f | sort -V | tail -n 1)
           test -x "$pg_ctl"
@@ -340,6 +341,18 @@ jobs:
               raise SystemExit(f'{reports[0].name}: {tests} tests, {skipped} skipped')
           print(f'Linux predecessor fence gate: {tests} Java tests, 0 skipped')
           PY
+
+      - name: Upload Linux supervisor test reports
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@3257ff7686350dafcc73fa80b6bdcc5406d92d6b # v4
+        with:
+          name: linux-supervisor-test-reports
+          path: |
+            backend/standalone/build/test-results/test/TEST-*.xml
+            backend/worker/build/test-results/test/TEST-*.xml
+          if-no-files-found: warn
+          retention-days: 3
 
   frontend-checks:
     name: Frontend (typecheck + lint + unused code)

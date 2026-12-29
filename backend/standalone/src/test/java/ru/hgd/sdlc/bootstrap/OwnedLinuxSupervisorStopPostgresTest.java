@@ -142,7 +142,7 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
                 Path metadata = launchDirectory.resolve(launchId + ".supervisor");
                 var recorded = objectMapper.readTree(Files.readString(metadata));
                 long helper = recorded.path("helperPid").asLong();
-                assertThat(recorded.path("protocolVersion").asInt()).isEqualTo(1);
+                assertThat(recorded.path("protocolVersion").asInt()).isEqualTo(2);
                 assertThat(recorded.path("phase").asText()).isEqualTo("START_INTENT");
                 assertThat(helper).isPositive();
                 assertThat(ProcessHandle.of(root).orElseThrow().parent().orElseThrow().pid()).isEqualTo(helper);
