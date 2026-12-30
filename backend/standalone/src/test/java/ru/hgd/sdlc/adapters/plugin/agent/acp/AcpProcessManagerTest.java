@@ -22,6 +22,8 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.support.AcpShellFixture;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 
 import java.lang.reflect.Field;
 import java.nio.file.Files;
@@ -191,6 +193,53 @@ class AcpProcessManagerTest {
             Assertions.assertEquals(actualBirth, run.getAcpProcessStartedAt());
             var marker = mapper.readTree(tempDir.resolve(".hgsdlc/acp/process.json").toFile());
             Assertions.assertEquals(actualBirth, Instant.parse(marker.path("started_at").asText()));
+        } finally {
+            manager.stop(run.getId(), "test finished");
+            AcpShellFixture.cleanup(fixture);
+        }
+    }
+
+    @Test
+    void claudeReusesOnlyTheProcessBoundToTheRequestedGatewayModel() throws Exception {
+        var settings = Mockito.mock(AcpProcessSettings.class);
+        var workspace = Mockito.mock(RunWorkspacePaths.class);
+        var runs = Mockito.mock(ExecutionRunRepository.class);
+        var mapper = new ObjectMapper();
+        var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
+        var fixture = tempDir.resolve("fixture-claude");
+        var root = Files.createDirectory(tempDir.resolve("run"));
+        Files.writeString(tempDir.resolve("key"), "fixture-chosen");
+        var file = Files.writeString(tempDir.resolve("profile.yaml"), """
+                claude:
+                  connection: {baseUrl: https://example.org, apiKeyFile: key, defaultModel: fixture-model}
+                """);
+        var profile = AgentProfileLoader.load(file.toString(), "profile", true);
+        var gateway = QwenFixture.client();
+        var launcher = new AcpProcessLauncher(settings, mapper,
+                (WorkerRunProcesses) null, profile, gateway);
+        var peer = AcpShellFixture.command(fixture, "normal");
+        var script = fixture.resolve("agent.sh");
+        Files.writeString(script, Files.readString(script)
+                .replace("fixture-model", "$ANTHROPIC_MODEL")
+                .replace("\"availableModels\":[", "\"availableModels\":[{\"modelId\":\"opus\"},")
+                .replace("\"$ANTHROPIC_MODEL\"", "\"'\"$ANTHROPIC_MODEL\"'\""));
+        Mockito.when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(5, 2, 1));
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("claude")).thenReturn(peer);
+        Mockito.when(workspace.resolveRunRoot(run.getWorkspaceRoot(), run.getId())).thenReturn(root);
+        Mockito.when(runs.findById(run.getId())).thenReturn(Optional.of(run));
+        var manager = new AcpProcessManager(settings, workspace, new WorkerRunProcessStateService(runs), mapper,
+                Mockito.mock(ApplicationEventPublisher.class), launcher, Duration.ofMillis(300));
+        var request = AcpRuntimeSnapshots.run(run);
+        try {
+            var first = manager.ensureRunProcess(request, "claude", null, List.of(), "claude-test-a");
+            Assertions.assertSame(first, manager.ensureRunProcess(request, "claude", null, List.of(), "claude-test-a"));
+            var second = manager.ensureRunProcess(request, "claude", null, List.of(), "claude-test-b");
+            Assertions.assertFalse(first.process().isAlive());
+            var models = second.connection().newSession(root, Duration.ofSeconds(5)).models();
+            Assertions.assertEquals("claude-test-b", models.currentModelId());
+            Assertions.assertEquals(List.of("claude-test-b"),
+                    models.availableModels().stream().map(AcpClientSideConnection.ModelInfo::modelId).toList());
+            Mockito.verify(gateway, Mockito.times(1)).load(Mockito.eq("claude"), Mockito.any());
         } finally {
             manager.stop(run.getId(), "test finished");
             AcpShellFixture.cleanup(fixture);
