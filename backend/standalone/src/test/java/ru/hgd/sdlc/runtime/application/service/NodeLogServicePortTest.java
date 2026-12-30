@@ -1,7 +1,9 @@
 package ru.hgd.sdlc.runtime.application.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Optional;
@@ -10,6 +12,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
+import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.service.NodeLogService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
@@ -22,6 +25,96 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 
 class NodeLogServicePortTest {
+
+    private record StreamFixture(NodeLogService service, WorkspacePort workspacePort, Path logPath,
+                                 UUID runId, UUID nodeExecutionId) {}
+
+    private StreamFixture streamFixture() {
+        UUID runId = UUID.randomUUID();
+        UUID nodeExecutionId = UUID.randomUUID();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        WorkspaceRootProvider settingsService = Mockito.mock(WorkspaceRootProvider.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        NodeLogService service = new NodeLogService(
+                runRepository,
+                nodeExecutionRepository,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                new ObjectMapper(),
+                workspacePort
+        );
+
+        RunEntity run = RunEntity.builder().id(runId).workspaceRoot(workspaceRoot(runId).toString()).build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(nodeExecutionId)
+                .runId(runId)
+                .nodeId("command-node")
+                .nodeKind("command")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+        Path logPath = Path.of(run.getWorkspaceRoot())
+                .resolve(".hgsdlc")
+                .resolve("nodes")
+                .resolve("command-node")
+                .resolve("attempt-1")
+                .resolve("command.stdout.log");
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)).thenReturn(Optional.of(execution));
+        return new StreamFixture(service, workspacePort, logPath, runId, nodeExecutionId);
+    }
+
+    @Test
+    void resumesAByteAtATimeWithoutEmittingBrokenUtf8AndPreservesCrlf() throws Exception {
+        var log = streamFixture();
+        byte[] bytes = "🚀\r\n".getBytes(StandardCharsets.UTF_8);
+        long offset = 0;
+        var text = new StringBuilder();
+        for (int length = 1; length <= bytes.length; length++) {
+            var info = new WorkspacePort.LogFileInfo(length, "same-file");
+            Mockito.when(log.workspacePort().inspectLogFile(log.logPath())).thenReturn(Optional.of(info));
+            byte[] data = java.util.Arrays.copyOfRange(bytes, (int) offset, length);
+            Mockito.when(log.workspacePort().readChunk(log.logPath(), offset, data.length))
+                    .thenReturn(new WorkspacePort.ReadChunkResult(offset, length, data, data.length));
+            var window = log.service().openWindow(log.runId(), log.nodeExecutionId(), offset, NodeLogSource.STDOUT);
+            var part = window.reader().read(offset);
+            if (length < 4) {
+                Assertions.assertEquals(0, part.offset());
+            }
+            text.append(part.content());
+            offset = part.offset();
+        }
+        Assertions.assertEquals("🚀\r\n", text.toString());
+        Assertions.assertEquals(bytes.length, offset);
+    }
+
+    @Test
+    void rejectsAReplacementBetweenReadingTheBlockAndForwardingIt() throws Exception {
+        var log = streamFixture();
+        Mockito.when(log.workspacePort().inspectLogFile(log.logPath()))
+                .thenReturn(Optional.of(new WorkspacePort.LogFileInfo(4, "first")))
+                .thenReturn(Optional.of(new WorkspacePort.LogFileInfo(4, "second")));
+        Mockito.when(log.workspacePort().readChunk(log.logPath(), 0L, 4))
+                .thenReturn(new WorkspacePort.ReadChunkResult(0L, 4, new byte[4], 4));
+        var window = log.service().openWindow(log.runId(), log.nodeExecutionId(), 0L, NodeLogSource.STDOUT);
+        Assertions.assertThrows(IOException.class, () -> window.reader().read(0));
+    }
+
+    @Test
+    void propagatesMetadataAndChunkFailuresInsteadOfReportingAnEmptyLog() throws Exception {
+        var log = streamFixture();
+        Mockito.when(log.workspacePort().inspectLogFile(log.logPath()))
+                .thenThrow(new AccessDeniedException("log"))
+                .thenReturn(Optional.of(new WorkspacePort.LogFileInfo(4, "same-file")));
+        Assertions.assertThrows(AccessDeniedException.class,
+                () -> log.service().openWindow(log.runId(), log.nodeExecutionId(), 0L, NodeLogSource.STDOUT));
+        Mockito.when(log.workspacePort().readChunk(log.logPath(), 0L, 4)).thenThrow(new IOException("reader failed"));
+        var window = log.service().openWindow(log.runId(), log.nodeExecutionId(), 0L, NodeLogSource.STDOUT);
+        Assertions.assertThrows(IOException.class, () -> window.reader().read(0));
+    }
 
     @Test
     void readsRawLogViaWorkspacePort() throws Exception {

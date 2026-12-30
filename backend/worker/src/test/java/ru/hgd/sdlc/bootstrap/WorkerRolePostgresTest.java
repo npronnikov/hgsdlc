@@ -140,7 +140,10 @@ class WorkerRolePostgresTest {
             schedulerPort = privateSocket.getLocalPort();
         }
         URI endpoint = URI.create("http://127.0.0.1:" + port);
+        var profile = Files.writeString(root.resolve("profile.yaml"), "codex: {auth: {type: apiKeyFile, file: codex-key}}");
+        Files.writeString(root.resolve("codex-key"), UUID.randomUUID().toString());
         var application = SpringApplication.from(WorkerApplication::main).with(ProcessFixture.class).run(
+                "--HGSDLC_AGENT_PROFILE_FILE=" + profile,
                 "--spring.profiles.active=prod,postgres",
                 "--spring.config.import=classpath:scm-defaults.properties",
                 "--server.address=127.0.0.1",

@@ -14,7 +14,7 @@ fi
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 docker version --format '{{.Server.Version}}' >/dev/null || fail 'Docker daemon is unavailable'
 revision="$(git rev-parse HEAD)"
-expected_qwen_version=0.20.1
+expected_qwen_version=0.33.1
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/hgsdlc-backend-images.XXXXXX")"
 tag="verify-${revision:0:12}-${work_dir##*.}"
 

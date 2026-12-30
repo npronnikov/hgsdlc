@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 pub(crate) const NONCE_ENV: &str = "HGSDLC_SUPERVISOR_NONCE";
+pub(crate) const GIT_SSH_DIR_ENV: &str = "HGSDLC_WORKER_GIT_SSH_DIR";
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 const TERM_GRACE: Duration = Duration::from_secs(2);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -39,6 +40,7 @@ pub fn run(ticket: &OsStr, socket: &OsStr, argv: &[OsString]) -> ExitCode {
   let mut supervisor = Supervisor {
     channel: Some(channel),
     signals,
+    permissions: None,
     root: None,
   };
   match supervisor.launch(argv) {
@@ -95,6 +97,7 @@ fn report(channel: &Channel, error: &io::Error) {
 struct Supervisor {
   channel: Option<Channel>,
   signals: Signals,
+  permissions: Option<std::os::fd::OwnedFd>,
   root: Option<Root>,
 }
 
@@ -111,6 +114,7 @@ impl Reason {
     match (self, outcome) {
       (Self::NeverStarted, _) => "NEVER_STARTED",
       (Self::RootExited, Some(RootExit::ExecError(_))) => "EXEC_FAILED",
+      (Self::RootExited, Some(RootExit::SandboxError { .. })) => "SANDBOX_FAILED",
       (Self::RootExited, _) => "ROOT_EXITED",
       (Self::StopRequested, _) => "STOP_REQUESTED",
       (Self::Signal, _) => "SIGNAL",
@@ -139,7 +143,12 @@ impl Supervisor {
       return self.clean(finish);
     }
     let channel = self.channel.as_ref().ok_or_else(owner_lost)?;
-    self.root = Some(payload.spawn(channel.raw_fd(), &self.signals, start_deadline)?);
+    self.root = Some(payload.spawn(
+      channel.raw_fd(),
+      &self.signals,
+      start_deadline,
+      self.permissions.take(),
+    )?);
     let root_pid = self.root.as_ref().unwrap().pid;
 
     // Once the PID is recorded, all paths go through cleanup, including
@@ -162,7 +171,10 @@ impl Supervisor {
       if commands.stop || stop_signal {
         return Ok(Some(Finish::Confirm(Reason::NeverStarted)));
       }
-      if commands.start {
+      if let Some(policy) = commands.start {
+        let ssh_dir = std::env::var_os(GIT_SSH_DIR_ENV).filter(|dir| !dir.is_empty());
+        std::env::remove_var(GIT_SSH_DIR_ENV);
+        self.permissions = policy.prepare(ssh_dir.as_deref().map(Path::new))?;
         if Instant::now() >= deadline {
           break;
         }

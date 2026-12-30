@@ -54,7 +54,7 @@ fn complete_start_buffered_before_disconnect_cannot_spawn() {
 #[test]
 fn rejects_bounded_invalid_frames_before_start() {
   let wrong_version =
-    format!("{{\"v\":2,\"type\":\"START\",\"nonce\":\"{NONCE}\",\"ticket\":\"{TICKET}\"}}\n");
+    format!("{{\"v\":1,\"type\":\"START\",\"nonce\":\"{NONCE}\",\"ticket\":\"{TICKET}\"}}\n");
   let wrong_ticket =
     format!("{{\"v\":1,\"type\":\"START\",\"nonce\":\"{NONCE}\",\"ticket\":\"other\"}}\n");
   let wrong_nonce =
@@ -127,4 +127,16 @@ fn accepts_escaped_identity_values_in_json() {
     launch.confirmed("ROOT_EXITED"),
     serde_json::json!({"kind": "exitCode", "value": 17})
   );
+}
+
+#[test]
+fn rejects_old_start_and_missing_mode() {
+  for v in [1, 2] {
+    let mut launch = Launch::spawn(&["/bin/sh", "-c", "touch started"]);
+    launch.ready();
+    let frame = serde_json::json!({"v":v,"type":"START","ticket":TICKET,"nonce":NONCE});
+    launch.write(format!("{frame}\n").as_bytes());
+    assert!(!launch.wait().success());
+    assert!(!launch.directory.join("started").exists());
+  }
 }

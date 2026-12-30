@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.benchmark;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import ru.hgd.sdlc.application.authz.IdentityAuthorization;
 import ru.hgd.sdlc.application.project.port.in.ProjectAccess;
@@ -18,6 +19,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 
 public class BenchmarkSourceAccess {
+    static final String RUNTIME_DIRECTORY = ".runtime";
     private static final Set<RunLaunchSource> SOURCE_TYPES = Set.of(
             RunLaunchSource.PRODUCT_UI, RunLaunchSource.RUN_CONSOLE,
             RunLaunchSource.SCHEDULE, RunLaunchSource.EXTERNAL_API);
@@ -51,7 +53,15 @@ public class BenchmarkSourceAccess {
             return health.reason() == null ? "Source Run is unavailable" : health.reason();
         }
         try {
-            if (json.readTree(savedManifestJson).equals(json.valueToTree(health.manifest()))) return null;
+            JsonNode saved = json.readTree(savedManifestJson);
+            // Older baskets include per-file hashes for worker logs. Preserve the stored manifest.
+            if (saved.path("runtime_artifacts_sha256") instanceof ObjectNode artifacts) {
+                var paths = artifacts.fieldNames();
+                while (paths.hasNext()) {
+                    if (paths.next().startsWith(RUNTIME_DIRECTORY + "/")) paths.remove();
+                }
+            }
+            if (saved.equals(json.valueToTree(health.manifest()))) return null;
         } catch (JsonProcessingException | IllegalArgumentException ex) {
             return "Stored Source Run manifest is invalid";
         }

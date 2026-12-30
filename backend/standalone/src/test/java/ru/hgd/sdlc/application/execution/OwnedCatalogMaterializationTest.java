@@ -107,7 +107,11 @@ class OwnedCatalogMaterializationTest {
 
         agent.materializeWorkspace(request);
 
-        Path packageRoot = root.resolve(".codex/skills").resolve(SKILL);
+        Path skillsRoot = root.resolve(".codex/skills");
+        try (var entries = Files.list(skillsRoot)) {
+            assertThat(entries).containsExactly(skillsRoot.resolve(SKILL));
+        }
+        Path packageRoot = skillsRoot.resolve(SKILL);
         assertThat(Files.readString(packageRoot.resolve("SKILL.md"))).isEqualTo(INSTRUCTIONS);
         assertThat(Files.readString(packageRoot.resolve("scripts/check.sh"))).isEqualTo(SCRIPT);
         assertThat(Files.isExecutable(packageRoot.resolve("scripts/check.sh"))).isTrue();
@@ -115,6 +119,19 @@ class OwnedCatalogMaterializationTest {
         assertThat(Files.isExecutable(packageRoot.resolve("templates/review.txt"))).isFalse();
         assertThat(Files.readString(root.resolve(".codex/agents/checker.toml"))).isEqualTo(DEFINITION);
         verifyNoInteractions(skills, subagents, settings);
+    }
+
+    @Test
+    void nodeWithoutSkillRefsClearsPreviousNodeSkills() throws Exception {
+        var request = request();
+        capture(request);
+        agent.materializeWorkspace(request);
+
+        var next = request(List.of(), List.of());
+        next.run().setCatalogSnapshotJson(request.run().getCatalogSnapshotJson());
+        agent.materializeWorkspace(next);
+
+        assertThat(root.resolve(".codex/skills")).isEmptyDirectory();
     }
 
     @Test
@@ -303,7 +320,11 @@ class OwnedCatalogMaterializationTest {
     }
 
     private CodingAgentPort.MaterializationRequest request(List<String> subagentRefs) {
-        var node = NodeModel.builder().skillRefs(List.of(SKILL)).subagentRefs(subagentRefs).build();
+        return request(List.of(SKILL), subagentRefs);
+    }
+
+    private CodingAgentPort.MaterializationRequest request(List<String> skillRefs, List<String> subagentRefs) {
+        var node = NodeModel.builder().skillRefs(skillRefs).subagentRefs(subagentRefs).build();
         return new CodingAgentPort.MaterializationRequest(
                 RunEntity.builder().id(UUID.randomUUID()).build(),
                 FlowModel.builder().codingAgent("codex").nodes(List.of(node)).build(),

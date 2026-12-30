@@ -10,7 +10,7 @@
 bash deploy/install-local.sh kubernetes /path/to/private-state --with-test-tools
 ```
 
-Флаг можно сочетать с `--skip-build`. Установщик задаёт `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL=http://backend:8080` в API и worker через [overlay](platform/kustomization.yaml) и проверяет доступность тестовых сервисов по HTTP. При обновлении стенда с интеграциями снова передавайте `--with-test-tools`.
+Флаг можно сочетать с `--skip-build`. Установщик задаёт `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL=http://control-plane:8080` в Control Plane и worker через [overlay](platform/kustomization.yaml) и проверяет доступность тестовых сервисов по HTTP. При обновлении стенда с интеграциями снова передавайте `--with-test-tools`.
 
 Для ранее установленного стенда запустите только тестовые интеграции в том же namespace:
 
@@ -20,7 +20,7 @@ ns=hgsdlc
 bash deploy/k8s-tools/start.sh "$ctx" "$ns"
 ```
 
-При необходимости третьим аргументом передайте тег уже импортированного образа worker. По умолчанию скрипт берёт образ из StatefulSet `hgsdlc-worker`. Если callback URL ещё отсутствует в конфигурации платформы, добавьте его в свой overlay для API и worker и выполните согласованное обновление ролей.
+При необходимости третьим аргументом передайте тег уже импортированного образа worker. По умолчанию скрипт берёт образ из StatefulSet `hgsdlc-worker`. Если callback URL ещё отсутствует в конфигурации платформы, добавьте его в свой overlay для Control Plane и worker и выполните согласованное обновление ролей.
 
 | Сервис | Адрес внутри namespace |
 |---|---|

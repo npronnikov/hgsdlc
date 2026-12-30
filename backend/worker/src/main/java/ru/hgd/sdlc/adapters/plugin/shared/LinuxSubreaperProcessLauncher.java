@@ -7,6 +7,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.SupervisorControlChannel.Kind;
 import ru.hgd.sdlc.adapters.plugin.shared.SupervisorControlChannel.RootExit;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.Purpose;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -44,7 +45,6 @@ import static ru.hgd.sdlc.adapters.plugin.shared.SupervisorControlChannel.after;
 import static ru.hgd.sdlc.adapters.plugin.shared.SupervisorControlChannel.remaining;
 
 public final class LinuxSubreaperProcessLauncher implements ManagedProcessController.PlatformProcessGroups {
-    private static final String NONCE_ENV = "HGSDLC_SUPERVISOR_NONCE";
     private static final String CHECK_DIRECTORY_ENV = "HGSDLC_SUPERVISOR_CHECK_DIRECTORY";
     private static final Duration CHECK_TIMEOUT = Duration.ofSeconds(4);
     private static final Duration CHECK_FORCE_WAIT = Duration.ofMillis(200);
@@ -56,6 +56,8 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
     private static final Duration STOP_MONITOR_TIMEOUT = Duration.ofSeconds(9);
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    private final boolean landlock;
+    private final WorkerGitSsh gitSsh;
     private final Path executable;
     private final Path controlRoot;
     private final UserPrincipal owner;
@@ -65,7 +67,9 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
     private final ConcurrentMap<UUID, Session> sessions = new ConcurrentHashMap<>();
 
     private LinuxSubreaperProcessLauncher(Path executable, Path controlRoot, UserPrincipal owner,
-            LaunchTicketStore tickets, ObjectMapper mapper, Consumer<String> quarantine) {
+            LaunchTicketStore tickets, ObjectMapper mapper, Consumer<String> quarantine, boolean landlock, WorkerGitSsh gitSsh) {
+        this.gitSsh = gitSsh;
+        this.landlock = landlock;
         this.executable = executable;
         this.controlRoot = controlRoot;
         this.owner = owner;
@@ -81,6 +85,17 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
 
     public static LinuxSubreaperProcessLauncher open(Path executable, Path controlRoot, LaunchTicketStore tickets,
             ObjectMapper mapper, Consumer<String> quarantine) throws IOException, InterruptedException {
+        return open(executable, controlRoot, tickets, mapper, quarantine, false);
+    }
+
+    public static LinuxSubreaperProcessLauncher open(Path executable, Path controlRoot, LaunchTicketStore tickets,
+            ObjectMapper mapper, Consumer<String> quarantine, boolean landlock) throws IOException, InterruptedException {
+        return open(executable, controlRoot, tickets, mapper, quarantine, landlock, null);
+    }
+
+    public static LinuxSubreaperProcessLauncher open(Path executable, Path controlRoot, LaunchTicketStore tickets,
+            ObjectMapper mapper, Consumer<String> quarantine, boolean landlock, WorkerGitSsh gitSsh)
+            throws IOException, InterruptedException {
         var helper = executable.toAbsolutePath().normalize();
         if (!Files.isRegularFile(helper) || !Files.isExecutable(helper)) {
             throw new IOException("Native process supervisor is unavailable or not executable");
@@ -95,16 +110,17 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         if (root.resolve("h-0123456789abcdef0123.sock").toString().getBytes(UTF_8).length > 107) {
             throw new IOException("Supervisor control root is too long for a Unix socket");
         }
-        runSelfCheck(helper, root);
+        runSelfCheck(helper, root, landlock, gitSsh);
         return new LinuxSubreaperProcessLauncher(helper, root, Files.getOwner(root, NOFOLLOW_LINKS), tickets, mapper,
-                quarantine);
+                quarantine, landlock, gitSsh);
     }
 
-    private static void runSelfCheck(Path executable, Path controlRoot) throws IOException, InterruptedException {
+    private static void runSelfCheck(Path executable, Path controlRoot, boolean landlock, WorkerGitSsh gitSsh)
+            throws IOException, InterruptedException {
         // The JVM owns this directory so it can also unlink the probe sockets after a forced exit.
         var directory = Files.createTempDirectory(controlRoot, "s-");
         try {
-            runSelfCheckProcess(executable, directory);
+            runSelfCheckProcess(executable, directory, landlock, gitSsh);
         } finally {
             Files.deleteIfExists(directory.resolve("a"));
             Files.deleteIfExists(directory.resolve("b"));
@@ -112,12 +128,19 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         }
     }
 
-    private static void runSelfCheckProcess(Path executable, Path directory) throws IOException, InterruptedException {
+    static ProcessBuilder selfCheckCommand(Path executable, Path directory) {
         var builder = new ProcessBuilder(executable.toString(), "self-check")
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD);
-        validateHelperEnvironment(builder.environment());
-        builder.environment().put(CHECK_DIRECTORY_ENV, directory.toString());
+        ChildProcessEnvironment.install(builder, Map.of(CHECK_DIRECTORY_ENV, directory.toString()));
+        return builder;
+    }
+
+    private static void runSelfCheckProcess(Path executable, Path directory, boolean landlock, WorkerGitSsh gitSsh)
+            throws IOException, InterruptedException {
+        var builder = selfCheckCommand(executable, directory);
+        if (gitSsh != null) builder.environment().put(WorkerGitSsh.ENV, gitSsh.directory().toString());
+        builder.command().add(landlock ? "landlock" : "off");
         Process check;
         try {
             check = builder.start();
@@ -157,6 +180,7 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
     @Override
     public Process spawn(LaunchTicket ticket, ProcessExecutionRequest request, BooleanSupplier authorizeStart)
             throws IOException {
+        var sandbox = SupervisorControlChannel.permissions(landlock, request.sandbox(), ticket.workingDirectory());
         var session = new Session(ticket, quarantine);
         if (sessions.putIfAbsent(ticket.launchId(), session) != null) {
             throw new IOException("Supervisor launch is already registered");
@@ -177,7 +201,7 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
                 denyStart(session);
             }
             session.startMayHaveReachedHelper = true;
-            session.control.send("START", after(STOP_WRITE_TIMEOUT));
+            session.control.start(sandbox, after(STOP_WRITE_TIMEOUT));
             Frame first = session.control.receive(after(HANDSHAKE_TIMEOUT));
             if (first.kind() == Kind.EXIT_CONFIRMED) {
                 session.complete(first);
@@ -242,9 +266,14 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
                 ticket.launchId().toString(), "--control", socket.toString(), "--"));
         arguments.addAll(request.command());
         var builder = new ProcessBuilder(arguments).directory(ticket.workingDirectory().toFile());
-        builder.environment().putAll(request.environment());
+        ChildProcessEnvironment.install(builder, request.environment());
+        builder.environment().remove(WorkerGitSsh.ENV);
+        var purpose = request.sandbox().purpose();
+        if (gitSsh != null && (purpose == Purpose.PROJECT || purpose == Purpose.AGENT)) {
+            builder.environment().put(WorkerGitSsh.ENV, gitSsh.directory().toString());
+        }
         builder.environment().put(PosixChildProcess.LAUNCH_ENV, ticket.launchId().toString());
-        builder.environment().put(NONCE_ENV, nonce);
+        builder.environment().put(ChildProcessEnvironment.SUPERVISOR_NONCE, nonce);
         validateHelperEnvironment(builder.environment());
         if (ticket.stdoutPath() != null) {
             privateOutput(ticket.stdoutPath());
@@ -405,6 +434,12 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         }
     }
 
+    public static final class SandboxException extends IllegalStateException {
+        private SandboxException(String stage, int errno) {
+            super("Supervisor could not apply Landlock at " + stage + " (errno " + errno + ")");
+        }
+    }
+
     public static final class PayloadExecException extends IllegalStateException {
         private final int errno;
 
@@ -426,6 +461,7 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
             return switch (rootExit.kind()) {
                 case EXIT_CODE -> rootExit.value();
                 case SIGNAL -> 128 + rootExit.value();
+                case SANDBOX_ERROR -> throw new SandboxException(rootExit.stage(), rootExit.value());
                 case EXEC_ERROR -> throw new PayloadExecException(rootExit.value());
             };
         }
@@ -548,6 +584,12 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
                 }
             }
         }
+    }
+
+    /** A lost control connection terminates Java's wait but need not terminate the payload. */
+    public static boolean confirmedExit(Process process) {
+        return !(process instanceof SupervisedProcess supervised)
+                || supervised.session.terminal.join().evidence().groupExited();
     }
 
     private static final class SupervisedProcess extends Process {

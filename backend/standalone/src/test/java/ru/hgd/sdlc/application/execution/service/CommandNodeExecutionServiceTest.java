@@ -150,6 +150,8 @@ class CommandNodeExecutionServiceTest {
                 requestCaptor.getValue().command()
         );
         Assertions.assertEquals(Path.of("/tmp/run-workspace/main"), requestCaptor.getValue().workingDirectory());
+        Assertions.assertEquals(ProcessExecutionPort.Sandbox.project(Path.of("/tmp/run-workspace")),
+                requestCaptor.getValue().sandbox());
     }
 
     @Test
@@ -208,6 +210,8 @@ class CommandNodeExecutionServiceTest {
                 requestCaptor.getValue().command()
         );
         Assertions.assertEquals(Path.of("/tmp/run-workspace/main"), requestCaptor.getValue().workingDirectory());
+        Assertions.assertEquals(ProcessExecutionPort.Sandbox.project(Path.of("/tmp/run-workspace")),
+                requestCaptor.getValue().sandbox());
     }
 
     @Test
@@ -245,6 +249,8 @@ class CommandNodeExecutionServiceTest {
                 requestCaptor.getValue().command()
         );
         Assertions.assertEquals(Path.of("/tmp/run-workspace"), requestCaptor.getValue().workingDirectory());
+        Assertions.assertEquals(ProcessExecutionPort.Sandbox.project(Path.of("/tmp/run-workspace")),
+                requestCaptor.getValue().sandbox());
     }
 
     @Test
@@ -282,6 +288,8 @@ class CommandNodeExecutionServiceTest {
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
         Assertions.assertEquals(Path.of("/tmp/run-workspace/fixture-repo"), requestCaptor.getValue().workingDirectory());
+        Assertions.assertEquals(ProcessExecutionPort.Sandbox.project(Path.of("/tmp/run-workspace")),
+                requestCaptor.getValue().sandbox());
     }
 
     @Test

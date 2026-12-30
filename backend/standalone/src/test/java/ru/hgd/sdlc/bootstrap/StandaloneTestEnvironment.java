@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -28,6 +29,45 @@ import static org.mockito.Mockito.when;
 
 /** Isolated database and workspace fixtures shared by complete Standalone, API and Worker tests. */
 public class StandaloneTestEnvironment implements ApplicationContextInitializer<GenericApplicationContext> {
+    /** CI supplies the native binary. Local composition tests only need the startup handshake. */
+    public static Path standaloneSupervisor(Path directory) throws IOException {
+        String configured = System.getProperty("hgsdlc.process-supervisor.path", "");
+        if (!configured.isBlank()) {
+            return Path.of(configured).toAbsolutePath();
+        }
+        var stub = Files.writeString(directory.resolve("supervisor"), """
+                #!/bin/sh
+                test "$#" -eq 2 && test "$1" = self-check && test "$2" = off
+                """);
+        return Files.setPosixFilePermissions(stub, PosixFilePermissions.fromString("rwx------"));
+    }
+
+    static String workerProfile() {
+        try {
+            var directory = Files.createTempDirectory("worker-agents-");
+            directory.toFile().deleteOnExit();
+            var key = Files.writeString(directory.resolve("test-key"), UUID.randomUUID().toString());
+            key.toFile().deleteOnExit();
+            var provider = Files.writeString(directory.resolve("provider.json"), """
+                    {"$version":4,"security":{"auth":{"selectedType":"openai","apiKey":"%s"}}}
+                    """.formatted(UUID.randomUUID()));
+            provider.toFile().deleteOnExit();
+            var profile = Files.writeString(directory.resolve("profile.yaml"), """
+                    qwen: {auth: {type: settingsFile, file: provider.json}}
+                    codex: {auth: {type: apiKeyFile, file: test-key}}
+                    """);
+            profile.toFile().deleteOnExit();
+            return profile.toString();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    static void configureWorkerProfile(ConfigurableApplicationContext context) {
+        TestPropertyValues.of("HGSDLC_AGENT_PROFILE_FILE=" + workerProfile(),
+                "HGSDLC_AGENT_AUTH_MODE=profile").applyTo(context);
+    }
+
     public static SpringApplicationBuilder application(Class<?> root) {
         ApplicationRole role;
         if (root == ApiApplication.class) {
@@ -39,7 +79,11 @@ public class StandaloneTestEnvironment implements ApplicationContextInitializer<
         } else {
             throw new IllegalArgumentException("Expected a production application root: " + root.getName());
         }
-        return RoleApplication.builder(root, role).profiles("test").properties("hgsdlc.scheduler.enabled=false");
+        var builder = RoleApplication.builder(root, role).profiles("test").properties("hgsdlc.scheduler.enabled=false");
+        if (role == ApplicationRole.WORKER) {
+            builder.initializers(StandaloneTestEnvironment::configureWorkerProfile);
+        }
+        return builder;
     }
 
     static ConfigurableApplicationContext startPersistentContext(String database, String username, String password, Path workspace) {
@@ -77,6 +121,9 @@ public class StandaloneTestEnvironment implements ApplicationContextInitializer<
         try {
             var workspace = Files.createTempDirectory("hgsdlc-test-");
             var role = ApplicationRole.read(context.getEnvironment());
+            if (role == ApplicationRole.WORKER) {
+                configureWorkerProfile(context);
+            }
             var database = new DriverManagerDataSource("jdbc:h2:mem:" + workspace.getFileName()
                     // LOCK_TIMEOUT — ожидание блокировки строки (у H2 по умолчанию 2 с): запись в журнал действий ждёт
                     // голову цепочки, которую до коммита держит транзакция другой нити

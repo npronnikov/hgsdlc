@@ -1,3 +1,4 @@
+import { ApiRequestError } from '@shared/index';
 // Слитный сьют: 4 исходных файлов (рецепт merge-suites v2 + канонический мок-харнесс).
 
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
@@ -336,6 +337,31 @@ function preflightWithReplacement(): RunModelPreflightResponse {
 describe('useRunModelPreflight.test', () => {
 describe('useRunModelPreflight', () => {
   beforeEach(() => vi.mocked(preflightRunModels).mockReset());
+
+  it('retries once after the catalog cooldown when an immediate retry still fails', async () => {
+    const unavailable = new ApiRequestError('Unavailable', 'CODING_AGENT_MODEL_CATALOG_UNAVAILABLE', [], 503);
+    vi.mocked(preflightRunModels).mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable)
+      .mockResolvedValueOnce({
+        available_models: [{ model_id: 'model-a', name: 'Model A' }],
+        selected_model: 'model-a', defaulted_node_ids: [], unavailable_model_nodes: [],
+      });
+    const { result } = renderHook(() => {
+      const [form] = Form.useForm();
+      return useRunModelPreflight({ form, projectId: 'project-1', flowCanonicalName: 'flow@1.0' });
+    });
+    await waitFor(() => expect(result.current.error).toBe(unavailable));
+    vi.useFakeTimers();
+    try {
+      await act(async () => { result.current.retry(); });
+      expect(result.current.loading).toBe(true);
+      expect(preflightRunModels).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(result.current.ready).toBe(true);
+      expect(preflightRunModels).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('uses the first model returned by the coding agent by default', async () => {
     vi.mocked(preflightRunModels).mockResolvedValue({

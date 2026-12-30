@@ -713,7 +713,7 @@ public class AiNodeExecutionService {
 
     private void materializeWorkspaceSettings(RunEntity run, Path projectRoot) {
         try {
-            runWorkspaceBootstrap.materializeAgentSettingsJson(run, projectRoot);
+            runWorkspaceBootstrap.materializeAgentProjectSettings(run, projectRoot);
         } catch (ValidationException ex) {
             throw new NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
         } catch (RuntimeException ex) {

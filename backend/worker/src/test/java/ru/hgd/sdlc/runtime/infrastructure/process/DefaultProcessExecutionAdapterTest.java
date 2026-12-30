@@ -12,6 +12,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -23,6 +25,34 @@ class DefaultProcessExecutionAdapterTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    @EnabledOnOs({OS.MAC, OS.LINUX})
+    void shellAndGitReceiveOnlyPreparedJobEnvironment() throws Exception {
+        var adapter = new DefaultProcessExecutionAdapter(Mockito.mock(WorkerRunProcessStateService.class));
+        var git = tempDir.resolve("git");
+        Files.writeString(git, """
+                #!/bin/sh
+                test "$GIT_TERMINAL_PROMPT" = 0 || exit 46
+                test -z "${HGSDLC_ENV_CANARY+x}" || exit 47
+                exec git --version
+                """);
+        Assertions.assertTrue(git.toFile().setExecutable(true));
+        var script = """
+                test -z "${HGSDLC_ENV_CANARY+x}" || exit 41
+                test -z "${HGSDLC_SUPERVISOR_NONCE+x}" || exit 42
+                /bin/sh -c 'test -z "${HGSDLC_ENV_CANARY+x}" && test -z "${HGSDLC_SUPERVISOR_NONCE+x}"' || exit 45
+                test "$PWD" -ef "$JOB_ROOT" || exit 48
+                test "$JOB_PARAMETER" = enabled || exit 49
+                ./git
+                """;
+        var result = adapter.execute(new ProcessExecutionPort.ProcessExecutionRequest(
+                null, ProcessShells.bashCommand(script), tempDir,
+                Map.of("JOB_PARAMETER", "enabled", "JOB_ROOT", tempDir.toString(), "GIT_TERMINAL_PROMPT", "0"),
+                10, tempDir.resolve("stdout"), tempDir.resolve("stderr"), false));
+        Assertions.assertEquals(0, result.exitCode());
+        Assertions.assertTrue(result.stdout().contains("git version"));
+    }
 
     @Test
     void executesCommandAndReadsLogs() throws Exception {

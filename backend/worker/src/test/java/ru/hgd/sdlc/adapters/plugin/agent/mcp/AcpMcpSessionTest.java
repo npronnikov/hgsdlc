@@ -48,7 +48,8 @@ class AcpMcpSessionTest {
                     done
                 fi
                 [ ! -e .hgsdlc/mcp/claude-mcp.json ]
-                [ -z "${REVIEW_TOKEN:-}" ]
+                [ -z "${REVIEW_TOKEN+x}${HGSDLC_ENV_CANARY+x}" ]
+                case "$*" in *test-token*) exit 12 ;; esac
                 read -r frame
                 echo '{"id":1,"result":{"agentInfo":{"name":"%s"},"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true}}}}'
                 read -r frame
@@ -82,7 +83,7 @@ class AcpMcpSessionTest {
                 new AcpProcessLauncher(null, json), new AgentMcpProbe());
         var result = adapter.diagnose("target", new McpRunSnapshot.Setting(transport, config, List.of()),
                 secrets, Duration.ofSeconds(5));
-        assertTrue(result.success(), result.toString());
+        assertTrue(result.success());
         var frame = json.readTree(Files.readString(temp.resolve("session")));
         assertEquals("session/new", frame.path("method").asText());
         Path cwd = Path.of(frame.at("/params/cwd").asText());
@@ -111,9 +112,11 @@ class AcpMcpSessionTest {
         assertEquals("echo", Path.of(args.get(3).asText()).getFileName().toString());
         assertEquals("a b", args.get(4).asText());
         assertEquals("", args.get(5).asText());
-        assertEquals(json.readTree("""
+        assertFalse(server.path("command").asText().contains("test-token"));
+        assertFalse(args.toString().contains("test-token"));
+        assertTrue(json.readTree("""
                 [{"name":"REVIEW_TOKEN","value":"test-token"},{"name":"LABEL","value":"hello"}]
-                """), server.path("env"));
+                """).equals(server.path("env")));
     }
 
     @Test

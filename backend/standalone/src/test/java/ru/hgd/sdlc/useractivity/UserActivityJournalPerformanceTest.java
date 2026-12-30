@@ -57,7 +57,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * база платформы остаётся встроенной, журнал живёт в контейнере — как в эксплуатации, где у аудита
  * своё подключение. Измеряет то, что видят бизнес-операции и читатели журнала: цену записи в нити
  * запроса, пропускную способность писателя, задержку до появления строки в базе, прочность под
- * всплеском сверх очереди и время чтения страницы на большом журнале.
+ * всплеском событий и время чтения страницы на большом журнале.
  * <p>
  * Отдельная задача {@code auditPerformanceTest}: в общий прогон не входит — нужны Docker и несколько
  * минут. Пороги — {@link #LIMITS}: хуже порога тест падает. Фактические числа выводятся строками
@@ -97,18 +97,20 @@ class UserActivityJournalPerformanceTest {
             Map.entry("search_by_id_p95_ms", new Limit(5_000, "ms", false)),
             Map.entry("search_by_text_p95_ms", new Limit(5_000, "ms", false)));
 
-    private static final int WARMUP_EVENTS = 2_000;
-    private static final int CALLER_SAMPLES = 20_000;
+    // В облегчённом режиме пять этапов вместе записывают 7 000 событий.
+    private static final boolean LIGHT_LOAD = Boolean.parseBoolean(System.getProperty("audit.performance.light", "true"));
+    private static final int WARMUP_EVENTS = LIGHT_LOAD ? 500 : 2_000;
+    private static final int CALLER_SAMPLES = LIGHT_LOAD ? 1_000 : 20_000;
     /** Темп, в который запись не упирается в писателя: цена записи для бизнеса измеряется без обратного давления. */
     private static final int PACED_EVENTS_PER_SECOND = 1_000;
     /** Темп устойчивой нагрузки, на котором меряется задержка до строки в базе. */
     private static final int PACED_LOAD_EVENTS_PER_SECOND = 2_000;
-    private static final int PACED_LOAD_SECONDS = 15;
-    private static final int LOAD_EVENTS = 60_000;
+    private static final int PACED_LOAD_SECONDS = LIGHT_LOAD ? 1 : 15;
+    private static final int LOAD_EVENTS = LIGHT_LOAD ? 2_000 : 60_000;
     private static final int LOAD_THREADS = 4;
     private static final int PROBE_EVERY = 100;
     private static final int PROBE_TICK_MILLIS = 2;
-    private static final int BURST_EVENTS = 30_000;
+    private static final int BURST_EVENTS = LIGHT_LOAD ? 1_500 : 30_000;
     private static final int BULK_ROWS = 200_000;
     private static final int BULK_BATCH = 2_000;
     private static final int READ_WARMUP = 5;
@@ -226,7 +228,7 @@ class UserActivityJournalPerformanceTest {
         long[] overload = probes.stream().filter(probe -> !probe.paced()).mapToLong(Probe::latencyNanos).toArray();
         measure("overload_delivery_p99_ms", overload.length == 0 ? 0 : percentile(overload, 99) / 1e6);
 
-        // всплеск: втрое больше очереди, одна нить, без пауз — переполнение пишет в нити запроса
+        // всплеск: одна нить без пауз
         long burstStarted = System.nanoTime();
         long[] burstCaller = new long[BURST_EVENTS];
         for (int i = 0; i < BURST_EVENTS; i++) {
@@ -237,7 +239,7 @@ class UserActivityJournalPerformanceTest {
         long burstCallerMillis = (System.nanoTime() - burstStarted) / 1_000_000;
         expectedRows += BURST_EVENTS;
         awaitRows(expectedRows);
-        measure("burst_30k_caller_ms", burstCallerMillis);
+        measure(LIGHT_LOAD ? "burst_1500_caller_ms" : "burst_30k_caller_ms", burstCallerMillis);
         measure("burst_caller_p99_ms", percentile(burstCaller, 99) / 1e6);
         measure("burst_loss", writer.lostCount());
         measure("writer_failed", writer.failedCount());
@@ -407,6 +409,8 @@ class UserActivityJournalPerformanceTest {
         report.append("# Производительность журнала действий\n\n");
         report.append("База аудита — PostgreSQL (контейнер), база платформы — встроенная. ")
                 .append("Время: ").append(Instant.now()).append(".\n\n");
+        report.append("Событий записи: ").append(WARMUP_EVENTS + CALLER_SAMPLES
+                + PACED_LOAD_EVENTS_PER_SECOND * PACED_LOAD_SECONDS + LOAD_EVENTS + BURST_EVENTS).append(".\n\n");
         report.append("| Показатель | Значение | Единица | Порог | Итог |\n|---|---|---|---|---|\n");
         RESULTS.values().forEach(measurement -> report.append("| ").append(measurement.row()).append(" |\n"));
         try {

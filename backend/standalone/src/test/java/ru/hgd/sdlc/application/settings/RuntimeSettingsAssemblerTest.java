@@ -7,6 +7,21 @@ import org.mockito.Mockito;
 class RuntimeSettingsAssemblerTest {
 
     @Test
+    void onlyAgentCommandAndLoginShellIdentifyTheCatalog() {
+        var before = runtimeSettings("model", "codex-acp");
+        var otherAgent = runtimeSettings("model", "codex-acp");
+        Mockito.when(otherAgent.codingAgent()).thenReturn("claude");
+        var otherShell = runtimeSettings("model", "codex-acp");
+        Mockito.when(otherShell.agentLoginShellEnabled()).thenReturn(false);
+        var original = RuntimeSettingsAssembler.ModelCatalogFingerprint.from(before);
+        Assertions.assertNotEquals(original, RuntimeSettingsAssembler.ModelCatalogFingerprint.from(otherAgent));
+        Assertions.assertNotEquals(original, RuntimeSettingsAssembler.ModelCatalogFingerprint.from(otherShell));
+        Assertions.assertEquals(java.util.List.of("codingAgent", "agentLaunchCommand", "agentLoginShellEnabled"),
+                java.util.Arrays.stream(original.getClass().getRecordComponents())
+                        .map(java.lang.reflect.RecordComponent::getName).toList());
+    }
+
+    @Test
     void modelCatalogFingerprintIgnoresDefaultModelAndTracksLaunchConfiguration() {
         SettingsService.RuntimeSettings before = runtimeSettings("model-a", "codex-acp");
         SettingsService.RuntimeSettings defaultOnly = runtimeSettings("model-b", "codex-acp");
@@ -54,8 +69,6 @@ class RuntimeSettingsAssemblerTest {
         Mockito.when(settings.codingAgent()).thenReturn("codex");
         Mockito.when(settings.defaultCodingModel()).thenReturn(defaultModel);
         Mockito.when(settings.agentLaunchCommand()).thenReturn(launchCommand);
-        Mockito.when(settings.agentSettingsJson()).thenReturn("{}");
-        Mockito.when(settings.agentSettingsJsonEnabled()).thenReturn(true);
         Mockito.when(settings.agentLoginShellEnabled()).thenReturn(true);
         return settings;
     }

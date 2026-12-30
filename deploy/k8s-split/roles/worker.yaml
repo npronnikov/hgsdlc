@@ -42,6 +42,7 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+      # render-workloads.sh adds the git-ssh component when HGSDLC_WORKER_GIT_SSH_DIR is set.
       initContainers:
         - name: workspace-identity
           image: hgsdlc-worker-v2/worker-runtime:d4-local
@@ -70,7 +71,6 @@ spec:
                 echo 'Workspace volume identity does not match this stand' >&2
                 exit 1
               fi
-              mkdir -p "/workspace/.qwen-runtime/$POD_NAME"
               mkdir -p "/workspace/.build-cache/$POD_NAME"/{maven,npm,gradle}
               mkdir -p /worker-home/.qwen
           env:
@@ -173,8 +173,12 @@ spec:
                 secretKeyRef:
                   name: split-secret-store
                   key: encryption-key
-            - name: QWEN_RUNTIME_DIR
-              value: /tmp/workspace/.qwen-runtime/$(POD_NAME)
+            - name: HGSDLC_AGENT_PROFILE_FILE
+              value: /run/secrets/hgsdlc-agents/profile.yaml
+            - name: HGSDLC_AGENT_AUTH_MODE
+              value: profile
+            - name: HGSDLC_WORKER_AGENT_SANDBOX
+              value: landlock
             - name: MAVEN_OPTS
               value: -Dmaven.repo.local=/tmp/workspace/.build-cache/$(POD_NAME)/maven
             - name: NPM_CONFIG_CACHE
@@ -221,9 +225,11 @@ spec:
               mountPath: /tmp/workspace
             - name: home
               mountPath: /home/app
-            - name: qwen-settings
-              mountPath: /home/app/.qwen/settings.json
-              subPath: settings.json
+            - name: dependencies
+              mountPath: /var/cache/hgsdlc/dependencies
+              readOnly: true
+            - name: agent-profile
+              mountPath: /run/secrets/hgsdlc-agents
               readOnly: true
       volumes:
         - name: tmp
@@ -233,9 +239,13 @@ spec:
             claimName: split-workspace
         - name: home
           emptyDir: {}
-        - name: qwen-settings
+        - name: dependencies
+          persistentVolumeClaim:
+            claimName: split-dependencies
+            readOnly: true
+        - name: agent-profile
           secret:
-            secretName: split-qwen
+            secretName: split-agents-v1
             defaultMode: 0440
 ---
 apiVersion: networking.k8s.io/v1
@@ -252,11 +262,11 @@ spec:
     - ports:
         - protocol: TCP
           port: 8080
-    # System scheduling transport is available solely from API Pods in this namespace.
+    # System scheduling transport is available solely from Control Plane Pods in this namespace.
     - from:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: hgsdlc-api
+              app.kubernetes.io/name: hgsdlc-control-plane
       ports:
         - protocol: TCP
           port: 8081

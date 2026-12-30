@@ -17,6 +17,9 @@ import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecu
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.Purpose;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.Sandbox;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -32,6 +35,8 @@ import java.util.concurrent.locks.ReentrantLock;
 
 public final class WorkerRunProcesses implements RunStopProcessPort {
     private static final Logger log = LoggerFactory.getLogger(WorkerRunProcesses.class);
+    private final boolean landlock;
+    private final WorkerGitSsh gitSsh;
     private final WorkerWorkspaceLease workspace;
     private final UUID instanceId;
     private final Identity worker;
@@ -60,6 +65,20 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
     public WorkerRunProcesses(WorkerWorkspaceLease workspace, UUID instanceId, Identity worker,
             ManagedProcessController controller, PreviousWriterFence writerFence, WorkerRecycle recycle,
             WorkerRecoveryState recoveryRegistry) {
+        this(workspace, instanceId, worker, controller, writerFence, recycle, recoveryRegistry, false);
+    }
+
+    public WorkerRunProcesses(WorkerWorkspaceLease workspace, UUID instanceId, Identity worker,
+            ManagedProcessController controller, PreviousWriterFence writerFence, WorkerRecycle recycle,
+            WorkerRecoveryState recoveryRegistry, boolean landlock) {
+        this(workspace, instanceId, worker, controller, writerFence, recycle, recoveryRegistry, landlock, null);
+    }
+
+    public WorkerRunProcesses(WorkerWorkspaceLease workspace, UUID instanceId, Identity worker,
+            ManagedProcessController controller, PreviousWriterFence writerFence, WorkerRecycle recycle,
+            WorkerRecoveryState recoveryRegistry, boolean landlock, WorkerGitSsh gitSsh) {
+        this.gitSsh = gitSsh;
+        this.landlock = landlock;
         this.workspace = workspace;
         this.instanceId = instanceId;
         this.worker = worker;
@@ -263,6 +282,51 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         }
     }
 
+    public boolean landlock() {
+        return landlock;
+    }
+
+    ProcessExecutionRequest prepareSandbox(ProcessExecutionRequest request) throws IOException {
+        if (!landlock) {
+            return request.withSandbox(Sandbox.service());
+        }
+        var permissions = request.sandbox();
+        if (permissions.purpose() == Purpose.UNCLASSIFIED) {
+            throw new IOException("Missing launch classification");
+        }
+        if (permissions.purpose() == Purpose.SERVICE) {
+            return request;
+        }
+        if (request.workingDirectory() == null || !request.workingDirectory().toRealPath()
+                .startsWith(permissions.workspace().toRealPath())) {
+            throw new IOException("Command outside its workspace");
+        }
+        var env = new java.util.HashMap<>(request.environment());
+        if (gitSsh != null) env.put("GIT_SSH_COMMAND", gitSsh.command());
+        Path state = permissions.state();
+        if (permissions.purpose() == Purpose.PROJECT) {
+            state = Files.createTempDirectory("hgsdlc-command-").toRealPath();
+            env.put("HOME", state.toString());
+        }
+        Path cache = state;
+        if (permissions.run()) {
+            env.put("GRADLE_RO_DEP_CACHE", "/var/cache/hgsdlc/dependencies");
+            // Only the restricted payload creates these paths. A Run can replace its own links.
+            cache = permissions.workspace().resolve(".hgsdlc/build-cache");
+        }
+        env.put("TMPDIR", state.toString());
+        env.put("TMP", state.toString());
+        env.put("TEMP", state.toString());
+        env.put("JAVA_TOOL_OPTIONS", "-Djava.io.tmpdir=" + state);
+        env.put("GRADLE_USER_HOME", cache.resolve("gradle").toString());
+        env.put("npm_config_cache", cache.resolve("npm").toString());
+        env.put("MAVEN_OPTS", "-Dmaven.repo.local=" + cache.resolve("maven"));
+        return new ProcessExecutionRequest(request.runId(), request.command(), request.workingDirectory(), env,
+                request.timeoutSeconds(), request.stdoutPath(), request.stderrPath(), request.cancelOnRunCancellation(),
+                request.stdoutReadLimitBytes(), new Sandbox(permissions.purpose(), permissions.workspace(), state,
+                        permissions.readOnlyRoots(), permissions.run()));
+    }
+
     public Process spawn(ProcessExecutionRequest request) throws IOException {
         if (!previousWritersGone()) {
             throw new IOException("Worker must finish recovering previous process groups before spawn");
@@ -273,7 +337,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
                 UUID.randomUUID(), workingDirectory, absolute(request.stdoutPath()), absolute(request.stderrPath()));
         var command = new ProcessExecutionRequest(request.runId(), request.command(), workingDirectory,
                 request.environment(), request.timeoutSeconds(), ticket.stdoutPath(), ticket.stderrPath(),
-                request.cancelOnRunCancellation(), request.stdoutReadLimitBytes());
+                request.cancelOnRunCancellation(), request.stdoutReadLimitBytes(), request.sandbox());
         try (var launch = activities.enterLaunch(ticket.runId())) {
             var task = currentTask.get();
             var group = new Group(ticket, task == null ? null : task.id);
@@ -287,7 +351,11 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
             }
             liveGroups.put(ticket.launchId(), group);
             try {
-                var started = controller.spawn(ticket, command,
+                var prepared = prepareSandbox(command);
+                if (landlock && prepared.sandbox().purpose() == Purpose.PROJECT) {
+                    group.privateHome = prepared.sandbox().state();
+                }
+                var started = controller.spawn(ticket, prepared,
                         () -> previousWritersGone() && (task == null || !task.closing) && launch.authorizeStart());
                 groups.put(started.process(), group);
                 return started.process();
@@ -402,6 +470,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         group.stopLock.lock();
         try {
             if (group.exitEvidence == null) {
+                group.cleanupHome();
                 group.exitEvidence = ExitEvidence.neverStarted();
             }
             liveGroups.remove(group.ticket.launchId(), group);
@@ -460,6 +529,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
                 throw failure;
             }
             if (evidence.groupExited()) {
+                group.cleanupHome();
                 group.exitEvidence = evidence;
                 liveGroups.remove(group.ticket.launchId(), group);
                 activities.confirmProcessExit(group.ticket.runId(), group.ticket.launchId());
@@ -522,7 +592,18 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         private final LaunchTicket ticket;
         private final UUID taskId;
         private final ReentrantLock stopLock = new ReentrantLock();
+        private Path privateHome;
         private volatile ExitEvidence exitEvidence;
+
+        private void cleanupHome() {
+            if (privateHome != null) {
+                try {
+                    org.springframework.util.FileSystemUtils.deleteRecursively(privateHome);
+                } catch (IOException failure) {
+                    log.warn("Failed to remove command HOME for launch {}", ticket.launchId());
+                }
+            }
+        }
 
         private Group(LaunchTicket ticket, UUID taskId) {
             this.ticket = ticket;

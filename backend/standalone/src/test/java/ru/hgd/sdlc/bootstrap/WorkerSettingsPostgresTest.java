@@ -500,7 +500,7 @@ class WorkerSettingsPostgresTest {
     }
 
     private void updateTimeout(int timeout) {
-        settings.updateRuntimeSettings(null, null, null, timeout, null, null, null, null, null, "test");
+        settings.updateRuntimeSettings(null, null, null, timeout, null, null, null, "test");
     }
 
     private String adminToken() throws Exception {

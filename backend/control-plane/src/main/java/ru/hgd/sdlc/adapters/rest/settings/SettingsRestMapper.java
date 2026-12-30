@@ -52,8 +52,6 @@ public class SettingsRestMapper {
                 request.allowParallelRuns(),
                 request.promptLanguage(),
                 resolvedAgentLaunchCommand,
-                request.agentSettingsJson(),
-                request.agentSettingsJsonEnabled(),
                 request.agentLoginShellEnabled(),
                 request.benchJudgeFlow(),
                 request.runEventsEnabled(),
@@ -106,9 +104,6 @@ public class SettingsRestMapper {
                 settings.runEventsEnabled(),
                 settings.promptLanguage(),
                 settings.agentLaunchCommand(),
-                settings.agentSettingsJson(),
-                settings.agentSettingsJsonTemplate(),
-                settings.agentSettingsJsonEnabled(),
                 settings.agentLoginShellEnabled(),
                 settings.benchJudgeFlow(),
                 settings.catalogRepoUrl(),
@@ -159,10 +154,7 @@ public class SettingsRestMapper {
     public SettingsController.AgentCommandResponse toAgentCommandResponse(SettingsService.AgentCommandResult commandResult) {
         return new SettingsController.AgentCommandResponse(
                 commandResult.codingAgent(),
-                commandResult.agentLaunchCommand(),
-                commandResult.agentSettingsJson(),
-                commandResult.agentSettingsJsonTemplate(),
-                commandResult.agentSettingsJsonEnabled()
+                commandResult.agentLaunchCommand()
         );
     }
 }

@@ -18,24 +18,12 @@ public final class GigacodeAgentLogParser implements AgentLogParser {
     }
 
     @Override
-    public String parseChunk(String rawChunk) {
-        StringBuilder output = new StringBuilder();
-        int start = 0;
-        while (start < rawChunk.length()) {
-            int newline = rawChunk.indexOf('\n', start);
-            int end = newline >= 0 ? newline : rawChunk.length();
-            String line = rawChunk.substring(start, end);
-            ExtractedLine extracted = extractLine(line);
-            if (!extracted.text().isEmpty()
-                    && !alreadyPresent(output, extracted.body(), extracted.result())) {
-                output.append(extracted.text());
-            }
-            if (newline < 0) {
-                break;
-            }
-            start = newline + 1;
+    public void appendLine(Context context, String line) {
+        ExtractedLine extracted = extractLine(line);
+        if (!extracted.text().isEmpty()
+                && !alreadyPresent(context, extracted)) {
+            context.output.append(extracted.text());
         }
-        return output.toString();
     }
 
     private ExtractedLine extractLine(String line) {
@@ -194,16 +182,13 @@ public final class GigacodeAgentLogParser implements AgentLogParser {
         return value.charAt(value.length() - 1) == '\n' ? value.substring(0, value.length() - 1) : value;
     }
 
-    private boolean alreadyPresent(StringBuilder output, String body, boolean result) {
-        String normalizedBody = stripTrailingNewline(sanitizeBody(body));
-        if (normalizedBody.isEmpty()) {
-            return false;
-        }
-        String rendered = stripTrailingNewline(output.toString());
-        if (rendered.endsWith(normalizedBody)) {
+    private boolean alreadyPresent(Context context, ExtractedLine extracted) {
+        String body = stripTrailingNewline(sanitizeBody(extracted.body()));
+        if (context.endsWithBody(body)) {
             return true;
         }
-        return result && normalizedBody.equals(stripTrailingNewline(rendered));
+        return extracted.result() && !body.isEmpty() && context.output.length() == body.length() + 2
+                && context.output.toString().equals(body + "\n\n");
     }
 
     private String sanitizeExtractedText(String value) {

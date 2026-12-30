@@ -31,6 +31,23 @@ SCM provider дает HG SDLC доступ к clone/fetch, веткам, commit/
 
 Контракт запросов: [GitLab Merge requests API](https://docs.gitlab.com/api/merge_requests/); поддерживаемые токены: [REST API authentication](https://docs.gitlab.com/api/rest/authentication/); проверка SHA: [Repositories API — Get merge base](https://docs.gitlab.com/api/repositories/#get-merge-base).
 
+## Git по SSH на worker
+
+Для SSH URL репозитория подготовьте отдельный каталог с двумя файлами. В `id_ed25519` поместите закрытый ключ без парольной фразы, а в `known_hosts` — ключ Git-сервера, отпечаток которого вы сверили с администратором. Выдайте публичному ключу доступ к нужным репозиториям и рабочим веткам. Сохраните API-токен SCM для Merge Request.
+
+**Все Run на worker могут прочитать и скопировать закрытый ключ.** Это относится и к коду из репозитория, который запускают агент и Shell. Обе реплики в примерах используют один ключ. Учитывайте права всех проектов, которые могут попасть на эти worker.
+
+В split Compose с Landlock задайте владельца ключа UID 10001 и права `0400` или `0600`. Убедитесь, что этот пользователь может открыть каталог и прочитать `known_hosts`. Из корня репозитория с настроенным окружением split выполните:
+
+```bash
+export WORKER_GIT_SSH_SOURCE=/opt/hgsdlc/secrets/git-ssh
+export HGSDLC_WORKER_GIT_SSH_DIR=/home/app/.ssh
+docker compose -f deploy/compose.split.yaml -f deploy/compose.split.git-ssh.yaml \
+  up -d --force-recreate worker-1 worker-2
+```
+
+Первая переменная указывает каталог на хосте, вторая — путь внутри worker. Для смены ключа или `known_hosts` замените файлы и пересоздайте оба worker той же командой. Чтобы отключить SSH, пересоздайте их с одним `-f deploy/compose.split.yaml`. Для Kubernetes см. [подключение Secret](../../../deploy/k8s-split/README.md#git-по-ssh).
+
 ## Подключение Project
 
 В Project Settings выберите provider и добавьте Git URL репозитория. Убедитесь, что credential имеет:

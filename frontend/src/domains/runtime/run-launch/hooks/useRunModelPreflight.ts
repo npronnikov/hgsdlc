@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormInstance } from 'antd';
+import { ApiRequestError } from '@shared/index';
 import { preflightRunModels } from '../api';
 import type { RunModelPreflightResponse } from '../model';
+
+// WorkerModelCatalogStoreImpl suppresses automatic checks for 10 seconds after a failure.
+const catalogRetryDelayMs = 10_000;
 
 export interface UseRunModelPreflightResult {
   data: RunModelPreflightResponse | null;
@@ -26,7 +30,11 @@ export function useRunModelPreflight(args: {
   const [reloadKey, setReloadKey] = useState(0);
   const requestSequence = useRef(0);
 
-  const retry = useCallback(() => setReloadKey((value) => value + 1), []);
+  const retryCatalog = useRef(false);
+  const retry = useCallback(() => {
+    retryCatalog.current = error instanceof ApiRequestError && error.code === 'CODING_AGENT_MODEL_CATALOG_UNAVAILABLE';
+    setReloadKey((value) => value + 1);
+  }, [error]);
 
   useEffect(() => {
     const sequence = ++requestSequence.current;
@@ -41,7 +49,18 @@ export function useRunModelPreflight(args: {
     }
     setLoading(true);
     setError(null);
-    void preflightRunModels(projectId, flowCanonicalName, undefined, abortController.signal, debugMode)
+    const load = () => preflightRunModels(projectId, flowCanonicalName, undefined, abortController.signal, debugMode);
+    const retryAfterDelay = retryCatalog.current;
+    retryCatalog.current = false;
+    let timer: ReturnType<typeof setTimeout>;
+    void load()
+      .catch((reason: unknown) => {
+        if (!retryAfterDelay || abortController.signal.aborted || !(reason instanceof ApiRequestError)
+          || reason.code !== 'CODING_AGENT_MODEL_CATALOG_UNAVAILABLE') throw reason;
+        return new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, catalogRetryDelayMs);
+        }).then(load);
+      })
       .then((response) => {
         if (abortController.signal.aborted || sequence !== requestSequence.current) return;
         const availableIds = new Set(response.available_models.map((model) => model.model_id));
@@ -62,7 +81,10 @@ export function useRunModelPreflight(args: {
       .finally(() => {
         if (!abortController.signal.aborted && sequence === requestSequence.current) setLoading(false);
       });
-    return () => abortController.abort();
+    return () => {
+      clearTimeout(timer);
+      abortController.abort();
+    };
   }, [flowCanonicalName, form, projectId, reloadKey, debugMode, flowRevision]);
 
   return { data, loading, error, ready: Boolean(data) && !loading && !error

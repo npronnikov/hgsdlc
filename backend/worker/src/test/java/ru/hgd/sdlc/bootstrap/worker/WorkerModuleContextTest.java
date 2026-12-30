@@ -54,11 +54,20 @@ class WorkerModuleContextTest {
     }
 
     @Test
-    void codingAgentStrategiesAndRunSkillsAreOnTheWorkerClasspath() {
+    void codingAgentStrategiesAndAssistantSkillsAreOnTheWorkerClasspath() {
         var loader = WorkerModuleContextTest.class.getClassLoader();
         assertThat(loader.getResource("ru/hgd/sdlc/adapters/plugin/agent/CodexCodingAgentStrategy.class")).isNotNull();
-        assertThat(loader.getResource("assistant/skills/run.md")).isNotNull();
-        assertThat(loader.getResource("assistant/skills/run-node-error-codes.md")).isNotNull();
+        for (String file : java.util.List.of(
+                "_global.md", "app-logs.md", "artifacts.md", "audit.md",
+                "benchmark-judge-analysis.md", "benchmark-judge-schema.md", "benchmark.md", "delta-summary.md",
+                "flow-debug.md", "flow-validation.md", "flow-yaml.md", "flow.md",
+                "gate.md", "overview.md", "product-pipeline.md", "project.md",
+                "prompt-package.md", "proposals.md", "requests.md", "run-actions-and-symptoms.md",
+                "run-node-error-codes.md", "run-publish-codes.md", "run-status-triage.md", "run.md",
+                "schedule.md", "settings.md", "skill.md", "subagent.md",
+                "users.md")) {
+            assertThat(loader.getResource("assistant/skills/" + file)).as(file).isNotNull();
+        }
     }
 
     @Test
@@ -76,7 +85,7 @@ class WorkerModuleContextTest {
     }
 
     @Test
-    void workerClasspathIncludesPublicationAndAgentDefaults() {
+    void workerClasspathIncludesPublicationTemplatesAndExcludesLegacyAgentSettings() {
         var loader = WorkerModuleContextTest.class.getClassLoader();
         assertThat(loader.getResource("runtime/publish-commit-message-template.md")).isNotNull();
         assertThat(loader.getResource("runtime/publish-pr-title-template.md")).isNotNull();
@@ -84,7 +93,7 @@ class WorkerModuleContextTest {
         assertThat(loader.getResource("runtime/human-approval-commit-message-template.md")).isNotNull();
         assertThat(loader.getResource("runtime/takeover-snapshot-commit-message-template.md")).isNotNull();
         assertThat(loader.getResource("runtime/failure-snapshot-commit-message-template.md")).isNotNull();
-        assertThat(loader.getResource("runtime/agent-settings-json/codex.settings.json")).isNotNull();
+        assertThat(loader.getResource("runtime/agent-settings-json/codex.settings.json")).isNull();
     }
 
     @Test

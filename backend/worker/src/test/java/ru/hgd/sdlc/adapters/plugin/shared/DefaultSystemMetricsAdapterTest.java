@@ -1,14 +1,30 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DefaultSystemMetricsAdapterTest {
+
+    @Test
+    @EnabledOnOs(OS.MAC)
+    void vmStatUsesOnlyTheCLocaleAndProducesParseableStatistics() throws Exception {
+        var builder = DefaultSystemMetricsAdapter.vmStatCommand();
+        assertFalse(builder.environment().containsKey("HGSDLC_ENV_CANARY"));
+        assertEquals(1, builder.environment().size());
+        assertEquals("C", builder.environment().get("LC_ALL"));
+        var process = builder.start();
+        String stats = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(0, process.waitFor());
+        assertTrue(DefaultSystemMetricsAdapter.parseMacAvailable(stats) >= 0);
+    }
 
     private com.sun.management.OperatingSystemMXBean sunBean(double cpuLoad, long totalBytes, long freeBytes) {
         return new com.sun.management.OperatingSystemMXBean() {

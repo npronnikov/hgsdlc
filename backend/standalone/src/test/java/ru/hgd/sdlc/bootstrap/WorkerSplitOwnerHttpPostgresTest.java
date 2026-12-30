@@ -1942,6 +1942,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 "--runtime.external-gate.secret-store-encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
                 "--hgsdlc.application.role=" + role, "--hgsdlc.workspace-fixture.ready-file=" + readyFile));
         if ("worker".equals(role)) {
+            command.add("--HGSDLC_AGENT_PROFILE_FILE=" + StandaloneTestEnvironment.workerProfile());
             command.addAll(List.of("--hgsdlc.worker.id=" + workerId, "--hgsdlc.worker.workspace-root=" + workspace,
                     "--hgsdlc.worker.workspace-volume-id=" + volumeId, "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port));
         }

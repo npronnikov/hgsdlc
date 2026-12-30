@@ -32,7 +32,7 @@ import java.util.UUID;
 
 import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.collectRepository;
 import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.hash;
-import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.hashTree;
+import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.runtimeHash;
 import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.requireChecksum;
 import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.requireLocalRepository;
 import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.requireRealDirectory;
@@ -204,8 +204,8 @@ public class WorkerBenchmarkEvidenceCollector implements BenchmarkEvidenceCollec
         manifest.put("candidate_workspace", candidateRoot.toString());
         manifest.put("source_run_uuid", item.sourceId().toString());
         manifest.put("candidate_run_uuid", item.candidateId().toString());
-        manifest.put("source_runtime_sha256", hashTree(sourceRoot.resolve(".hgsdlc"), true));
-        manifest.put("candidate_runtime_sha256", hashTree(candidateRoot.resolve(".hgsdlc"), true));
+        manifest.put("source_runtime_sha256", runtimeHash(sourceRoot.resolve(".hgsdlc")));
+        manifest.put("candidate_runtime_sha256", runtimeHash(candidateRoot.resolve(".hgsdlc")));
         manifest.put("aliases", aliasManifest);
         manifest.put("process_metrics_sha256", hash(metrics));
         Files.writeString(judge.resolve("evidence-manifest.json"), json.writeValueAsString(manifest));
@@ -227,8 +227,8 @@ public class WorkerBenchmarkEvidenceCollector implements BenchmarkEvidenceCollec
                 || !item.candidateId().toString().equals(manifest.path("candidate_run_uuid").asText())) {
             throw new IOException("Frozen evidence refers to different Run inputs");
         }
-        if (!hashTree(sourceRoot.resolve(".hgsdlc"), true).equals(manifest.path("source_runtime_sha256").asText())
-                || !hashTree(candidateRoot.resolve(".hgsdlc"), true).equals(manifest.path("candidate_runtime_sha256").asText())) {
+        if (!runtimeHash(sourceRoot.resolve(".hgsdlc")).equals(manifest.path("source_runtime_sha256").asText())
+                || !runtimeHash(candidateRoot.resolve(".hgsdlc")).equals(manifest.path("candidate_runtime_sha256").asText())) {
             throw new IOException("Benchmark Run runtime differs from frozen evidence");
         }
         Path judge = root.resolve("judge");

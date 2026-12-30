@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,6 +22,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.application.auth.SessionTokenHasher;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
 import ru.hgd.sdlc.application.useractivity.model.UserActivitySettingsChangedEvent;
 import ru.hgd.sdlc.domain.useractivity.ActivityCategory;
@@ -50,12 +52,16 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -83,6 +89,8 @@ class UserActivityJournalIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+    @SpyBean
+    private AcpProcessSettings agentSettings;
     @Autowired
     private ObjectMapper objectMapper;
     @Autowired
@@ -760,8 +768,7 @@ class UserActivityJournalIntegrationTest {
                     .andExpect(status().isForbidden());
         }
 
-        mockMvc.perform(get("/api/user-activity/export").header("Authorization", "Bearer " + auditorToken))
-                .andExpect(status().isOk());
+        export(auditorToken);
     }
 
     @Test
@@ -1012,6 +1019,8 @@ class UserActivityJournalIntegrationTest {
 
     @Test
     void streamingAssistantRequestIsRecordedLikeTheNonStreamingOne() throws Exception {
+        // Имитируем ошибку запуска независимо от установленных на машине агентов.
+        doReturn("exit 1").when(agentSettings).getRuntimeAgentLaunchCommand(anyString());
         String token = login("admin", "admin");
         String conversationId = createConversation(token);
         awaitEvent(UserActivityType.USER_MUTATION, "assistant.conversations.create", 1);
@@ -1020,9 +1029,11 @@ class UserActivityJournalIntegrationTest {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"message\":\"hello\"}"))
                 .andExpect(request().asyncStarted()).andReturn();
-        // ход завершается ошибкой запуска агента: запрос всё равно записывается
         opened.getAsyncResult(30_000L);
-        mockMvc.perform(asyncDispatch(opened)).andExpect(status().isOk());
+        mockMvc.perform(asyncDispatch(opened))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("error"));
+        verify(agentSettings).getRuntimeAgentLaunchCommand(anyString());
 
         awaitEvent(UserActivityType.ASSISTANT_REQUEST, "assistant.request", 1);
         UserActivityEventEntity streamed = eventsOf(UserActivityType.ASSISTANT_REQUEST).get(0);
@@ -1096,8 +1107,7 @@ class UserActivityJournalIntegrationTest {
 
         mockMvc.perform(get("/api/user-activity").param("types", "LOGIN")
                 .header("Authorization", "Bearer " + token)).andExpect(status().isOk());
-        mockMvc.perform(get("/api/user-activity/export").param("types", "LOGIN")
-                .header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        export("LOGIN", token);
         // переключение самого журнала записывается и при выключенной категории admin
         mockMvc.perform(patch("/api/settings/user-activity/assistant")
                 .header("Authorization", "Bearer " + token)

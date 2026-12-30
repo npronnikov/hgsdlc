@@ -835,9 +835,12 @@ class JournalOwnedPathIntegrationTest extends RuntimeIntegrationTestBase {
         List<UserActivityEventEntity> found = List.of();
         long deadline = System.nanoTime() + AWAIT.toNanos();
         while (System.nanoTime() < deadline) {
-            found = mutationsOf(criteria);
-            if (!found.isEmpty() && JournalProbe.written(activityRepository, barrier)) {
-                return found;
+            // Между двумя SELECT писатель может записать повтор и зонд. Читаем события после зонда.
+            if (JournalProbe.written(activityRepository, barrier)) {
+                found = mutationsOf(criteria);
+                if (!found.isEmpty()) {
+                    return found;
+                }
             }
             Thread.sleep(25);
         }

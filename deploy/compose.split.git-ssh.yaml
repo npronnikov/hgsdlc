@@ -1,0 +1,14 @@
+x-git-ssh: &git-ssh
+  environment:
+    HGSDLC_WORKER_GIT_SSH_DIR: ${HGSDLC_WORKER_GIT_SSH_DIR:?Set the SSH mount path inside the worker}
+  volumes:
+    - type: bind
+      source: ${WORKER_GIT_SSH_SOURCE:?Set the host directory containing id_ed25519 and known_hosts}
+      target: ${HGSDLC_WORKER_GIT_SSH_DIR:?Set the SSH mount path inside the worker}
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  worker-1: *git-ssh
+  worker-2: *git-ssh

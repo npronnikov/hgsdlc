@@ -12,6 +12,8 @@ import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.List;
 import java.util.UUID;
 
@@ -33,6 +35,10 @@ public interface RunOwnerWorkspaceReader {
     List<RunPrStateView> readPrStates(UUID runId, String authorization);
 
     ArtifactContentResult readArtifact(UUID runId, UUID versionId, String authorization);
+
+    /** Returns false only when the owner explicitly lacks streaming support, before writing any bytes. */
+    boolean tryStreamNodeLog(UUID runId, UUID attemptId, long offset, NodeLogSource source, String authorization,
+            OutputStream output) throws IOException;
 
     NodeLogResult readNodeLog(UUID runId, UUID attemptId, long offset, NodeLogSource source, String authorization);
 }

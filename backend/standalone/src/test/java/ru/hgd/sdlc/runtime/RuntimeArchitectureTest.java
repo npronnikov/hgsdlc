@@ -371,9 +371,7 @@ class RuntimeArchitectureTest {
     @Test
     void executionSliceMustNotDependOnAssistantModule() {
         // Execution must not reach into the assistant module at all. Gate-chat
-        // persistence flows through execution.port.out.GateChatStore (A13), and
-        // run-skill materialization flows through execution.port.out.
-        // RunSkillMaterializerPort implemented by an assistant-side adapter (WB) —
+        // persistence flows through execution.port.out.GateChatStore (A13),
         // so no application.execution class imports application.assistant.* or
         // domain.assistant.*. Expanded from the former port.out+domain scope to the
         // whole assistant module so any new execution->assistant edge fails fast.
@@ -396,9 +394,7 @@ class RuntimeArchitectureTest {
         // trip it. assistant -> execution is the single legitimate direction
         // (RunContextFetcher reads runtime query/node-execution data). The former
         // execution -> assistant back-edges are gone: gate chat via the
-        // execution-owned GateChatStore (A13), and run-skill materialization via
-        // the execution-owned RunSkillMaterializerPort (WB) — so the slices are
-        // acyclic with no ignoreDependency grandfather clause.
+        // execution-owned GateChatStore (A13).
         SlicesRuleDefinition.slices()
                 .matching("ru.hgd.sdlc.application.(*)..")
                 .namingSlices("application[$1]")

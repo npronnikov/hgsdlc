@@ -49,7 +49,8 @@ public class RunGitCommandRunner {
         try {
             var result = processExecutionPort.execute(new ProcessExecutionPort.ProcessExecutionRequest(
                     null, command, repositoryRoot, Map.of("GIT_NO_LAZY_FETCH", "1", "GIT_NO_REPLACE_OBJECTS", "1"),
-                    gitOperationProperties.getTimeoutSeconds(), stdout, stderr, false, 4096));
+                    gitOperationProperties.getTimeoutSeconds(), stdout, stderr, false, 4096)
+                    .withSandbox(ProcessExecutionPort.Sandbox.project(repositoryRoot)));
             return new CommandResult(result.exitCode(), result.stdout(), result.stderr(), null, null);
         } finally {
             Files.deleteIfExists(stdout);
@@ -67,17 +68,23 @@ public class RunGitCommandRunner {
             Path stdoutPath,
             Path stderrPath
     ) throws IOException {
-        return execute(runId, command, workingDirectory, environment, timeoutSeconds, stdoutPath, stderrPath, true);
+        return execute(runId, command, workingDirectory, workingDirectory, environment, timeoutSeconds, stdoutPath, stderrPath, true);
     }
 
     CommandResult runGitCommandAfterCancellation(UUID runId, List<String> command, Path workingDirectory,
             Path stdoutPath, Path stderrPath) throws IOException {
         // The continuation already holds a writer permit while status is still CANCELLED.
-        return execute(runId, command, workingDirectory, Map.of(), gitOperationProperties.getTimeoutSeconds(),
+        return execute(runId, command, workingDirectory, workingDirectory, Map.of(), gitOperationProperties.getTimeoutSeconds(),
                 stdoutPath, stderrPath, false);
     }
 
-    private CommandResult execute(UUID runId, List<String> command, Path workingDirectory, Map<String, String> environment,
+    public CommandResult runWorkspaceGitCommand(UUID runId, List<String> command, Path workingDirectory, Path workspace,
+            Map<String, String> environment, int timeoutSeconds, Path stdoutPath, Path stderrPath) throws IOException {
+        return execute(runId, command, workingDirectory, workspace, environment, timeoutSeconds, stdoutPath, stderrPath, true);
+    }
+
+    private CommandResult execute(UUID runId, List<String> command, Path workingDirectory, Path workspace,
+            Map<String, String> environment,
             int timeoutSeconds, Path stdoutPath, Path stderrPath, boolean cancelOnRunCancellation) throws IOException {
         ProcessExecutionPort.ProcessExecutionResult result = processExecutionPort.execute(
                 new ProcessExecutionPort.ProcessExecutionRequest(
@@ -88,7 +95,7 @@ public class RunGitCommandRunner {
                         timeoutSeconds,
                         stdoutPath,
                         stderrPath,
-                        cancelOnRunCancellation));
+                        cancelOnRunCancellation).withSandbox(ProcessExecutionPort.Sandbox.project(workspace)));
         return new CommandResult(
                 result.exitCode(),
                 result.stdout(),

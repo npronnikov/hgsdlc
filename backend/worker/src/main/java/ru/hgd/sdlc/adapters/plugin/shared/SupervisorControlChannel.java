@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import jdk.net.ExtendedSocketOptions;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.Purpose;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.Sandbox;
 
 import java.io.Closeable;
 import java.io.EOFException;
@@ -16,8 +18,13 @@ import java.nio.ByteBuffer;
 import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.attribute.UserPrincipal;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
@@ -28,7 +35,7 @@ import static java.nio.channels.SelectionKey.OP_WRITE;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class SupervisorControlChannel implements Closeable {
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final int MAX_FRAME = 4096;
     private static final long IO_TIMEOUT = Duration.ofSeconds(2).toNanos();
     private static final long POLL_MILLIS = 100;
@@ -141,6 +148,15 @@ final class SupervisorControlChannel implements Closeable {
             throw invalidFrame();
         }
         String type = text(node.get("type"));
+        int expected = switch (type) {
+            case "HELLO", "STARTED", "ERROR" -> 5;
+            case "READY" -> 4;
+            case "EXIT_CONFIRMED" -> 7;
+            default -> throw invalidFrame();
+        };
+        if (node.size() != expected) {
+            throw invalidFrame();
+        }
         return switch (type) {
             case "HELLO" -> new Frame(Kind.HELLO, pid(node.get("pid")), null, null);
             case "READY" -> new Frame(Kind.READY, 0, null, null);
@@ -164,7 +180,8 @@ final class SupervisorControlChannel implements Closeable {
         }
         var rootExit = RootExit.parse(node.get("rootExit"));
         if (switch (reason) {
-            case "ROOT_EXITED" -> rootExit.kind() != RootExitKind.EXEC_ERROR;
+            case "ROOT_EXITED" -> rootExit.kind() == RootExitKind.EXIT_CODE || rootExit.kind() == RootExitKind.SIGNAL;
+            case "SANDBOX_FAILED" -> rootExit.kind() == RootExitKind.SANDBOX_ERROR;
             case "EXEC_FAILED" -> rootExit.kind() == RootExitKind.EXEC_ERROR;
             case "STOP_REQUESTED", "SIGNAL" -> true;
             default -> false;
@@ -174,8 +191,67 @@ final class SupervisorControlChannel implements Closeable {
         throw invalidFrame();
     }
 
+    static Map<String, Object> permissions(boolean landlock, Sandbox sandbox, Path cwd) throws IOException {
+        if (!landlock || sandbox.purpose() == Purpose.SERVICE) {
+            return Map.of("mode", "off");
+        }
+        if (sandbox.purpose() == Purpose.UNCLASSIFIED || sandbox.state() == null) {
+            throw new IOException("Missing mandatory sandbox profile");
+        }
+        boolean agent = sandbox.purpose() == Purpose.AGENT;
+        var workspace = directory(sandbox.workspace());
+        if (!directory(cwd).startsWith(workspace) || agent && !cwd.equals(workspace)) {
+            throw new IOException("Mismatched sandbox working directory");
+        }
+        var state = directory(sandbox.state());
+        var paths = new ArrayList<>(List.of(workspace, state));
+        var inputs = new ArrayList<String>();
+        for (var input : sandbox.readOnlyRoots()) {
+            paths.add(directory(input));
+            inputs.add(input.toString());
+        }
+        var profile = new HashMap<String, Object>();
+        profile.put("mode", "landlock");
+        profile.put("agent", agent);
+        profile.put("workspace", workspace.toString());
+        profile.put("state", state.toString());
+        profile.put("readOnlyRoots", inputs);
+        if (sandbox.run()) {
+            var cache = directory(Path.of("/var/cache/hgsdlc/dependencies"));
+            paths.add(cache);
+            profile.put("cache", cache.toString());
+        }
+        for (int i = 0; i < paths.size(); i++) {
+            for (int j = 0; j < i; j++) {
+                if (paths.get(i).startsWith(paths.get(j)) || paths.get(j).startsWith(paths.get(i))) {
+                    throw new IOException("Overlapping sandbox directories");
+                }
+            }
+        }
+        return Map.copyOf(profile);
+    }
+
+    private static Path directory(Path path) throws IOException {
+        if (path == null || !path.isAbsolute() || path.getParent() == null || !path.equals(path.toRealPath())
+                || !Files.isDirectory(path)) {
+            throw new IOException("Invalid sandbox directory");
+        }
+        return path;
+    }
+
     void send(String type, long deadline) throws IOException, InterruptedException {
-        byte[] bytes = writer.writeValueAsBytes(Map.of("v", VERSION, "type", type, "ticket", ticket, "nonce", nonce));
+        if (!"STOP".equals(type)) {
+            throw invalidFrame();
+        }
+        write(Map.of("v", VERSION, "type", type, "ticket", ticket, "nonce", nonce), deadline);
+    }
+
+    void start(Map<String, Object> sandbox, long deadline) throws IOException, InterruptedException {
+        write(Map.of("v", VERSION, "type", "START", "ticket", ticket, "nonce", nonce, "sandbox", sandbox), deadline);
+    }
+
+    private void write(Map<String, Object> message, long deadline) throws IOException, InterruptedException {
+        byte[] bytes = writer.writeValueAsBytes(message);
         if (bytes.length >= MAX_FRAME) {
             throw invalidFrame();
         }
@@ -258,11 +334,11 @@ final class SupervisorControlChannel implements Closeable {
 
     record Frame(Kind kind, long pid, ExitEvidence evidence, RootExit rootExit) {}
 
-    enum RootExitKind { EXIT_CODE, SIGNAL, EXEC_ERROR }
+    enum RootExitKind { EXIT_CODE, SIGNAL, EXEC_ERROR, SANDBOX_ERROR }
 
-    record RootExit(RootExitKind kind, int value) {
+    record RootExit(RootExitKind kind, int value, String stage) {
         static RootExit parse(JsonNode node) throws IOException {
-            if (node == null || !node.isObject() || node.size() != 2) {
+            if (node == null || !node.isObject() || node.size() != (textEquals(node.get("kind"), "sandboxError") ? 3 : 2)) {
                 throw invalidFrame();
             }
             var value = node.get("value");
@@ -273,6 +349,13 @@ final class SupervisorControlChannel implements Closeable {
             return switch (text(node.get("kind"))) {
                 case "exitCode" -> checked(RootExitKind.EXIT_CODE, code, 0, 255);
                 case "signal" -> checked(RootExitKind.SIGNAL, code, 1, 64);
+                case "sandboxError" -> {
+                    String stage = text(node.get("stage"));
+                    if ((!"restrict".equals(stage) && !"noNewPrivs".equals(stage)) || code < 1 || code > 4095) {
+                        throw invalidFrame();
+                    }
+                    yield new RootExit(RootExitKind.SANDBOX_ERROR, code, stage);
+                }
                 case "execError" -> checked(RootExitKind.EXEC_ERROR, code, 1, 4095);
                 default -> throw invalidFrame();
             };
@@ -282,7 +365,7 @@ final class SupervisorControlChannel implements Closeable {
             if (value < min || value > max) {
                 throw invalidFrame();
             }
-            return new RootExit(kind, value);
+            return new RootExit(kind, value, null);
         }
     }
 }

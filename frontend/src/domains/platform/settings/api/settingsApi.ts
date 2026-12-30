@@ -137,20 +137,16 @@ export function updateRuntimeSettings(payload: Partial<SettingsFormValues>): Pro
     run_events_enabled: payload.run_events_enabled,
     prompt_language: payload.prompt_language,
     agent_launch_command: payload.agent_launch_command,
-    agent_settings_json: payload.agent_settings_json,
-    agent_settings_json_enabled: payload.agent_settings_json_enabled ?? null,
     agent_login_shell_enabled: payload.agent_login_shell_enabled ?? true,
   });
 }
 
 export function updateAgentRuntimeSettings(payload: Pick<Partial<SettingsFormValues>,
-  'coding_agent' | 'default_coding_model' | 'agent_launch_command' | 'agent_settings_json'>): Promise<RuntimeSettingsData> {
+  'coding_agent' | 'default_coding_model' | 'agent_launch_command'>): Promise<RuntimeSettingsData> {
   return writeRuntimeSettings(payload);
 }
 
-function writeRuntimeSettings(payload: Omit<Partial<SettingsFormValues>, 'agent_settings_json_enabled'> & {
-  agent_settings_json_enabled?: boolean | null;
-}): Promise<RuntimeSettingsData> {
+function writeRuntimeSettings(payload: Partial<SettingsFormValues>): Promise<RuntimeSettingsData> {
   return apiRequest('/settings/runtime', { method: 'PUT', body: JSON.stringify(payload) });
 }
 

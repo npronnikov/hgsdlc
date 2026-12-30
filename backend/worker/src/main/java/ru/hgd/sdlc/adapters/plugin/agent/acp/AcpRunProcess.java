@@ -4,6 +4,7 @@ import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 public record AcpRunProcess(
@@ -30,6 +31,7 @@ public record AcpRunProcess(
 
     public static final class State {
         final String settingsHash;
+        final List<Path> inputs;
         private volatile AcpProcessStatus status;
         private volatile Instant lastSeenAt;
 
@@ -38,6 +40,11 @@ public record AcpRunProcess(
         }
 
         State(AcpProcessStatus status, Instant lastSeenAt, String settingsHash) {
+            this(status, lastSeenAt, settingsHash, List.of());
+        }
+
+        State(AcpProcessStatus status, Instant lastSeenAt, String settingsHash, List<Path> inputs) {
+            this.inputs = List.copyOf(inputs);
             this.settingsHash = settingsHash;
             this.status = status;
             this.lastSeenAt = lastSeenAt;

@@ -24,6 +24,8 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -127,6 +129,18 @@ public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
 
     public ArtifactContentResult findArtifactContent(UUID runId, UUID artifactVersionId) {
         return requireLocalReader(localArtifacts).readArtifact(runId, artifactVersionId);
+    }
+
+    @Override
+    public boolean tryStreamNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source, User user,
+            String authorization, OutputStream output) throws IOException {
+        authorizationService.requireRunView(runId, user);
+        if (ownerReader != null) {
+            return ownerReader.tryStreamNodeLog(runId, nodeExecutionId, offset, source, authorization, output);
+        }
+        var reader = requireLocalReader(localLogs);
+        NodeLogStream.write(output, reader.openWindow(runId, nodeExecutionId, offset, source));
+        return true;
     }
 
     @Override

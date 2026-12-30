@@ -10,8 +10,10 @@ RUN npm run build
 FROM nginx:1.27-alpine AS kubernetes
 
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
-RUN sed -i 's/^    listen 80;$/    listen 8080;/' /etc/nginx/conf.d/default.conf \
-    && grep -q '^    listen 8080;$' /etc/nginx/conf.d/default.conf
+RUN sed -i -e 's/^    listen 80;$/    listen 8080;/' \
+    -e 's|http://backend:8080/api/|http://control-plane:8080/api/|' /etc/nginx/conf.d/default.conf \
+    && grep -q '^    listen 8080;$' /etc/nginx/conf.d/default.conf \
+    && grep -Fq 'proxy_pass http://control-plane:8080/api/;' /etc/nginx/conf.d/default.conf
 COPY deploy/k8s-split/frontend/nginx.conf /etc/nginx/nginx-kubernetes.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
 

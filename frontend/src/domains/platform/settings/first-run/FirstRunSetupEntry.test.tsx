@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  createScmProvider, getCodingAgentModels, getFirstRunStatus, getRuntimeSettings, getScmProviderConfigs,
+  createScmProvider, getAgentLaunchCommand, getCodingAgentModels, getFirstRunStatus, getRuntimeSettings, getScmProviderConfigs,
   repairCatalog, saveFirstRunModel, startCodingAgentCheck, updateAgentRuntimeSettings, updateCatalogSettings,
 } from '../api/settingsApi';
 import { FirstRunSetupEntry } from './FirstRunSetupEntry';
@@ -16,6 +16,7 @@ vi.mock('@shared/index', async (importOriginal) => ({
 }));
 vi.mock('../api/settingsApi', () => ({
   createScmProvider: vi.fn(),
+  getAgentLaunchCommand: vi.fn(),
   getCodingAgentModels: vi.fn(),
   getFirstRunStatus: vi.fn(),
   getRuntimeSettings: vi.fn(),
@@ -145,8 +146,32 @@ describe('first run startup', () => {
     expect(repairCatalog).toHaveBeenCalledTimes(1);
   });
 
+  it('switches agents and restores the default command without displaying legacy settings', async () => {
+    mockCatalogSetup(pendingAgent);
+    const configured = {
+      coding_agent: 'gigacode', agent_launch_command: 'custom-giga --acp',
+      agent_settings_json: '{"legacy":true}', agent_settings_json_enabled: true,
+      agent_settings_json_template: '{"template":true}',
+    };
+    vi.mocked(getAgentLaunchCommand).mockResolvedValue(configured);
+    const user = userEvent.setup();
+    renderEntry(<FirstRunSetupPage />);
+
+    await user.click(await screen.findByRole('combobox', { name: 'Coding agent' }));
+    await user.click(await screen.findByText('GigaCode'));
+    expect(await screen.findByDisplayValue('custom-giga --acp')).toBeEnabled();
+    expect(getAgentLaunchCommand).toHaveBeenCalledWith('gigacode');
+    await user.click(screen.getByRole('button', { name: 'Load Defaults' }));
+    expect(screen.getByRole('textbox', { name: 'Launch command' })).toHaveValue('gigacode --acp');
+    expect(screen.queryByText('Example agent settings')).not.toBeInTheDocument();
+    expect(screen.queryByText(configured.agent_settings_json_template)).not.toBeInTheDocument();
+  });
+
   it('checks the edited launch command and finishes setup with the selected model', async () => {
     mockCatalogSetup(pendingAgent);
+    vi.mocked(getRuntimeSettings).mockResolvedValue({
+      coding_agent: 'qwen', agent_launch_command: 'qwen --acp', default_coding_model: 'previous-model',
+    });
     vi.mocked(updateAgentRuntimeSettings).mockResolvedValue({ coding_agent: 'qwen', agent_launch_command: 'custom --acp' });
     vi.mocked(startCodingAgentCheck).mockResolvedValue({ check_id: 'check-1', state: 'SUCCEEDED', model_count: 1 });
     vi.mocked(getCodingAgentModels).mockResolvedValue([{ model_id: 'test-model', name: 'Test model' }]);
@@ -157,7 +182,9 @@ describe('first run startup', () => {
     fireEvent.change(await screen.findByRole('textbox', { name: 'Launch command' }), { target: { value: 'custom --acp' } });
     await user.click(screen.getByRole('button', { name: 'Check agent availability' }));
     await user.click(await screen.findByRole('button', { name: 'Close' }));
-    expect(updateAgentRuntimeSettings).toHaveBeenCalledWith(expect.objectContaining({ agent_launch_command: 'custom --acp' }));
+    expect(updateAgentRuntimeSettings).toHaveBeenCalledWith({
+      coding_agent: 'qwen', agent_launch_command: 'custom --acp', default_coding_model: '',
+    });
     await user.click(await screen.findByRole('combobox', { name: 'Default model' }));
     await user.click(await screen.findByText('Test model'));
     await user.click(screen.getByRole('button', { name: 'Save model and continue' }));

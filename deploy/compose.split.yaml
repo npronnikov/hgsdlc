@@ -15,7 +15,7 @@ x-backend-environment: &backend-environment
   HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS: ${HGSDLC_EXTERNAL_GATE_MAX_DISPATCH_ATTEMPTS:-3}
   HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY: ${HGSDLC_EXTERNAL_GATE_DISPATCH_RETRY_DELAY:-10s}
 
-# Журнал действий — только сервис backend (роль API): воркер не получает модулей журнала,
+# Журнал действий — только сервис control-plane (роль api): воркер не получает модулей журнала,
 # его переменных и подключений к базе журнала. Переменные и дефолты — те же, что в сервисе
 # backend комплекта compose.prod.yml и в обоих файлах .env: изменяйте набор во всех местах сразу.
 x-journal-environment: &journal-environment
@@ -59,6 +59,7 @@ x-worker-environment: &worker-environment
   <<: *backend-environment
   JAVA_OPTS: ${HGSDLC_WORKER_JAVA_OPTS:--Xmx2g}
   HGSDLC_APPLICATION_ROLE: worker
+  HGSDLC_WORKER_AGENT_SANDBOX: landlock
   SPRING_LIQUIBASE_ENABLED: "false"
   HGSDLC_WORKER_WORKSPACE_ROOT: /tmp/workspace
   HGSDLC_WORKER_WORKSPACE_VOLUME_ID: ${HGSDLC_WORKER_WORKSPACE_VOLUME_ID:?Set a persistent workspace UUID}
@@ -66,8 +67,10 @@ x-worker-environment: &worker-environment
   SERVER_FORWARD_HEADERS_STRATEGY: none
   SERVER_SHUTDOWN: graceful
   RUNTIME_WORKER_SHUTDOWN_DRAIN_TIMEOUT: 120s
-  QWEN_SETTINGS_PATH: /home/app/.qwen/settings.json
+  HGSDLC_AGENT_PROFILE_FILE: /run/secrets/hgsdlc-agents/profile.yaml
+  HGSDLC_AGENT_AUTH_MODE: profile
 
+# Optional read-only SSH directory for both workers: add -f compose.split.git-ssh.yaml.
 x-worker: &worker
   image: &worker-image hgsdlc-worker-v2/worker-runtime:${HGSDLC_WORKER_IMAGE_TAG:-${HGSDLC_IMAGE_TAG:?Set the shared image tag}}
   restart: unless-stopped
@@ -88,7 +91,7 @@ x-worker: &worker
         - "X-HGSDLC-Worker-Protocol-Version: 1"
         - http://127.0.0.1:8080/internal/worker/control/drain
   depends_on:
-    backend:
+    control-plane:
       condition: service_healthy
     workspace-init:
       condition: service_completed_successfully
@@ -98,9 +101,15 @@ x-worker: &worker
       target: /tmp/workspace
       volume:
         nocopy: true
+    - type: volume
+      source: dependencies
+      target: /var/cache/hgsdlc/dependencies
+      read_only: true
+      volume:
+        nocopy: true
     - type: bind
-      source: ${QWEN_SETTINGS_FILE:?Set the path to the Qwen settings.json file}
-      target: /home/app/.qwen/settings.json
+      source: ${AGENT_PROFILE_DIR:?Set the worker agent profile directory}
+      target: /run/secrets/hgsdlc-agents
       read_only: true
       bind:
         create_host_path: false
@@ -136,7 +145,7 @@ services:
       retries: 10
       start_period: 20s
 
-  backend:
+  control-plane:
     image: hgsdlc/control-plane:${HGSDLC_IMAGE_TAG:?Set the shared image tag}
     build:
       context: ..
@@ -186,13 +195,13 @@ services:
       target: runtime
     restart: unless-stopped
     depends_on:
-      backend:
+      control-plane:
         condition: service_healthy
-    # frontend ходит только к backend, поэтому состоит только в сети ingress: адрес соединения,
-    # который видит backend, всегда из доверенной подсети
+    # frontend ходит только к control-plane, поэтому состоит только в сети ingress: адрес соединения,
+    # который видит control-plane, всегда из доверенной подсети
     networks:
       ingress:
-        # фиксированный адрес: журналу backend доверяет X-Forwarded-For только с него
+        # фиксированный адрес: журналу control-plane доверяет X-Forwarded-For только с него
         ipv4_address: ${AUDIT_PROXY_ADDRESS:-10.253.254.3}
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
@@ -238,13 +247,6 @@ services:
         fi
         chown 10001:10001 /workspace
         chmod u+rwx /workspace
-        for runtime_dir in /workspace/.qwen-runtime{,/worker-1,/worker-2}; do
-          if [[ -L "$$runtime_dir" ]]; then
-            echo 'The Qwen runtime directory must not be a symbolic link' >&2
-            exit 1
-          fi
-          install -d -o 10001 -g 10001 -m 0700 "$$runtime_dir"
-        done
     environment:
       WORKSPACE_VOLUME_ID: ${HGSDLC_WORKER_WORKSPACE_VOLUME_ID:?Set a persistent workspace UUID}
     volumes:
@@ -262,12 +264,11 @@ services:
       target: worker-runtime
       args:
         <<: *build-args
-        QWEN_CLI_VERSION: "0.20.1"
+        QWEN_CLI_VERSION: "0.33.1"
     environment:
       <<: *worker-environment
       HGSDLC_WORKER_ID: worker-1
       HGSDLC_WORKER_ENDPOINT: http://worker-1:8080
-      QWEN_RUNTIME_DIR: /tmp/workspace/.qwen-runtime/worker-1
 
   worker-2:
     <<: *worker
@@ -275,15 +276,15 @@ services:
       <<: *worker-environment
       HGSDLC_WORKER_ID: worker-2
       HGSDLC_WORKER_ENDPOINT: http://worker-2:8080
-      QWEN_RUNTIME_DIR: /tmp/workspace/.qwen-runtime/worker-2
 
 volumes:
   postgres_data:
   workspace:
+  dependencies:
   audit_archive:
   user_activity_state:
 
-# Сеть между frontend (nginx) и backend. Подсеть и адрес frontend заданы явно, поэтому они
+# Сеть между frontend (nginx) и control-plane. Подсеть и адрес frontend заданы явно, поэтому они
 # не меняются при пересоздании сети, и журнал доверяет X-Forwarded-For только этому адресу.
 # Подсеть не должна совпадать с сетями узла: другая задаётся переменными AUDIT_PROXY_SUBNET
 # и AUDIT_PROXY_ADDRESS вместе (.env.split) — адрес должен лежать в подсети.

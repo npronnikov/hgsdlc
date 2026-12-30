@@ -38,13 +38,13 @@ import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.bootstrap.E2eApplication;
 import ru.hgd.sdlc.bootstrap.E2eRunEventsSeed;
 import ru.hgd.sdlc.bootstrap.E2eStubCodingAgentSeed;
+import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 
 import javax.sql.DataSource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Map;
@@ -72,6 +72,7 @@ class E2eProfileIntegrationTest {
 
     @TempDir
     static Path stand;
+    private static Path supervisor;
 
     @Autowired
     private ApplicationContext context;
@@ -91,12 +92,7 @@ class E2eProfileIntegrationTest {
         var workspace = Files.createDirectory(stand.resolve("workspace"));
         Files.writeString(workspace.resolve(".hgsdlc-volume-id"), WORKSPACE_VOLUME_ID.toString());
 
-        // This suite exercises auth and agent stubs. The Linux browser stand uses the real supervisor.
-        var supervisor = Files.writeString(stand.resolve("supervisor"), """
-                #!/bin/sh
-                test "$#" -eq 1 && test "$1" = self-check
-                """);
-        Files.setPosixFilePermissions(supervisor, PosixFilePermissions.fromString("rwx------"));
+        supervisor = StandaloneTestEnvironment.standaloneSupervisor(stand);
     }
 
     @DynamicPropertySource
@@ -106,7 +102,7 @@ class E2eProfileIntegrationTest {
         properties.add("hgsdlc.worker.endpoint", () -> "http://127.0.0.1:8080");
         properties.add("hgsdlc.worker.workspace-volume-id", WORKSPACE_VOLUME_ID::toString);
         properties.add("hgsdlc.worker.process-cgroup", () -> "");
-        properties.add("hgsdlc.process-supervisor.path", () -> stand.resolve("supervisor").toString());
+        properties.add("hgsdlc.process-supervisor.path", supervisor::toString);
     }
 
     @Test

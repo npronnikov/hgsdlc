@@ -8,12 +8,15 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfile;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.LinuxCgroupProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.PreviousWriterFence;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerGitSsh;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRecycle;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
@@ -39,6 +42,15 @@ public class WorkerProcessConfiguration {
     private static final Set<WorkerWorkspaceLease> JVM_LEASES = ConcurrentHashMap.newKeySet();
 
     @Bean
+    AgentProfile agentProfile(Environment environment) {
+        var role = ApplicationRole.read(environment);
+        String mode = environment.getProperty("HGSDLC_AGENT_AUTH_MODE",
+                role == ApplicationRole.WORKER ? "profile" : "local");
+        String file = environment.getProperty("HGSDLC_AGENT_PROFILE_FILE");
+        return AgentProfileLoader.load(file, mode, role == ApplicationRole.WORKER);
+    }
+
+    @Bean
     @DependsOnDatabaseInitialization
     WorkerProcessResources workerProcessResources(
             @Value("${hgsdlc.worker.id:}") String configuredWorkerId,
@@ -50,6 +62,11 @@ public class WorkerProcessConfiguration {
             @Value("${hgsdlc.worker.operator-recovery-enabled:false}") boolean operatorRecoveryEnabled,
             ObjectMapper mapper, Environment environment, WorkerRegistryRepository registry) throws IOException, InterruptedException {
         var role = ApplicationRole.read(environment);
+        boolean landlock = requireLandlock(environment.getProperty("hgsdlc.worker.agent-sandbox", "off"),
+                role, Platform.isLinux(), delegatedCgroup);
+        if (landlock) {
+            verifyDependencies(Path.of("/var/cache/hgsdlc/dependencies"));
+        }
         String workerId = configuredWorkerId;
         if (workerId.isBlank()) {
             if (role != ApplicationRole.STANDALONE) {
@@ -75,6 +92,7 @@ public class WorkerProcessConfiguration {
         }
         var identity = new Identity(workerId, UUID.randomUUID());
         var root = mount.toRealPath();
+        var gitSsh = WorkerGitSsh.load(environment.getProperty(WorkerGitSsh.ENV, ""), landlock, root);
         var lease = WorkerWorkspaceLease.acquire(root, volumeId, identity.workerId());
         try {
             var incumbent = registry.findByWorkerId(workerId).orElse(null);
@@ -90,10 +108,10 @@ public class WorkerProcessConfiguration {
                 throw new IllegalStateException("Process adapter cannot bypass an unresolved supervisor generation");
             }
             var platform = openPlatform(role, delegatedCgroup, supervisorPath,
-                    controlRoot, root, lease, tickets, mapper, recycle);
+                    controlRoot, root, lease, tickets, mapper, recycle, landlock, gitSsh);
             var processes = new WorkerRunProcesses(lease, volumeId, identity,
                     new ManagedProcessController(tickets, platform), recycle == null ? null : fence, recycle,
-                    operatorRecoveryEnabled ? registry : null);
+                    operatorRecoveryEnabled ? registry : null, landlock, gitSsh);
             // Keep the channel reachable through JVM termination, even if Spring has
             // already destroyed the beans while native or Java cleanup is still running.
             JVM_LEASES.add(lease);
@@ -136,9 +154,28 @@ public class WorkerProcessConfiguration {
         return processes.activities();
     }
 
+    static void verifyDependencies(Path cache) throws IOException {
+        if (!Files.isDirectory(cache, NOFOLLOW_LINKS) || !cache.equals(cache.toRealPath())
+                || !Files.isReadable(cache) || !Files.getFileStore(cache).isReadOnly()) {
+            throw new IOException("Landlock requires the read-only dependency mount");
+        }
+    }
+
+    static boolean requireLandlock(String mode, ApplicationRole role, boolean linux, String delegatedCgroup) {
+        boolean landlock = switch (mode) {
+            case "off" -> false;
+            case "landlock" -> true;
+            default -> throw new IllegalStateException("Unknown hgsdlc.worker.agent-sandbox");
+        };
+        if (landlock && (role != ApplicationRole.WORKER || !linux || !delegatedCgroup.isBlank())) {
+            throw new IllegalStateException("Landlock requires a Linux worker with the native supervisor");
+        }
+        return landlock;
+    }
+
     private ManagedProcessController.PlatformProcessGroups openPlatform(ApplicationRole role, String delegatedCgroup,
             String supervisorPath, String controlRoot, Path workspace, WorkerWorkspaceLease lease, LaunchTicketStore tickets,
-            ObjectMapper mapper, WorkerRecycle recycle) throws IOException, InterruptedException {
+            ObjectMapper mapper, WorkerRecycle recycle, boolean landlock, WorkerGitSsh gitSsh) throws IOException, InterruptedException {
         if (role == ApplicationRole.STANDALONE && Platform.isMac()) {
             return new MacOsProcessGroups(tickets);
         }
@@ -164,7 +201,7 @@ public class WorkerProcessConfiguration {
         if (directory.toRealPath().startsWith(workspace)) {
             throw new IllegalStateException("Supervisor control sockets require a directory outside the worker workspace");
         }
-        return LinuxSubreaperProcessLauncher.open(executable, directory, tickets, mapper, recycle::quarantine);
+        return LinuxSubreaperProcessLauncher.open(executable, directory, tickets, mapper, recycle::quarantine, landlock, gitSsh);
     }
 
     record WorkerProcessResources(Path root, WorkerWorkspaceLease lease, WorkerRunProcesses processes) {}

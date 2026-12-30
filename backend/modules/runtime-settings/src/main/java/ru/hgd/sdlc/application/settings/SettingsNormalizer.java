@@ -368,11 +368,4 @@ public class SettingsNormalizer implements PromptLanguagePolicy {
         }
         return command.trim();
     }
-
-    public String normalizeAgentSettingsJson(String settingsJson) {
-        if (settingsJson == null || settingsJson.isBlank()) {
-            return "";
-        }
-        return settingsJson;
-    }
 }

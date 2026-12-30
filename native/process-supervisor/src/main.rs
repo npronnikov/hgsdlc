@@ -1,6 +1,8 @@
 #[cfg(target_os = "linux")]
 mod fd;
 #[cfg(target_os = "linux")]
+mod landlock;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 mod protocol;
@@ -19,8 +21,10 @@ fn main() -> ExitCode {
   }
   #[cfg(target_os = "linux")]
   {
-    if args.len() == 1 && args[0] == "self-check" {
-      return match self_check::run() {
+    if (args.len() == 1 || args.len() == 2 && (args[1] == "off" || args[1] == "landlock"))
+      && args[0] == "self-check"
+    {
+      return match self_check::run(args.len() == 2 && args[1] == "landlock") {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
           eprintln!("process supervisor self-check failed: {error}");
@@ -41,7 +45,7 @@ fn main() -> ExitCode {
       }
     }
     eprintln!(
-            "Usage: hgsdlc-process-supervisor --version | self-check | run --ticket <uuid> --control <unix-socket-path> -- <program> [args...]"
+            "Usage: hgsdlc-process-supervisor --version | self-check [off|landlock] | run --ticket <uuid> --control <unix-socket-path> -- <program> [args...]"
         );
   }
   #[cfg(not(target_os = "linux"))]

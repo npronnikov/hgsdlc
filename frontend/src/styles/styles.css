@@ -2861,6 +2861,36 @@ body {
   padding-left: 8px;
 }
 
+.node-detail-log-notice {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--warning) 32%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.node-detail-log-notice .anticon {
+  color: var(--warning);
+}
+
+.node-detail-log-notice button {
+  flex: none;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
 .node-detail-log-editor {
   position: relative;
   flex: 1;
