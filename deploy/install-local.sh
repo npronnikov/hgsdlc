@@ -3,9 +3,11 @@ set -euo pipefail
 
 usage() {
   cat <<EOF
-Usage: $0 {kubernetes|compose} STATE_DIRECTORY [--skip-build] [--with-test-tools]
+Usage: $0 {kubernetes|compose} STATE_DIRECTORY [--skip-build] [--with-test-tools] [--with-agents]
 
 Install the local split stack on Docker Desktop and create two test users.
+For a destructive rebuild of the dedicated local kind cluster use deploy/reset-local-kind.sh --reset.
+Use --with-agents in Kubernetes to include Codex and Claude ACP in the worker.
 Use a new private state directory for each empty database. Keep it with the
 database for retries and to retrieve test_admin and test_configurator passwords.
 Set HGSDLC_AGENT_PROFILE_FILE to profile.yaml in a dedicated directory (flat files).
@@ -30,16 +32,18 @@ mode=$1
 state_path=$2
 shift 2
 skip_build=false
+with_agents=false
 with_test_tools=false
 for option in "$@"; do
   case "$option" in
     --skip-build) skip_build=true ;;
+    --with-agents) with_agents=true ;;
     --with-test-tools) with_test_tools=true ;;
     *) usage >&2; exit 2 ;;
   esac
 done
-if [[ "$with_test_tools" == true && "$mode" != kubernetes ]]; then
-  echo '--with-test-tools is available only in Kubernetes mode' >&2
+if [[ "$mode" != kubernetes && ( "$with_test_tools" == true || "$with_agents" == true ) ]]; then
+  echo '--with-test-tools and --with-agents require Kubernetes mode' >&2
   exit 2
 fi
 
@@ -55,6 +59,10 @@ chmod 700 "$state_dir"
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 revision=$(git rev-parse HEAD)
+worker_image=hgsdlc-worker-v2/worker-runtime
+if [[ "$with_agents" == true ]]; then
+  worker_image=hgsdlc-worker-v2/worker-agents
+fi
 context=${KUBE_CONTEXT:-docker-desktop}
 node=${KUBE_NODE:-desktop-control-plane}
 [[ "$node" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || exit 2
@@ -191,7 +199,7 @@ EOF
 apply_kubernetes() {
   kube kustomize "$1" | render_local |
     sed -e "s|image: hgsdlc/control-plane:dev|image: hgsdlc/control-plane:$revision|" \
-      -e "s|image: hgsdlc-worker-v2/worker-runtime:dev|image: hgsdlc-worker-v2/worker-runtime:$revision|" \
+      -e "s|image: hgsdlc-worker-v2/worker-runtime:dev|image: $worker_image:$revision|" \
       -e "s|image: hgsdlc-worker-v2/frontend:dev|image: hgsdlc-worker-v2/frontend-kubernetes:$revision|" |
     kube apply -f -
 }
@@ -228,7 +236,7 @@ install_kubernetes() {
     return 1
   fi
   platform=linux/$(kube get node "$node" -o jsonpath='{.status.nodeInfo.architecture}')
-  for image in hgsdlc/control-plane hgsdlc-worker-v2/worker-runtime hgsdlc-worker-v2/frontend-kubernetes; do
+  for image in hgsdlc/control-plane "$worker_image" hgsdlc-worker-v2/frontend-kubernetes; do
     # Docker Desktop and single-node kind both expose containerd in the node container.
     # Streaming the target architecture also works with containerd v4 configuration.
     dock image save --platform "$platform" "$image:$revision" |
@@ -266,7 +274,7 @@ install_kubernetes() {
   fi
   app_kube rollout status statefulset/hgsdlc-worker --timeout=240s
   if [[ "$with_test_tools" == true ]]; then
-    bash deploy/k8s-tools/start.sh "$context" hgsdlc "hgsdlc-worker-v2/worker-runtime:$revision"
+    bash deploy/k8s-tools/start.sh "$context" hgsdlc "$worker_image:$revision"
   fi
 }
 
@@ -315,6 +323,10 @@ if [[ "$skip_build" == false ]]; then
       -t "hgsdlc-worker-v2/frontend-kubernetes:$revision" .
   fi
   compose build "${services[@]}"
+  if [[ "$with_agents" == true ]]; then
+    dock build --build-arg "WORKER_BASE=hgsdlc-worker-v2/worker-runtime:$revision" \
+      -t "$worker_image:$revision" - < deploy/worker-agents.Dockerfile
+  fi
   echo "Image build completed in $((SECONDS - build_start)) s"
 fi
 deploy_start=$SECONDS

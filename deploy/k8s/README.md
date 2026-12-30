@@ -28,6 +28,41 @@ docker build --target kubernetes -f deploy/frontend.Dockerfile -t hgsdlc-worker-
 
 Образ Control Plane содержит `hgsdlc-control-plane.jar`. Образ worker содержит `hgsdlc-worker.jar`, Qwen Code 0.33.1, нативный supervisor и инструменты сборки JDK 21, Maven 3.9.11, Gradle 8.8, Node.js, npm и npx. Для выбора другого агента подготовьте свой образ worker из той же ревизии. [Установка и авторизация агентов](../../docs/user-guide/getting-started/coding-agents.md)
 
+## Чистый локальный kind на macOS
+
+Для одноразового стенда `hgsdlc-local` на Docker Desktop из корня репозитория выполните:
+
+```bash
+export HGSDLC_AGENT_PROFILE_FILE=/path/to/private-agents/profile.yaml
+bash deploy/reset-local-kind.sh --reset
+```
+
+**При повторном запуске команда удаляет кластер целиком**, включая PostgreSQL, рабочие каталоги Run,
+кэш зависимостей, Secret и каталог `~/local/hgsdlc-kubernetes` со старыми паролями.
+Скрипт проверяет метку `.local-kind` и имя единственного узла. Для обычного обновления
+используйте `deploy/install-local.sh` с существующим каталогом состояния.
+
+Для проверки профиля установите Ruby с YAML и OpenSSL. Нужны Docker Desktop (контекст `desktop-linux`), kind в PATH или в `bin/kind` стенда,
+kubectl, jq, Git, openssl и uuidgen. Скрипт создаёт кластер, собирает образы с Codex ACP,
+запускает тестовые сервисы и открывает frontend на [127.0.0.1:18082](http://127.0.0.1:18082).
+Логин — `test_admin`, пароль хранится в `~/local/hgsdlc-kubernetes/test_admin.password`.
+Для Codex укажите в мастере команду `codex-acp`. Перед запуском задайте
+`HGSDLC_AGENT_PROFILE_FILE` с путём к [профилю](../k8s-agents/README.md).
+Храните исходные файлы профиля вне удаляемого каталога. Скрипт проверяет их до удаления кластера.
+
+В `kind.yaml` нет `extraMounts` для данных. Provisioner kind создаёт каталоги
+`postgres-data`, `workspace` и `split-dependencies` под `/var/local-path-provisioner`
+в Linux-томе Docker. Скрипт проверяет ext4 до установки и повторно для каждого PV.
+Политика `Retain` сохраняет данные при удалении PVC, пока существует узел kind.
+Причина выбора Linux-тома и проверка Git на PVC описаны в разделе [Файловая изоляция worker](#файловая-изоляция-worker).
+
+```bash
+export KUBECONFIG="$HOME/local/hgsdlc-kubernetes/kubeconfig"
+kubectl -n hgsdlc get pvc
+kubectl get pv -o custom-columns=PVC:.spec.claimRef.name,PATH:.spec.hostPath.path
+kubectl -n hgsdlc exec hgsdlc-worker-0 -c worker -- grep ' /tmp/workspace ' /proc/self/mountinfo
+```
+
 ## PostgreSQL, workspace и Secret
 
 Для свежего стенда подготовьте файлы имени пользователя и пароля PostgreSQL вне репозитория, без завершающего перевода строки. Создайте Secret перед запуском PostgreSQL.
