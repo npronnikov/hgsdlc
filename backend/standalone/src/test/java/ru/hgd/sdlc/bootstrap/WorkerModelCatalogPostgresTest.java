@@ -222,6 +222,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         assertThat(store.finish(claim, Outcome.PUBLISH, models, heartbeat)).isTrue();
         var next = store.readOrRequest(selected).snapshot().orElseThrow();
         assertThat(next.catalogRevision()).isEqualTo(first.catalogRevision() + 1);
+        assertThat(store.publishedRevision(selected.codingAgent())).isEqualTo(next.catalogRevision());
         assertThat(next.models()).containsExactlyElementsOf(models);
         assertThat(selection("default").settingsRevision()).isEqualTo(selected.settingsRevision());
         assertThat(store.readOrRequest(selected).checkId()).isEmpty();

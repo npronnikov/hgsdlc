@@ -18,6 +18,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -45,6 +46,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
 
 @Component
 public class AcpProcessLauncher {
@@ -57,7 +59,9 @@ public class AcpProcessLauncher {
     private final AgentProfile profile;
     private final GatewayModelClient gateway;
     // Each launcher owns one immutable operator profile, including the endpoint for each agent.
-    private final Map<String, AgentModelCatalog> catalogs = new ConcurrentHashMap<>();
+    private record CachedCatalog(long revision, AgentModelCatalog models) {}
+    private final ToLongFunction<String> publishedRevision;
+    private final Map<String, CachedCatalog> catalogs = new ConcurrentHashMap<>();
     private final AcpProcessSettings settings;
     private final ObjectMapper objectMapper;
     private final WorkerRunProcesses workerProcesses;
@@ -65,8 +69,9 @@ public class AcpProcessLauncher {
 
     @Autowired
     public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
-            ObjectProvider<WorkerRunProcesses> workerProcesses, AgentProfile profile, GatewayModelClient gateway) {
-        this(settings, objectMapper, workerProcesses.getIfAvailable(), profile, gateway);
+            ObjectProvider<WorkerRunProcesses> workerProcesses, AgentProfile profile, GatewayModelClient gateway,
+            WorkerModelCatalogStore store) {
+        this(settings, objectMapper, workerProcesses.getIfAvailable(), profile, gateway, store::publishedRevision);
     }
 
     public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper) {
@@ -84,6 +89,13 @@ public class AcpProcessLauncher {
 
     public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
             WorkerRunProcesses workerProcesses, AgentProfile profile, GatewayModelClient gateway) {
+        this(settings, objectMapper, workerProcesses, profile, gateway, agent -> 0L);
+    }
+
+    AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
+            WorkerRunProcesses workerProcesses, AgentProfile profile, GatewayModelClient gateway,
+            ToLongFunction<String> publishedRevision) {
+        this.publishedRevision = publishedRevision;
         this.gateway = gateway;
         this.profile = profile;
         this.settings = settings;
@@ -102,12 +114,17 @@ public class AcpProcessLauncher {
     }
 
     void publish(String agent, AgentModelCatalog catalog) {
-        catalogs.put(agent, catalog);
+        catalogs.put(agent, new CachedCatalog(publishedRevision.applyAsLong(agent), catalog));
     }
 
     AgentModelCatalog catalog(String agent) {
         if (!profile.usesProfile()) return null;
-        return catalogs.computeIfAbsent(agent, this::discover);
+        // The shared snapshot contains ACP IDs. Rebuild CLI settings from this worker’s own gateway IDs.
+        long revision = publishedRevision.applyAsLong(agent);
+        return catalogs.compute(agent, (key, cached) -> {
+            if (cached != null && revision <= cached.revision()) return cached;
+            return new CachedCatalog(revision, discover(key));
+        }).models();
     }
 
     boolean bindsModel(String agent) {

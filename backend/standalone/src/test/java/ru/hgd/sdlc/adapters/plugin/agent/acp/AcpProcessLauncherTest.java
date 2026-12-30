@@ -700,9 +700,7 @@ class AcpProcessLauncherTest {
             var recordHome = "printf '%s' \"$HOME\" > observed-home; ";
             var command = "exec \"" + cli + "\" --acp";
             var launcher = new AcpProcessLauncher(settings, new ObjectMapper(),
-                    new org.springframework.beans.factory.support.StaticListableBeanFactory(
-                            groups == null ? Map.of() : Map.of("groups", groups))
-                            .getBeanProvider(WorkerRunProcesses.class), profile, new GatewayModelClient());
+                    groups, profile, new GatewayModelClient());
             Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(recordHome + command);
             var manager = Mockito.mock(AcpProcessManager.class);
             Mockito.when(manager.acquireTransientSlot()).thenReturn(UUID.randomUUID());
@@ -1053,8 +1051,7 @@ class AcpProcessLauncherTest {
             var settings = Mockito.mock(AcpProcessSettings.class);
             Mockito.when(settings.getRuntimeAgentLaunchCommand(agent)).thenReturn("./fixture-cli");
             var launcher = new AcpProcessLauncher(settings, mapper,
-                    new org.springframework.beans.factory.support.StaticListableBeanFactory(Map.of("groups", groups))
-                            .getBeanProvider(WorkerRunProcesses.class), profile, FixtureGateway.client());
+                    groups, profile, FixtureGateway.client());
             var storage = Path.of(RunWorkspacePaths.AGENT_STORAGE.get(agent));
             var history = switch (agent) {
                 case "codex" -> storage.resolve("sessions");

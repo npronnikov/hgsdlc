@@ -125,6 +125,11 @@ public final class AgentLaunchProfile implements AutoCloseable {
                 env.put("ANTHROPIC_BASE_URL", connection.baseUrl());
                 String selected = requestedModel == null ? null : catalog.providerId(agent, requestedModel);
                 env.put("ANTHROPIC_MODEL", selected == null ? catalog.initialModel() : selected);
+                var settings = diagnostic ? profile.settings(agent) : null;
+                if (settings == null) settings = mapper.createObjectNode();
+                var available = settings.putArray("availableModels");
+                catalog.ids().forEach(available::add);
+                Files.writeString(home.resolve("settings.json"), settings.toString());
             }
             case "qwen", "gigacode" -> {
                 env.put("gigacode".equals(agent) ? "GIGACODE_HOME" : "QWEN_HOME", home.toString());
@@ -137,7 +142,7 @@ public final class AgentLaunchProfile implements AutoCloseable {
             default -> throw invalid();
         }
         if (diagnostic) {
-            diagnosticSettings(env);
+            if (!"claude".equals(agent)) diagnosticSettings(env);
         } else if ("codex".equals(agent)) {
             linkHistory(root.resolve(".codex-home"), "sessions");
             linkHistory(root.resolve(".codex-home"), "archived_sessions");

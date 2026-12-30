@@ -28,6 +28,8 @@ class AgentModelCatalogTest {
         assertThat(catalog.providerId("qwen", "first(openai)")).isNull();
         assertThat(catalog.providerId("claude", "first(anthropic)")).isNull();
         assertThat(catalog.providerId("claude", "first")).isEqualTo("first");
+        assertThat(catalog.providerId("codex", "first")).isEqualTo("first");
+        assertThat(catalog.providerId("codex", "builtin")).isNull();
         assertThat(catalog.providerId("codex", "first[none]")).isEqualTo("first");
         assertThat(catalog.providerId("codex", "first[]")).isNull();
         assertThat(catalog.providerId("codex", "first[invalid]")).isNull();

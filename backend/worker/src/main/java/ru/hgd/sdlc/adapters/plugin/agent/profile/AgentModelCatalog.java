@@ -37,7 +37,7 @@ public record AgentModelCatalog(List<String> ids, String initialModel) {
     public String providerId(String agent, String acpId) {
         if (acpId == null) return null;
         String id = acpId;
-        if ("codex".equals(agent)) {
+        if ("codex".equals(agent) && !ids.contains(acpId)) {
             var match = CODEX_ID.matcher(acpId);
             if (!match.matches()) return null;
             id = match.group(1);

@@ -70,6 +70,7 @@ class ClaudeRunProfileTest {
         var yaml = Files.writeString(home.resolve("agents.yaml"), """
                 claude:
                   connection: {baseUrl: https://gateway.invalid/anthropic, apiKeyFile: chosen, defaultModel: first}
+                  settings: {includeGitInstructions: true}
                 """);
         var selected = AgentProfileLoader.load(yaml.toString(), "profile", false);
         var config = new ClaudeRunProfile(json, run, selected);
@@ -96,6 +97,10 @@ class ClaudeRunProfileTest {
                 assertEquals("fixture-chosen", env.get("ANTHROPIC_API_KEY"));
                 assertEquals("https://gateway.invalid/anthropic", env.get("ANTHROPIC_BASE_URL"));
                 assertEquals(diagnostic ? "first" : "chosen", env.get("ANTHROPIC_MODEL"));
+                var settings = json.readTree(launch.home().resolve("settings.json").toFile());
+                assertEquals(json.valueToTree(models.ids()), settings.get("availableModels"));
+                assertEquals(diagnostic, settings.path("includeGitInstructions").asBoolean());
+                assertFalse(settings.toString().contains("fixture-chosen"));
                 assertFalse(builder.command().toString().contains("fixture-chosen"));
                 assertTrue(env.getOrDefault("ANTHROPIC_AUTH_TOKEN", "").isBlank());
                 assertTrue(env.getOrDefault("CLAUDE_CODE_OAUTH_TOKEN", "").isBlank());

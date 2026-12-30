@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentModelCatalog;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.GatewayModelClient;
 import ru.hgd.sdlc.support.TestModelGateway;
 import ru.hgd.sdlc.adapters.plugin.shared.ExitEvidence;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
@@ -78,13 +79,25 @@ class AcpAgentModelProbeTest {
                     """ + peer);
             Assertions.assertTrue(cli.toFile().setExecutable(true));
             Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(cli.toString());
-            var launcher = new AcpProcessLauncher(settings, new ObjectMapper(), profile);
+            var revision = new java.util.concurrent.atomic.AtomicLong(1);
+            var client = Mockito.spy(new GatewayModelClient());
+            var launcher = new AcpProcessLauncher(settings, new ObjectMapper(), null, profile, client,
+                    agent -> revision.get());
             var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(10), null);
             Assertions.assertEquals(List.of("test-2(anthropic)"),
                     probe.probeModels("qwen").stream().map(AcpModelInfo::modelId).toList());
             Files.writeString(script, response.replace("test-2(anthropic)", "builtin"));
             Assertions.assertThrows(AcpModelProbeException.class, () -> probe.probeModels("qwen"));
             Assertions.assertEquals(ids, launcher.catalog("qwen").ids());
+            Mockito.verify(client, Mockito.times(2)).load(Mockito.eq("qwen"), Mockito.any());
+
+            // A different worker published a replacement while this worker was idle.
+            var replacement = new AgentModelCatalog(List.of("test-2", "new-model"), "test-2");
+            Mockito.doReturn(replacement).when(client).load(Mockito.eq("qwen"), Mockito.any());
+            revision.incrementAndGet();
+            Assertions.assertEquals(replacement, launcher.catalog("qwen"));
+            Assertions.assertEquals(replacement, launcher.catalog("qwen"));
+            Mockito.verify(client, Mockito.times(3)).load(Mockito.eq("qwen"), Mockito.any());
         }
     }
 
@@ -110,11 +123,15 @@ class AcpAgentModelProbeTest {
         Mockito.when(settings.getRuntimeAgentLaunchCommand("codex")).thenReturn(peer);
         Assertions.assertThrows(AcpModelProbeException.class, () -> probe.probeModels("codex"));
         var script = fixture.resolve("agent.sh");
+        var original = Files.readString(script);
+        Files.writeString(script, original.replace("fixture-model", "external-b"));
+        Assertions.assertEquals(List.of("external-b"),
+                probe.probeModels("codex").stream().map(AcpModelInfo::modelId).toList());
         var levels = List.of("none", "minimal", "low", "medium", "high", "xhigh");
         var variants = ids.stream().flatMap(id -> levels.stream().map(level -> id + "[" + level + "]")).toList();
         var choices = variants.stream().map(id -> Map.of("modelId", id, "name", id)).toList();
         var models = new ObjectMapper().writeValueAsString(choices);
-        Files.writeString(script, Files.readString(script)
+        Files.writeString(script, original
                 .replace("\"availableModels\":[", "\"availableModels\":[" + models.substring(1, models.length() - 1) + ","));
         var discovered = probe.probeModels("codex").stream().map(AcpModelInfo::modelId).toList();
         Assertions.assertEquals(variants, discovered);
@@ -122,7 +139,7 @@ class AcpAgentModelProbeTest {
                 .distinct().toList());
         Mockito.when(client.load(Mockito.eq("codex"), Mockito.any())).thenThrow(new IllegalStateException("denied"));
         Assertions.assertThrows(AcpModelProbeException.class, () -> probe.probeModels("codex"));
-        Mockito.verify(manager, Mockito.times(3)).releaseTransientSlot(Mockito.any());
+        Mockito.verify(manager, Mockito.times(4)).releaseTransientSlot(Mockito.any());
     }
 
     @ParameterizedTest
