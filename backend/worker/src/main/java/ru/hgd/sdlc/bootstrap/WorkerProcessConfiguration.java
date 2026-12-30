@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfile;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.GatewayModelClient;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.LinuxCgroupProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
@@ -48,6 +49,11 @@ public class WorkerProcessConfiguration {
                 role == ApplicationRole.WORKER ? "profile" : "local");
         String file = environment.getProperty("HGSDLC_AGENT_PROFILE_FILE");
         return AgentProfileLoader.load(file, mode, role == ApplicationRole.WORKER);
+    }
+
+    @Bean
+    GatewayModelClient gatewayModelClient() {
+        return new GatewayModelClient();
     }
 
     @Bean
