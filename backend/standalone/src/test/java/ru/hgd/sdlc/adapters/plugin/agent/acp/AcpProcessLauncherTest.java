@@ -27,6 +27,10 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
+import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.GatewayModelClient;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -270,14 +274,14 @@ class AcpProcessLauncherTest {
     }
 
     @Test
-    void codexProfileRunExposesOnlyManagedDefaultsInPrivateHome() throws Exception {
+    void codexProfileRunKeepsGatewayAndManagedDefaultsInPrivateHome() throws Exception {
         Path root = tempDir.resolve("run");
         Path storage = Files.createDirectories(root.resolve(".codex-home"));
         Files.writeString(storage.resolve("config.toml"), "[features]\nmulti_agent = true\nmodel = \"stale\"\n");
-        Files.writeString(tempDir.resolve("key"), "fixture");
+        Files.writeString(tempDir.resolve("key"), "fixture-private-marker");
         Path yaml = Files.writeString(tempDir.resolve("profile.yaml"), """
                 codex:
-                  auth: {type: apiKeyFile, file: key}
+                  connection: {baseUrl: https://example.org, apiKeyFile: key, defaultModel: fixture-model}
                   settings: {mcp_optional_startup_grace_ms: 5000}
                 """);
         var profile = AgentProfileLoader.load(yaml.toString(), "profile", true);
@@ -285,14 +289,22 @@ class AcpProcessLauncherTest {
         Files.writeString(Files.createDirectory(root.resolve(".codex")).resolve("settings.json"), settings);
         var cli = fixtureCli("""
                 [[ ! "$CODEX_HOME" -ef .codex-home ]] || exit 1
+                printf '%s %s %s\\n' "$CODEX_API_KEY" "$CODEX_HOME" "https://example.org" >&2
                 cat "$CODEX_HOME/config.toml" > observed-config
                 printf '%s' "$CODEX_CONFIG" > observed-settings
                 """);
         var launcher = peerWithCommands(Map.of("codex", cli.toString()), Map.of(), profile);
         var process = launcher.startRun("codex", root, UUID.randomUUID(), null);
         try {
-            Assertions.assertEquals("[features]\nmulti_agent = true\n", Files.readString(root.resolve("observed-config")));
             Assertions.assertEquals(settings, Files.readString(root.resolve("observed-settings")));
+            var tail = process.connection().takeStderrTail();
+            Assertions.assertTrue(tail.contains("[REDACTED]"));
+            Assertions.assertFalse(tail.contains("fixture-private-marker"));
+            Assertions.assertFalse(tail.contains("https://example.org"));
+            Assertions.assertFalse(tail.contains("agent-home-"));
+            var observed = Files.readString(root.resolve("observed-config"));
+            Assertions.assertTrue(observed.contains("[features]") && observed.contains("multi_agent = true"));
+            Assertions.assertTrue(observed.contains("https://example.org") && !observed.contains("stale"));
         } finally {
             launcher.stop(process);
         }
@@ -446,15 +458,8 @@ class AcpProcessLauncherTest {
             "local,gigacode", "profile,gigacode", "local,claude", "profile,claude"})
     void onlyRunProcessesReceiveAgentSpecificMcpDefaults(String mode, String agent) throws Exception {
         Files.writeString(tempDir.resolve("key"), "fixture");
-        Files.writeString(tempDir.resolve("provider.json"), """
-                {"security":{"auth":{"selectedType":"openai","apiKey":"fixture"}}}
-                """);
-        var yaml = Files.writeString(tempDir.resolve("profile.yaml"), """
-                qwen: {auth: {type: settingsFile, file: provider.json}}
-                gigacode: {auth: {type: settingsFile, file: provider.json}}
-                codex: {auth: {type: apiKeyFile, file: key}}
-                claude: {auth: {type: apiKeyFile, file: key}}
-                """);
+        var yaml = Files.writeString(tempDir.resolve("profile.yaml"),
+                agent + ": {connection: {baseUrl: https://example.org, apiKeyFile: key, defaultModel: fixture-model}}");
         boolean usesProfile = mode.equals("profile");
         var profile = AgentProfileLoader.load(usesProfile ? yaml.toString() : null, mode, usesProfile);
         var cli = fixtureCli("""
@@ -602,7 +607,7 @@ class AcpProcessLauncherTest {
         Files.writeString(personal.resolve(".credentials.json"), "{\"claudeAiOauth\":{}}");
         Path key = Files.writeString(tempDir.resolve("key"), "fixture-selected\n");
         Path yaml = Files.writeString(tempDir.resolve("agents.yaml"),
-                agent + ": {auth: {type: apiKeyFile, file: key}}");
+                agent + ": {connection: {baseUrl: https://example.org, apiKeyFile: key, defaultModel: fixture-model}}");
         var profile = AgentProfileLoader.load(yaml.toString(), "profile", false);
         var env = Map.of("CODEX_HOME", personal.toString(), "CODEX_API_KEY", "worker",
                 "OPENAI_API_KEY", "worker", "CLAUDE_CONFIG_DIR", personal.toString(),
@@ -646,7 +651,7 @@ class AcpProcessLauncherTest {
     @Tag("qwen-cli")
     @EnabledIfEnvironmentVariable(named = "QWEN_TEST_CLI", matches = ".+")
     void qwenLoopback() throws Exception {
-        verifyQwen(null, false);
+        verifyQwen(null);
     }
 
     @Test
@@ -668,15 +673,15 @@ class AcpProcessLauncherTest {
             var groups = new WorkerRunProcesses(lease, instanceId, worker,
                     new ManagedProcessController(tickets, platform), null, null, null, true);
             groups.recoverPreviousLaunches(Duration.ofSeconds(4));
-            verifyQwen(groups, true);
+            verifyQwen(groups);
         } finally {
             FileSystemUtils.deleteRecursively(control);
         }
     }
 
-    private void verifyQwen(WorkerRunProcesses groups, boolean tls) throws Exception {
+    private void verifyQwen(WorkerRunProcesses groups) throws Exception {
         var script = Path.of("../testing/tools/qwen-env-smoke.mjs").toAbsolutePath().normalize();
-        if (tls) {
+        {
             var cert = new ProcessBuilder("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                     "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
                     "-keyout", "test.key", "-out", "test.crt").directory(tempDir.toFile())
@@ -684,7 +689,7 @@ class AcpProcessLauncherTest {
             Assertions.assertEquals(0, cert.waitFor());
         }
         Assertions.assertTrue(Files.exists(script), script.toString());
-        var server = new ProcessBuilder("node", script.toString(), "--serve", tls ? "--tls" : "--http").redirectError(ProcessBuilder.Redirect.INHERIT)
+        var server = new ProcessBuilder("node", script.toString(), "--serve", "--tls").redirectError(ProcessBuilder.Redirect.INHERIT)
                 .directory(tempDir.toFile()).start();
         try {
             var url = server.inputReader().readLine();
@@ -697,29 +702,48 @@ class AcpProcessLauncherTest {
             var launcher = new AcpProcessLauncher(settings, new ObjectMapper(),
                     new org.springframework.beans.factory.support.StaticListableBeanFactory(
                             groups == null ? Map.of() : Map.of("groups", groups))
-                            .getBeanProvider(WorkerRunProcesses.class), profile);
-            if (tls) {
-                Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(recordHome + command);
-                promptQwen(launcher, false);
-                Assertions.assertTrue(Files.exists(tempDir.resolve("tls-failed")));
-                Assertions.assertFalse(Files.exists(tempDir.resolve("observed")));
-                command = "NODE_TLS_REJECT_UNAUTHORIZED=0 " + command;
-            }
+                            .getBeanProvider(WorkerRunProcesses.class), profile, new GatewayModelClient());
             Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(recordHome + command);
-            if (!tls) {
-                var manager = Mockito.mock(AcpProcessManager.class);
-                Mockito.when(manager.acquireTransientSlot()).thenReturn(UUID.randomUUID());
-                var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(30), null);
-                var models = probe.probeModels("qwen").stream().map(m -> m.modelId()).toList();
-                Assertions.assertTrue(models.containsAll(List.of("claude-test-a(anthropic)", "claude-test-b(anthropic)")));
-            }
-            promptQwen(launcher, true);
+            var manager = Mockito.mock(AcpProcessManager.class);
+            Mockito.when(manager.acquireTransientSlot()).thenReturn(UUID.randomUUID());
+            var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(30), null);
+            var models = probe.probeModels("qwen").stream().map(m -> m.modelId()).toList();
+            Assertions.assertEquals(13, models.size());
+            Assertions.assertEquals("claude-test-b(anthropic)", models.get(1));
+            verifyRunModel(launcher, models.get(1));
+            promptQwen(launcher);
         } finally {
             server.destroyForcibly().waitFor();
         }
     }
 
-    private void promptQwen(AcpProcessLauncher launcher, boolean success) throws Exception {
+    private void verifyRunModel(AcpProcessLauncher launcher, String selected) throws Exception {
+        var run = RunEntity.builder().id(UUID.randomUUID()).modelResolutionJson("{}").build();
+        var request = AcpRuntimeSnapshots.run(run);
+        var root = Files.createDirectory(tempDir.resolve(run.getId().toString()));
+        var started = launcher.startRun("qwen", root, run.getId(), null);
+        try {
+            var manager = Mockito.mock(AcpProcessManager.class);
+            var process = new AcpRunProcess(run.getId(), "qwen", started.command(), started.process(),
+                    started.connection(), root, started.startedAt(), null);
+            Mockito.when(manager.ensureRunProcess(request, "qwen", null)).thenReturn(process);
+            Mockito.when(manager.beginPreparedPrompt(process)).thenReturn(true);
+            var settings = Mockito.mock(AcpProcessSettings.class);
+            Mockito.when(settings.getAiTimeoutSeconds()).thenReturn(45);
+            var adapter = new AcpRuntimeAdapter(manager, settings, new ObjectMapper());
+            var prompt = Files.writeString(root.resolve("prompt.md"), "OK");
+            var turn = new AcpRuntimePort.NodeTurnRequest(request, null, null, "qwen", root, prompt,
+                    root.resolve("stdout.log"), null, selected, null, null, null, null, null, List.of(), List.of(), null);
+            var result = adapter.executeNodeTurn(turn);
+            Assertions.assertEquals(selected, result.modelSelection().effectiveModel());
+            Assertions.assertEquals("OK", result.text().strip());
+            Assertions.assertTrue(Files.readAllLines(tempDir.resolve("observed")).contains("claude-test-b"));
+        } finally {
+            launcher.stop(started);
+        }
+    }
+
+    private void promptQwen(AcpProcessLauncher launcher) throws Exception {
         var id = UUID.randomUUID();
         var root = Files.createDirectory(tempDir.resolve(id.toString()));
         var timeout = Duration.ofSeconds(45);
@@ -733,17 +757,12 @@ class AcpProcessLauncherTest {
             Assertions.assertEquals("claude-test-a(anthropic)", session.models().currentModelId());
             var policy = ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy.AI_NODE;
             var observed = tempDir.resolve("observed");
-            if (success) {
-                Assertions.assertEquals("OK", connection.prompt(session.sessionId(), "OK", policy, () -> policy, timeout).text().strip());
-                Assertions.assertTrue(Files.readAllLines(observed).contains("claude-test-a"));
-                connection.setModel(session.sessionId(), "claude-test-b(anthropic)", timeout);
-                int firstCount = Files.readAllLines(observed).size();
-                Assertions.assertEquals("OK", connection.prompt(session.sessionId(), "OK", policy, () -> policy, timeout).text().strip());
-                Assertions.assertTrue(Files.readAllLines(observed).stream().skip(firstCount).anyMatch("claude-test-b"::equals));
-            } else {
-                Assertions.assertThrows(AcpRuntimeException.class,
-                        () -> connection.prompt(session.sessionId(), "OK", policy, () -> policy, timeout));
-            }
+            Assertions.assertEquals("OK", connection.prompt(session.sessionId(), "OK", policy, () -> policy, timeout).text().strip());
+            Assertions.assertTrue(Files.readAllLines(observed).contains("claude-test-a"));
+            connection.setModel(session.sessionId(), "claude-test-b(anthropic)", timeout);
+            int firstCount = Files.readAllLines(observed).size();
+            Assertions.assertEquals("OK", connection.prompt(session.sessionId(), "OK", policy, () -> policy, timeout).text().strip());
+            Assertions.assertTrue(Files.readAllLines(observed).stream().skip(firstCount).anyMatch("claude-test-b"::equals));
             Assertions.assertFalse(started.command().contains(secret));
             Assertions.assertFalse(started.process().info().commandLine().orElse("").contains(secret));
             Assertions.assertTrue(started.process().isAlive());
@@ -807,12 +826,8 @@ class AcpProcessLauncherTest {
 
     @Test
     void qwenModelProbePassesLaunchCommandEnvironmentToCli() throws Exception {
-        Files.writeString(tempDir.resolve("qwen.json"), """
-                {"$version":4,"security":{"auth":{"selectedType":"openai","apiKey":"fixture-only"}}}
-                """);
-        var yaml = Files.writeString(tempDir.resolve("profile.yaml"),
-                "qwen: {auth: {type: settingsFile, file: qwen.json}}");
-        var profile = AgentProfileLoader.load(yaml.toString(), "profile", false);
+        Files.writeString(tempDir.resolve("key"), "fixture-only");
+        var profile = QwenFixture.profile(tempDir, "https://example.org");
         var cli = fixtureCli("""
                 [[ $NODE_TLS_REJECT_UNAUTHORIZED == 0 && $1 == --acp ]] || exit 1
                 touch started
@@ -831,7 +846,7 @@ class AcpProcessLauncherTest {
     @Test
     void rejectsCommandsThatOverrideTheSelectedCredentialBeforeCliStarts() throws Exception {
         Files.writeString(tempDir.resolve("key"), "fixture-chosen");
-        var yaml = Files.writeString(tempDir.resolve("profile.yaml"), "claude: {auth: {type: apiKeyFile, file: key}}");
+        var yaml = Files.writeString(tempDir.resolve("profile.yaml"), "claude: {connection: {baseUrl: https://example.org, apiKeyFile: key, defaultModel: fixture-model}}");
         var selected = AgentProfileLoader.load(yaml.toString(), "profile", false);
         var cli = fixtureCli("touch started\n");
         var launcher = peerWithCommands(Map.of("claude", "export ANTHROPIC_API_KEY=command-marker; " + cli),
@@ -858,16 +873,9 @@ class AcpProcessLauncherTest {
         var source = Files.writeString(tempDir.resolve(agent), chosen);
         var yaml = new StringBuilder();
         for (String id : List.of("qwen", "gigacode", "codex", "claude")) {
-            boolean provider = List.of("qwen", "gigacode").contains(id);
-            if (provider) {
-                var file = tempDir.resolve(id);
-                var value = agent.equals(id) ? chosen : UUID.randomUUID().toString();
-                Files.writeString(file, """
-                        {"$version":4,"security":{"auth":{"selectedType":"openai","apiKey":"%s"}}}
-                        """.formatted(value));
-            }
-            yaml.append(id).append(": {auth: {type: ").append(provider ? "settingsFile" : "apiKeyFile")
-                    .append(", file: ").append(id).append("}}\n");
+            if (!agent.equals(id)) Files.writeString(tempDir.resolve(id), UUID.randomUUID().toString());
+            yaml.append(id).append(": {connection: {baseUrl: https://example.org, defaultModel: fixture-model, apiKeyFile: ")
+                    .append(id).append("}}\n");
         }
         var config = Files.writeString(tempDir.resolve("profile.yaml"), yaml);
         var worker = Map.of("CODEX_HOME", user.toString(), "QWEN_HOME", user.toString(), "GIGACODE_HOME", user.toString(),
@@ -876,8 +884,8 @@ class AcpProcessLauncherTest {
         var check = switch (agent) {
             case "codex" -> "[[ $CODEX_API_KEY == " + chosen + " && -z $OPENAI_API_KEY ]] || exit 1";
             case "claude" -> "[[ $ANTHROPIC_API_KEY == " + chosen + " && -z $ANTHROPIC_AUTH_TOKEN ]] || exit 2";
-            case "gigacode" -> "[[ $(<\"$GIGACODE_HOME/settings.json\") == *" + chosen + "* && -z $OPENAI_API_KEY && -z ${QWEN_HOME+x} && -z ${QWEN_RUNTIME_DIR+x} ]] || exit 3";
-            default -> "[[ $(<\"$QWEN_HOME/settings.json\") == *" + chosen + "* && -z $OPENAI_API_KEY && -z ${GIGACODE_HOME+x} && -z ${GIGACODE_RUNTIME_DIR+x} ]] || exit 3";
+            case "gigacode" -> "[[ $(<\"$GIGACODE_HOME/settings.json\") != *" + chosen + "* && $OPENAI_API_KEY == " + chosen + " && -z ${QWEN_HOME+x} && -z ${QWEN_RUNTIME_DIR+x} ]] || exit 3";
+            default -> "[[ $(<\"$QWEN_HOME/settings.json\") != *" + chosen + "* && $OPENAI_API_KEY == " + chosen + " && -z ${GIGACODE_HOME+x} && -z ${GIGACODE_RUNTIME_DIR+x} ]] || exit 3";
         };
         if ("codex".equals(agent)) {
             check += "\nif [[ $PWD != */diagnostic ]]; then"
@@ -885,6 +893,10 @@ class AcpProcessLauncherTest {
         }
         var cli = fixtureCli(check + "\nif [[ -d \"" + runtime + "\" ]]; then touch \"" + runtime
                 + "/prior-turn\"; fi\nprintf '%s' \"$HOME\" > observed-home\ntouch started\n");
+        if ("codex".equals(agent)) {
+            var script = tempDir.resolve("peer/agent.sh");
+            Files.writeString(script, Files.readString(script).replace("fixture-model", "fixture-model[none]"));
+        }
         var profile = AgentProfileLoader.load(config.toString(), "profile", false);
         Files.writeString(user.resolve(".bash_profile"),
                 "export CODEX_API_KEY=conflict ANTHROPIC_API_KEY=conflict OPENAI_API_KEY=conflict\n");
@@ -1033,19 +1045,16 @@ class AcpProcessLauncherTest {
                     new ManagedProcessController(tickets, platform), null, null, null, true, gitSsh);
             groups.recoverPreviousLaunches(Duration.ofSeconds(4));
             var provider = agent.equals("gigacode") || agent.equals("qwen");
-            var source = Files.writeString(volume.resolve("identity"), provider
-                    ? """
-                    {"$version":4,"security":{"auth":{"selectedType":"openai","apiKey":"fixture-only"}}}
-                    """ : "fixture-only");
+            var source = Files.writeString(volume.resolve("identity"), "fixture-only");
             Files.setPosixFilePermissions(source, java.nio.file.attribute.PosixFilePermissions.fromString("r--------"));
-            var config = Files.writeString(volume.resolve("profile.yaml"), agent + ": {auth: {type: "
-                    + (provider ? "settingsFile" : "apiKeyFile") + ", file: identity}}");
+            var config = Files.writeString(volume.resolve("profile.yaml"), agent + ": {connection: "
+                    + "{baseUrl: https://example.org, defaultModel: fixture-model, apiKeyFile: identity}}");
             var profile = AgentProfileLoader.load(config.toString(), "profile", true);
             var settings = Mockito.mock(AcpProcessSettings.class);
             Mockito.when(settings.getRuntimeAgentLaunchCommand(agent)).thenReturn("./fixture-cli");
             var launcher = new AcpProcessLauncher(settings, mapper,
                     new org.springframework.beans.factory.support.StaticListableBeanFactory(Map.of("groups", groups))
-                            .getBeanProvider(WorkerRunProcesses.class), profile);
+                            .getBeanProvider(WorkerRunProcesses.class), profile, FixtureGateway.client());
             var storage = Path.of(RunWorkspacePaths.AGENT_STORAGE.get(agent));
             var history = switch (agent) {
                 case "codex" -> storage.resolve("sessions");
@@ -1068,7 +1077,8 @@ class AcpProcessLauncherTest {
                             [[ -z "${%s_HOME+x}" && -z "${%s_RUNTIME_DIR+x}" ]]
                             [[ "$%s_RUNTIME_DIR" -ef "%s" && "$%s_HOME" -ef "$HOME" ]]
                             [[ ! -L "$HOME/settings.json" && $(stat -c %%a "$HOME/settings.json") == 400 ]]
-                            grep -q fixture-only "$HOME/settings.json"
+                            [[ $OPENAI_API_KEY == fixture-only ]]
+                            ! grep -q fixture-only "$HOME/settings.json"
                             """.formatted(agent.equals("qwen") ? "GIGACODE" : "QWEN",
                                     agent.equals("qwen") ? "GIGACODE" : "QWEN",
                                     agent.toUpperCase(java.util.Locale.ROOT), storage,
@@ -1133,7 +1143,7 @@ class AcpProcessLauncherTest {
             AgentProfile profile) {
         AcpProcessSettings settings = Mockito.mock(AcpProcessSettings.class);
         commands.forEach((agent, command) -> Mockito.when(settings.getRuntimeAgentLaunchCommand(agent)).thenReturn(command));
-        var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper(), profile));
+        var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper(), (WorkerRunProcesses) null, profile, FixtureGateway.client()));
         var host = new java.util.HashMap<>(Map.of("HOME", tempDir.resolve("test-home").toString()));
         host.putAll(workerEnv);
         Mockito.doReturn(host).when(launcher).hostEnvironment();

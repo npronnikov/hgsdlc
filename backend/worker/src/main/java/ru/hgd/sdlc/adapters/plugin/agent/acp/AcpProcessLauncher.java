@@ -1,8 +1,10 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentLaunchProfile;
-import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentModelCatalog;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfile;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.GatewayModelClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
@@ -39,6 +41,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -52,6 +55,9 @@ public class AcpProcessLauncher {
     private static final Duration DEFAULT_HANDSHAKE_TIMEOUT = Duration.ofSeconds(240);
 
     private final AgentProfile profile;
+    private final GatewayModelClient gateway;
+    // Each launcher owns one immutable operator profile, including the endpoint for each agent.
+    private final Map<String, AgentModelCatalog> catalogs = new ConcurrentHashMap<>();
     private final AcpProcessSettings settings;
     private final ObjectMapper objectMapper;
     private final WorkerRunProcesses workerProcesses;
@@ -59,8 +65,8 @@ public class AcpProcessLauncher {
 
     @Autowired
     public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
-            ObjectProvider<WorkerRunProcesses> workerProcesses, AgentProfile profile) {
-        this(settings, objectMapper, workerProcesses.getIfAvailable(), profile);
+            ObjectProvider<WorkerRunProcesses> workerProcesses, AgentProfile profile, GatewayModelClient gateway) {
+        this(settings, objectMapper, workerProcesses.getIfAvailable(), profile, gateway);
     }
 
     public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper) {
@@ -69,19 +75,43 @@ public class AcpProcessLauncher {
 
     public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
             WorkerRunProcesses workerProcesses) {
-        this(settings, objectMapper, workerProcesses, AgentProfileLoader.load(null, "local", false));
+        this(settings, objectMapper, workerProcesses, AgentProfileLoader.load(null, "local", false), new GatewayModelClient());
     }
 
     public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper, AgentProfile profile) {
-        this(settings, objectMapper, (WorkerRunProcesses) null, profile);
+        this(settings, objectMapper, (WorkerRunProcesses) null, profile, new GatewayModelClient());
     }
 
-    private AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
-            WorkerRunProcesses workerProcesses, AgentProfile profile) {
+    public AcpProcessLauncher(AcpProcessSettings settings, ObjectMapper objectMapper,
+            WorkerRunProcesses workerProcesses, AgentProfile profile, GatewayModelClient gateway) {
+        this.gateway = gateway;
         this.profile = profile;
         this.settings = settings;
         this.objectMapper = objectMapper;
         this.workerProcesses = workerProcesses;
+    }
+
+    AgentModelCatalog discover(String agent) {
+        if (!profile.usesProfile()) return null;
+        try {
+            return gateway.load(agent, profile.requiredConnection(agent));
+        } catch (RuntimeException failure) {
+            String code = "AGENT_CATALOG_TIMEOUT".equals(failure.getMessage()) ? "ACP_TIMEOUT" : "AGENT_PROFILE_INVALID";
+            throw new AcpRuntimeException(code, "Gateway model discovery failed: " + agent);
+        }
+    }
+
+    void publish(String agent, AgentModelCatalog catalog) {
+        catalogs.put(agent, catalog);
+    }
+
+    AgentModelCatalog catalog(String agent) {
+        if (!profile.usesProfile()) return null;
+        return catalogs.computeIfAbsent(agent, this::discover);
+    }
+
+    boolean bindsModel(String agent) {
+        return "claude".equals(TextUtil.normalize(agent)) && profile.connection("claude") != null;
     }
 
     public StartedAcpProcess startRun(String agent, Path root, UUID id, Path stderr) {
@@ -90,20 +120,34 @@ public class AcpProcessLauncher {
 
     StartedAcpProcess startRun(String agent, Path root, UUID id, Path stderr, Duration timeout) {
         try (var writer = enterWriter(id)) {
-            return launch(agent, root, id, Map.of(), stderr, timeout, true, List.of());
+            return launch(agent, root, id, Map.of(), stderr, timeout, true, List.of(), null, null);
         }
     }
 
     StartedAcpProcess startJudge(String agent, Path root, UUID id, Path stderr, List<Path> inputs) {
         try (var writer = enterWriter(id)) {
-            return launch(agent, root, id, Map.of(), stderr, DEFAULT_HANDSHAKE_TIMEOUT, false, inputs);
+            return launch(agent, root, id, Map.of(), stderr, DEFAULT_HANDSHAKE_TIMEOUT, false, inputs, null, null);
         }
     }
 
     public StartedAcpProcess startTransient(String agent, Path root, UUID id, Map<String, String> environment,
             Duration timeout) {
         try (var writer = enterWriter(id)) {
-            return launch(agent, root, id, environment, null, timeout, false, List.of());
+            return launch(agent, root, id, environment, null, timeout, false, List.of(), null, null);
+        }
+    }
+
+    StartedAcpProcess startWithModel(String agent, Path root, UUID id, Path stderr, List<Path> inputs, String model) {
+        try (var writer = enterWriter(id)) {
+            return launch(agent, root, id, Map.of(), stderr, DEFAULT_HANDSHAKE_TIMEOUT, inputs.isEmpty(), inputs,
+                    null, model);
+        }
+    }
+
+    StartedAcpProcess startProbe(String agent, Path root, UUID id, Map<String, String> environment,
+            Duration timeout, AgentModelCatalog candidate) {
+        try (var writer = enterWriter(id)) {
+            return launch(agent, root, id, environment, null, timeout, false, List.of(), candidate, null);
         }
     }
 
@@ -117,7 +161,8 @@ public class AcpProcessLauncher {
 
     private StartedAcpProcess launch(String codingAgent, Path workspaceRoot, UUID contextId,
             Map<String, String> environment, Path stderrDumpPath,
-            Duration initializationTimeout, boolean run, List<Path> inputs) {
+            Duration initializationTimeout, boolean run, List<Path> inputs,
+            AgentModelCatalog candidate, String model) {
         String command = settings.getRuntimeAgentLaunchCommand(codingAgent);
         Process process = null;
         AcpClientSideConnection connection = null;
@@ -138,13 +183,15 @@ public class AcpProcessLauncher {
                 configureTransientStorage(builder.environment(), agent, workspaceRoot);
                 if ("codex".equals(agent)) builder.environment().putAll(codexConfigEnvironment(workspaceRoot));
             }
-            process = launchAgent(builder, command, agent, workspaceRoot, contextId, false, run, inputs);
+            var models = candidate == null ? catalog(agent) : candidate;
+            process = launchAgent(builder, command, agent, workspaceRoot, contextId, false, run, inputs, models, model);
             // The Process identity supplied by a supervisor is diagnostic.
             startedAt = process.info().startInstant().orElse(null);
             Process startedProcess = process;
-            connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent,
+            connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, agent,
                     workerProcesses == null ? null : workerProcesses.activities(), contextId,
-                    workerProcesses == null ? null : () -> confirmManagedExit(startedProcess), sessionMeta);
+                    workerProcesses == null ? null : () -> confirmManagedExit(startedProcess), sessionMeta,
+                    false, models, privateValues(agent, builder));
             try {
                 connection.initialize(initializationTimeout);
             } catch (RuntimeException failure) {
@@ -209,12 +256,13 @@ public class AcpProcessLauncher {
     }
 
     private Process launchAgent(ProcessBuilder builder, String command, String agent, Path root,
-            UUID id, boolean diagnostic, boolean run, List<Path> inputs) throws IOException {
-        var launch = new AgentLaunchProfile(profile, agent, root, objectMapper);
+            UUID id, boolean diagnostic, boolean run, List<Path> inputs, AgentModelCatalog candidate,
+            String model) throws IOException {
+        var launch = new AgentLaunchProfile(profile, agent, root, objectMapper, candidate);
         boolean prepared = false;
         try {
             boolean landlock = workerProcesses != null && workerProcesses.landlock();
-            launch.prepare(builder, command, diagnostic, landlock);
+            launch.prepare(builder, command, diagnostic, landlock, model);
             // Profile preparation filters QWEN_* overrides. Apply Run defaults to the final CLI environment.
             if (run) configureRunMcpStartup(agent, builder.environment());
             var permissions = landlock ? Sandbox.agent(root, launch.home().toRealPath(), inputs, run) : Sandbox.service();
@@ -259,15 +307,29 @@ public class AcpProcessLauncher {
             if ("codex".equals(agent) && !profile.usesProfile()) {
                 configureTransientStorage(builder.environment(), agent, workspaceRoot);
             }
-            var process = launchAgent(builder, command, agent, workspaceRoot, contextId, true, false, List.of());
+            var process = launchAgent(builder, command, agent, workspaceRoot, contextId, true, false,
+                    List.of(), catalog(agent), null);
             try {
-                var connection = AcpClientSideConnection.forDiagnostics(process, workspaceRoot, objectMapper);
+                var connection = AcpClientSideConnection.forDiagnostics(process, workspaceRoot, objectMapper,
+                        privateValues(agent, builder));
                 return new StartedAcpProcess(command, process, connection);
             } catch (RuntimeException failure) {
                 stopProcessTree(process);
                 throw failure;
             }
         }
+    }
+
+    private List<String> privateValues(String agent, ProcessBuilder builder) {
+        var connection = profile.connection(agent);
+        if (connection == null) return List.of();
+        var values = new ArrayList<String>();
+        values.add(connection.baseUrl());
+        var environment = builder.environment();
+        for (String name : List.of("OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "HOME")) {
+            if (environment.containsKey(name)) values.add(environment.get(name));
+        }
+        return values;
     }
 
     private String diagnosticJob(String command) {

@@ -15,7 +15,7 @@ public final class AcpShellFixture {
     }
 
     public static String command(Path directory, String mode, String model) throws IOException {
-        if (!model.matches("[a-zA-Z0-9._/-]+")) {
+        if (!model.matches("[a-zA-Z0-9._/-]+(?:\\[none])?")) {
             throw new IllegalArgumentException("Invalid fixture model ID");
         }
         Files.createDirectories(directory);

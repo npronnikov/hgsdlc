@@ -12,6 +12,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentModelCatalog;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.GatewayModelClient;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
@@ -52,21 +55,22 @@ class AgentMcpDiagnosticsAdapterTest {
         return adapter.diagnose("example", httpServer(), Map.of(), timeout);
     }
 
+    private GatewayModelClient gateway() {
+        var gateway = mock(GatewayModelClient.class);
+        when(gateway.load(any(), any())).thenReturn(new AgentModelCatalog(java.util.List.of("test"), "test"));
+        return gateway;
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "env "})
     void qwenDiagnosticPreservesLaunchArgumentsAndAddsServerFilter(String prefix) throws Exception {
         Files.writeString(temp.resolve("key"), "chosen");
         var yaml = Files.writeString(temp.resolve("profile.yaml"), """
                 qwen:
-                  auth: {type: apiKeyFile, file: key}
-                  settings:
-                    security: {auth: {selectedType: anthropic}}
-                    model: {name: test}
-                    modelProviders:
-                      anthropic:
-                        - {id: test, baseUrl: https://example.org, envKey: OPENAI_API_KEY}
+                  connection: {baseUrl: https://example.org, defaultModel: test, apiKeyFile: key}
                 """);
-        var launcher = new AcpProcessLauncher(null, json, AgentProfileLoader.load(yaml.toString(), "profile", false));
+        var launcher = new AcpProcessLauncher(null, json, (WorkerRunProcesses) null,
+                AgentProfileLoader.load(yaml.toString(), "profile", false), gateway());
         var cli = Files.writeString(temp.resolve("qwen"), """
                 #!/bin/bash
                 [[ $NODE_TLS_REJECT_UNAUTHORIZED == 0 && $OPENAI_API_KEY == chosen ]] || exit 1
@@ -96,10 +100,10 @@ class AgentMcpDiagnosticsAdapterTest {
         Path home = Files.createDirectory(temp.resolve("personal"));
         Files.writeString(home.resolve("auth.json"), "{\"OPENAI_API_KEY\":\"personal\"}");
         Path key = Files.writeString(temp.resolve("key"), "fixture-chosen");
-        Path yaml = Files.writeString(temp.resolve("profile.yaml"), "codex: {auth: {type: apiKeyFile, file: key}}");
+        Path yaml = Files.writeString(temp.resolve("profile.yaml"), "codex: {connection: {baseUrl: https://example.org, defaultModel: test, apiKeyFile: key}}");
         boolean local = mode.equals("local");
         var profile = AgentProfileLoader.load(local ? null : yaml.toString(), mode, false);
-        var launcher = spy(new AcpProcessLauncher(null, json, profile));
+        var launcher = spy(new AcpProcessLauncher(null, json, (WorkerRunProcesses) null, profile, gateway()));
         String script = """
                 #!/bin/bash
                 [[ -z ${HGSDLC_ENV_CANARY+x} ]] || exit 41

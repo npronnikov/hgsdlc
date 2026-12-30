@@ -46,21 +46,22 @@ public class StandaloneTestEnvironment implements ApplicationContextInitializer<
         try {
             var directory = Files.createTempDirectory("worker-agents-");
             directory.toFile().deleteOnExit();
-            var key = Files.writeString(directory.resolve("test-key"), UUID.randomUUID().toString());
-            key.toFile().deleteOnExit();
-            var provider = Files.writeString(directory.resolve("provider.json"), """
-                    {"$version":4,"security":{"auth":{"selectedType":"openai","apiKey":"%s"}}}
-                    """.formatted(UUID.randomUUID()));
-            provider.toFile().deleteOnExit();
-            var profile = Files.writeString(directory.resolve("profile.yaml"), """
-                    qwen: {auth: {type: settingsFile, file: provider.json}}
-                    codex: {auth: {type: apiKeyFile, file: test-key}}
-                    """);
-            profile.toFile().deleteOnExit();
-            return profile.toString();
+            // Context-only fixtures must never contact an external service.
+            return workerProfile(directory, "https://gateway.invalid", "").toString();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    static Path workerProfile(Path directory, String gateway, String caFile) throws IOException {
+        var key = Files.writeString(directory.resolve("test-key"), UUID.randomUUID().toString());
+        key.toFile().deleteOnExit();
+        var profile = Files.writeString(directory.resolve("profile.yaml"), """
+                qwen: {connection: {baseUrl: %1$s, apiKeyFile: test-key, defaultModel: fixture-model%2$s}}
+                codex: {connection: {baseUrl: %1$s/v1, apiKeyFile: test-key, defaultModel: fixture-model%2$s}}
+                """.formatted(gateway, caFile.isEmpty() ? "" : ", caFile: " + caFile));
+        profile.toFile().deleteOnExit();
+        return profile;
     }
 
     static void configureWorkerProfile(ConfigurableApplicationContext context) {

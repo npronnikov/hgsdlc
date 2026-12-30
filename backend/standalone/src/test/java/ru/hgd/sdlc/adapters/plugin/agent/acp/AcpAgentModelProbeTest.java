@@ -15,6 +15,8 @@ import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentModelCatalog;
+import ru.hgd.sdlc.support.TestModelGateway;
 import ru.hgd.sdlc.adapters.plugin.shared.ExitEvidence;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
@@ -51,6 +53,78 @@ class AcpAgentModelProbeTest {
     @TempDir
     Path tempDir;
 
+    @Test
+    void publishesOnlyAcpVariantsOfGatewayModelsAndRetainsLastGoodLaunchAfterFailure() throws Exception {
+        var ids = java.util.stream.IntStream.rangeClosed(1, 13).mapToObj(i -> "test-" + i).toList();
+        var settings = Mockito.mock(AcpProcessSettings.class);
+        var manager = Mockito.mock(AcpProcessManager.class);
+        Mockito.when(manager.acquireTransientSlot()).thenAnswer(call -> UUID.randomUUID());
+        Files.writeString(tempDir.resolve("key"), "selected");
+        var peer = AcpShellFixture.command(tempDir.resolve("peer"), "normal");
+        var script = tempDir.resolve("peer/agent.sh");
+        var response = Files.readString(script).replace("fixture-model", "test-2(anthropic)")
+                .replace("\"availableModels\":[", "\"availableModels\":[{\"modelId\":\"invented\"},");
+        Files.writeString(script, response);
+        try (var gateway = TestModelGateway.start(tempDir, ids)) {
+            var yaml = Files.writeString(tempDir.resolve("profile.yaml"), """
+                    qwen:
+                      connection: {baseUrl: %s, apiKeyFile: key, caFile: ca.pem, defaultModel: test-1}
+                    """.formatted(gateway.baseUrl()));
+            var profile = AgentProfileLoader.load(yaml.toString(), "profile", true);
+            var cli = Files.writeString(tempDir.resolve("cli"), """
+                    #!/bin/bash
+                    [[ $(<"$QWEN_HOME/settings.json") == *test-13* ]] || exit 1
+                    [[ $OPENAI_API_KEY == selected ]] || exit 2
+                    """ + peer);
+            Assertions.assertTrue(cli.toFile().setExecutable(true));
+            Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(cli.toString());
+            var launcher = new AcpProcessLauncher(settings, new ObjectMapper(), profile);
+            var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(10), null);
+            Assertions.assertEquals(List.of("test-2(anthropic)"),
+                    probe.probeModels("qwen").stream().map(AcpModelInfo::modelId).toList());
+            Files.writeString(script, response.replace("test-2(anthropic)", "builtin"));
+            Assertions.assertThrows(AcpModelProbeException.class, () -> probe.probeModels("qwen"));
+            Assertions.assertEquals(ids, launcher.catalog("qwen").ids());
+        }
+    }
+
+    @Test
+    void codexKeepsEffortIdsDistinctAndRejectsAnUnrelatedBuiltinCatalog() throws Exception {
+        var ids = List.of("external-a", "external-b", "external-c");
+        var settings = Mockito.mock(AcpProcessSettings.class);
+        var manager = Mockito.mock(AcpProcessManager.class);
+        Mockito.when(manager.acquireTransientSlot()).thenAnswer(call -> UUID.randomUUID());
+        Files.writeString(tempDir.resolve("key"), "fixture-chosen");
+        var yaml = Files.writeString(tempDir.resolve("profile.yaml"), """
+                codex:
+                  connection: {baseUrl: https://gateway.invalid/v1, apiKeyFile: key, defaultModel: external-b}
+                """);
+        var profile = AgentProfileLoader.load(yaml.toString(), "profile", true);
+        var client = FixtureGateway.client();
+        Mockito.when(client.load(Mockito.eq("codex"), Mockito.any())).thenReturn(
+                new AgentModelCatalog(ids, "external-b"));
+        var launcher = new AcpProcessLauncher(settings, new ObjectMapper(), (WorkerRunProcesses) null, profile, client);
+        var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(10), null);
+        var fixture = tempDir.resolve("codex-cli");
+        var peer = AcpShellFixture.command(fixture, "normal");
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("codex")).thenReturn(peer);
+        Assertions.assertThrows(AcpModelProbeException.class, () -> probe.probeModels("codex"));
+        var script = fixture.resolve("agent.sh");
+        var levels = List.of("none", "minimal", "low", "medium", "high", "xhigh");
+        var variants = ids.stream().flatMap(id -> levels.stream().map(level -> id + "[" + level + "]")).toList();
+        var choices = variants.stream().map(id -> Map.of("modelId", id, "name", id)).toList();
+        var models = new ObjectMapper().writeValueAsString(choices);
+        Files.writeString(script, Files.readString(script)
+                .replace("\"availableModels\":[", "\"availableModels\":[" + models.substring(1, models.length() - 1) + ","));
+        var discovered = probe.probeModels("codex").stream().map(AcpModelInfo::modelId).toList();
+        Assertions.assertEquals(variants, discovered);
+        Assertions.assertEquals(ids, discovered.stream().map(id -> launcher.catalog("codex").providerId("codex", id))
+                .distinct().toList());
+        Mockito.when(client.load(Mockito.eq("codex"), Mockito.any())).thenThrow(new IllegalStateException("denied"));
+        Assertions.assertThrows(AcpModelProbeException.class, () -> probe.probeModels("codex"));
+        Mockito.verify(manager, Mockito.times(3)).releaseTransientSlot(Mockito.any());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "env "})
     void qwenProbePreservesCommandAcrossRestarts(String prefix) throws Exception {
@@ -62,7 +136,8 @@ class AcpAgentModelProbeTest {
         var settings = Mockito.mock(AcpProcessSettings.class);
         Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
                 prefix + "NODE_TLS_REJECT_UNAUTHORIZED=0 " + cli + " --acp --example \"two words\"");
-        var launcher = new AcpProcessLauncher(settings, new ObjectMapper(), QwenFixture.profile(tempDir, "https://example.org"));
+        var launcher = new AcpProcessLauncher(settings, new ObjectMapper(),
+                (WorkerRunProcesses) null, QwenFixture.profile(tempDir, "https://example.org"), FixtureGateway.client());
         var manager = Mockito.mock(AcpProcessManager.class);
         Mockito.when(manager.acquireTransientSlot()).thenAnswer(call -> UUID.randomUUID());
         var probe = new AcpAgentModelProbe(launcher, manager, tempDir, Duration.ofSeconds(10), null);
@@ -140,12 +215,12 @@ class AcpAgentModelProbeTest {
         Files.writeString(personal.resolve("settings.json"), provider("personal"));
         Files.writeString(personal.resolve("oauth_creds.json"), "{\"access_token\":\"personal\"}");
         for (String id : List.of("qwen", "gigacode")) {
-            Files.writeString(tempDir.resolve(id + ".json"), provider(id + "-selected"));
+            Files.writeString(tempDir.resolve(id + ".json"), id + "-selected");
         }
         boolean local = mode.equals("local");
         Path yaml = Files.writeString(tempDir.resolve("profile.yaml"), """
-                qwen: {auth: {type: settingsFile, file: qwen.json}}
-                gigacode: {auth: {type: settingsFile, file: gigacode.json}}
+                qwen: {connection: {baseUrl: https://example.org, defaultModel: fixture-model, apiKeyFile: qwen.json}}
+                gigacode: {connection: {baseUrl: https://example.org, defaultModel: fixture-model, apiKeyFile: gigacode.json}}
                 """);
         var profile = AgentProfileLoader.load(local ? null : yaml.toString(), mode, false);
         var settings = Mockito.mock(AcpProcessSettings.class);
@@ -163,8 +238,8 @@ class AcpAgentModelProbeTest {
                     """;
         } else {
             script += """
-                    [[ "$(<"$QWEN_HOME/settings.json")" == *%s-selected* ]] || exit 5
-                    [[ ! -e "$QWEN_HOME/oauth_creds.json" && -z "$OPENAI_API_KEY" ]] || exit 6
+                    [[ "$(<"$QWEN_HOME/settings.json")" != *%1$s-selected* ]] || exit 5
+                    [[ ! -e "$QWEN_HOME/oauth_creds.json" && "$OPENAI_API_KEY" == %1$s-selected ]] || exit 6
                     """.formatted(agent);
         }
         script = script.replace("$QWEN_", "$" + prefix + "_");
@@ -172,7 +247,8 @@ class AcpAgentModelProbeTest {
                 + AcpShellFixture.command(tempDir.resolve("peer"), "normal") + "\n");
         Assertions.assertTrue(cli.toFile().setExecutable(true));
         Mockito.when(settings.getRuntimeAgentLaunchCommand(agent)).thenReturn(cli.toString());
-        var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper(), profile));
+        var launcher = Mockito.spy(new AcpProcessLauncher(settings, new ObjectMapper(),
+                (WorkerRunProcesses) null, profile, FixtureGateway.client()));
         Mockito.doReturn(java.util.Map.of("QWEN_HOME", personal.toString(), "GIGACODE_HOME", personal.toString(),
                 "OPENAI_API_KEY", "worker", "GIGACODE_RUNTIME_DIR", tempDir.resolve("worker-giga").toString(),
                 "QWEN_RUNTIME_DIR", tempDir.resolve("history").toString())).when(launcher).hostEnvironment();

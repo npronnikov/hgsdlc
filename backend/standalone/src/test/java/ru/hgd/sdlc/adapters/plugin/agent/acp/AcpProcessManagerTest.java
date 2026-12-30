@@ -214,7 +214,7 @@ class AcpProcessManagerTest {
                   connection: {baseUrl: https://example.org, apiKeyFile: key, defaultModel: fixture-model}
                 """);
         var profile = AgentProfileLoader.load(file.toString(), "profile", true);
-        var gateway = QwenFixture.client();
+        var gateway = FixtureGateway.client();
         var launcher = new AcpProcessLauncher(settings, mapper,
                 (WorkerRunProcesses) null, profile, gateway);
         var peer = AcpShellFixture.command(fixture, "normal");

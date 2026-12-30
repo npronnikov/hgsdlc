@@ -3,11 +3,6 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfile;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
 
-import org.mockito.Mockito;
-import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentModelCatalog;
-import ru.hgd.sdlc.adapters.plugin.agent.profile.GatewayModelClient;
-
-import java.util.List;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,13 +18,6 @@ final class QwenFixture {
                 %s
                 """.formatted(url, Files.exists(directory.resolve("test.crt")) ? "    caFile: test.crt" : ""));
         return AgentProfileLoader.load(yaml.toString(), "profile", true);
-    }
-
-    static GatewayModelClient client() {
-        var client = Mockito.mock(GatewayModelClient.class);
-        Mockito.when(client.load(Mockito.anyString(), Mockito.any())).thenReturn(
-                new AgentModelCatalog(List.of("fixture-model", "claude-test-a", "claude-test-b"), "claude-test-a"));
-        return client;
     }
 
     static String checkArguments(Path marker) {
