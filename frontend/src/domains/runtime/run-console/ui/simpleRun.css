@@ -20,7 +20,7 @@
 .simple-pin { flex: none; max-height: 44%; overflow: auto; margin-block: 12px 10px; }
 .simple-feed { position: relative; flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; scrollbar-width: thin; scrollbar-gutter: stable both-edges; }
 /* Keep the current scroll range while one attempt's log replaces another. */
-.simple-run:not(.is-large) .simple-feed::after {
+.simple-feed:not(:has(.simple-panel-head))::after {
   content: '';
   position: absolute;
   top: 100%;
@@ -170,22 +170,22 @@
   overflow: auto;
   margin-top: 8px;
 }
-/* Let the Gate use the space below its header, including after the task expands. */
-.simple-feed:has(.simple-gate-head) { scrollbar-gutter: auto; }
-.simple-column:has(> .simple-gate-head) {
+/* Gate and completed-run code fill the space below the task. */
+.simple-feed:has(.simple-panel-head) { scrollbar-gutter: auto; }
+.simple-column:has(> .simple-panel-head) {
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100%;
   padding-bottom: 0;
 }
-.simple-gate-head { flex: none; padding: 3px var(--gutter); }
-.simple-gate-head ~ .simple-workbench { height: auto; flex: 1 0 0; min-height: 0; }
+.simple-panel-head { flex: none; padding: 3px var(--gutter); }
+.simple-panel-head ~ .simple-workbench { height: auto; flex: 1 0 0; min-height: 0; }
 .simple-workbench .human-approval-gate-compact { padding: 0; gap: 8px; overflow: auto; }
-.simple-gate-head > .anticon { color: var(--warn); }
+.simple-panel-head > .anticon-safety { color: var(--warn); }
 .simple-run.is-large { position: fixed; inset: 0; z-index: 990; border-radius: 0; }
 .simple-run.is-large .simple-column { padding: 6px 0; }
-.simple-run.is-large .simple-gate-head { position: sticky; top: 0; z-index: 6; background: var(--paper); }
+.simple-run.is-large .simple-panel-head { position: sticky; top: 0; z-index: 6; background: var(--paper); }
 .simple-run.is-large .simple-workbench { flex: 1 0 auto; height: auto; min-height: 380px; }
 @media (max-width: 760px) {
   .simple-run { --gutter: 8px; }

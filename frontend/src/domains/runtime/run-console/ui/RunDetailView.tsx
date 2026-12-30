@@ -235,12 +235,16 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
     && run?.current_gate?.can_open === true && run.current_gate.event_payload_pending === true);
   const gateOpen = !!displayedGateId && ['waiting_gate', 'human_takeover', 'queued'].includes(run?.status);
   const simplePanel = selection?.gateId === displayedGateId
+    && (selection?.panel !== 'code' || canOperate)
     && (!gateOpen || (selection?.panel === 'gate' ? retainGate : gateAllowed)) ? selection?.panel : null;
   // Keep editors alive after first use so switching views preserves local drafts.
   const [editorVisited, setEditorVisited] = useState(false);
   useLayoutEffect(() => {
-    if ((simple ? simplePanel : centerTab) === 'code') setEditorVisited(true);
-  }, [centerTab, simple, simplePanel]);
+    if (!canOperate) {
+      setEditorVisited(false);
+      setSelection(current => current?.panel === 'code' ? null : current);
+    } else if ((simple ? simplePanel : centerTab) === 'code') setEditorVisited(true);
+  }, [canOperate, centerTab, simple, simplePanel]);
   const setSimplePanel = (panel: 'code' | 'gate' | null) => setSelection(panel && { gateId: displayedGateId, panel });
   const showGate = simple ? gateAllowed && gateOpen && simplePanel === 'gate' : centerTab === 'gate';
   useLayoutEffect(() => {
@@ -554,7 +558,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
 
   const centerTabs = [
     { key: 'graph', label: t('runConsole.panelGraph') },
-    { key: 'code', label: t('runConsole.tabCode') },
+    ...(canOperate ? [{ key: 'code', label: t('runConsole.tabCode') }] : []),
     ...(gateTab ? [gateTab] : []),
   ];
 
@@ -592,7 +596,10 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
   const onRunAction: MenuProps['onClick'] = ({ key }) => performAction(key);
   const showCode = simple ? simplePanel === 'code' && !isRunCleared : centerTab === 'code';
   const mountGate = retainGate && (showGate || (mountedGateId && mountedGateId === displayedGateId));
-  const openCode = () => simple ? setSimplePanel('code') : setCenterTab('code');
+  const openCode = canOperate ? () => {
+    if (simple) setSimplePanel('code');
+    else setCenterTab('code');
+  } : undefined;
 
   return (
     <div className="flow-debugger-page run-console-debug-page">
@@ -626,7 +633,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
         gateVisible={gateOpen && simplePanel === 'gate'} toggleGate={() => setSimplePanel(showGate ? null : 'gate')}
         toggleCode={() => setSimplePanel(showCode ? null : 'code')} primary={primary} editorAvailable={editorVisited && !isRunCleared} onAction={performAction} />}
       {createPortal(<>
-      {(editorVisited || showCode) && (
+      {canOperate && (editorVisited || showCode) && (
         <div
           style={{
             height: '100%',
@@ -683,7 +690,7 @@ export function RunDetailView({ runId, simple = false, canOperate = true }: RunD
               onOpenCodeTab={openCode}
               onTakeoverStarted={({ mode }) => {
                 if (mode === 'local') {
-                  openCode();
+                  openCode?.();
                 }
               }}
               compact

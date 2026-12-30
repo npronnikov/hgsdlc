@@ -205,17 +205,45 @@ test('Simple Mode — выполнение, лог, согласование, в
   await world.waitForStatus('completed', 30000);
   await expect(simple.getByText('Завершено без публикации')).toBeVisible({ timeout: 15000 });
   await expectPlainStatus(page, 'simple-summary');
-  await expect(page.getByTestId('simple-publication')).toContainText('orders-web');
+  const publication = simple.getByTestId('simple-publication');
+  const steps = simple.getByTestId('simple-done');
+  await expect(publication).toContainText('orders-web');
+  await expect(steps).toContainText('Согласовать изменения экспорта');
   await expect(simple).not.toContainText('Журнал публикации');
   await expect(simple).not.toContainText('Технические подробности');
   await expect(simple.getByText('user_approved')).toHaveCount(0);
   await expect(input).toHaveValue('Черновик запуска');
   await input.clear();
-  await simple.getByRole('button', { name: 'Показать изменения' }).click();
-  const projectFiles = simple.getByTestId(TESTIDS.run.codeEditor).locator('.code-files-content');
+  const toggleCode = simple.getByTestId('simple-toggle-code');
+  const editor = simple.getByTestId(TESTIDS.run.codeEditor);
+  await expect(toggleCode).toHaveText('Показать изменения');
+  await toggleCode.click();
+  await expect(toggleCode).toHaveAttribute('aria-expanded', 'true');
+  await expect(requestHeading).toBeInViewport();
+  await expect(summary).toBeHidden();
+  await expect(steps).toBeHidden();
+  await expect(publication).toBeHidden();
+  const projectFiles = editor.locator('.code-files-content');
   await expect(projectFiles).toHaveCSS('background-color', paper);
   await expect(projectFiles.getByRole('tree')).toBeVisible();
   await expect(projectFiles.locator('.ant-tree')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect.poll(async () => {
+    const area = (await simple.boundingBox())!;
+    const panel = (await editor.boundingBox())!;
+    return Math.max(Math.abs(area.width - panel.width), Math.abs(area.y + area.height - panel.y - panel.height));
+  }).toBeLessThanOrEqual(1);
+  await simple.getByTestId('simple-fullscreen').click();
+  await expect(requestHeading).toBeHidden();
+  await expect(editor).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(requestHeading).toBeInViewport();
+  await expect(summary).toBeHidden();
+  await toggleCode.click();
+  await expect(editor).toBeHidden();
+  await expect(toggleCode).toHaveAttribute('aria-expanded', 'false');
+  await expect(summary).toBeVisible();
+  await expect(steps).toBeVisible();
+  await expect(publication).toBeVisible();
 });
 
 for (const [flow, requestText, reason] of [

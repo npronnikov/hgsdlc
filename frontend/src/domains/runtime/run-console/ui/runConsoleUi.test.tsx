@@ -495,6 +495,38 @@ describe('RunDetailView takeover navigation', () => {
     document.body.innerHTML = '';
   });
 
+  it('replaces completed results with code and restores the expanded steps when closed', async () => {
+    vi.mocked(apiRequest).mockImplementation(async path => {
+      if (path === '/runs/run-1') return {
+        ...buildRunResponse(), feature_request: 'Generate CSV', publish_mode: 'branch', repositories: [{ alias: 'service' }],
+      };
+      if (path === '/runs/run-1/nodes') return Array.from({ length: 6 }, (_, index) => ({
+        node_id: 'step-' + index, node_execution_id: 'attempt-' + index, status: 'succeeded', node_kind: 'command',
+      }));
+      return [];
+    });
+    render(<MemoryRouter><RunDetailView runId="run-1" simple /></MemoryRouter>);
+    fireEvent.click(await screen.findByTestId('simple-toggle-steps'));
+    expect(screen.getByText('step-0')).toBeVisible();
+    expect(screen.getByTestId('simple-publication')).toHaveTextContent('service');
+    fireEvent.click(screen.getByRole('button', { name: 'Show changes' }));
+    expect(screen.getByTestId('simple-request')).toHaveTextContent('Generate CSV');
+    expect(screen.getByTestId('simple-task')).toBeVisible();
+    expect(screen.queryByTestId('simple-summary')).toBeNull();
+    expect(screen.queryByTestId('simple-done')).toBeNull();
+    expect(screen.getByTestId('simple-publication')).not.toBeVisible();
+    expect(screen.getByLabelText('editor draft')).toBeVisible();
+    expect(screen.queryByTestId('simple-toggle-gate')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
+    expect(screen.getByLabelText('editor draft')).not.toBeVisible();
+    expect(screen.getByTestId('simple-publication')).toBeVisible();
+    expect(screen.getByTestId('simple-toggle-steps')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('step-0')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Show changes' }));
+    expect(screen.getByLabelText('editor draft')).toBeVisible();
+    expect(keepAliveProbe.runCodeEditorMounts).toBe(1);
+  });
+
   it('retains the same editor on a direct Simple entry and round trip through Classic', async () => {
     vi.mocked(apiRequest).mockImplementation(async path => {
       if (path === '/runs/run-1') return { ...buildGateRunResponse(), status: 'human_takeover' };
@@ -659,6 +691,32 @@ describe('RunDetailView takeover navigation', () => {
       expect(screen.queryByDisplayValue('code edit')).toBeNull();
       expect(screen.queryByTestId('simple-run')).toBeNull();
     } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps the result without the code editor for a product owner, including after permissions change', async () => {
+    vi.mocked(apiRequest).mockImplementation(async path => path === '/runs/run-1'
+      ? { ...buildRunResponse(), publish_mode: 'local', repositories: [{ alias: 'service' }] } : []);
+    const page = (run_console: boolean) => {
+      vi.mocked(useAuth).mockReturnValue({
+        user: { username: 'owner', permissions: { run_list: true, product_launch: true, run_console } },
+      } as ReturnType<typeof useAuth>);
+      return <MemoryRouter initialEntries={['/run-console?runId=run-1&view=classic']}><RunConsolePage /></MemoryRouter>;
+    };
+    const { rerender } = render(page(false));
+    expect(await screen.findByTestId('simple-publication')).toHaveTextContent('service');
+    expect(screen.queryByTestId('simple-toggle-code')).toBeNull();
+    expect(keepAliveProbe.runCodeEditorMounts).toBe(0);
+
+    rerender(page(true));
+    fireEvent.click(screen.getByTestId('simple-toggle-code'));
+    expect(screen.getByLabelText('editor draft')).toBeVisible();
+    rerender(page(false));
+    expect(screen.queryByLabelText('editor draft')).toBeNull();
+    expect(screen.queryByTestId('simple-toggle-code')).toBeNull();
+    expect(screen.getByTestId('simple-summary')).toBeVisible();
+    expect(screen.getByTestId('simple-publication')).toBeVisible();
+    rerender(page(true));
+    expect(screen.getByTestId('simple-toggle-code')).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('allows run_list viewers to see an uncertain delivery but reserves retry for run_console', async () => {

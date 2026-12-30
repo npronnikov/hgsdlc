@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { TESTIDS } from '../../../frontend/src/shared/testids/testids';
 import { World } from '../fixtures/api-world';
 import { chooseAntSelectOption } from '../lib/antd';
 
@@ -104,8 +105,15 @@ test('Product Owner launches only a shared Launch Profile in Simple Mode', async
       headers: world.authHeaders(poToken),
     });
     expect(review.status()).toBe(403);
+
+    await world.approve();
+    await world.waitForStatus('completed', 30_000);
+    await expect(page.getByTestId('simple-publication')).toContainText('main', { timeout: 15_000 });
+    await expect(page.getByTestId('simple-summary')).toContainText('Completed without publication');
+    await expect(page.getByTestId('simple-toggle-code')).toHaveCount(0);
+    await expect(page.getByTestId(TESTIDS.run.codeEditor)).toHaveCount(0);
   } finally {
     await context.close();
-    if (world.runId) await world.cancelRun();
+    if (world.runId && (await world.getRun()).status === 'waiting_gate') await world.cancelRun();
   }
 });

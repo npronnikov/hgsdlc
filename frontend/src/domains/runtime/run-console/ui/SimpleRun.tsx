@@ -34,7 +34,7 @@ interface Props {
   primary?: RunAction;
   editorAvailable?: boolean;
   onAction: (key: string) => void;
-  canOperate?: boolean;
+  canOperate: boolean;
   onDenied?: (error: unknown) => void;
 }
 
@@ -105,10 +105,10 @@ function Task({ run, project }: Pick<Props, 'run' | 'project'>) {
   </section>;
 }
 
-function Publication({ run, active, onDenied }: Pick<Props, 'run' | 'active' | 'onDenied'>) {
+function Publication({ run, active, onDenied, hidden }: Pick<Props, 'run' | 'active' | 'onDenied'> & { hidden: boolean }) {
   const { t } = useTranslation();
   const { prStates } = usePrStates({ runId: run.run_id, onReadError: onDenied, enabled: active && run.publish_mode === 'pr', repeat: run.status === 'awaiting_merge' });
-  return <div data-testid="simple-publication">
+  return <div data-testid="simple-publication" hidden={hidden}>
     {run.repositories?.map(repo => {
       const { pr, empty, branch, errorStep, local, cleared } = publication(run, repo, prStates);
       const pendingRetry = errorStep && run.status === 'waiting_publish';
@@ -197,8 +197,11 @@ export function SimpleRun(props: Props) {
   const [logView, setLogView] = useState<LogView>();
   const [showAllSteps, setShowAllSteps] = useState(false);
   const stepsId = useId();
+  const workbenchId = useId();
   const gateId = run.current_gate?.gate_id ?? run.queued_gate_id;
+  const completed = run.status === 'completed';
   const panelOpen = props.gateVisible || code;
+  const focusedPanel = panelOpen && (gate || completed);
   useLayoutEffect(() => { setLarge(false); }, [gateId]);
   const nativeScreen = useRef(false);
   function toggleScreen() {
@@ -211,15 +214,15 @@ export function SimpleRun(props: Props) {
       void document.documentElement.requestFullscreen().catch(() => { nativeScreen.current = false; });
     }
   }
-  const { feed, column } = useSimpleFeed(active && !large);
+  const { feed, column } = useSimpleFeed(active && !focusedPanel);
   useLayoutEffect(() => {
-    if (panelOpen && gate && feed.current) feed.current.scrollTop = 0;
-  }, [panelOpen, gate, feed]);
+    if (focusedPanel && feed.current) feed.current.scrollTop = 0;
+  }, [focusedPanel, feed]);
   const position = useRef(0);
   const expand = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (!large) return;
-    if (!active || !gate || !panelOpen) { setLarge(false); return; }
+    if (!active || !focusedPanel) { setLarge(false); return; }
     onFullscreenChange?.(true);
     const exit = () => setLarge(false);
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) exit(); };
@@ -240,12 +243,12 @@ export function SimpleRun(props: Props) {
       if (panel) panel.scrollTop = position.current;
       trigger?.focus({ preventScroll: true });
     };
-  }, [large, active, gate, panelOpen, feed, onFullscreenChange]);
+  }, [large, active, focusedPanel, feed, onFullscreenChange]);
   const status = run.status || '';
   const current = props.nodesStale ? undefined : nodes.filter(n => n.current_line !== false && n.node_id === run.current_node_id)
     .sort((a, b) => (b.attempt_no ?? 0) - (a.attempt_no ?? 0))[0];
   const agentLog = current?.node_kind?.toLowerCase() === 'ai';
-  const defaultLogView = agentLog && props.canOperate === false ? 'hidden' : 'tail';
+  const defaultLogView = agentLog && !props.canOperate ? 'hidden' : 'tail';
   const done = doneSteps(run, nodes);
   const earlierCount = Math.max(0, done.length - RECENT_STEPS);
   const firstStep = showAllSteps ? 0 : earlierCount;
@@ -273,20 +276,22 @@ export function SimpleRun(props: Props) {
   const title = gate ? step || t('runConsole.currentGate')
     : status === 'running' ? step || t('simpleRun.running') : local ? t('simpleRun.local')
     : t('simpleRun.states.' + status, { defaultValue: formatStatusLabel(status) });
-  const completed = status === 'completed';
-  const canShowCode = !run.cleared_at && (showPublication || takeover || props.editorAvailable);
+  const canShowCode = props.canOperate && !run.cleared_at && (showPublication || takeover || props.editorAvailable);
   const tone = gate ? 'gate' : completed ? 'success' : status === 'cancelled' ? 'neutral' : 'active';
   const blocked = props.gateAllowed === false || run.current_gate?.can_open === false;
   const openGateLabel = gateKind === 'human_approval' ? 'simpleRun.openReview' : 'simpleRun.openGate';
-  const gateButtons = gate && !blocked && <div className="simple-row simple-gate-actions">
-    {!large && <Button data-testid="simple-toggle-gate" type={props.gateVisible ? 'default' : 'primary'}
-      aria-expanded={props.gateVisible} onClick={props.toggleGate}>
+  const codeButton = canShowCode && !large && <Button data-testid="simple-toggle-code"
+    icon={code ? <UpOutlined aria-hidden="true" /> : <CodeOutlined aria-hidden="true" />}
+    onClick={toggleCode} aria-controls={workbenchId} aria-expanded={code}>
+    {t(code ? 'simpleRun.fold' : 'simpleRun.changes')}
+  </Button>;
+  const panelActions = (!gate || !blocked) && <div className="simple-row">
+    {gate && !large && <Button data-testid="simple-toggle-gate" type={props.gateVisible ? 'default' : 'primary'}
+      aria-controls={workbenchId} aria-expanded={props.gateVisible} onClick={props.toggleGate}>
       {t(props.gateVisible ? 'simpleRun.closeGate' : openGateLabel)}
     </Button>}
-    {canShowCode && !large && <Button icon={<CodeOutlined />} onClick={toggleCode} aria-expanded={code}>
-      {t(code ? 'simpleRun.fold' : 'simpleRun.changes')}
-    </Button>}
-    {panelOpen && <Button ref={expand} type="text" data-testid="simple-fullscreen"
+    {codeButton}
+    {focusedPanel && <Button ref={expand} type="text" data-testid="simple-fullscreen"
       icon={large ? <CompressOutlined aria-hidden="true" /> : <ExpandOutlined aria-hidden="true" />} onClick={toggleScreen}>
       {t(large ? 'simpleRun.exit' : 'simpleRun.full')}
     </Button>}
@@ -304,10 +309,11 @@ export function SimpleRun(props: Props) {
     <div className="simple-feed" ref={feed} data-testid="simple-feed">
       <div className="simple-column" ref={column}>
         {staleSince != null && <Alert type="warning" message={t('simpleRun.stale', { time: new Date(staleSince).toLocaleTimeString() })} />}
-        {gate && panelOpen ? <div className="simple-row simple-gate-head">
-          <SafetyOutlined /><strong>Gate</strong> · {title}
+        {focusedPanel ? <div className="simple-row simple-panel-head">
+          {gate ? <><SafetyOutlined /><strong>Gate</strong> · {title}</>
+            : <><CodeOutlined /><strong>{t('runConsole.tabCode')}</strong></>}
           <div className="simple-spacer" />
-          {gateButtons}
+          {panelActions}
         </div> : failure ? <Failure key={props.diagnosis?.execution || run.error_code} {...props} /> : <>
           <section className={'simple-card simple-' + tone} data-testid="simple-summary">
             {(gate || status === 'running' || status === 'queued' || showPublication) && results}
@@ -327,7 +333,7 @@ export function SimpleRun(props: Props) {
                     run.current_gate?.payload?.takeover_branch || run.work_branch].filter(Boolean).join(' · ')}
                 </div>}
               </div>
-              {gateButtons}
+              {gate && panelActions}
             </div>
             {!gate && status === 'queued' && <p>{queueLabel}</p>}
             {status === 'cancelled' && run.error_code === 'WORKER_OPERATOR_SHUTDOWN' && run.error_message && <p>{run.error_message}</p>}
@@ -341,11 +347,10 @@ export function SimpleRun(props: Props) {
           {status === 'waiting_external_gate' && current?.node_execution_id &&
             <ExternalGatePanel canOperate={props.canOperate} onReadError={props.onDenied} visible={active} copyLog runId={run.run_id} nodeExecutionId={current.node_execution_id} active={active} />}
         </>}
-        {showPublication && <Publication run={run} active={active} onDenied={props.onDenied} />}
-        {!gate && (canShowCode ? <Button icon={<CodeOutlined />} onClick={toggleCode} aria-expanded={code}>
-          {t(code ? 'simpleRun.fold' : 'simpleRun.changes')}
-        </Button> : completed && run.cleared_at && <p>{t('runConsole.clearedRunHint')}</p>)}
-        <div className="simple-workbench" data-testid="simple-workbench" hidden={!panelOpen} ref={active ? attach : undefined} />
+        {showPublication && <Publication run={run} active={active} onDenied={props.onDenied} hidden={focusedPanel} />}
+        {!gate && !focusedPanel && codeButton}
+        {completed && run.cleared_at && <p>{t('runConsole.clearedRunHint')}</p>}
+        <div id={workbenchId} className="simple-workbench" data-testid="simple-workbench" hidden={!panelOpen} ref={active ? attach : undefined} />
       </div>
     </div>
   </div>;
