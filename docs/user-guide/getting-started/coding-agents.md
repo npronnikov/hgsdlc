@@ -78,7 +78,7 @@ HGSDLC_AGENT_PROFILE_FILE="$LOCAL_DIR/profile.yaml" HGSDLC_AGENT_AUTH_MODE=local
 HGSDLC_AGENT_PROFILE_FILE="$AGENT_DIR/profile.yaml" HGSDLC_AGENT_AUTH_MODE=profile ./gradlew :standalone:bootRun
 ```
 
-Контейнер standalone без профиля использует штатный маунт локального Qwen. В режиме `local` можно оставить в YAML только `settings` или задать пустую секцию, например `codex: {}`. Секция `auth` в этом режиме вызывает ошибку запуска приложения. Для проверки локального входа используйте свою тестовую учётную запись CLI на хосте.
+Контейнер standalone без профиля использует штатный маунт локального Qwen. В режиме `local` можно оставить в YAML только `settings` или задать пустую секцию, например `codex: {}`. Секция `connection` вызывает ошибку до чтения ключа. Для проверки локального входа используйте свою тестовую учётную запись CLI на хосте.
 
 Для отдельного worker обязателен `HGSDLC_AGENT_PROFILE_FILE`. По умолчанию `HGSDLC_AGENT_AUTH_MODE=profile`. Worker отклоняет `local`. API запускается без файла. Установщик Compose и Kubernetes принимает путь к `profile.yaml` и копирует обычные файлы из его каталога. Для Compose split укажите каталог в `AGENT_PROFILE_DIR`, он монтируется в worker только для чтения. Храните весь каталог вне Git, образа, рабочего каталога проекта и журналов. Дайте пользователю worker право чтения.
 
@@ -100,8 +100,7 @@ login-профиль. Его экспорты могут менять выбра
   Если каталог не задан, проверьте `~/.qwen` и `~/.gigacode`.
 
 В режиме `profile` Bash пропускает login-профиль. Воркер создаёт временный
-домашний каталог и использует файл ключа Codex или Claude либо настройки
-провайдера Qwen или GigaCode из секции агента. Если выбранный файл недоступен,
+домашний каталог и читает файл ключа выбранного агента для каждого запуска. Если выбранный файл недоступен,
 исправьте монтирование и права на него. Личный вход не служит запасным вариантом.
 
 Воркер сохраняет локаль (`LANG`, `LC_CTYPE`, `LC_ALL`), часовой пояс `TZ`
@@ -112,40 +111,41 @@ login-профиль. Его экспорты могут менять выбра
 
 ### Пример profile.yaml
 
+В режиме `profile` создайте закрытый каталог. Поместите в него `profile.yaml`, по одному файлу на каждый отдельный ключ и при необходимости PEM-файл доверенного центра сертификации. Оставьте в YAML только нужные секции. В примере три агента используют один ключ.
+
 ```yaml
-codex:
-  settings:
-    sandbox_mode: workspace-write
-  auth: {type: apiKeyFile, file: codex-v1}
-claude:
-  auth: {type: apiKeyFile, file: claude-v1}
 qwen:
-  auth: {type: settingsFile, file: qwen.json}
+  connection:
+    baseUrl: https://gateway.example.org/anthropic
+    apiKeyFile: gateway.key
+    defaultModel: GLM-5.2
 gigacode:
-  auth: {type: settingsFile, file: gigacode.json}
+  connection:
+    baseUrl: https://gateway.example.org/anthropic
+    apiKeyFile: gateway.key
+    defaultModel: GLM-5.2
+claude:
+  connection:
+    baseUrl: https://gateway.example.org/anthropic
+    apiKeyFile: gateway.key
+    defaultModel: GLM-5.2
+codex:
+  connection:
+    baseUrl: https://gateway.example.org/openai/v1
+    apiKeyFile: codex.key
+    defaultModel: GLM-5.2
 ```
 
-В режиме `profile` укажите путь относительно каталога YAML. Для GigaCode и старых профилей Qwen с `settingsFile` используйте JSON с `security.auth.selectedType` и `security.auth.apiKey`. Для Qwen Code 0.33.1 можно вынести ключ в отдельный файл. Пример секции в `profile.yaml` с вымышленными данными
+- `baseUrl` — HTTPS-адрес шлюза с префиксом API, без логина, пароля, query и fragment. Qwen, GigaCode и Claude используют Anthropic Messages. Для Codex нужен Responses API с потоковой выдачей. Шлюз только с Messages не подходит для Codex.
+- `apiKeyFile` — имя файла рядом с `profile.yaml`. Поместите в него один ключ в одну строку. Передавайте ключ только через файл. Удалите прежний блок `auth` и настройки провайдера из `settings`. Блок `settings` подходит для общедоступных параметров CLI.
+- `defaultModel` — ID модели на шлюзе для начальной настройки CLI. В мастере нажмите «Проверить агента» и выберите нужную модель из списка, который подтвердил ACP. Модели Run и узла имеют приоритет при выполнении. Если шлюз возвращает 404 или 405 для списка моделей, проверка ограничится `defaultModel`. При ошибке авторизации или TLS исправьте профиль и повторите проверку. Если CLI добавил к ID суффикс, например `(anthropic)`, сохраните вариант из списка целиком.
+- `caFile` — необязательное имя PEM-файла рядом с YAML. Получите его от администратора шлюза по доверенному каналу. При использовании публичного удостоверяющего центра обычно достаточно системного хранилища доверия.
 
-```yaml
-qwen:
-  auth: {type: apiKeyFile, file: keys/qwen}
-  settings:
-    security:
-      auth: {selectedType: anthropic, baseUrl: "https://gateway.example.org"}
-    model: {name: example-model, baseUrl: "https://gateway.example.org"}
-    modelProviders:
-      anthropic:
-        - {id: example-model, name: Example, baseUrl: "https://gateway.example.org", envKey: OPENAI_API_KEY}
-```
-
-При каждом запуске воркер читает только ключ из `keys/qwen` и заменяет унаследованный `OPENAI_API_KEY`. Прямое присваивание ключа в команде вызывает отказ. В режиме `local` действует локальный вход CLI.
-
-Укажите `security.auth.selectedType: anthropic` и выберите модель по её `id` в `model.name`. Для каждой модели требуется свой уникальный `id`, общий `baseUrl` и `envKey: OPENAI_API_KEY`. Адрес в `model` и `security.auth` можно опустить. Все указанные адреса должны совпадать. Воркер помещает параметры подключения во временный `QWEN_HOME/settings.json`. В проект попадают публичные настройки, включая имя модели. Встроенный ключ и `env` в YAML запрещены.
-
-Штатная команда `qwen --acp` сохраняет проверку сертификатов. Для тестового сервера с самоподписанным сертификатом можно задать команду `NODE_TLS_REJECT_UNAUTHORIZED=0 qwen --acp` или `env NODE_TLS_REJECT_UNAUTHORIZED=0 qwen --acp`. Значение `0` отключает проверку сертификатов для всех TLS-соединений процесса Qwen.
+Для Kubernetes создайте неизменяемый Secret из каталога, содержащего только эти файлы. Установите `HGSDLC_AGENT_PROFILE_FILE=/run/secrets/hgsdlc-agents/profile.yaml`. Том доступен только для чтения контейнеру worker. При ротации переключите все реплики на новую версию Secret, перезапустите их и проверьте каталог. [Порядок обновления и отката](../../../deploy/k8s/README.md#ротация-профиля-и-ключа)
 
 При старте worker проверяет YAML. Пустой файл и неизвестный режим останавливают запуск. При каждой попытке worker выбирает секцию фактического агента. Если в `profile` отсутствует его секция или файл входа, запуск этого CLI завершается до создания процесса. В мастере можно закрыть ошибку Qwen, выбрать установленный Codex, нажать «Проверить агента» и сохранить модель. После изменения YAML или ключа перезапустите все worker и повторите проверку, чтобы обновить список моделей.
+
+При обновлении образа замените старые секции `auth` с `apiKeyFile` или `settingsFile` на `connection`. Сохраните прежний образ и его Secret для отката. Режим `local` сохраняет личный вход.
 
 Для диагностики MCP нужен CLI с поддержкой статуса подключённых серверов. В образе закреплён Qwen Code 0.33.1.
 
@@ -162,7 +162,7 @@ qwen:
 | Qwen | `.qwen/runtime` | `QWEN_RUNTIME_DIR` указывает на каталог сессий, `QWEN_HOME` — на его подкаталог `profile`. |
 | GigaCode | `.gigacode/runtime` | `GIGACODE_RUNTIME_DIR` указывает на каталог сессий, `GIGACODE_HOME` — на его подкаталог `profile` в отсутствие личного профиля в режиме `local`. |
 | Claude Code | `.claude-profile` | `CLAUDE_CONFIG_DIR` указывает на профиль запуска. В режиме `local` для доступа к учётным данным используется `CLAUDE_SECURESTORAGE_CONFIG_DIR` воркера. |
-| Codex | `.codex-home` | `CODEX_HOME` указывает на каталог запуска с профилем Codex. Воркер связывает `auth.json` с файлом авторизации своего профиля в режиме `local`. В режиме `profile` CLI получает ключ из выбранной секции через отдельный каталог входа. |
+| Codex | `.codex-home` | `CODEX_HOME` указывает на каталог запуска с профилем Codex. Воркер связывает `auth.json` с файлом авторизации своего профиля в режиме `local`. В режиме `profile` воркер передаёт ключ через `CODEX_API_KEY` и записывает параметры Responses API во временный `config.toml`. |
 
 Чтобы возобновить сессию после замены контейнера, храните рабочий каталог Run на постоянном томе и монтируйте его по прежнему абсолютному пути. Сохраните доступ воркера к учётным данным агента. Для проверки запишите ID сессии и рабочий каталог процесса до замены, затем загрузите сессию по тому же ID через `session/load`, если ACP-адаптер поддерживает этот вызов.
 

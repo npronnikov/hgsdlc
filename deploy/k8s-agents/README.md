@@ -39,14 +39,22 @@ docker image save --platform "$platform" hgsdlc-worker-v2/worker-runtime:codex-c
 
 ## Выбрать вариант Kubernetes
 
-Сначала подготовьте БД, томов и bootstrap для выбранного варианта. При создании Secret можно сразу передать обе секции. В `AGENT_DIR` должны лежать только три обычных файла рядом друг с другом. Укажите пути относительно `profile.yaml`.
+Сначала подготовьте БД, тома и bootstrap для выбранного варианта. При создании Secret можно сразу передать обе секции. Для примера подготовьте в `AGENT_DIR` три обычных файла на одном уровне. Укажите пути относительно `profile.yaml`.
 
 ```yaml
 codex:
-  auth: {type: apiKeyFile, file: codex-v1}
+  connection:
+    baseUrl: https://gateway.example.org/openai/v1
+    apiKeyFile: codex-v1
+    defaultModel: GLM-5.2
 claude:
-  auth: {type: apiKeyFile, file: claude-v1}
+  connection:
+    baseUrl: https://gateway.example.org/anthropic
+    apiKeyFile: claude-v1
+    defaultModel: GLM-5.2
 ```
+
+Все три поля в каждой секции обязательны. Codex использует Responses API, Claude, Qwen и GigaCode используют Anthropic Messages. Если нужен частный центр сертификации, добавьте его публичный PEM-файл в тот же каталог и укажите `caFile: gateway.pem` в соответствующих блоках `connection`. [Примеры секций и правила подключения](../../docs/user-guide/getting-started/coding-agents.md#пример-profileyaml)
 
 В файлах `codex-v1` и `claude-v1` храните только соответствующие ключи, каждый в своём файле. Секция Qwen для этого примера не требуется. Создайте Secret по инструкции нужного стенда. В таблице приведены начальные имена.
 
@@ -65,6 +73,6 @@ kubectl --context "$ctx" -n "$ns" exec hgsdlc-worker-0 -c worker -- codex-acp --
 kubectl --context "$ctx" -n "$ns" exec hgsdlc-worker-0 -c worker -- claude-agent-acp --version
 ```
 
-В мастере или Runtime выберите агента и задайте прямую команду из первой таблицы. Сохраните её, нажмите «Проверить агента», выберите модель и создайте Run. Для второго агента повторите эти действия. Использование прямых команд исключает загрузку пакетов через `npx` при каждом старте. При смене профиля укажите новое имя Secret в overlay и повторите [ротацию](../k8s/README.md#ротация-профиля-и-ключа).
+В мастере или Runtime выберите агента и задайте прямую команду из первой таблицы. Сохраните её, нажмите «Проверить агента», выберите модель и создайте Run. Для второго агента повторите эти действия. Использование прямых команд исключает загрузку пакетов через `npx` при каждом старте. При смене профиля выполните [ротацию Secret](../k8s/README.md#ротация-профиля-и-ключа) и перезапустите все worker.
 
 Проверка образа при выпуске: Linux arm64, Docker Desktop, kind, две реплики в каждом из двух namespace. Мосты Codex и Claude успешно ответили на ACP `initialize` от имени непривилегированного пользователя worker во всех четырёх Pod. Проверка запуска и версии выполняется без ключей. Для проверки модели и Run подключите свой профиль.

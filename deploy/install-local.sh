@@ -9,8 +9,9 @@ Install the local split stack on Docker Desktop and create two test users.
 Use a new private state directory for each empty database. Keep it with the
 database for retries and to retrieve test_admin and test_configurator passwords.
 Set HGSDLC_AGENT_PROFILE_FILE to profile.yaml in a dedicated directory (flat files).
+Ruby with YAML and OpenSSL is required for preflight.
 The installer snapshots that directory in STATE_DIRECTORY on the first run.
-With no input, QWEN_SETTINGS_FILE is converted to a profile, or an empty Qwen section is used.
+For retries with no input, the matching snapshot must already exist.
 Kubernetes: set KUBE_CONTEXT, KUBE_NODE, AGENT_SECRET_NAME and KIND_CLUSTER for kind.
 Defaults: docker-desktop, desktop-control-plane, hgsdlc-agents-v1, Docker Desktop import.
 For rotation, supply a new immutable AGENT_SECRET_NAME and a new profile directory.
@@ -43,6 +44,11 @@ if [[ "$with_test_tools" == true && "$mode" != kubernetes ]]; then
 fi
 
 umask 077
+agent_secret=${AGENT_SECRET_NAME:-hgsdlc-agents-v1}
+[[ "$agent_secret" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || exit 2
+source_profile=${HGSDLC_AGENT_PROFILE_FILE:-"$state_path/$agent_secret/profile.yaml"}
+ruby "$(dirname -- "${BASH_SOURCE[0]}")/validate-agent-profile.rb" "$source_profile"
+source_dir=$(cd -- "$(dirname -- "$source_profile")" && pwd -P)
 mkdir -p -- "$state_path"
 state_dir=$(cd -- "$state_path" && pwd -P)
 chmod 700 "$state_dir"
@@ -51,8 +57,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 revision=$(git rev-parse HEAD)
 context=${KUBE_CONTEXT:-docker-desktop}
 node=${KUBE_NODE:-desktop-control-plane}
-agent_secret=${AGENT_SECRET_NAME:-hgsdlc-agents-v1}
-[[ "$node" =~ ^[a-z0-9][a-z0-9.-]*$ && "$agent_secret" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || exit 2
+[[ "$node" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || exit 2
 agents="$state_dir/$agent_secret"
 admin_user=test_admin
 configurator_user=test_configurator
@@ -130,6 +135,23 @@ forward_frontend() {
   done
 }
 
+prepare_profile() {
+  # Both Compose and kubectl consume a private snapshot with the same flat file names.
+  local staged="$session_dir/agents"
+  mkdir -m 755 "$staged"
+  (shopt -s dotglob; cp -- "$source_dir/"* "$staged/")
+  ruby deploy/validate-agent-profile.rb "$staged/profile.yaml"
+  (shopt -s dotglob; chmod 644 "$staged/"*)
+  if [[ -d "$agents" ]]; then
+    diff -qr "$agents" "$staged" >/dev/null || {
+      echo 'Profile changed. Set a new AGENT_SECRET_NAME to create another version.' >&2
+      return 1
+    }
+  else
+    mv "$staged" "$agents"
+  fi
+}
+
 prepare_config() {
   if [[ ! -s "$state_dir/db.password" ]]; then
     printf '%s' "$(openssl rand -hex 24)" > "$state_dir/db.password"
@@ -149,40 +171,6 @@ prepare_config() {
       printf '%s' "$(openssl rand -hex 12)" > "$state_dir/$user.password"
     fi
   done
-  # Both Compose and kubectl consume a private snapshot with the same flat file names.
-  local source=${HGSDLC_AGENT_PROFILE_FILE:-} item
-  local staged="$session_dir/agents"
-  mkdir -m 755 "$staged"
-  if [[ -n "$source" ]]; then
-    [[ -s "$source" && "${source##*/}" == profile.yaml ]] || {
-      echo 'Expected a non-empty profile.yaml in a dedicated directory' >&2
-      return 1
-    }
-    for item in "$(dirname -- "$source")"/*; do
-      [[ -f "$item" && ! -L "$item" && "${item##*/}" =~ ^[a-zA-Z0-9_.-]+$ ]] || {
-        echo 'Use flat regular files in the agent directory' >&2
-        return 1
-      }
-      cp -- "$item" "$staged/"
-    done
-  elif [[ -s "$agents/profile.yaml" ]]; then
-    cp -- "$agents/"* "$staged/"
-  elif [[ -n "${QWEN_SETTINGS_FILE:-}" ]]; then
-    jq -e 'type == "object"' "$QWEN_SETTINGS_FILE" >/dev/null
-    cp -- "$QWEN_SETTINGS_FILE" "$staged/qwen.json"
-    printf 'qwen: {auth: {type: settingsFile, file: qwen.json}}\n' > "$staged/profile.yaml"
-  else
-    printf 'qwen: {}\n' > "$staged/profile.yaml"
-  fi
-  chmod 644 "$staged/"*
-  if [[ -d "$agents" ]]; then
-    diff -qr "$agents" "$staged" >/dev/null || {
-      echo 'Profile changed. Set a new AGENT_SECRET_NAME to create another version.' >&2
-      return 1
-    }
-  else
-    mv "$staged" "$agents"
-  fi
   export HGSDLC_BUILD_COMMIT="$revision" HGSDLC_IMAGE_TAG="$revision" HGSDLC_WORKER_IMAGE_TAG="$revision"
   cat > "$state_dir/.env" <<EOF
 HGSDLC_BUILD_COMMIT=$revision
@@ -315,6 +303,7 @@ verify_installation() {
     jq -e '(.data // .) | select(.globalRole == "FLOW_CONFIGURATOR") | {username, globalRole}'
 }
 
+prepare_profile
 prepare_config
 if [[ "$skip_build" == false ]]; then
   build_start=$SECONDS

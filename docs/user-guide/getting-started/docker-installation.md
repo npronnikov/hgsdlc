@@ -308,15 +308,13 @@ docker compose --env-file .env.prod -f compose.prod.yml down
 
 В чистом checkout скопируйте `deploy/.env.split.example` в отдельный файл вне репозитория и укажите абсолютный путь к нему в `compose_env_file`. В этом файле задайте `HGSDLC_BUILD_COMMIT` и `HGSDLC_IMAGE_TAG` равными результату `git rev-parse HEAD`. Заполните настройки PostgreSQL, постоянный ключ `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` и постоянный UUID `HGSDLC_WORKER_WORKSPACE_VOLUME_ID`.
 
-Создайте за пределами репозитория отдельный каталог для профиля агентов. Для встроенного в образ Qwen подготовьте служебный файл `qwen.json` с заполненными `security.auth.selectedType` и `security.auth.apiKey`. Укажите путь к нему в первой команде. [Другие варианты авторизации](coding-agents.md#пример-profileyaml)
+Создайте за пределами репозитория отдельный каталог для профиля агентов. Для встроенного в образ Qwen подготовьте [профиль и файл ключа](coding-agents.md#пример-profileyaml). Если в секции Qwen указан `caFile`, скопируйте и его с теми же правами.
 
 ```bash
-qwen_file=/path/to/qwen.json
+source_dir=/path/to/private-agent-directory
 agent_dir=/opt/hgsdlc/secrets/agents
 sudo install -d -o 10001 -g 10001 -m 700 "$agent_dir"
-sudo install -o 10001 -g 10001 -m 600 "$qwen_file" "$agent_dir/qwen.json"
-printf '%s\n' 'qwen: {auth: {type: settingsFile, file: qwen.json}}' |
-  sudo install -o 10001 -g 10001 -m 600 /dev/stdin "$agent_dir/profile.yaml"
+sudo install -o 10001 -g 10001 -m 600 "$source_dir/profile.yaml" "$source_dir/gateway.key" "$agent_dir/"
 ```
 
 В файле `compose_env_file` задайте `AGENT_PROFILE_DIR=/opt/hgsdlc/secrets/agents`. Compose монтирует этот каталог в оба воркера только для чтения. Убедитесь, что пользователь с UID `10001` может прочитать `profile.yaml` и все указанные в нём файлы.

@@ -19,6 +19,46 @@ the process separately. A configured node model takes precedence over defaults.
 Restart every worker after changing the mounted profile and check the agent to
 refresh the shared model catalog. Resume sessions created in the same mode.
 
+### Operator connections and model discovery
+
+A worker uses `HGSDLC_AGENT_AUTH_MODE=profile` and reads
+`HGSDLC_AGENT_PROFILE_FILE=/run/secrets/hgsdlc-agents/profile.yaml` from its read-only
+Secret. Only configured agents need sections (`qwen`, `gigacode`, `claude`, `codex`). Each `connection` contains an
+absolute HTTPS `baseUrl` with its API prefix, `apiKeyFile`, and the gateway ID
+`defaultModel`. The optional `caFile` names a trusted PEM certificate. Both
+files are siblings of the YAML. The API key is one non-empty line. Public
+`settings` remain separate. Remove legacy `auth` blocks and manual provider lists.
+Local mode accepts public settings only. See [profile examples](../../user-guide/getting-started/coding-agents.md#пример-profileyaml).
+
+During discovery, the worker preserves the gateway's model order and matches
+ACP choices to provider IDs. Qwen and GigaCode use Anthropic Messages with bearer
+authentication for the catalog. Claude uses Messages with `x-api-key` and
+`anthropic-version`. These agents use `/v1/models` under the API prefix,
+appending `/v1` once. Codex requires a streaming Responses endpoint and uses
+`/models` under its configured API root with bearer authentication.
+
+`defaultModel` initializes the CLI. An exact gateway ID wins, followed by a unique
+case-insensitive match. A successful catalog without the requested ID starts
+diagnostics with its first entry. Only HTTP 404 and 405 permit fallback to
+`defaultModel`. Discovery failures do not replace the last successful snapshot
+with built-in CLI models. The shared catalog stores confirmed ACP IDs, including
+provider suffixes. Run selection, substitution confirmations and strict
+`RUN_MODEL_UNAVAILABLE` checks follow the existing resolution rules.
+
+The worker keeps the last confirmed gateway catalog separately for each agent.
+A cold worker loads it on demand. A check fetches a fresh candidate and publishes
+it only after a successful ACP session. Qwen and GigaCode use the gateway ID in
+their provider settings and retain the full ACP ID in Run. Claude ACP can report
+only the model selected at startup alongside built-in aliases. The worker starts
+a new Claude process when the requested Run model changes and verifies the ID
+against that session. Codex ACP exposes effort variants of a provider ID. The
+generated catalog requests only `[none]` until additional levels are verified.
+A Messages-only endpoint cannot handle Codex Responses requests.
+
+Deploy a matching worker image and immutable Secret together. Drain each worker,
+restart it with the new profile and compare the discovered catalogs before
+resuming assignment. Roll back the image and Secret together if verification fails.
+
 ### Worker filesystem isolation
 
 The worker reads `hgsdlc.worker.agent-sandbox` at startup. The default is
@@ -85,8 +125,11 @@ In `local`, the worker reads the selected CLI's directories and runs a login
 shell. Shell startup files and the configured command can export additional
 variables. In `profile`, Bash skips startup files. The launcher filters competing
 authentication overrides and prepares a private home from the selected section.
-Codex receives `CODEX_API_KEY` and `DEFAULT_AUTH_REQUEST`, Claude receives
-`ANTHROPIC_API_KEY`, and Qwen and GigaCode use the selected provider settings.
+Codex receives `CODEX_API_KEY` and a private Responses provider configuration.
+Claude receives `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `ANTHROPIC_MODEL`.
+Qwen and GigaCode receive `OPENAI_API_KEY` and private provider settings.
+An optional private CA goes to `NODE_EXTRA_CA_CERTS` or `CODEX_CA_CERTIFICATE`.
+The key is passed through the selected child environment only.
 The history directory belongs to the job.
 
 The supervisor receives the prepared job environment, including explicitly

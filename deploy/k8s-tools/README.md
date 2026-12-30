@@ -7,7 +7,7 @@
 При установке стенда через Docker Desktop передайте флаг `--with-test-tools`:
 
 ```bash
-bash deploy/install-local.sh kubernetes /path/to/private-state --with-test-tools
+HGSDLC_AGENT_PROFILE_FILE=/path/to/private-agents/profile.yaml bash deploy/install-local.sh kubernetes /path/to/private-state --with-test-tools
 ```
 
 Флаг можно сочетать с `--skip-build`. Установщик задаёт `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL=http://control-plane:8080` в Control Plane и worker через [overlay](platform/kustomization.yaml) и проверяет доступность тестовых сервисов по HTTP. При обновлении стенда с интеграциями снова передавайте `--with-test-tools`.
