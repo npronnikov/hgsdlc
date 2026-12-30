@@ -27,7 +27,12 @@ class AgentProfileConfigurationTest {
         if (mode != null) environment.setProperty("HGSDLC_AGENT_AUTH_MODE", mode);
         if (file != null) {
             var path = temp.resolve("profile.yaml");
-            if ("file".equals(file)) Files.writeString(path, "codex: {}");
+            if ("file".equals(file)) {
+                Files.writeString(temp.resolve("key"), "fixture");
+                Files.writeString(path, "profile".equals(expected)
+                        ? "codex: {connection: {baseUrl: https://example.org, apiKeyFile: key, defaultModel: test}}"
+                        : "codex: {}");
+            }
             environment.setProperty("HGSDLC_AGENT_PROFILE_FILE", "blank".equals(file) ? " " : path.toString());
         }
         var config = new WorkerProcessConfiguration();
@@ -40,6 +45,7 @@ class AgentProfileConfigurationTest {
         } else {
             AgentProfile profile = config.agentProfile(environment);
             assertThat(profile.usesProfile()).isEqualTo("profile".equals(expected));
+            if (profile.usesProfile()) assertThat(profile.apiKey("codex")).isEqualTo("fixture");
         }
     }
 }

@@ -9,6 +9,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import ru.hgd.sdlc.application.settings.CodexRuntimeSettings;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -22,12 +23,12 @@ public final class AgentProfileLoader {
     private static final ObjectMapper YAML = new ObjectMapper(YAMLFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    private static final Map<String, String> SOURCES = Map.of(
-            "qwen", "settingsFile", "gigacode", "settingsFile", "claude", "apiKeyFile", "codex", "apiKeyFile");
+    private static final Set<String> AGENTS = Set.of("qwen", "gigacode", "claude", "codex");
+    private static final Set<String> CONNECTION_FIELDS = Set.of("baseUrl", "defaultModel", "apiKeyFile", "caFile");
     private static final Pattern RESTRICTED = Pattern.compile(
             "auth|credential|secret|password|token|key|provider|endpoint|apibase|url|proxy|env|profile|home|"
                     + "host|address|server|runtimedir|configdir|configpath|security|login|account|headers|hooks|plugin|command|"
-                    + "mcpserver|extension|includeconfig|backend|gateway|region|bedrock|vertex|foundry");
+                    + "mcpserver|extension|includeconfig|backend|gateway|^models$|catalog|region|bedrock|vertex|foundry");
 
     private AgentProfileLoader() {}
 
@@ -37,7 +38,7 @@ public final class AgentProfileLoader {
         }
         boolean profile = "profile".equals(mode);
         if (worker && !profile) throw new IllegalArgumentException("Worker requires profile mode");
-        if (file == null && !profile) return new AgentProfile(null, false, Map.of());
+        if (file == null && !profile) return new AgentProfile(false, Map.of());
         if (file == null || file.isBlank()) {
             throw new IllegalArgumentException(worker ? "HGSDLC_AGENT_PROFILE_FILE is required for worker"
                     : "HGSDLC_AGENT_PROFILE_FILE is required");
@@ -52,28 +53,47 @@ public final class AgentProfileLoader {
             var agents = new HashMap<String, AgentProfile.Section>();
             for (var entry : root.properties()) {
                 String agent = entry.getKey();
-                if (!SOURCES.containsKey(agent)) throw invalid();
-                agents.put(agent, parse(agent, entry.getValue(), profile));
+                if (!AGENTS.contains(agent)) throw invalid();
+                agents.put(agent, parse(agent, entry.getValue(), profile, directory));
             }
-            return new AgentProfile(directory, profile, agents);
+            return new AgentProfile(profile, agents);
         } catch (IOException | InvalidPathException | SecurityException e) {
             throw invalid();
         }
     }
 
-    private static AgentProfile.Section parse(String agent, JsonNode section, boolean profile) {
+    private static AgentProfile.Section parse(String agent, JsonNode section, boolean profile, Path directory) {
         if (!section.isObject()) throw invalid(agent);
         for (var entry : section.properties()) {
-            if (!Set.of("settings", "auth").contains(entry.getKey())) throw invalid(agent);
+            if (!Set.of("settings", "connection").contains(entry.getKey())) throw invalid(agent);
         }
-        var auth = section.path("auth");
-        boolean qwenKey = "qwen".equals(agent) && "apiKeyFile".equals(auth.path("type").textValue());
-        ObjectNode connection = null;
+        AgentConnection connection = null;
+        if (section.has("connection")) {
+            if (!profile) throw invalid(agent);
+            var fields = section.get("connection");
+            if (!fields.isObject()) throw invalid(agent);
+            for (var entry : fields.properties()) {
+                if (!CONNECTION_FIELDS.contains(entry.getKey())) throw invalid(agent);
+            }
+            String url = requiredText(agent, fields, "baseUrl");
+            try {
+                var uri = URI.create(url);
+                if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
+                        || uri.getQuery() != null || uri.getFragment() != null || uri.getPort() == 0
+                        || uri.getPort() > 65535) throw invalid(agent);
+                url = uri.toASCIIString().replaceFirst("/+$", "");
+            } catch (IllegalArgumentException ignored) {
+                throw invalid(agent);
+            }
+            String model = requiredText(agent, fields, "defaultModel");
+            if (!AgentModelCatalog.validId(agent, model)) throw invalid(agent);
+            connection = new AgentConnection(agent, directory, url, file(agent, fields, "apiKeyFile"),
+                    model, fields.has("caFile") ? file(agent, fields, "caFile") : null);
+            if (connection.caFile() != null) connection.certificates();
+        }
         ObjectNode settings = null;
-        if (qwenKey && !section.has("settings")) throw incompleteQwen();
         if (section.has("settings")) {
             if (!(section.get("settings") instanceof ObjectNode object)) throw invalid(agent);
-            if (qwenKey) connection = extractQwenConnection(object);
             validateSettings(agent, object);
             if ("codex".equals(agent)) {
                 try {
@@ -84,71 +104,20 @@ public final class AgentProfileLoader {
             }
             settings = object;
         }
-        if (!section.has("auth")) return new AgentProfile.Section(settings, null);
-        if (!profile || !auth.isObject() || auth.size() != 2
-                || !qwenKey && !SOURCES.get(agent).equals(auth.path("type").textValue())) throw invalid(agent);
-        var name = auth.path("file").textValue();
-        if (name == null || name.isBlank()) throw invalid(agent);
-        var relative = Path.of(name);
-        if (relative.isAbsolute() || relative.normalize().startsWith("..")) throw invalid(agent);
-        return new AgentProfile.Section(settings, relative, connection);
+        return new AgentProfile.Section(settings, connection);
     }
 
-    // Only the private CLI home receives routing information. Keep the public model name.
-    private static ObjectNode extractQwenConnection(ObjectNode settings) {
-        var security = settings.path("security");
-        var auth = security.path("auth");
-        var providers = settings.path("modelProviders");
-        var models = providers.path("anthropic");
-        var model = settings.path("model");
-        if (security.size() != 1 || !"anthropic".equals(auth.path("selectedType").textValue())
-                || providers.size() != 1 || !models.isArray() || models.isEmpty()
-                || !(model instanceof ObjectNode selection)) throw incompleteQwen();
-        var selected = requiredText(model, "name");
-        var ids = new java.util.HashSet<String>();
-        var address = requiredText(models.get(0), "baseUrl");
-        try {
-            var uri = java.net.URI.create(address);
-            if (uri.getHost() == null || uri.getUserInfo() != null || uri.getRawQuery() != null
-                    || uri.getRawFragment() != null || !Set.of("https", "http").contains(uri.getScheme())) {
-                throw incompleteQwen();
-            }
-        } catch (IllegalArgumentException ex) {
-            throw incompleteQwen();
-        }
-        checkAddress(auth, address, Set.of("selectedType", "baseUrl"));
-        checkAddress(model, address, Set.of("name", "baseUrl"));
-        for (var entry : models) {
-            checkAddress(entry, address, Set.of("id", "name", "baseUrl", "envKey"));
-            if (!ids.add(requiredText(entry, "id")) || !address.equals(entry.path("baseUrl").textValue())
-                    || entry.has("name") && !entry.get("name").isTextual()
-                    || !"OPENAI_API_KEY".equals(entry.path("envKey").textValue())) throw incompleteQwen();
-        }
-        if (!ids.contains(selected)) throw incompleteQwen();
-        var connection = settings.objectNode();
-        connection.set("security", settings.remove("security"));
-        connection.set("modelProviders", settings.remove("modelProviders"));
-        connection.set("model", selection.deepCopy());
-        selection.remove("baseUrl");
-        return connection;
-    }
-
-    private static String requiredText(JsonNode node, String field) {
-        var value = node.path(field).textValue();
-        if (value == null || value.isBlank() || !value.equals(value.strip())) throw incompleteQwen();
+    private static String requiredText(String agent, JsonNode fields, String name) {
+        String value = fields.path(name).textValue();
+        if (value == null || value.isBlank() || !value.equals(value.strip())
+                || value.chars().anyMatch(Character::isISOControl)) throw invalid(agent);
         return value;
     }
 
-    private static void checkAddress(JsonNode node, String address, Set<String> allowed) {
-        for (var field : node.properties()) {
-            if (!allowed.contains(field.getKey())) throw incompleteQwen();
-        }
-        if (node.has("baseUrl") && !address.equals(node.path("baseUrl").textValue())) throw incompleteQwen();
-    }
-
-    private static IllegalArgumentException incompleteQwen() {
-        return new IllegalArgumentException("AGENT_PROFILE_INVALID: qwen requires security.auth.selectedType=anthropic, "
-                + "model.name and matching modelProviders.anthropic entries with id, baseUrl and envKey=OPENAI_API_KEY");
+    private static String file(String agent, JsonNode fields, String name) {
+        String value = requiredText(agent, fields, name);
+        if (!value.matches("[a-zA-Z0-9._-]+") || value.equals(".") || value.equals("..")) throw invalid(agent);
+        return value;
     }
 
     private static void validateSettings(String agent, JsonNode node) {

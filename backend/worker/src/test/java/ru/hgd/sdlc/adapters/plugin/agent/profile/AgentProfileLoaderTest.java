@@ -18,56 +18,54 @@ class AgentProfileLoaderTest {
 
     private static final String QWEN = """
             qwen:
-              auth: {type: apiKeyFile, file: key}
-              settings:
-                security: {auth: {selectedType: anthropic}}
-                model: {name: first, baseUrl: https://example.org}
-                modelProviders:
-                  anthropic:
-                    - {id: first, baseUrl: https://example.org, envKey: OPENAI_API_KEY}
+              connection:
+                baseUrl: https://gateway.example.org/anthropic/
+                apiKeyFile: gateway.key
+                defaultModel: GLM-5.2
             """;
 
-    @Test
-    void qwenSeparatesConnectionAndResolvesKeyForEveryLaunch() throws IOException {
-        var profile = load(QWEN, "profile");
-        assertThat(profile.settings("qwen").toString()).isEqualTo("{\"model\":{\"name\":\"first\"}}");
-        var key = Files.writeString(root.resolve("key"), " ");
-        assertThatThrownBy(() -> profile.apiKey("qwen")).hasMessageContaining("UNAVAILABLE");
-        Files.writeString(key, "one");
-        assertThat(profile.apiKey("qwen")).isEqualTo("one");
-        Files.writeString(key, "two");
-        assertThat(profile.apiKey("qwen")).isEqualTo("two");
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode", "claude", "codex"})
+    void loadsConnectionWithoutPublishingCredentials(String agent) throws IOException {
+        var key = Files.writeString(root.resolve("gateway.key"), "test-only-a\n");
+        var profile = load(QWEN.replace("qwen", agent) + "  settings: {model: probe}", "profile");
+        assertThat(profile.apiKey(agent)).isEqualTo("test-only-a");
+        assertThat(profile.settings(agent).toString()).isEqualTo("{\"model\":\"probe\"}");
+        Files.writeString(key, "test-only-b");
+        assertThat(profile.apiKey(agent)).isEqualTo("test-only-b");
         Files.delete(key);
-        assertThatThrownBy(() -> profile.apiKey("qwen")).hasMessageContaining("UNAVAILABLE");
-        var outside = Files.createTempFile("external-test", ".txt");
-        try {
-            Files.createSymbolicLink(key, Files.writeString(outside, "outside"));
-            assertThatThrownBy(() -> profile.apiKey("qwen")).hasMessageContaining("UNAVAILABLE");
-        } finally {
-            Files.delete(outside);
-        }
+        assertThatThrownBy(() -> profile.apiKey(agent)).hasMessageContaining("UNAVAILABLE");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"settings:", "selectedType: anthropic", "name: first", "id: first",
-            "baseUrl: https://example.org, envKey: OPENAI_API_KEY", "envKey: OPENAI_API_KEY", "apiKeyFile"})
-    void rejectsIncompleteQwen(String field) {
-        String yaml = field.equals("settings:") ? QWEN.substring(0, QWEN.indexOf(field))
-                : QWEN.replace(field, "unknown");
-        assertThatThrownBy(() -> load(yaml, "profile")).hasMessageContaining("qwen");
+    @ValueSource(strings = {"", "relative", "https://user:marker@example.org", "https://example.org/?key=marker",
+            "http://example.org", "https://example.org#marker", "https://example.org:99999/v1"})
+    void rejectsInvalidGatewayWithoutLoggingCredentials(String address) {
+        assertThatThrownBy(() -> load(QWEN.replace("https://gateway.example.org/anthropic/", address), "profile"))
+                .hasMessageContaining("AGENT_PROFILE_INVALID").hasMessageNotContaining("marker").hasNoCause();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"baseUrl", "defaultModel", "apiKeyFile"})
+    void rejectsMissingFieldsAndSecretOverrides(String field) {
+        assertThatThrownBy(() -> load(QWEN.replaceAll("(?m)^    " + field + ":.*$", ""), "profile"))
+                .hasMessageContaining("qwen");
+        assertThatThrownBy(() -> load(QWEN + "    apiKey: marker", "profile"))
+                .hasMessageContaining("qwen").hasMessageNotContaining("marker");
     }
 
     @Test
-    void rejectsQwenConnectionOverrides() {
-        for (String yaml : java.util.List.of(QWEN.replace("anthropic}", "anthropic, apiKey: marker}"),
-                QWEN.replace("settings:", "settings:\n    env: {NODE_TLS_REJECT_UNAUTHORIZED: '0'}"),
-                QWEN.replace("name: first, baseUrl: https://example.org",
-                        "name: first, baseUrl: https://other.example.org"),
-                QWEN.replace("OPENAI_API_KEY", "OTHER"), QWEN.replace("apiKeyFile", "settingsFile"),
-                QWEN.replace("qwen:", "gigacode:"))) {
-            assertThatThrownBy(() -> load(yaml, "profile")).isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageNotContaining("marker");
-        }
+    void rejectsLocalConnectionsAndInvalidFiles() throws IOException {
+        assertThatThrownBy(() -> load(QWEN, "local")).hasMessageContaining("qwen");
+        assertThatThrownBy(() -> load(QWEN.replace("gateway.key", "../key"), "profile")).hasMessageContaining("qwen");
+        var key = Files.writeString(root.resolve("gateway.key"), " ");
+        var profile = load(QWEN, "profile");
+        assertThatThrownBy(() -> profile.apiKey("qwen")).hasMessageContaining("UNAVAILABLE");
+        Files.writeString(key, "one\ntwo");
+        assertThatThrownBy(() -> profile.apiKey("qwen")).hasMessageContaining("UNAVAILABLE");
+        Files.writeString(root.resolve("bad.pem"), "marker");
+        assertThatThrownBy(() -> load(QWEN + "    caFile: bad.pem", "profile"))
+                .hasMessageContaining("qwen").hasMessageNotContaining("marker").hasNoCause();
     }
 
     private AgentProfile load(String yaml, String mode) throws IOException {
@@ -77,7 +75,7 @@ class AgentProfileLoaderTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "[]", "other: {}", "qwen: []", "qwen: {}\nqwen: {}", "qwen: {}\n---\ncodex: {}",
             "qwen: {settings: []}", "qwen: {settings: {}, settings: {}}", "claude: {unknown: true}",
-            "codex: {auth: {type: settingsFile, file: key}}", "qwen: {auth: {type: settingsFile, file: ../key}}",
+            "codex: {auth: {type: apiKeyFile, file: key}}", "qwen: {auth: {type: settingsFile, file: key}}", "qwen: {auth: {type: settingsFile, file: ../key}}",
             "claude: {auth: {type: apiKeyFile, file: /tmp/key}}", "codex: {auth: {type: apiKeyFile, file: key, key: x}}"})
     void rejectsMalformedProfiles(String yaml) {
         assertThatThrownBy(() -> load(yaml, "profile")).isInstanceOf(IllegalArgumentException.class);
@@ -124,16 +122,16 @@ class AgentProfileLoaderTest {
         Files.createSymbolicLink(root.resolve("..data"), version.getFileName());
         Files.createSymbolicLink(root.resolve("settings.json"), Path.of("..data/settings.json"));
         var source = version.resolve("settings.json");
-        var profile = load("qwen: {auth: {type: settingsFile, file: settings.json}}\nclaude: {}", "profile");
-        assertThatThrownBy(() -> profile.authFile("qwen")).hasMessageContaining("qwen");
+        var profile = load(QWEN.replace("gateway.key", "settings.json") + "claude: {}", "profile");
+        assertThatThrownBy(() -> profile.apiKey("qwen")).hasMessageContaining("qwen");
         Files.writeString(source, "  ");
-        assertThatThrownBy(() -> profile.authFile("qwen")).hasMessageContaining("qwen");
+        assertThatThrownBy(() -> profile.apiKey("qwen")).hasMessageContaining("qwen");
         Files.writeString(source, "{\"security\":{\"auth\":{\"apiKey\":\"" + UUID.randomUUID() + "\"}}}");
         assertThat(profile.authFile("qwen")).isEqualTo(source.toRealPath());
         assertThatThrownBy(() -> profile.authFile("claude")).hasMessageContaining("claude");
         assertThatThrownBy(() -> profile.authFile("codex")).hasMessageContaining("codex");
         Files.delete(source);
-        assertThatThrownBy(() -> profile.authFile("qwen")).hasMessageContaining("qwen");
+        assertThatThrownBy(() -> profile.apiKey("qwen")).hasMessageContaining("qwen");
     }
 
     @Test
@@ -141,7 +139,7 @@ class AgentProfileLoaderTest {
         var file = Files.createTempFile(root.getParent(), "outside-", ".txt");
         try {
             Files.createSymbolicLink(root.resolve("link"), file);
-            var profile = load("codex: {auth: {type: apiKeyFile, file: link}}", "profile");
+            var profile = load(QWEN.replace("gateway.key", "link").replace("qwen", "codex"), "profile");
             Files.writeString(file, UUID.randomUUID().toString());
             assertThatThrownBy(() -> profile.authFile("codex")).hasMessageContaining("codex").hasNoCause();
             String marker = UUID.randomUUID().toString();
