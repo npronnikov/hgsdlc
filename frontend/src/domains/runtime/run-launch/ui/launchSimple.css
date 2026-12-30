@@ -1,12 +1,12 @@
 .run-launch-page [hidden] { display: none !important; }
 #launch-settings:not([hidden]), #launch-advanced:not([hidden]) { display: contents; }
-.launch-task-title, .launch-below, .launch-summary, .launch-inline-buttons {
+.launch-below, .launch-summary, .launch-inline-buttons {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-.launch-task-title, .launch-below { justify-content: space-between; }
+.launch-below { justify-content: space-between; }
 .launch-below > button { margin-left: auto; }
 .launch-summary, .launch-issue { color: var(--text-secondary); }
 .launch-summary, .launch-issue { font-size: 13px; overflow-wrap: anywhere; }

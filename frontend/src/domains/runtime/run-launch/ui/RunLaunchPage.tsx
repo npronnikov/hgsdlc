@@ -1,5 +1,5 @@
 import { Alert, Button, Card, Col, Form, Input, Modal, Row, Tag, message } from 'antd';
-import { ArrowUpOutlined, PlayCircleOutlined, SaveOutlined, SettingOutlined, UpOutlined } from '@ant-design/icons';
+import { ArrowUpOutlined, PlayCircleOutlined, SaveOutlined, SettingOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { RunViewContext } from '@shared/lib/runView';
@@ -309,13 +309,6 @@ export function RunLaunchPage(): JSX.Element {
       )}
     </>
   );
-  const toggle = mode === 'simple' && (
-    <Button type="text" data-testid="launch-parameters" aria-controls="launch-settings launch-advanced launch-preview"
-      aria-expanded={!compact} icon={compact ? <SettingOutlined /> : <UpOutlined />}
-      onClick={() => setExpanded(!expanded)}>
-      {t(compact ? 'runView.expand' : 'runView.collapse')}
-    </Button>
-  );
 
   return (
     <div ref={page} className={`run-launch-page${compact ? ' launch-compact' : ''}`}>
@@ -375,9 +368,7 @@ export function RunLaunchPage(): JSX.Element {
                 }}>
                 <div className="run-launch-section run-launch-section-task">
                   {compact ? <h1><label htmlFor="run-launch-feature-request">{t('runView.heading')}</label></h1> : (
-                    <div className="run-launch-section-title launch-task-title">
-                      {t('runLaunch.userTaskSectionTitle')}{toggle}
-                    </div>
+                    <div className="run-launch-section-title">{t('runLaunch.userTaskSectionTitle')}</div>
                   )}
                   <TaskSection vm={vm} compact={compact} />
                 </div>
@@ -410,7 +401,10 @@ export function RunLaunchPage(): JSX.Element {
                 {compact && <>
                   <div className="launch-below">
                     {formContextReady && <LaunchSummary vm={vm} values={values} changed={changed} />}
-                    {toggle}
+                    <Button type="text" data-testid="launch-parameters" aria-controls="launch-settings launch-advanced launch-preview"
+                      aria-expanded={false} icon={<SettingOutlined />} onClick={() => showParameters()}>
+                      {t('runView.expand')}
+                    </Button>
                   </div>
                   {!!vm.modelPreflight?.data?.unavailable_model_nodes?.length && (
                     <Alert type="warning" showIcon message={t('runLaunch.modelsUnavailableNodes', {

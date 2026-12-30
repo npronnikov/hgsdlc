@@ -1,4 +1,4 @@
-import { RunViewContext } from '@shared/lib/runView';
+import { RunViewContext, type RunView } from '@shared/lib/runView';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Form, Input } from 'antd';
 import type { ReactNode } from 'react';
@@ -80,10 +80,14 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function mount(mode: 'simple' | 'classic' = 'classic', path = '/run-launch') {
-  render(<MemoryRouter initialEntries={[path]}><RunViewContext.Provider value={mode}><RunLaunchPage /></RunViewContext.Provider></MemoryRouter>);
+async function mount(mode: RunView = 'classic', path = '/run-launch') {
+  const page = (view: RunView) => (
+    <MemoryRouter initialEntries={[path]}><RunViewContext.Provider value={view}><RunLaunchPage /></RunViewContext.Provider></MemoryRouter>
+  );
+  const { rerender } = render(page(mode));
   await waitFor(() => expect(mocks.vm.projects).toHaveLength(2));
   fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'Keep this draft' } });
+  return (view: RunView) => rerender(page(view));
 }
 
 async function choose(name: string) {
@@ -199,29 +203,34 @@ describe('launch profile application with the real form state', () => {
     expect(document.querySelector('.run-launch-profile-search .ant-select-selection-item')).toHaveTextContent('other-project');
   });
 
-  it('retains the task, selected profile and registered overrides across compact and full layouts', async () => {
+  it('expands without a collapse button and preserves the draft across view changes', async () => {
     mocks.listProject.mockResolvedValue([profile('compact')]);
-    await mount('simple');
+    const setMode = await mount('simple');
     await choose('compact');
-    const toggle = () => fireEvent.click(screen.getByTestId('launch-parameters'));
     await waitFor(() => expect(mocks.vm.form.getFieldValue('publish_mode')).toBe('pr'));
     expect(screen.getByTestId('launch-parameters')).toHaveAttribute('aria-expanded', 'false');
-    toggle();
+    fireEvent.click(screen.getByTestId('launch-parameters'));
+    expect(screen.queryByTestId('launch-parameters')).toBeNull();
+    expect(document.getElementById('launch-settings')).toBeVisible();
+    expect(screen.getByLabelText('Task')).toHaveValue('Keep this draft');
     act(() => mocks.vm.setBranchOverridesOpen(() => true));
     const input = document.querySelector('#repository_branch_overrides_main')!;
     fireEvent.change(input, { target: { value: 'release' } });
     act(() => mocks.vm.setBranchOverridesOpen(() => false));
     const full = mocks.vm.form.getFieldsValue();
     expect(full.repository_branch_overrides.main).toBe('release');
-    toggle();
+    setMode('classic');
+    setMode('simple');
+    expect(screen.getByTestId('launch-parameters')).toBeVisible();
     expect(mocks.vm.form.getFieldsValue()).toEqual(full);
     expect(screen.getByLabelText('Task')).toHaveValue('Keep this draft');
     expect(document.querySelector('.launch-summary')).toHaveTextContent('release');
     expect(document.querySelector('.launch-summary strong')).toBeTruthy();
-    toggle();
+    setMode('classic');
     act(() => mocks.vm.setBranchOverridesOpen(() => true));
     fireEvent.change(document.querySelector('#repository_branch_overrides_main')!, { target: { value: '' } });
-    toggle();
+    setMode('simple');
+    expect(document.querySelector('.launch-summary')).toBeVisible();
     expect(document.querySelector('.launch-summary strong')).toBeNull();
     expect(document.querySelectorAll('form')).toHaveLength(1);
   });
@@ -232,7 +241,7 @@ describe('launch profile application with the real form state', () => {
     mocks.flows.mockResolvedValue([multi]);
     mocks.details.mockResolvedValue(multi);
     mocks.listProject.mockResolvedValue([profile('compact')]);
-    await mount('simple');
+    const setMode = await mount('simple');
     await choose('compact');
     await waitFor(() => expect(mocks.vm.repositoryMappingState?.launchable).toBe(true));
     const alias = mocks.vm.repositoryMappingState!.effectiveMapping.src;
@@ -242,8 +251,11 @@ describe('launch profile application with the real form state', () => {
     expect(document.querySelector('.launch-summary strong')).toBeTruthy();
     fireEvent.click(document.querySelector('.launch-issue button')!);
     await waitFor(() => expect(document.querySelector('.run-launch-alias-mapping-fields input:enabled')).toHaveFocus());
+    expect(screen.queryByTestId('launch-parameters')).toBeNull();
     act(() => mocks.vm.handleFlowAliasMappingChange(alias!, 'src'));
-    fireEvent.click(screen.getByTestId('launch-parameters'));
+    setMode('classic');
+    setMode('simple');
+    expect(document.querySelector('.launch-summary')).toBeVisible();
     expect(document.querySelector('.launch-summary strong')).toBeNull();
   });
 

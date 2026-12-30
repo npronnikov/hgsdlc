@@ -3,7 +3,7 @@ import { World } from '../fixtures/api-world';
 import { chooseAntSelectOption } from '../lib/antd';
 import { RunConsolePage } from '../pages/RunConsolePage';
 
-test('compact launch sends the draft and visible model directly and shares the view preference with Run details', async ({ request, page }) => {
+test('expanding launch parameters preserves the draft, model and simple view preference', async ({ request, page }) => {
   const world = new World(request);
   await world.withProject();
   await world.publishFlow('smoke');
@@ -34,11 +34,12 @@ test('compact launch sends the draft and visible model directly and shares the v
   });
   await expect(page.getByText('notes.txt', { exact: true })).toBeVisible();
   await params.click();
+  await expect(params).toHaveCount(0);
   await expect(model).toContainText('e2e-default');
+  const expandedModel = await model.innerText();
   await page.locator('#work_branch').fill('feature/simple-launch');
-  await params.click();
   await expect(task).toHaveValue('Check compact launch');
-  await expect(model).toHaveText('e2e-default');
+  await expect(model).toHaveText(expandedModel);
   await expect(page.getByText('notes.txt', { exact: true })).toBeVisible();
   const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/runs' && res.request().method() === 'POST');
   await page.getByTestId('launch-run').click();

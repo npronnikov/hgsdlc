@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { World } from '../fixtures/api-world';
 import { chooseAntSelectOption } from '../lib/antd';
+import { RunConsolePage } from '../pages/RunConsolePage';
 
 test('developer journey: required Flow env is entered in Run Launch and reaches the command', async ({ browser, request }) => {
   test.setTimeout(90_000);
@@ -63,19 +64,24 @@ nodes:
   const context = await browser.newContext({ storageState: await world.userStorageStatePath(username) });
   try {
     const page = await context.newPage();
+    const view = new RunConsolePage(page);
     await page.goto(`/#/run-launch?projectId=${world.projectId}`);
-    await page.getByTestId('launch-parameters').click();
+    await view.toggleMode();
     await chooseAntSelectOption(page, page.locator('.run-launch-flow-item .ant-select'), `${flowId}@0.1`);
     const envInput = page.getByRole('textbox', { name: 'Check name' });
     await expect(envInput).toHaveAttribute('placeholder', 'Enter a release name');
     await page.locator('#run-launch-feature-request').fill(`Write release marker for ${tag}`);
-    await page.getByTestId('launch-parameters').click();
+    await view.toggleMode();
+    await expect(page.getByTestId('launch-parameters')).toBeVisible();
     await expect(page.getByTestId('launch-run')).toBeDisabled();
     await page.getByRole('button', { name: 'Open parameters' }).click();
+    await expect(page.getByTestId('launch-parameters')).toHaveCount(0);
     await expect(envInput).toBeFocused();
     await envInput.fill(value);
     await chooseAntSelectOption(page, page.locator('.run-launch-publish-mode-item .ant-select'), 'No publication');
-    await page.getByTestId('launch-parameters').click();
+    await view.toggleMode();
+    await view.toggleMode();
+    await expect(page.locator('.launch-summary')).toBeVisible();
     await expect(page.locator('.launch-summary')).not.toContainText(value);
     await page.locator('#run-launch-feature-request').press('Control+Enter');
     await expect(page).toHaveURL(/run-console\?runId=/);
