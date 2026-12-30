@@ -12,16 +12,16 @@ interface ImportReport {
   status: FirstRunStatus;
 }
 
-export function FirstRunCatalogStep({ runtime, providers, providerId, catalogConfigured, finalStep, importCatalog, onBack, onBusyChange, onFinished }: {
+export function FirstRunCatalogStep({ runtime, providers, providerId, catalogConfigured, importCatalog, onBack, onBusyChange, onContinue, onExit }: {
   runtime: RuntimeSettingsData;
   providers: ScmProviderConfig[];
   providerId?: string;
   catalogConfigured: boolean;
-  finalStep: boolean;
   importCatalog: (source: CatalogSource) => Promise<ImportReport>;
   onBack: () => void;
   onBusyChange: (busy: boolean) => void;
-  onFinished: () => void;
+  onContinue: (skip: boolean) => void;
+  onExit: () => void;
 }): JSX.Element {
   const { t } = useTranslation();
   const [form] = Form.useForm<CatalogSource>();
@@ -68,7 +68,15 @@ export function FirstRunCatalogStep({ runtime, providers, providerId, catalogCon
   const result = report?.result;
   const errors = result?.errors ?? [];
   const completed = result?.status === 'completed' || result?.status === 'completed_with_errors';
-  const imported = report && completed && !report.status.catalog_empty;
+  const hasErrors = errors.length > 0 || result?.status === 'completed_with_errors';
+  const imported = completed && !hasErrors && !report?.status.catalog_empty;
+  const failed = Boolean(importError || (report && !imported && result?.status !== 'running'));
+  function summary() {
+    if (result?.status === 'running') return t('settingsPage.catalogRepairAlreadyRunning');
+    if (completed && hasErrors) return t('settingsPage.catalogRepairCompletedWithErrors');
+    return t(imported ? 'firstRun.catalogImported' : 'settingsPage.catalogRepairFailed');
+  }
+
   const canContinue = imported || (catalogConfigured && !edited && !report && !importError);
   return (
     <Form
@@ -119,10 +127,7 @@ export function FirstRunCatalogStep({ runtime, providers, providerId, catalogCon
       <div aria-live="polite">
         {result && (
           <div className="first-run-import-summary">
-            <strong>{t(result.status === 'running' ? 'settingsPage.catalogRepairAlreadyRunning'
-              : !completed ? 'settingsPage.catalogRepairFailed'
-                : errors.length || result.status === 'completed_with_errors'
-                  ? 'settingsPage.catalogRepairCompletedWithErrors' : 'firstRun.catalogImported')}</strong>
+            <strong>{summary()}</strong>
             {completed && (
               <p>{t('settingsPage.repairScannedSummary', {
                 flows: result.scanned_flows ?? 0,
@@ -141,14 +146,21 @@ export function FirstRunCatalogStep({ runtime, providers, providerId, catalogCon
           </div>
         )}
       </div>
+      {failed && <p>{t('firstRun.catalogWarning')}</p>}
       <div className="first-run-actions">
         <Button className="first-run-back" onClick={onBack}>{t('firstRun.back')}</Button>
         {!imported && (
-          <Button type={canContinue ? 'default' : 'primary'} htmlType="submit" loading={busy}>{t('firstRun.import')}</Button>
+          <Button type={canContinue ? 'default' : 'primary'} htmlType="submit" loading={busy}>{t(failed ? 'common.retry' : 'firstRun.import')}</Button>
+        )}
+        {failed && (
+          <>
+            <Button onClick={onExit}>{t('firstRun.exit')}</Button>
+            <Button onClick={() => onContinue(true)}>{t('firstRun.skipCatalog')}</Button>
+          </>
         )}
         {canContinue && (
-          <Button type="primary" onClick={onFinished}>
-            {t(finalStep ? 'firstRun.finish' : 'firstRun.continue')}
+          <Button type="primary" onClick={() => onContinue(false)}>
+            {t('firstRun.continue')}
           </Button>
         )}
       </div>

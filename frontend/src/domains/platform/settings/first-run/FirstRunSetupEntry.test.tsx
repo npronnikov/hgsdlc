@@ -65,6 +65,18 @@ function mockImportBeforeAgentSetup() {
   });
 }
 
+async function verifyAgent(user: ReturnType<typeof userEvent.setup>, status: typeof emptyCatalog) {
+  vi.mocked(updateAgentRuntimeSettings).mockResolvedValue({ coding_agent: 'qwen', agent_launch_command: 'qwen --acp' });
+  vi.mocked(startCodingAgentCheck).mockResolvedValue({ check_id: 'check-1', state: 'SUCCEEDED', model_count: 1 });
+  vi.mocked(getCodingAgentModels).mockResolvedValue([{ model_id: 'test-model', name: 'Test model' }]);
+  vi.mocked(saveFirstRunModel).mockResolvedValue(status);
+  await user.click(screen.getByRole('button', { name: 'Check agent availability' }));
+  await user.click(await screen.findByRole('button', { name: 'Close' }));
+  await user.click(await screen.findByRole('combobox', { name: 'Default model' }));
+  await user.click(await screen.findByText('Test model'));
+  await user.click(screen.getByRole('button', { name: 'Save model and continue' }));
+}
+
 describe('first run startup', () => {
   beforeEach(() => {
     session.admin = true;
@@ -224,7 +236,9 @@ describe('first run startup', () => {
     expect(await screen.findByText('Catalog imported')).toBeInTheDocument();
     expect(container.querySelector('.ant-alert')).toBeNull();
     expect(screen.queryByText('Continue later')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Finish setup' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByRole('heading', { name: 'Choose a coding agent' })).toBeVisible();
+    await verifyAgent(user, { ...emptyCatalog, catalog_empty: false, compatible_flow: compatibleFlow });
 
     expect(screen.getByRole('heading', { name: 'Setup complete' })).toHaveFocus();
     expect(container.querySelector('.ant-card')).toBeNull();
@@ -244,7 +258,50 @@ describe('first run startup', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Save and import' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Repository unavailable');
-    expect(screen.getByRole('button', { name: 'Save and import' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Exit setup' }));
+    expect(await screen.findByText('Overview content')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Finish setup' })).not.toBeInTheDocument();
+  });
+
+  it('keeps setup incomplete after saving a model with a skipped catalog', async () => {
+    mockCatalogSetup();
+    vi.mocked(repairCatalog).mockResolvedValue({ status: 'failed', message: 'Checksum mismatch' });
+    const user = userEvent.setup();
+    renderEntry(<FirstRunSetupPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Save and import' }));
+    await user.click(await screen.findByRole('button', { name: 'Continue without the catalog' }));
+    await verifyAgent(user, emptyCatalog);
+    expect(await screen.findByRole('heading', { name: 'Setup incomplete' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Go to home' }));
+    expect(await screen.findByText('Overview content')).toBeVisible();
+  });
+
+  it('requires explicit continuation after checksum errors and a failed agent check', async () => {
+    mockCatalogSetup();
+    vi.mocked(repairCatalog).mockImplementation(async () => {
+      vi.mocked(getFirstRunStatus).mockResolvedValue({ ...emptyCatalog, catalog_empty: false });
+      return { status: 'completed_with_errors', errors: [{ message: 'Checksum mismatch' }] };
+    });
+    vi.mocked(updateAgentRuntimeSettings).mockResolvedValue({ coding_agent: 'qwen', agent_launch_command: 'qwen --acp' });
+    vi.mocked(getCodingAgentModels).mockResolvedValue([]);
+    vi.mocked(startCodingAgentCheck).mockResolvedValue({ check_id: 'check-2', state: 'FAILED', model_count: 0 });
+    const user = userEvent.setup();
+    renderEntry(<FirstRunSetupPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Save and import' }));
+    expect(await screen.findByText('Checksum mismatch')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Finish setup' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await user.click(await screen.findByRole('button', { name: 'Continue without the catalog' }));
+    expect(repairCatalog).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('heading', { name: 'Choose a coding agent' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Check agent availability' }));
+    await user.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Continue without a verified agent' }));
+    expect(await screen.findByText('Overview content')).toBeVisible();
+    expect(saveFirstRunModel).not.toHaveBeenCalled();
   });
 });

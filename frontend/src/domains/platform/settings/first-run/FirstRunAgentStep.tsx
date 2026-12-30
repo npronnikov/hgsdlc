@@ -14,11 +14,12 @@ const agents = [
   { value: 'gigacode', label: 'GigaCode' },
 ];
 
-export function FirstRunAgentStep({ runtime, onConfigurationSaved, onSaved, onBack, onBusyChange }: {
+export function FirstRunAgentStep({ runtime, onConfigurationSaved, onSaved, onBack, onBusyChange, onExit }: {
   runtime: RuntimeSettingsData;
   onConfigurationSaved: (runtime: RuntimeSettingsData) => void;
   onSaved: (model: string, status: FirstRunStatus) => void;
   onBack: () => void;
+  onExit: () => void;
   onBusyChange: (busy: boolean) => void;
 }): JSX.Element {
   const { t } = useTranslation();
@@ -80,6 +81,7 @@ export function FirstRunAgentStep({ runtime, onConfigurationSaved, onSaved, onBa
           </Form.Item>
         )}
         {agent.formError && <p className="first-run-error" role="alert">{agent.formError}</p>}
+        {agent.checkFailed && <p role="alert">{t('firstRun.agentWarning')}</p>}
         <div className="first-run-actions">
           <Button className="first-run-back" disabled={blocked || agent.loadingCommand || agent.checkOpen} onClick={onBack}>
             {t('firstRun.back')}
@@ -91,8 +93,11 @@ export function FirstRunAgentStep({ runtime, onConfigurationSaved, onSaved, onBa
               disabled={agent.loadingCommand || !agent.launchCommand.trim() || blocked}
               onClick={() => void agent.saveAndCheck()}
             >
-              {t('settingsPage.checkAgent')}
+              {t(agent.checkFailed ? 'common.retry' : 'settingsPage.checkAgent')}
             </Button>
+            {agent.checkFailed && (
+              <Button disabled={blocked || agent.loadingCommand} onClick={onExit}>{t('firstRun.skipAgent')}</Button>
+            )}
             {agent.checked && (
               <Button type="primary" loading={agent.saving} disabled={!agent.modelReady} onClick={() => void agent.saveModel()}>
                 {t('firstRun.saveModel')}
