@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.external;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.util.List;
@@ -38,6 +39,22 @@ public class ExternalGateCommandController {
         var receipt = IdempotencyAspect.delegatedRequest(AcceptedGateReply.class);
         return accepted(commands.submitInput(actor, gateId, request, receipt));
     }
+
+    @PostMapping("/answer-clarification")
+    @Idempotent(scope = "gates.external.answer_clarification")
+    public ResponseEntity<Decision> answerClarification(@PathVariable UUID gateId, @RequestBody AnswerRequest request,
+            @AuthenticationPrincipal ApiKeyPrincipal principal) {
+        var actor = access.actor(principal);
+        var receipt = IdempotencyAspect.delegatedRequest(Decision.class);
+        var result = commands.answerClarification(actor, gateId, request, receipt);
+        return ResponseEntity.status(result.status()).body(result.body());
+    }
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record AnswerRequest(JsonNode expectedGateVersion, JsonNode answers) implements StrictRequest {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record Decision(UUID gateId, UUID decisionId, String runStatus) {}
 
     private ResponseEntity<Accepted> accepted(OperationGateway.Response<AcceptedGateReply> result) {
         return ResponseEntity.status(result.status())

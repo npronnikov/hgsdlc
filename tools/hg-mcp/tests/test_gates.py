@@ -386,3 +386,65 @@ async def test_submit_input_rechecks_visibility_before_acceptance(mock_hg):
         assert "get_gate" in result.structuredContent["message"]
         assert "sensitive-comment" not in result.model_dump_json()
     assert len(calls) == 1 and calls[0].method == "POST"
+
+
+async def test_clarification_keeps_false_zero_and_form_structure(mock_hg):
+    gate = str(uuid4())
+    answers = {"retry": False, "delay": 0, "selection": [], "comment": "", "items": [{"id": "x", "value": 0}]}
+    payload = {"expected_gate_version": 0, "answers": answers}
+    response = {"gate_id": gate, "decision_id": str(uuid4()), "run_status": "QUEUED"}
+    writes = []
+
+    def handler(http):
+        writes.append(http)
+        return httpx.Response(200, json={"data": response})
+
+    async with connected(handler, mock_hg) as session:
+        tools = {item.name: item for item in (await session.list_tools()).tools}
+        assert "answer_clarification" in tools
+        tool = tools["answer_clarification"]
+        assert set(tool.inputSchema["properties"]) == {"gate_id", "expected_gate_version", "answers"}
+        assert set(tool.inputSchema["required"]) == set(tool.inputSchema["properties"])
+        assert tool.inputSchema["properties"]["answers"]["type"] == "object"
+        reply = await session.call_tool("answer_clarification", {"gate_id": gate, **payload})
+        assert not reply.isError and reply.structuredContent == response
+    assert len(writes) == 1 and writes[0].method == "POST"
+    assert writes[0].url.path == f"/api/external/v1/gates/{gate}/answer-clarification"
+    assert UUID(writes[0].headers["Idempotency-Key"]).version == 4
+    body = json.loads(writes[0].content)
+    assert body == payload
+    assert body["answers"]["retry"] is False
+    assert type(body["answers"]["delay"]) is int and body["answers"]["delay"] == 0
+
+
+async def test_clarification_request_id_and_actor_are_server_owned(mock_hg):
+    calls = []
+    mock_hg(lambda request: calls.append(request))
+    server = build_server()
+    arguments = {"gate_id": str(uuid4()), "expected_gate_version": 4, "answers": {"retry": False}}
+    for extra in (
+        {"request_id": str(uuid4())}, {"client_request_id": str(uuid4())}, {"actor": "admin"},
+        {"answers": []}, {"answers": False}, {"answers": None}, {"expected_gate_version": True},
+    ):
+        result = await server.call_tool("answer_clarification", {**arguments, **extra})
+        assert result.isError and result.structuredContent["code"] == "INVALID_ARGUMENT"
+    assert not calls
+
+
+async def test_clarification_lost_response_has_one_key_and_no_new_decision(mock_hg):
+    gate = str(uuid4())
+    writes = []
+
+    def handler(request):
+        writes.append((request.content, request.headers["Idempotency-Key"]))
+        raise httpx.ReadTimeout("private-answer")
+
+    async with connected(handler, mock_hg) as session:
+        failure = await session.call_tool("answer_clarification", {
+            "gate_id": gate, "expected_gate_version": 1, "answers": {"reason": "private-answer"},
+        })
+        assert failure.isError and failure.structuredContent["code"] == "OUTCOME_UNKNOWN"
+        assert not failure.structuredContent["retryable"]
+        assert "get_gate" in failure.structuredContent["message"] and "get_run" in failure.structuredContent["message"]
+        assert "private-answer" not in failure.model_dump_json()
+    assert len(writes) == 2 and writes[0] == writes[1]

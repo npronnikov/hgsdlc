@@ -130,3 +130,18 @@ def register(server: FastMCP, client: HgClient) -> None:
         if comment is not None:
             payload["comment"] = comment
         return await client.send_command(f"/gates/{gate_id}/submit-input", payload)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
+    async def answer_clarification(
+        gate_id: UUID, expected_gate_version: Version, answers: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Answer a clarification once, recording the decision and potentially resuming the run.
+
+        Use gate_id and gate_version from get_gate. Follow clarification.original_form for
+        answer keys and JSON types. Keep false and zero answers. If the reply is lost or
+        HTTP 202 is received, check get_gate and get_run before any further action.
+        A new call is a separate command.
+        """
+        return await client.send_command(f"/gates/{gate_id}/answer-clarification", {
+            "expected_gate_version": expected_gate_version, "answers": answers,
+        })

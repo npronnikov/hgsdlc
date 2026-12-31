@@ -674,6 +674,38 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /gates/{gate_id}/answer-clarification:
+    post:
+      operationId: answer_clarification
+      x-key-types: [USER]
+      summary: Answer an active clarification as its authorized respondent
+      description: |
+        Read expected_gate_version and the answer fields from get_gate.
+        HG validates the complete answers object against clarification.original_form and
+        derives the actor and internal request ID from authenticated context. Preserve
+        false and zero literally. The response is a domain decision, not a queue ticket.
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnswerClarification'
+      responses:
+        '200':
+          $ref: '#/components/responses/ClarificationDecision'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 components:
   securitySchemes:
     ApiKey:
@@ -741,6 +773,22 @@ components:
                   accepted: {type: boolean, const: true}
                   gate_id: {type: string, format: uuid}
                   run_id: {type: string, format: uuid}
+    ClarificationDecision:
+      description: Recorded clarification and resulting run status
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data:
+                type: object
+                required: [gate_id, decision_id, run_status]
+                additionalProperties: false
+                properties:
+                  gate_id: {type: string, format: uuid}
+                  decision_id: {type: string, format: uuid}
+                  run_status: {type: string}
     BadRequest:
       description: Invalid parameters or cursor
       content:
@@ -1290,6 +1338,16 @@ components:
                 contentEncoding: base64
                 minLength: 1
         comment: {type: string}
+    AnswerClarification:
+      type: object
+      additionalProperties: false
+      required: [expected_gate_version, answers]
+      properties:
+        expected_gate_version: {type: integer, format: int64, minimum: 0}
+        answers:
+          type: object
+          description: Exact answer IDs and values as defined by the visible clarification form
+          additionalProperties: true
     ApiError:
       type: object
       required: [status, error]

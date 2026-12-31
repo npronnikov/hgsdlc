@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.external;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.HashSet;
@@ -8,6 +10,7 @@ import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase;
 import ru.hgd.sdlc.application.execution.port.in.GateCommandUseCase;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -15,8 +18,13 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 public class ExternalGateCommands {
     private final ExternalGateQueryService gates;
     private final GateCommandUseCase admission;
+    private final ExecutionClarificationUseCase clarifications;
+    private final OperationGateway gateway;
 
-    public ExternalGateCommands(ExternalGateQueryService gates, GateCommandUseCase admission) {
+    public ExternalGateCommands(ExternalGateQueryService gates, GateCommandUseCase admission,
+                                ExecutionClarificationUseCase clarifications, OperationGateway gateway) {
+        this.clarifications = clarifications;
+        this.gateway = gateway;
         this.gates = gates;
         this.admission = admission;
     }
@@ -44,6 +52,31 @@ public class ExternalGateCommands {
         }).toList();
         return admission.acceptInput(gateId,
                 new SubmitInputCommand(request.expectedGateVersion(), submitted, request.comment()), receipt, user);
+    }
+
+    public OperationGateway.Response<ExternalGateCommandController.Decision> answerClarification(
+            ExternalActor actor, UUID gateId, ExternalGateCommandController.AnswerRequest request,
+            OperationGateway.Request<ExternalGateCommandController.Decision> receipt) {
+        var user = actor.requireUser();
+        var version = request.expectedGateVersion();
+        if (version == null || !version.isIntegralNumber() || !version.canConvertToLong() || version.longValue() < 0
+                || request.answers() == null || !request.answers().isObject()) {
+            throw new ValidationException("Expected a non-negative gate version and an answers object");
+        }
+        var requestId = requestId(receipt);
+        return gateway.command(receipt, () -> {
+            gates.requireGateView(actor, gateId);
+            clarifications.requireAnswerAccess(gateId, user);
+        }, () -> gateId, id -> {
+            var decision = clarifications.answer(id, version.longValue(), requestId, request.answers(), user);
+            return new OperationGateway.Response<>(200, new ExternalGateCommandController.Decision(
+                    decision.gateId(), decision.decisionId(), decision.runStatus().name()));
+        });
+    }
+
+    // The interceptor already scopes the HTTP key to this credential's immutable ID.
+    static UUID requestId(OperationGateway.Request<?> receipt) {
+        return UUID.nameUUIDFromBytes((receipt.scope() + ":" + receipt.key()).getBytes(UTF_8));
     }
 
     private boolean relative(String path) {

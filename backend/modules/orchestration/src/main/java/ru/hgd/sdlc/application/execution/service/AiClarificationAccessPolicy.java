@@ -47,8 +47,19 @@ public class AiClarificationAccessPolicy {
 
     boolean canAnswer(RunEntity run, GateInstanceEntity gate, User user) {
         NodeExecutionEntity execution = executionFor(gate);
-        if (!isCurrentQuestion(run, gate) || !matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)
-                || !benchmark.isClarificationAllowed(BenchmarkGateContext.fromRun(run), gate.getId(), user)) {
+        return isCurrentQuestion(run, gate) && matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)
+                && hasAnswerAccess(run, gate, user);
+    }
+
+    void requireAnswerAccess(RunEntity run, GateInstanceEntity gate, User user) {
+        if (!hasAnswerAccess(run, gate, user)) {
+            throw new ForbiddenException("Actor cannot answer this clarification");
+        }
+    }
+
+    // Eligibility is independent of the current attempt: a successful answer advances the Run before a replay.
+    private boolean hasAnswerAccess(RunEntity run, GateInstanceEntity gate, User user) {
+        if (!benchmark.isClarificationAllowed(BenchmarkGateContext.fromRun(run), gate.getId(), user)) {
             return false;
         }
         var node = RunFlowSnapshot.requireNode(RunFlowSnapshot.parse(mapper, run), gate.getNodeId());

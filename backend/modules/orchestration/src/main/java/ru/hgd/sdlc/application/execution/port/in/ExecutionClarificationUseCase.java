@@ -10,6 +10,9 @@ import java.util.UUID;
 public interface ExecutionClarificationUseCase {
     Clarification read(UUID gateId, User user);
 
+    /** Recheck the actor even if the answer has already closed the question. */
+    void requireAnswerAccess(UUID gateId, User user);
+
     Decision answer(UUID gateId, long expectedVersion, UUID requestId, JsonNode answers, User user);
 
     record Clarification(GateView gate, JsonNode originalForm, JsonNode filledForm, JsonNode summary,

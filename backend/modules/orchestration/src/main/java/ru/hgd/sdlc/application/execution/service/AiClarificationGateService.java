@@ -143,6 +143,15 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public void requireAnswerAccess(UUID gateId, User user) {
+        var gate = getGate(gateId);
+        var run = authorization.requireRunView(gate.getRunId(), user);
+        requireClarification(gate);
+        access.requireAnswerAccess(run, gate, user);
+    }
+
+    @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Decision answer(UUID gateId, long expectedVersion, UUID requestId, JsonNode answers, User user) {
         UUID runId = gates.findRunIdByGateId(gateId)
@@ -153,6 +162,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         requireClarification(gate);
         ObjectNode payload = payload(gate);
         if (payload.has("request_id")) {
+            access.requireAnswerAccess(run, gate, user);
             if (requestId.toString().equals(payload.path("request_id").asText())
                     && user.getId().toString().equals(payload.path("answered_by_id").asText())
                     && expectedVersion == payload.path("expected_version").asLong()
