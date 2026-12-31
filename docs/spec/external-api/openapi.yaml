@@ -1,0 +1,253 @@
+openapi: 3.1.0
+info:
+  title: HG External API
+  version: 1.0.0
+  description: |
+    Use a USER key for operations listed under USER. Access is checked on every
+    request, including subsequent pages, against the key's project scope and
+    the current permissions of its active user.
+servers:
+  - url: /api/external/v1
+security:
+  - ApiKey: []
+paths:
+  /projects:
+    get:
+      operationId: list_projects
+      x-key-types: [USER]
+      summary: List visible projects and available actions
+      description: Actions are hints. HG checks permissions again for each resource.
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Projects sorted by name and ID
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items, next_cursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Project'
+                      next_cursor:
+                        $ref: '#/components/schemas/NextCursor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /flows:
+    get:
+      operationId: list_flows
+      x-key-types: [USER]
+      summary: List published flows in the shared catalog
+      description: Requires at least one visible project. A project_id parameter is invalid.
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Current published version of each flow, in canonical name order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items, next_cursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Flow'
+                      next_cursor:
+                        $ref: '#/components/schemas/NextCursor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /skills:
+    get:
+      operationId: list_skills
+      x-key-types: [USER]
+      summary: List published skills in the shared catalog
+      description: Requires at least one visible project. A project_id parameter is invalid.
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Current published version of each skill, in canonical name order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items, next_cursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/CatalogEntry'
+                      next_cursor:
+                        $ref: '#/components/schemas/NextCursor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /subagents:
+    get:
+      operationId: list_subagents
+      x-key-types: [USER]
+      summary: List published subagents in the shared catalog
+      description: Requires at least one visible project. A project_id parameter is invalid.
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Current published version of each subagent, in canonical name order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items, next_cursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/CatalogEntry'
+                      next_cursor:
+                        $ref: '#/components/schemas/NextCursor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: 'Header format: Authorization: ApiKey <secret>'
+  parameters:
+    Search:
+      name: search
+      in: query
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+    Cursor:
+      name: cursor
+      in: query
+      description: Pass the preceding next_cursor using the same API key, operation and filters.
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: Invalid parameters or cursor
+    Unauthorized:
+      description: Missing or invalid credentials
+    Forbidden:
+      description: The key type or actor does not allow this action
+  schemas:
+    NextCursor:
+      type: [string, 'null']
+      description: Opaque cursor. Null marks the last page.
+    Project:
+      type: object
+      additionalProperties: false
+      required: [id, name, repositories, allowed_actions]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        repositories:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [alias, default_branch]
+            properties:
+              alias:
+                type: string
+              default_branch:
+                type: [string, 'null']
+        allowed_actions:
+          type: array
+          items:
+            type: string
+            enum: [list_runs, list_gate_inbox, start_run]
+    CatalogMetadata:
+      type: object
+      required: [title, description, version, status, tags]
+      properties:
+        title:
+          type: string
+        description:
+          type: [string, 'null']
+        version:
+          type: string
+        status:
+          type: string
+          const: published
+        tags:
+          type: array
+          items:
+            type: string
+    CatalogEntry:
+      allOf:
+        - $ref: '#/components/schemas/CatalogMetadata'
+        - type: object
+          required: [canonical_name]
+          properties:
+            canonical_name:
+              type: string
+    Flow:
+      allOf:
+        - $ref: '#/components/schemas/CatalogMetadata'
+        - type: object
+          required: [flow_canonical_name, multirepository]
+          properties:
+            flow_canonical_name:
+              type: string
+              description: Use this value directly in start_run.
+            multirepository:
+              type: boolean
