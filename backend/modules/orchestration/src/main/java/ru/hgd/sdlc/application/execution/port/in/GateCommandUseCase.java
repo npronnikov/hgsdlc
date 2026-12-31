@@ -15,6 +15,9 @@ public interface GateCommandUseCase {
 
     OperationGateway.Response<AcceptedGateReply> acceptInput(UUID gateId, SubmitInputCommand command, String key, User user);
 
+    OperationGateway.Response<AcceptedGateReply> acceptInput(UUID gateId, SubmitInputCommand command,
+            OperationGateway.Request<AcceptedGateReply> request, User user);
+
     OperationGateway.Response<AcceptedGateReply> acceptApproval(UUID gateId, ApproveGateCommand command, String key, User user);
 
     OperationGateway.Response<AcceptedGateReply> acceptRework(UUID gateId, GateKind kind, ReworkGateCommand command,

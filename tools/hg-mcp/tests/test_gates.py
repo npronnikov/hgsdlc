@@ -1,10 +1,14 @@
-from uuid import uuid4
+import base64
+import json
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from hg_mcp.server import build_server
+from hg_mcp.operations import command_payload
+from hg_mcp.errors import HgError
 
 
 def summary(kind="HUMAN_APPROVAL"):
@@ -250,3 +254,135 @@ async def test_stale_review_head_never_substitutes_fresh_patch(mock_hg):
         assert not result.structuredContent["retryable"]
         assert "secret-test-data" not in result.model_dump_json()
     assert len(calls) == 1 and calls[0].method == "GET"
+
+
+def human_input():
+    return {
+        "gate_id": str(uuid4()), "expected_gate_version": 3,
+        "artifacts": [{"artifact_key": "spec", "scope": "run", "path": "spec.md", "text": "Перевод\r\n"}],
+    }
+
+
+async def test_submit_input_acknowledgement_is_not_completion(mock_hg):
+    request = human_input()
+    gate = request["gate_id"]
+    run = str(uuid4())
+    data = {"gate_id": gate, "run_id": run, "accepted": True}
+    calls = []
+
+    def handler(http):
+        calls.append(http)
+        if http.method == "POST":
+            return httpx.Response(202, json={"data": data})
+        if http.url.path.endswith(gate):
+            return httpx.Response(200, json={"data": {"gate_id": gate, "gate_version": 3, "state": "AWAITING_INPUT"}})
+        return httpx.Response(200, json={"data": {
+            "run_id": run, "project_id": str(uuid4()), "status": "RUNNING", "resource_version": 12,
+            "current_node_id": "build", "current_gate": None, "attempts": [], "artifacts": [],
+            "next_attempts_cursor": None, "next_artifacts_cursor": None, "external_gates": [], "error": None,
+            "snapshot_changed": False,
+        }})
+
+    async with connected(handler, mock_hg) as session:
+        result = await session.call_tool("submit_input", request)
+        assert not result.isError and result.structuredContent["accepted"] is True
+        assert result.structuredContent["run_id"] == run and result.structuredContent["gate_id"] == gate
+        assert set(result.structuredContent) == {"run_id", "gate_id", "accepted", "message"}
+        assert "get_gate" in result.structuredContent["message"] and "get_run" in result.structuredContent["message"]
+        assert len(calls) == 1
+        pending = await session.call_tool("get_gate", {"gate_id": gate})
+        assert pending.structuredContent["gate_version"] == 3
+        current = await session.call_tool("get_run", {"run_id": run})
+        assert current.structuredContent["status"] == "RUNNING"
+    assert [r.method for r in calls] == ["POST", "GET", "GET"]
+    assert calls[0].url.path == f"/api/external/v1/gates/{gate}/submit-input"
+    assert UUID(calls[0].headers["Idempotency-Key"]).version == 4
+    assert json.loads(calls[0].content) == {
+        "expected_gate_version": 3, "artifacts": [{
+            "artifact_key": "spec", "scope": "run", "path": "spec.md",
+            "content_base64": base64.b64encode("Перевод\r\n".encode()).decode("ascii"),
+        }],
+    }
+
+
+async def test_submit_input_accepts_binary_body_and_never_opens_model_path(mock_hg, monkeypatch):
+    def no_local_read(*_args, **_kwargs):
+        pytest.fail("artifact.path belongs to HG")
+
+    request = human_input()
+    item = request["artifacts"][0]
+    del item["text"]
+    item["content_base64"] = "AA0K/w=="
+    request["comment"] = "ok"
+    sent = []
+
+    def handler(http):
+        sent.append(json.loads(http.content))
+        return httpx.Response(202, json={"data": {"gate_id": request["gate_id"], "run_id": str(uuid4()), "accepted": True}})
+
+    async with connected(handler, mock_hg) as session:
+        monkeypatch.setattr("pathlib.Path.read_bytes", no_local_read)
+        result = await session.call_tool("submit_input", request)
+        assert not result.isError
+    assert sent == [{key: value for key, value in request.items() if key != "gate_id"}]
+
+
+async def test_submit_input_rejects_bad_contract_fields_locally(mock_hg):
+    calls = []
+    mock_hg(lambda request: calls.append(request))
+    server = build_server()
+    request = human_input()
+    item = request["artifacts"][0]
+    without_text = {key: value for key, value in item.items() if key != "text"}
+    for invalid in (
+        [], [item, item], [item, {**item, "artifact_key": "other"}],
+        [item, {**item, "artifact_key": item["artifact_key"] + " ", "path": "second.md"}],
+        [{**item, "path": " "}], [{**item, "path": "test:main"}],
+        [without_text], [{**item, "content_base64": "YQ=="}],
+        [{**without_text, "content_base64": "bad!"}], [{**item, "scope": "project"}],
+        [{**item, "path": "../data"}], [{**item, "path": "/tmp/input"}],
+        [{**item, "text": ""}], [{**item, "author": "admin"}],
+    ):
+        result = await server.call_tool("submit_input", {**request, "artifacts": invalid})
+        assert result.isError and result.structuredContent["code"] == "INVALID_ARGUMENT"
+    assert not calls
+
+
+async def test_submit_input_unknown_outcome(mock_hg):
+    calls = []
+
+    def handler(request):
+        calls.append((request.content, request.headers["Idempotency-Key"]))
+        raise httpx.ReadTimeout("sensitive")
+
+    async with connected(handler, mock_hg) as session:
+        result = await session.call_tool("submit_input", human_input())
+        assert result.isError and result.structuredContent["code"] == "OUTCOME_UNKNOWN"
+        assert not result.structuredContent["retryable"]
+        assert "get_gate" in result.structuredContent["message"] and "get_run" in result.structuredContent["message"]
+    assert len(calls) == 2 and calls[0] == calls[1]
+
+
+def test_input_limits_include_encoded_http_json():
+    # 32 MiB exactly before JSON envelope overhead and UTF-8 bytes.
+    with pytest.raises(HgError, match="SIZE_LIMIT"):
+        command_payload(uuid4(), {"artifacts": [{"content_base64": "A" * (32 * 1024 * 1024)}]})
+
+
+async def test_submit_input_rechecks_visibility_before_acceptance(mock_hg):
+    request = human_input()
+    calls = []
+
+    def handler(http):
+        calls.append(http)
+        return httpx.Response(409, json={"error": {
+            "code": "GATE_VERSION_CONFLICT", "message": "sensitive-comment",
+        }})
+
+    async with connected(handler, mock_hg) as session:
+        result = await session.call_tool("submit_input", request)
+        assert result.isError and result.structuredContent["code"] == "GATE_VERSION_CONFLICT"
+        assert not result.structuredContent["retryable"]
+        assert "get_gate" in result.structuredContent["message"]
+        assert "sensitive-comment" not in result.model_dump_json()
+    assert len(calls) == 1 and calls[0].method == "POST"

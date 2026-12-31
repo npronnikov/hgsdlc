@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
 import ru.hgd.sdlc.application.execution.port.in.RunOwnerDataQueryUseCase;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
@@ -137,7 +138,9 @@ public class ExternalGateQueryService {
         GateView gate = requireGateView(actor, gateId);
         var run = access.requireRun(actor, gate.runId());
         var summary = summary(gate, run.projectId());
-        boolean current = gate.closedAt() == null && gate.nodeId().equals(run.currentNodeId())
+        boolean current = gate.closedAt() == null && run.clearedAt() == null
+                && (run.status() == RunStatus.WAITING_GATE || run.status() == RunStatus.HUMAN_TAKEOVER)
+                && gate.nodeId().equals(run.currentNodeId())
                 && gates.findCurrentGateView(run.id()).filter(active -> active.id().equals(gateId)).isPresent();
         List<String> actions = new ArrayList<>();
         return switch (gate.gateKind()) {

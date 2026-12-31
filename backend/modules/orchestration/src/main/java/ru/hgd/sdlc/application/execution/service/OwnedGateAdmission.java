@@ -105,9 +105,15 @@ public class OwnedGateAdmission implements GateCommandUseCase {
     @Override
     public OperationGateway.Response<AcceptedGateReply> acceptInput(UUID gateId, SubmitInputCommand command, String key,
             User user) {
-        gatePolicy.validateSubmitInputCommand(command);
         String scope = "human_input:" + gateId + ":" + user.getId();
         var request = gateRequest(requestKey(key), scope, gateId, "submission", command, AcceptedGateReply.class);
+        return acceptInput(gateId, command, request, user);
+    }
+
+    @Override
+    public OperationGateway.Response<AcceptedGateReply> acceptInput(UUID gateId, SubmitInputCommand command,
+            OperationGateway.Request<AcceptedGateReply> request, User user) {
+        gatePolicy.validateSubmitInputCommand(command);
         return gateway.acceptPreparedAndWake(request, () -> requireCurrentInputAccess(gateId, user),
                 () -> command.artifacts().stream().map(this::decodeArtifact).toList(),
                 () -> lockGate(gateId), (locked, artifacts) -> acceptLocked(locked, command, artifacts, user));

@@ -3,6 +3,8 @@ package ru.hgd.sdlc.bootstrap;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.adapters.rest.external.ExternalGateCommandController;
+import ru.hgd.sdlc.adapters.rest.external.ExternalGateCommands;
 import ru.hgd.sdlc.adapters.rest.external.ExternalGateReadController;
 import ru.hgd.sdlc.adapters.rest.external.ExternalGateQueryService;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedGateInputRepositoryImpl;
@@ -41,6 +43,7 @@ import ru.hgd.sdlc.application.webhook.service.HookManagementService;
 @Configuration(proxyBeanMethods = false)
 @Conditional(ApiAuthConfiguration.PublicHttpRole.class)
 @Import({ExternalGateReadController.class, ExternalGateQueryService.class,
+        ExternalGateCommandController.class, ExternalGateCommands.class,
         ApiReworkCheckpointConfiguration.class, GateCommandController.class, OwnedGateAdmission.class, GateCommandStateWriter.class, GateCommandStatusReader.class,
         GateReadQueries.class, AiClarificationAccessPolicy.class,
         AiClarificationController.class, AiClarificationGateService.class, AuditTxService.class,

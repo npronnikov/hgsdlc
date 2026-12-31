@@ -642,6 +642,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /gates/{gate_id}/submit-input:
+    post:
+      operationId: submit_input
+      x-key-types: [USER]
+      summary: Supply the input files required by a HUMAN_INPUT gate
+      description: |
+        Use get_gate.input.contracts for the exact keys, scope and target paths.
+        HTTP expects content_base64. MCP accepts either text or content_base64 per file
+        and encodes text as UTF-8 before Base64. The serialized command, including
+        Base64 and JSON overhead, must fit in 32 MiB.
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitInput'
+      responses:
+        '202':
+          $ref: '#/components/responses/GateAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 components:
   securitySchemes:
     ApiKey:
@@ -690,6 +722,25 @@ components:
       schema:
         type: string
   responses:
+    GateAccepted:
+      description: |
+        Accepted into the existing command queue. The worker may still reject this
+        command. Check get_gate and get_run for the visible outcome. Never issue a
+        second command merely to verify whether the first was applied.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data:
+                type: object
+                required: [accepted, gate_id, run_id]
+                additionalProperties: false
+                properties:
+                  accepted: {type: boolean, const: true}
+                  gate_id: {type: string, format: uuid}
+                  run_id: {type: string, format: uuid}
     BadRequest:
       description: Invalid parameters or cursor
       content:
@@ -1211,6 +1262,34 @@ components:
         producer_node_id: {type: [string, 'null']}
         producer_node_execution_id: {type: [string, 'null'], format: uuid}
         producer_attempt_no: {type: [integer, 'null']}
+    SubmitInput:
+      type: object
+      additionalProperties: false
+      required: [expected_gate_version, artifacts]
+      properties:
+        expected_gate_version: {type: integer, format: int64, minimum: 0}
+        artifacts:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [artifact_key, path, scope, content_base64]
+            properties:
+              artifact_key:
+                type: string
+                minLength: 1
+                description: A unique artifact key from the current input contract
+              path:
+                type: string
+                minLength: 1
+                description: HG workspace target path from the contract. The client never reads this local path.
+              scope: {type: string, const: run}
+              content_base64:
+                type: string
+                contentEncoding: base64
+                minLength: 1
+        comment: {type: string}
     ApiError:
       type: object
       required: [status, error]
