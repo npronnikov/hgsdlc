@@ -119,6 +119,33 @@ class ExternalKeySettingsTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void reusingALoginCannotRecoverDeletedActorsKeys() throws Exception {
+        String login = "reused-" + UUID.randomUUID();
+        var original = createTeamUser(login, "test",
+                ru.hgd.sdlc.domain.auth.TeamRole.DEV, ru.hgd.sdlc.domain.project.Project.DEFAULT_TEAM_ID);
+        var body = input("USER");
+        body.put("actor_user_id", original.getId());
+        var first = data(request(post(KEYS), body), 201);
+        var second = data(request(post(KEYS), body), 201);
+        var system = data(request(post(KEYS), input("SYSTEM")), 201);
+        var active = get("/api/external/v1/projects").header("Authorization", "ApiKey " + first.path("api_key").asText());
+        mockMvc.perform(active).andExpect(status().isOk());
+
+        userRepository.delete(original);
+        var replacement = createTeamUser(login, "test",
+                ru.hgd.sdlc.domain.auth.TeamRole.DEV, ru.hgd.sdlc.domain.project.Project.DEFAULT_TEAM_ID);
+        assertThat(replacement.getId()).isNotEqualTo(original.getId());
+        for (var issued : List.of(first, second)) {
+            mockMvc.perform(get("/api/external/v1/projects")
+                            .header("Authorization", "ApiKey " + issued.path("api_key").asText()))
+                    .andExpect(status().isUnauthorized());
+            var stored = keys.findById(UUID.fromString(issued.at("/key/id").asText())).orElseThrow();
+            assertThat(stored.getActorUserId()).isEqualTo(original.getId());
+        }
+        assertThat(queries.authenticateApiKey(system.path("api_key").asText())).isPresent();
+    }
+
+    @Test
     void nonManagerCannotIssueKeysForEitherActor() throws Exception {
         admin = loginAsTestUser();
         for (String type : List.of("SYSTEM", "USER")) {
