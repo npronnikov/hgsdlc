@@ -67,6 +67,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -216,12 +217,19 @@ public class OwnedGateAdmission implements GateCommandUseCase {
     <P, T> T acceptPreparedDiscussionMessage(UUID gateId, String operation, UUID requestId, User user,
             Object command, Class<T> responseType, Runnable requireAccess, java.util.function.Supplier<P> prepare,
             java.util.function.Consumer<P> lockPrerequisite, Function<LockedGate, T> save) {
+        return acceptPreparedDiscussionMessage(gateId, operation, requestId, user, command, responseType,
+                requireAccess, prepare, lockPrerequisite, (locked, prepared) -> save.apply(locked));
+    }
+
+    <P, T> T acceptPreparedDiscussionMessage(UUID gateId, String operation, UUID requestId, User user,
+            Object command, Class<T> responseType, Runnable requireAccess, java.util.function.Supplier<P> prepare,
+            java.util.function.Consumer<P> lockPrerequisite, BiFunction<LockedGate, P, T> save) {
         String scope = "owned_gate_" + operation + ":" + gateId + ":" + user.getId();
         var request = gateRequest(requestId.toString(), scope, gateId, "message", command, responseType);
         return gateway.commandPrepared(request, requireAccess, prepare, prepared -> {
             lockPrerequisite.accept(prepared);
             return lockGate(gateId);
-        }, (locked, prepared) -> new OperationGateway.Response<>(200, save.apply(locked))).body();
+        }, (locked, prepared) -> new OperationGateway.Response<>(200, save.apply(locked, prepared))).body();
     }
 
     OperationGateway.Response<ReviewVoteSnapshot> acceptReviewVote(UUID gateId, SubmitGateReviewDecisionCommand command,

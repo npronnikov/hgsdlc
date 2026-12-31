@@ -23,10 +23,12 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 @Service
@@ -133,6 +135,111 @@ public class GateReviewCommentService {
                     var current = lockShared(gateId);
                     return createGuarded(current, policy.requireMutationAccess(current.getRunId(), actor), command, actor);
                 });
+    }
+
+    /** An external line selection has no UI proof. Prepare it after replay and outside the write transaction. */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateReviewCommentEntity createConfirmed(UUID gateId, CreateGateReviewCommentCommand command, User actor,
+            Function<CreateGateReviewCommentCommand, String> confirm) {
+        if (command == null || actor.getId() == null || command.clientRequestId() == null
+                || command.visualContext() != null || command.contextSignature() != null
+                || command.body() == null || command.body().isBlank()) {
+            throw new ValidationException("A fresh review comment and request ID are required");
+        }
+        if (ownedAdmission == null) {
+            throw new RunWorkerUnavailableException("Worker workspace is unavailable");
+        }
+        return ownedAdmission.acceptPreparedDiscussionMessage(gateId, "comment", command.clientRequestId(), actor,
+                command.receiptPayload(), GateReviewCommentEntity.class,
+                () -> requireCommentAccess(getGate(gateId), command, actor, false),
+                () -> prepareComment(gateId, command, actor, confirm), prepared -> {},
+                (locked, prepared) -> {
+                    requireCommentAccess(locked.gate(), prepared, actor, true);
+                    return createGuarded(locked.gate(), locked.run(), prepared, actor);
+                });
+    }
+
+    private CreateGateReviewCommentCommand prepareComment(UUID gateId, CreateGateReviewCommentCommand command, User actor,
+            Function<CreateGateReviewCommentCommand, String> confirm) {
+        var gate = getGate(gateId);
+        requireContextAccess(gate, actor);
+        if (!contexts.hasSelection(command)) return command;
+        if (command.range() == null || command.selectedText() == null || command.selectedText().isEmpty()) {
+            throw new ValidationException("A complete text selection is required");
+        }
+        if (command.selectedText().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 8192) {
+            throw new ValidationException("selected_text must not exceed 8192 UTF-8 bytes");
+        }
+        String proof;
+        try {
+            // The context binding covers the actor, file and quote. Keep the comment body on the control plane.
+            proof = confirm.apply(withContext(command, null, null));
+        } catch (ValidationException stale) {
+            // The request shape was checked by the HTTP adapter. The owner's HEAD or selected text no longer matches.
+            throw new ConflictException("The selected review context has changed");
+        }
+        return withContext(command, command.body(), proof);
+    }
+
+    private static CreateGateReviewCommentCommand withContext(CreateGateReviewCommentCommand command,
+                                                               String body, String proof) {
+        return new CreateGateReviewCommentCommand(command.expectedSlotVersion(), command.reviewerRole(),
+                command.repositoryAlias(), command.filePath(), command.diffSide(), command.baseSha(), command.headSha(),
+                command.range(), command.selectedText(), body, command.clientRequestId(), command.artifactContext(), proof);
+    }
+
+    void requireCurrentDiscussionAccess(GateInstanceEntity gate, TeamRole requested, User actor) {
+        var run = policy.requireMutationAccess(gate.getRunId(), actor);
+        policy.requireDiscussionRead(gate, run, actor);
+        if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) {
+            policy.requireDiscussionAccess(gate, run, discussionSlots(gate.getId()), actor);
+            if (requested != null) reviewerSlot(gate, requested, actor);
+        } else if (requested != null) {
+            throw new ForbiddenException("Reviewer role unavailable on this gate");
+        }
+    }
+
+    private void requireCommentAccess(GateInstanceEntity gate, CreateGateReviewCommentCommand command, User actor,
+                                      boolean newWrite) {
+        requireCurrentDiscussionAccess(gate, command.reviewerRole(), actor);
+        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) {
+            if (command.reviewerRole() != null || command.expectedSlotVersion() != null) {
+                throw new ValidationException("Reviewer slots require a human approval gate");
+            }
+            return;
+        }
+        if (command.reviewerRole() == null && command.expectedSlotVersion() == null) {
+            policy.requireAssigneeAccess(gate, actor);
+            return;
+        }
+        var reviewer = reviewerSlot(gate, command.reviewerRole(), actor);
+        if (!newWrite) return;
+        var slot = slots.findByIdForUpdate(reviewer.getId())
+                .orElseThrow(() -> new ConflictException("Reviewer slot disappeared"));
+        policy.requireReviewerAction(gate, policy.requireMutationAccess(gate.getRunId(), actor), slot, actor);
+        if (command.expectedSlotVersion() == null) throw new ValidationException("expected_slot_version is required");
+        if (command.expectedSlotVersion() != slot.getResourceVersion()
+                || slot.getStatus() != GateReviewSlotStatus.PENDING && slot.getStatus() != GateReviewSlotStatus.IN_PROGRESS) {
+            throw new ConflictException("Reviewer slot changed or is final");
+        }
+    }
+
+    // Repeatable receipts require current identity and project membership, independently of cycle phase.
+    GateReviewSlotEntity reviewerSlot(GateInstanceEntity gate, TeamRole requested, User actor) {
+        policy.requireMutationAccess(gate.getRunId(), actor);
+        var eligible = discussionSlots(gate.getId()).stream()
+                .filter(slot -> requested == null || requested == slot.getReviewerRole())
+                .filter(slot -> {
+                    try {
+                        policy.requireReviewerAccess(gate.getRunId(), slot.getReviewerRole(), slot.getReviewerUserId(), actor);
+                        return true;
+                    } catch (ForbiddenException denied) {
+                        return false;
+                    }
+                }).toList();
+        if (eligible.isEmpty()) throw new ForbiddenException("The requested reviewer slot is unavailable to this actor");
+        if (eligible.size() != 1) throw new ValidationException("Choose a reviewer_role");
+        return eligible.getFirst();
     }
 
     private RunWork refreshVisualProof(UUID gateId, CreateGateReviewCommentCommand command, User actor,

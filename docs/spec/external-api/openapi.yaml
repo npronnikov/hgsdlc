@@ -770,6 +770,119 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /gates/{gate_id}/start-review:
+    post:
+      operationId: start_review
+      x-key-types: [USER]
+      summary: Start a role review from an authorized opening
+      description: |
+        Check get_gate for allowed actions, reviewed files and gate_version. Include
+        rework only with initial_verdict REWORK. An initial verdict can trigger
+        further review or a requested revision. New calls create new operations.
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartReview'
+      responses:
+        '200':
+          $ref: '#/components/responses/ReviewState'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /gates/{gate_id}/review-comments:
+    get:
+      operationId: list_review_comments
+      x-key-types: [USER]
+      summary: Read the visible discussion, including thread and artifact anchors
+      description: Retain discussion_version when including messages in a rework decision.
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/ReviewDiscussion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    post:
+      operationId: add_review_comment
+      x-key-types: [USER]
+      summary: Publish a text review comment
+      description: |
+        Use the active reviewer role and slot version from get_gate. For a selection, copy\nthe precise text and context from get_gate_diff. HG rechecks access and the\nselected content before recording a comment. A second call may post a duplicate.
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewReviewComment'
+      responses:
+        '200':
+          $ref: '#/components/responses/ReviewComment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /gates/{gate_id}/review-decision:
+    post:
+      operationId: submit_review_decision
+      x-key-types: [USER]
+      summary: Record a vote for one assigned role
+      description: |
+        Use approval.review.cycle_version from get_gate and the current reviewer role.\nA vote can leave other roles pending. If the command is accepted asynchronously,\ninspect get_gate and get_run before considering a new write.
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewDecision'
+      responses:
+        '200':
+          $ref: '#/components/responses/ReviewState'
+        '202':
+          $ref: '#/components/responses/GateAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 components:
   securitySchemes:
     ApiKey:
@@ -853,6 +966,54 @@ components:
                   gate_id: {type: string, format: uuid}
                   decision_id: {type: string, format: uuid}
                   run_status: {type: string}
+    ReviewState:
+      description: Synchronously updated review state. Some roles may still have pending votes.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data:
+                type: object
+                required: [gate_id, run_id, phase, gate_version, cycle_version]
+                additionalProperties: false
+                properties:
+                  gate_id: {type: string, format: uuid}
+                  run_id: {type: string, format: uuid}
+                  phase: {type: string}
+                  gate_version: {type: integer, format: int64}
+                  cycle_version: {type: integer, format: int64}
+    ReviewDiscussion:
+      description: Visible comment threads with a discussion version for versioned rework
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data:
+                type: object
+                additionalProperties: false
+                required: [discussion_version, threads, next_cursor]
+                properties:
+                  discussion_version: {type: string}
+                  threads:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReviewThread'
+                  next_cursor:
+                    $ref: '#/components/schemas/NextCursor'
+    ReviewComment:
+      description: The newly published thread with its server-assigned ID
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data:
+                $ref: '#/components/schemas/ReviewThread'
     BadRequest:
       description: Invalid parameters or cursor
       content:
@@ -1460,6 +1621,164 @@ components:
         selected_review_slot_ids:
           type: array
           items: {type: string, format: uuid}
+    StartReview:
+      type: object
+      additionalProperties: false
+      required: [expected_gate_version]
+      properties:
+        expected_gate_version: {type: integer, format: int64, minimum: 0}
+        initial_verdict: {type: string, enum: [APPROVE, REWORK], default: APPROVE}
+        comment: {type: string, description: Up to 16384 UTF-8 bytes}
+        rework:
+          allOf:
+            - $ref: '#/components/schemas/ReworkOptions'
+          unevaluatedProperties: false
+      if:
+        required: [initial_verdict]
+        properties:
+          initial_verdict: {const: REWORK}
+      then:
+        required: [rework]
+      else:
+        not:
+          required: [rework]
+    ReviewDecision:
+      type: object
+      additionalProperties: false
+      required: [expected_cycle_version, verdict]
+      properties:
+        expected_cycle_version: {type: integer, format: int64, minimum: 0}
+        reviewer_role:
+          $ref: '#/components/schemas/ReviewerRole'
+        verdict: {type: string, enum: [APPROVE, REWORK]}
+        comment: {type: string, description: Up to 16384 UTF-8 bytes}
+    ReviewerRole:
+      type: string
+      enum: [PRODUCT_OWNER, DEV, QA, SA, TEAM_MEMBER]
+      description: Role assigned to this user in the current cycle. May be omitted only if unambiguous.
+    ReviewRange:
+      type: object
+      description: One-based line and column coordinates with an exclusive end
+      additionalProperties: false
+      required: [start_line, start_column, end_line, end_column]
+      properties:
+        start_line: {type: integer, minimum: 1}
+        start_column: {type: integer, minimum: 1}
+        end_line: {type: integer, minimum: 1}
+        end_column: {type: integer, minimum: 1}
+    ReviewArtifactSelection:
+      type: object
+      additionalProperties: false
+      required: [workspace_path, content_sha256]
+      properties:
+        workspace_path: {type: string}
+        content_sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+    NewReviewComment:
+      type: object
+      additionalProperties: false
+      required: [expected_slot_version, body]
+      properties:
+        expected_slot_version: {type: integer, format: int64, minimum: 0}
+        reviewer_role:
+          $ref: '#/components/schemas/ReviewerRole'
+        repository_alias: {type: string}
+        file_path: {type: string}
+        diff_side: {type: string, enum: [BASE, HEAD]}
+        base_sha: {type: string, pattern: '^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$'}
+        head_sha: {type: string, pattern: '^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$'}
+        range:
+          $ref: '#/components/schemas/ReviewRange'
+        selected_text:
+          type: string
+          minLength: 1
+          description: The exact selection, limited to 8192 UTF-8 bytes
+        body:
+          type: string
+          description: Nonempty review text, at most 16384 UTF-8 bytes
+          pattern: '\S'
+        artifact_context:
+          $ref: '#/components/schemas/ReviewArtifactSelection'
+      oneOf:
+        - description: General text without a selection
+          not:
+            anyOf:
+              - required: [artifact_context]
+              - required: [repository_alias]
+              - required: [file_path]
+              - required: [diff_side]
+              - required: [base_sha]
+              - required: [head_sha]
+              - required: [range]
+              - required: [selected_text]
+        - description: Selection in a repository
+          required: [repository_alias, file_path, diff_side, base_sha, head_sha, range, selected_text]
+          not:
+            required: [artifact_context]
+        - description: Selection anchored to an artifact checksum
+          required: [artifact_context, range, selected_text]
+          not:
+            anyOf:
+              - required: [repository_alias]
+              - required: [file_path]
+              - required: [diff_side]
+              - required: [base_sha]
+              - required: [head_sha]
+    ReviewMessage:
+      type: object
+      required: [id, author_role, author_display_name, body, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        author_role: {type: [string, 'null']}
+        author_display_name: {type: [string, 'null']}
+        body: {type: string}
+        created_at: {type: string, format: date-time}
+    ReviewThread:
+      allOf:
+        - $ref: '#/components/schemas/ReviewMessage'
+        - type: object
+          required:
+            - review_cycle_id
+            - repository_alias
+            - file_path
+            - diff_side
+            - base_sha
+            - head_sha
+            - range
+            - selected_text
+            - replies
+            - artifact_context
+            - visual_context
+          properties:
+            review_cycle_id: {type: [string, 'null'], format: uuid}
+            repository_alias: {type: [string, 'null']}
+            file_path: {type: [string, 'null']}
+            diff_side: {type: [string, 'null']}
+            base_sha: {type: [string, 'null']}
+            head_sha: {type: [string, 'null']}
+            range:
+              oneOf:
+                - type: 'null'
+                - $ref: '#/components/schemas/ReviewRange'
+            selected_text: {type: [string, 'null']}
+            replies:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReviewMessage'
+            artifact_context:
+              oneOf:
+                - type: 'null'
+                - $ref: '#/components/schemas/ReviewArtifactSelection'
+            visual_context:
+              type: [object, 'null']
+              description: Existing visual annotations from the UI are read-only metadata.
+              additionalProperties: false
+              required: [type, artifact_version_id, file_sha256, element_id]
+              properties:
+                type: {type: string, const: VISUAL}
+                artifact_version_id: {type: [string, 'null'], format: uuid}
+                file_sha256: {type: [string, 'null']}
+                element_id: {type: [string, 'null']}
+      unevaluatedProperties: false
     ApiError:
       type: object
       required: [status, error]

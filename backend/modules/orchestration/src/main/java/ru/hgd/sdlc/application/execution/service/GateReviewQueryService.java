@@ -67,6 +67,28 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
 
     @Override
     @Transactional(readOnly = true)
+    public void requireStartAccess(UUID gateId, User user) {
+        var gate = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+        policy.requireMutationAccess(gate.getRunId(), user);
+        policy.requireAssigneeAccess(gate, user);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public void requireCommentAccess(UUID gateId, TeamRole requested, User user) {
+        var gate = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+        commentService.requireCurrentDiscussionAccess(gate, requested, user);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TeamRole requireReviewerRole(UUID gateId, TeamRole requested, User actor) {
+        var gate = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+        return commentService.reviewerSlot(gate, requested, actor).getReviewerRole();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public GateReviewReadResult getReview(UUID gateId, User actor) {
         var gate = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         return operations.read(() -> policy.requireReadAccess(gate.getRunId(), actor),
@@ -177,6 +199,12 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
             return confirmCommentContext(gateId, selection, actor);
         }
         return ownerGateContext.confirmComment(commentService.requireContextRun(gateId, actor), gateId, selection, authorization);
+    }
+
+    @Override
+    public GateReviewCommentResult createConfirmedComment(UUID gateId, CreateGateReviewCommentCommand command, User actor) {
+        return commentResults.comment(commentService.createConfirmed(gateId, command, actor,
+                selection -> confirmCommentContext(gateId, selection, actor, null)));
     }
 
     @Override public GateReviewCommentResult createComment(UUID id, CreateGateReviewCommentCommand command, User actor) {

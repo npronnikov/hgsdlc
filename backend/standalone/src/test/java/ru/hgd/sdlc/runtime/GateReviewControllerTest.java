@@ -42,7 +42,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 @DirtiesContext
 @Import(RuntimeIntegrationTestConfig.class)
-class GateReviewControllerTest extends RuntimeIntegrationTestBase {
+abstract class GateReviewHttpFixture extends RuntimeIntegrationTestBase {
     @Autowired ExecutionNodeExecutionRepository executions;
     @Autowired GateReviewCycleRepository cycles;
     @Autowired GateReviewSlotRepository slots;
@@ -97,6 +97,47 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
                 .openedAt(Instant.now()).build());
     }
 
+    String prepareGit() throws Exception {
+        var root = java.nio.file.Files.createDirectories(Path.of(run.getWorkspaceRoot()).resolve("main"));
+        git(root, "init", "-b", "main"); git(root, "config", "user.name", "Review Test"); git(root, "config", "user.email", "review@example.com");
+        java.nio.file.Files.writeString(root.resolve("README.md"), "baseline\n");
+        git(root, "add", "README.md"); git(root, "commit", "-m", "baseline");
+        var sha = git(root, "rev-parse", "HEAD").trim();
+        repositories.saveAll(List.of(RunRepositoryEntity.builder().id(UUID.randomUUID()).runId(run.getId()).alias("main")
+                .repoUrl("file:///unused").targetBranch("main").workBranch("main").baseHeadSha(sha)
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build()));
+        var work = executions.save(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId()).nodeId("work")
+                .nodeKind("command").attemptNo(1).status(NodeExecutionStatus.SUCCEEDED).currentLine(true)
+                .startedAt(Instant.now().minusSeconds(60)).finishedAt(Instant.now().minusSeconds(50)).build());
+        checkpoints.takePreAttemptCheckpoint(run, work);
+        audit.appendAudit(run.getId(), work.getId(), null, "node_execution_started", ActorType.SYSTEM,
+                "runtime", Map.of("node_id", work.getNodeId(), "node_kind", work.getNodeKind(), "attempt_no", work.getAttemptNo()));
+        var gateAttempt = executions.findById(gate.getNodeExecutionId()).orElseThrow();
+        audit.appendAudit(run.getId(), gateAttempt.getId(), null, "node_execution_started", ActorType.SYSTEM,
+                "runtime", Map.of("node_id", gateAttempt.getNodeId(), "node_kind", gateAttempt.getNodeKind(),
+                        "attempt_no", gateAttempt.getAttemptNo()));
+        java.nio.file.Files.writeString(root.resolve("README.md"), "reviewed change\n");
+        var heads = Map.of("main", sha);
+        var payload = (ObjectNode) objectMapper.readTree(gate.getPayloadJson());
+        payload.set("review_base_head_shas", objectMapper.valueToTree(heads));
+        payload.set("review_tree_shas", objectMapper.valueToTree(commits.captureReviewTreeShas(run, heads)));
+        gate.setPayloadJson(objectMapper.writeValueAsString(payload));
+        gate = gateInstanceRepository.save(gate);
+        return sha;
+    }
+    String git(java.nio.file.Path root, String... args) throws Exception {
+        var command = new ArrayList<String>(List.of("git")); command.addAll(List.of(args));
+        var process = new ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true).start();
+        var output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(0, process.waitFor(), output); return output;
+    }
+
+    String token(TeamRole role, UUID team) throws Exception {
+        var actor = createTeamUser(role.name() + UUID.randomUUID(), "test", role, team); return login(actor.getUsername(), "test");
+    }
+}
+
+class GateReviewControllerTest extends GateReviewHttpFixture {
     @Test void selectedGateReadUsesSnakeCasePermissionsAndSnapshotReviewers() throws Exception {
         var state = read(qaToken, "review");
         assertEquals(200, state.getResponse().getStatus());
@@ -1019,41 +1060,6 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         return mockMvc.perform(request).andReturn();
     }
 
-    String prepareGit() throws Exception {
-        var root = java.nio.file.Files.createDirectories(Path.of(run.getWorkspaceRoot()).resolve("main"));
-        git(root, "init", "-b", "main"); git(root, "config", "user.name", "Review Test"); git(root, "config", "user.email", "review@example.com");
-        java.nio.file.Files.writeString(root.resolve("README.md"), "baseline\n");
-        git(root, "add", "README.md"); git(root, "commit", "-m", "baseline");
-        var sha = git(root, "rev-parse", "HEAD").trim();
-        repositories.saveAll(List.of(RunRepositoryEntity.builder().id(UUID.randomUUID()).runId(run.getId()).alias("main")
-                .repoUrl("file:///unused").targetBranch("main").workBranch("main").baseHeadSha(sha)
-                .createdAt(Instant.now()).updatedAt(Instant.now()).build()));
-        var work = executions.save(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId()).nodeId("work")
-                .nodeKind("command").attemptNo(1).status(NodeExecutionStatus.SUCCEEDED).currentLine(true)
-                .startedAt(Instant.now().minusSeconds(60)).finishedAt(Instant.now().minusSeconds(50)).build());
-        checkpoints.takePreAttemptCheckpoint(run, work);
-        audit.appendAudit(run.getId(), work.getId(), null, "node_execution_started", ActorType.SYSTEM,
-                "runtime", Map.of("node_id", work.getNodeId(), "node_kind", work.getNodeKind(), "attempt_no", work.getAttemptNo()));
-        var gateAttempt = executions.findById(gate.getNodeExecutionId()).orElseThrow();
-        audit.appendAudit(run.getId(), gateAttempt.getId(), null, "node_execution_started", ActorType.SYSTEM,
-                "runtime", Map.of("node_id", gateAttempt.getNodeId(), "node_kind", gateAttempt.getNodeKind(),
-                        "attempt_no", gateAttempt.getAttemptNo()));
-        java.nio.file.Files.writeString(root.resolve("README.md"), "reviewed change\n");
-        var heads = Map.of("main", sha);
-        var payload = (ObjectNode) objectMapper.readTree(gate.getPayloadJson());
-        payload.set("review_base_head_shas", objectMapper.valueToTree(heads));
-        payload.set("review_tree_shas", objectMapper.valueToTree(commits.captureReviewTreeShas(run, heads)));
-        gate.setPayloadJson(objectMapper.writeValueAsString(payload));
-        gate = gateInstanceRepository.save(gate);
-        return sha;
-    }
-    String git(java.nio.file.Path root, String... args) throws Exception {
-        var command = new ArrayList<String>(List.of("git")); command.addAll(List.of(args));
-        var process = new ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true).start();
-        var output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        assertEquals(0, process.waitFor(), output); return output;
-    }
-
     private Map<String, Object> confirmedComment(String token, Map<String, Object> body) throws Exception {
         var confirmation = write(token, "review-comments/context", body, null);
         assertEquals(200, confirmation.getResponse().getStatus(), confirmation.getResponse().getContentAsString());
@@ -1089,9 +1095,6 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
     Map<String,Object> decisionBody(long version, String role, String verdict, UUID key) {
         return new LinkedHashMap<>(Map.of("expected_cycle_version", version, "reviewer_role", role,
                 "verdict", verdict, "comment", "decision", "client_request_id", key.toString()));
-    }
-    String token(TeamRole role, UUID team) throws Exception {
-        var actor = createTeamUser(role.name() + UUID.randomUUID(), "test", role, team); return login(actor.getUsername(), "test");
     }
     MvcResult read(String token, String path) throws Exception {
         return mockMvc.perform(get("/api/runtime/gates/{id}/" + path, gate.getId()).header("Authorization", "Bearer " + token)).andReturn();

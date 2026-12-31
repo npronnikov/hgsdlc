@@ -15,6 +15,19 @@ from hg_mcp.tools.catalog import PageSize
 Version = Annotated[int, Field(ge=0, strict=True)]
 
 
+class ReworkOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    instruction: str
+    keep_changes: StrictBool
+    session_policy: Literal["new_session", "resume_previous_session"] | None = None
+    reviewed_artifact_version_ids: list[UUID] | None = None
+    review_comments_included: StrictBool | None = None
+    expected_discussion_version: str | None = None
+    manual_instruction: str | None = None
+    selected_message_ids: list[UUID] | None = None
+    selected_review_slot_ids: list[UUID] | None = None
+
+
 class InputArtifact(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -192,23 +205,15 @@ def register(server: FastMCP, client: HgClient) -> None:
         """
         if not instruction.strip():
             raise HgError("INVALID_ARGUMENT", "Укажите непустое задание на доработку.")
-        body = {
-            "expected_gate_version": expected_gate_version,
-            "instruction": instruction,
-            "keep_changes": keep_changes,
-            "session_policy": session_policy,
-            "comment": comment,
-            "review_comments_included": review_comments_included,
-            "expected_discussion_version": expected_discussion_version,
-            "manual_instruction": manual_instruction,
-        }
-        for field, selected in (
-            ("reviewed_artifact_version_ids", reviewed_artifact_version_ids),
-            ("selected_message_ids", selected_message_ids),
-            ("selected_review_slot_ids", selected_review_slot_ids),
-        ):
-            if selected is not None:
-                body[field] = [str(item) for item in selected]
-        return await client.send_command(
-            f"/gates/{gate_id}/request-rework", {key: value for key, value in body.items() if value is not None},
+        options = ReworkOptions(
+            instruction=instruction, keep_changes=keep_changes, session_policy=session_policy,
+            reviewed_artifact_version_ids=reviewed_artifact_version_ids,
+            review_comments_included=review_comments_included,
+            expected_discussion_version=expected_discussion_version, manual_instruction=manual_instruction,
+            selected_message_ids=selected_message_ids, selected_review_slot_ids=selected_review_slot_ids,
         )
+        body = options.model_dump(mode="json", exclude_none=True)
+        body["expected_gate_version"] = expected_gate_version
+        if comment is not None:
+            body["comment"] = comment
+        return await client.send_command(f"/gates/{gate_id}/request-rework", body)
