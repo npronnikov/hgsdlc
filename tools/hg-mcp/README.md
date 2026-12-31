@@ -120,3 +120,19 @@ env_vars = ["HG_BASE_URL", "HG_API_KEY", "HG_DOWNLOAD_DIR"]
 ```
 
 Контрактный тест проверяет [OpenAPI](../../docs/spec/external-api/openapi.yaml), сопоставляет схему MCP с HTTP и сравнивает `tools/list` с рецензируемым `tests/test_tools_snapshot.json`. При изменении инструмента проверьте diff снапшота вручную вместе с HTTP-контрактом. Для предпросмотра имя файла из заголовка остаётся метаданными, а для загрузки путь выбирается внутри каталога оператора.
+
+## Сквозная проверка из wheel
+
+Выполните из корня репозитория с JDK 21 и Python 3.11+. На машине должен быть уже настроен доступ к зависимостям. Используйте пустой временный каталог за пределами рабочей копии. Команды рассчитаны на POSIX shell.
+
+```sh
+export HG_TEST_ROOT="$(mktemp -d /tmp/hg-wheel.XXXXXX)"
+python3.11 -m venv "$HG_TEST_ROOT/venv"
+export HG_MCP_PYTHON="$HG_TEST_ROOT/venv/bin/python"
+(cd tools/hg-mcp && .venv/bin/python -m build --wheel --outdir "$HG_TEST_ROOT/dist")
+"$HG_MCP_PYTHON" -m pip install -r tools/hg-mcp/requirements-test.lock "$HG_TEST_ROOT"/dist/*.whl
+"$HG_MCP_PYTHON" -m pip check
+(cd backend && HG_MCP_TEST=true ./gradlew :standalone:test --tests '*ExternalMcpScenarioTest' --rerun)
+```
+
+Переменная `HG_MCP_PYTHON` указывает на абсолютный путь к интерпретатору в новом окружении. Для старта stdio сценарий использует установленный рядом entry point. Проверьте в отчёте Gradle число выполненных тестов и отсутствие пропусков. Фикстура запускает изолированный standalone на случайном порту loopback с тестовыми БД, пользователями и репозиторием. Дочерний процесс получает только данные тестовой среды. Отправлять их во внешние модели или на рабочий HG запрещено.

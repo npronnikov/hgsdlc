@@ -1,0 +1,129 @@
+id: hg-review
+version: "1.0"
+canonical_name: hg-review@1.0
+title: External verification
+description: Deterministic local input, clarification, rework and role review.
+start_node_id: prepare
+failure_node_id: failed
+fail_on_missing_declared_output: true
+fail_on_missing_expected_mutation: true
+
+nodes:
+  - id: prepare
+    title: Seed the questionnaire
+    type: command
+    checkpoint_before_run: false
+    execution_context: []
+    instruction: |
+      set -eu
+      attempt=$(ls -dt .hgsdlc/nodes/prepare/attempt-* | head -n 1)
+      mkdir -p "$attempt/input"
+      cat > "$attempt/input/questionnaire.json" <<'FORM'
+      {"kind":"human-form","title":"HG MCP","fields":[{"id":"title","type":"text","label":"Title","required":true,"value":""}]}
+      FORM
+      echo "HG_PREPARE_STDERR" >&2
+      echo "HG_PREPARE_STDOUT"
+    produced_artifacts:
+      - {scope: run, path: input/questionnaire.json, required: true}
+    expected_mutations: []
+    on_success: {transition: input}
+
+  - id: input
+    title: Submit title
+    type: human_input
+    allowed_roles: [DEV]
+    execution_context:
+      - {type: artifact_ref, required: true, scope: run, transfer_mode: by_ref, node_id: prepare, path: input/questionnaire.json, modifiable: true}
+    instruction: Supply the required title.
+    produced_artifacts:
+      - {scope: run, path: input/questionnaire.json, required: true, modifiable: true}
+    expected_mutations: []
+    on_submit: {transition: clarify}
+    on_rework: {transition: prepare}
+
+  - id: clarify
+    title: Resolve two questions
+    type: ai
+    routing_type: static
+    clarification: {enabled: true, assignee: DEV}
+    execution_context: []
+    instruction: E2E_SCENARIO_TWO_CLARIFICATIONS
+    produced_artifacts:
+      - {scope: run, path: clarification-result.txt, required: true}
+    expected_mutations: []
+    on_success: {transition: draft}
+
+  - id: draft
+    title: Anticipate one rework
+    type: command
+    execution_context: []
+    instruction: |
+      set -eu
+      attempt=$(ls -dt .hgsdlc/nodes/draft/attempt-* | head -n 1)
+      revision=$(basename "$attempt")
+      mkdir -p main/src/review
+      printf 'line one\nline two\n%s\n' "$revision" > main/src/review/Alpha.txt
+      cp main/src/review/Alpha.txt "$attempt/report.md"
+      printf 'HG_MCP\000DATA' > "$attempt/binary.dat"
+      head -c 512001 /dev/zero | tr '\000' 'A' > "$attempt/large.txt"
+      echo "HG_DRAFT_STDOUT $revision"
+      echo "HG_DRAFT_STDERR $revision" >&2
+    produced_artifacts:
+      - {scope: run, path: report.md, required: true}
+      - {scope: run, path: binary.dat, required: true}
+      - {scope: run, path: large.txt, required: true}
+      - {scope: project, path: src/review/Alpha.txt, required: true}
+    expected_mutations: []
+    on_success: {transition: simple}
+
+  - id: simple
+    title: Owner approval
+    type: human_approval
+    assignee: PRODUCT_OWNER
+    execution_context:
+      - {type: artifact_ref, required: true, scope: run, transfer_mode: by_ref, node_id: draft, path: report.md}
+      - {type: artifact_ref, required: true, scope: run, transfer_mode: by_ref, node_id: draft, path: binary.dat}
+      - {type: artifact_ref, required: true, scope: run, transfer_mode: by_ref, node_id: draft, path: large.txt}
+    review_artifacts: []
+    allowed_actions: [approve, rework]
+    on_rework: {transition: draft}
+    on_approve: {transition: change}
+
+  - id: change
+    title: Prepare the review diff
+    type: command
+    execution_context: []
+    instruction: |
+      set -eu
+      mkdir -p main/src/review
+      printf 'line one\nline two\nfinal revision\n' > main/src/review/Alpha.txt
+    produced_artifacts:
+      - {scope: project, path: src/review/Alpha.txt, required: true}
+    expected_mutations: []
+    on_success: {transition: review}
+
+  - id: review
+    title: Require both reviewers
+    type: human_approval
+    assignee: PRODUCT_OWNER
+    reviewers: [QA, SA]
+    execution_context:
+      - {type: artifact_ref, required: true, scope: project, transfer_mode: by_ref, path: src/review/Alpha.txt}
+    review_artifacts: []
+    allowed_actions: [approve, rework]
+    on_approve: {transition: done}
+    on_rework: {transition: change}
+
+  - id: done
+    title: Done
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+
+  - id: failed
+    title: Failed
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

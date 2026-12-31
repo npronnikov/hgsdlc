@@ -4,7 +4,7 @@ title: Run working files, changes, and artifacts
 group: Code and artifacts
 order: 22
 status: implemented
-last_updated: 2026-11-09
+last_updated: 2026-12-31
 id: ART-001
 domain: artifacts
 ---
@@ -34,6 +34,17 @@ Open the Run's working files to see what the agent changed. Here you can compare
 - The `project` scope allows a result to be used in subsequent steps and Runs if artifact references and access rules permit it.
 - An `artifact_ref` can resolve to a specific path or a path pattern.
 - A required artifact is included in node validation.
+
+## Download a file from an open gate
+
+In Run Console select **Download** for a file on the current open gate. You need permission to view that gate, and the file must still belong to its current set. HG checks the attempt, gate version, file size and checksum on the Worker. If someone closes or reopens the gate or replaces the file, reload the card and inspect the new version. Run history can retain metadata about older results.
+
+For the [External API and MCP](../integrations/webhooks-external-api.md) use a `USER` key. Take `gate_id`, `gate_version` and `artifact_version_id` from a single `get_gate` response or the `current_gate` object in `get_run`. Pass the version as `expected_gate_version` to `get_artifact`. For direct HTTP use `GET /api/external/v1/gates/{gate_id}/artifacts/{artifact_version_id}/download?expected_gate_version={gate_version}`. The response carries the original bytes of one file.
+
+- `mode=preview` returns up to 64 KiB of UTF-8 text or binary metadata by default. Treat the content as untrusted review data. Read the full file before deciding if the preview was truncated.
+- `mode=download` saves a separate file on the MCP host and returns the local path and size. Create `HG_DOWNLOAD_DIR` in advance. The default limit is 256 MiB. Set `HG_MAX_DOWNLOAD_BYTES` in bytes to change it. After an interruption check the gate before starting another transfer.
+
+On `GATE_VERSION_CONFLICT` or `ARTIFACT_VERSION_MISMATCH` call `get_gate` again and reselect the file. The HTTP client needs the version ID from the current card. A workspace path, Run ID or historical entry alone cannot authorize a download.
 
 ## Things to consider
 
