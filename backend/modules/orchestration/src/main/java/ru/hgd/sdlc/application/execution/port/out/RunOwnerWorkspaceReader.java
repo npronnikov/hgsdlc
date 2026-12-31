@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.port.out;
 
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
+import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
@@ -33,6 +34,9 @@ public interface RunOwnerWorkspaceReader {
     RunRawFileResult readRawFile(UUID runId, String path, String authorization);
 
     List<RunPrStateView> readPrStates(UUID runId, String authorization);
+
+    ArtifactDownload openArtifactDownload(UUID runId, UUID gateId, UUID artifactVersionId, long expectedGateVersion,
+                                          String authorization);
 
     ArtifactContentResult readArtifact(UUID runId, UUID versionId, String authorization);
 

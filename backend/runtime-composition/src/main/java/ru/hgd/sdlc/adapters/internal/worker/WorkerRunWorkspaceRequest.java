@@ -27,6 +27,25 @@ record WorkerRunWorkspaceRequest(@JsonProperty("worker_id") String workerId,
         return new WorkerRunWorkspaceRequest(identity.workerId(), identity.incarnationId(), path, gateId, null, null, reviewHeadSha);
     }
 
+    record Download(@JsonProperty("worker_id") String workerId,
+                    @JsonProperty("incarnation_id") UUID incarnationId,
+                    @JsonProperty("gate_id") UUID gateId,
+                    @JsonProperty(value = "expected_gate_version", required = true) long expectedGateVersion,
+                    @JsonProperty("artifact_version_id") UUID artifactVersionId) {
+        static final String OPERATION = "artifact-download";
+        static final String ERROR = "X-HGSDLC-Artifact-Error";
+
+        Download(Identity owner, UUID gateId, UUID artifactVersionId, long expectedGateVersion) {
+            this(owner.workerId(), owner.incarnationId(), gateId, expectedGateVersion, artifactVersionId);
+        }
+
+        Download {
+            if (gateId == null || artifactVersionId == null || expectedGateVersion < 0) {
+                throw new ValidationException("Expected Gate and artifact version are required");
+            }
+        }
+    }
+
     UUID requireItemId() {
         if (itemId == null) {
             throw new ValidationException("A Gate, artifact version or attempt ID is required");

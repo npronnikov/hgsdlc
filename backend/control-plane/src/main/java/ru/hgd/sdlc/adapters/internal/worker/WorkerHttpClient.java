@@ -4,7 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Propagation;
@@ -33,6 +35,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerWakeSender;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
+import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
@@ -54,6 +57,8 @@ import ru.hgd.sdlc.domain.auth.ApiKeyActor;
 import ru.hgd.sdlc.domain.auth.ApiKeyPrincipal;
 import ru.hgd.sdlc.domain.auth.User;
 
+import java.io.EOFException;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -205,6 +210,123 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
     }
 
     @Override
+    public ArtifactDownload openArtifactDownload(UUID runId, UUID gateId, UUID artifactVersionId,
+                                                 long expectedGateVersion, String authorization) {
+        String path = WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString())
+                + WorkerRunWorkspaceRequest.Download.OPERATION;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var destination = requireOwner(runId);
+            try {
+                var payload = new WorkerRunWorkspaceRequest.Download(destination.identity(), gateId,
+                        artifactVersionId, expectedGateVersion);
+                var request = downloadRequest(destination, path, payload, authorization);
+                var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                var stream = new WorkerLogBody(response.body(), LOG_IDLE_TIMEOUT);
+                boolean accepted = false;
+                try {
+                    if (response.statusCode() == 503 && WorkerHttpRouteStatus.refreshIfRejected(response, destination, routes)) {
+                        continue;
+                    }
+                    if (response.statusCode() != 200) {
+                        throw downloadError(response);
+                    }
+                    var result = verifiedDownload(response, stream);
+                    accepted = true;
+                    return result;
+                } finally {
+                    if (!accepted) {
+                        stream.close();
+                    }
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw unavailable();
+            } catch (IOException failure) {
+                routes.refreshAfterFailure(destination);
+                throw unavailable();
+            }
+        }
+        throw unavailable();
+    }
+
+    private HttpRequest downloadRequest(Route destination, String path, WorkerRunWorkspaceRequest.Download payload,
+                                        String authorization) throws JsonProcessingException {
+        var principal = ownerPrincipal(authorization, null);
+        if (principal != null) {
+            return signedRead(destination, path, principal, payload);
+        }
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            throw new AuthException("A user credential is required for worker I/O");
+        }
+        return post(destination.endpoint().resolve(path), authorization, REQUEST_TIMEOUT, payload).build();
+    }
+
+    private RuntimeException downloadError(HttpResponse<?> response) {
+        int status = response.statusCode();
+        String code = response.headers().firstValue(WorkerRunWorkspaceRequest.Download.ERROR).orElse("");
+        for (ArtifactDownload.Reason reason : ArtifactDownload.Reason.values()) {
+            int expected = reason == ArtifactDownload.Reason.CONTENT_UNAVAILABLE ? 404 : 409;
+            if (status == expected && code.equals(reason.name())) {
+                return new ArtifactDownload.Failure(reason);
+            }
+        }
+        return switch (status) {
+            case 401 -> new AuthException("Worker session authorization expired");
+            case 403 -> new AccessDeniedException("Worker denied access to the Run");
+            case 404 -> new NotFoundException("Artifact not found");
+            case 409 -> new ArtifactDownload.Failure(ArtifactDownload.Reason.GATE_VERSION_CONFLICT);
+            default -> unavailable();
+        };
+    }
+
+    private ArtifactDownload verifiedDownload(HttpResponse<?> response, InputStream stream) {
+        try {
+            var headers = response.headers();
+            if (!headers.firstValue(HttpHeaders.CONTENT_TYPE).filter(MediaType.APPLICATION_OCTET_STREAM_VALUE::equals).isPresent()
+                    || headers.firstValue(HttpHeaders.CONTENT_ENCODING).filter(value -> !"identity".equalsIgnoreCase(value)).isPresent()) {
+                throw unavailable();
+            }
+            long size = headers.firstValueAsLong(HttpHeaders.CONTENT_LENGTH).orElseThrow(this::unavailable);
+            var attachment = ContentDisposition.parse(headers.firstValue(HttpHeaders.CONTENT_DISPOSITION)
+                    .orElseThrow(this::unavailable));
+            String filename = attachment.getFilename();
+            if (size < 0 || !attachment.isAttachment() || filename == null || filename.isBlank()
+                    || filename.equals(".") || filename.equals("..") || filename.matches("(?s).*[\\p{Cntrl}/\\\\:].*")) {
+                throw unavailable();
+            }
+            return new ArtifactDownload(filename, size, new ExactBody(stream, size));
+        } catch (IllegalArgumentException invalid) {
+            throw unavailable();
+        }
+    }
+
+    /** End of input is successful only at the advertised boundary. Never reopen a partially consumed response. */
+    private static final class ExactBody extends FilterInputStream {
+        private long remaining;
+
+        private ExactBody(InputStream source, long length) {
+            super(source);
+            remaining = length;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int count = super.read(b, off, len);
+            if (count < 0 && remaining != 0 || count > remaining) {
+                throw new EOFException("Incomplete artifact");
+            }
+            if (count > 0) remaining -= count;
+            return count;
+        }
+
+        @Override
+        public int read() throws IOException {
+            var single = new byte[1];
+            return read(single) == -1 ? -1 : Byte.toUnsignedInt(single[0]);
+        }
+    }
+
+    @Override
     public ArtifactContentResult readArtifact(UUID runId, UUID versionId, String authorization) {
         return exchange(runId, "artifact", authorization, ArtifactContentResult.class,
                 identity -> new WorkerRunWorkspaceRequest(identity, versionId, null, null));
@@ -345,20 +467,28 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
 
     <T> T exchange(UUID runId, String operation, String authorization, String idempotencyKey, Class<T> resultType,
             Function<Identity, ?> payloadFactory) {
+        var principal = ownerPrincipal(authorization, idempotencyKey);
+        if (principal != null) {
+            return ownerRead(runId, operation, principal, resultType, payloadFactory);
+        }
+        String path = WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString()) + operation;
+        return exchangeOnRoute(queue.findOwner(runId).flatMap(routes::lookup), path, authorization, idempotencyKey,
+                resultType, payloadFactory);
+    }
+
+    private ApiKeyPrincipal ownerPrincipal(String authorization, String idempotencyKey) {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication != null && authentication.getPrincipal() instanceof ApiKeyPrincipal principal) {
             if (!authentication.isAuthenticated() || principal.keyType() != ApiKeyActor.Type.USER
                     || ownerProof == null || authorization != null || idempotencyKey != null) {
                 throw new AccessDeniedException("Worker owner read denied");
             }
-            return ownerRead(runId, operation, principal, resultType, payloadFactory);
+            return principal;
         }
         if (authorization != null && authorization.startsWith("ApiKey ")) {
             throw new AccessDeniedException("External credentials cannot be forwarded");
         }
-        String path = WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString()) + operation;
-        return exchangeOnRoute(queue.findOwner(runId).flatMap(routes::lookup), path, authorization, idempotencyKey,
-                resultType, payloadFactory);
+        return null;
     }
 
     private <T> T ownerRead(UUID runId, String operation, ApiKeyPrincipal principal, Class<T> resultType,

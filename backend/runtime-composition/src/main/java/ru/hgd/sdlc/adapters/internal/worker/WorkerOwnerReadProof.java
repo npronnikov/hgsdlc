@@ -24,7 +24,7 @@ public final class WorkerOwnerReadProof {
     static final int MAX_REQUEST_BYTES = 16384;
     private static final String LABEL = "HGSDLC internal owner read v1";
     private static final String PREFIX = "/internal/worker/runs/";
-    private static final Set<String> OPERATIONS = Set.of("node-log", "gate-changes", "gate-diff");
+    private static final Set<String> OPERATIONS = Set.of("node-log", "gate-changes", "gate-diff", "artifact-download");
     private static final int MAX_AGE_SECONDS = 30;
 
     private final byte[] key;

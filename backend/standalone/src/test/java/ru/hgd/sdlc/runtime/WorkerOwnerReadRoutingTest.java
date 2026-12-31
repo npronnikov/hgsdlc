@@ -58,6 +58,7 @@ import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.execution.service.GateArtifactSelection;
 import ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
 import ru.hgd.sdlc.application.execution.service.TakeoverReplyRecovery;
@@ -129,7 +130,8 @@ class WorkerOwnerReadRoutingTest {
 
     private RunOwnerDataQueryService ownerDataQueries(Optional<RunOwnerWorkspaceReader> client, String role) {
         return new RunOwnerDataQueryService(authorization, runs, gates, new HumanApprovalContract(new JsonPayloads(new ObjectMapper())),
-                Optional.empty(), Optional.of(localPrStates), Optional.empty(), Optional.empty(), client, observations, role);
+                Optional.empty(), Optional.of(localPrStates), Optional.empty(), Optional.empty(), Optional.empty(),
+                mock(GateArtifactSelection.class), client, observations, role);
     }
 
     private MockMvc ownerDataMvc(RunOwnerDataQueryService queries) {

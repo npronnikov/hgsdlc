@@ -21,7 +21,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunOwnerDataQueryUseCase;
+import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
 import ru.hgd.sdlc.application.execution.result.NodeLogSource;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.auth.ApiKeyActor;
 import ru.hgd.sdlc.domain.auth.ApiKeyPrincipal;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -300,6 +303,78 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
                 keys.revokeApiKey(issued.key().getId());
                 assertThatThrownBy(() -> calls.readNodeLog(run, attempt, 0, NodeLogSource.STDOUT, null))
                         .isInstanceOf(AccessDeniedException.class);
+            } finally {
+                SecurityContextHolder.clearContext();
+            }
+        }
+    }
+
+    @Test
+    void splitArtifactUsesTheAssignedWorkspaceForBothWebAndApiKeyAndChecksTheGateAgain() throws Exception {
+        String bearer = "Bearer " + loginFresh("admin", "admin");
+        var queries = fixtureContext.getBean(RunOwnerDataQueryUseCase.class);
+        var keys = fixtureContext.getBean(ApiKeyCommandUseCase.class);
+        var user = userRepository.findByUsername("admin").orElseThrow();
+        var project = createProject(initGitRemoteRepoOnce().toUri().toString());
+        var issued = keys.createApiKey("report-reader", java.time.Instant.now().plusSeconds(120),
+                java.util.Set.of(project.getId().toString()), "issuer",
+                new ApiKeyActor(ApiKeyActor.Type.USER, user.getId()));
+        try (var worker = startWorker(mock(AssistantAcpPort.class), "delivery-1");
+             var other = startWorker(mock(AssistantAcpPort.class), "delivery-2")) {
+            UUID run = seedRun(project.getId(), worker.identity().workerId());
+            var root = tempDir.resolve(worker.identity().workerId()).toRealPath().resolve("runs").resolve(run.toString());
+            var scope = ".hgsdlc/nodes/build/attempt-1/report.bin";
+            var report = root.resolve(scope);
+            Files.createDirectories(report.getParent());
+            byte[] binary = new byte[512_001];
+            new java.util.Random(99).nextBytes(binary);
+            Files.write(report, binary);
+            assertThat(tempDir.resolve(other.identity().workerId()).resolve("runs").resolve(run.toString()).resolve(scope))
+                    .doesNotExist();
+            UUID attempt = UUID.randomUUID();
+            UUID approval = UUID.randomUUID();
+            UUID gate = UUID.randomUUID();
+            UUID version = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    UPDATE runs SET workspace_root=?,status='WAITING_GATE',current_node_id='approval',
+                        launch_params_json='{"human_approval_contract":"role_review_v1"}' WHERE id=?
+                    """, root.toString(), run);
+            jdbcTemplate.update("""
+                    INSERT INTO node_executions(id, run_id, node_id, node_kind, attempt_no, status, started_at)
+                    VALUES (?, ?, 'build', 'command', 1, 'SUCCEEDED', now()),
+                           (?, ?, 'approval', 'human_approval', 1, 'WAITING_GATE', now())
+                    """, attempt, run, approval, run);
+            jdbcTemplate.update("""
+                    INSERT INTO artifact_versions(id, run_id, node_id, artifact_key, node_execution_id,
+                        path, scope, kind, checksum, size_bytes, version_no, created_at)
+                    VALUES (?, ?, 'build', 'report', ?, ?, 'RUN', 'PRODUCED', ?, ?, 1, now() - INTERVAL '1 second')
+                    """, version, run, attempt, report.toString(), ChecksumUtil.sha256(binary), binary.length);
+            jdbcTemplate.update("""
+                    INSERT INTO gate_instances(id,run_id,node_execution_id,node_id,gate_kind,status,assignee_role,
+                        payload_json,opened_at,resource_version)
+                    VALUES (?, ?, ?, 'approval','HUMAN_APPROVAL', 'AWAITING_ASSIGNEE_DECISION', 'DEV', ?, now(), 2)
+                    """, gate, run, approval, objectMapper.writeValueAsString(Map.of("input_artifact_key", "report",
+                            "human_approval_contract", "role_review_v1", "input_artifact_version_id", version,
+                            "input_artifact_path", report.toString())));
+            try (var web = queries.openArtifactDownload(run, gate, version, 2, user, bearer)) {
+                assertThat(web.filename()).isEqualTo("report.bin");
+                assertThat(web.size()).isEqualTo(binary.length);
+                assertThat(ChecksumUtil.sha256(web.stream().readAllBytes())).isEqualTo(ChecksumUtil.sha256(binary));
+            }
+            var context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(new UsernamePasswordAuthenticationToken(
+                    new ApiKeyPrincipal(issued.key()), null, List.of()));
+            SecurityContextHolder.setContext(context);
+            try {
+                try (var key = queries.openArtifactDownload(run, gate, version, 2, user, null)) {
+                    assertThat(ChecksumUtil.sha256(key.stream().readAllBytes())).isEqualTo(ChecksumUtil.sha256(binary));
+                }
+                Files.writeString(report, "replacement");
+                assertThatThrownBy(() -> queries.openArtifactDownload(run, gate, version, 2, user, null))
+                        .isInstanceOf(ArtifactDownload.Failure.class).hasMessage("ARTIFACT_VERSION_MISMATCH");
+                jdbcTemplate.update("UPDATE gate_instances SET closed_at = now(), resource_version = 3 WHERE id=?", gate);
+                assertThatThrownBy(() -> queries.openArtifactDownload(run, gate, version, 2, user, null))
+                        .isInstanceOf(ArtifactDownload.Failure.class).hasMessage("GATE_VERSION_CONFLICT");
             } finally {
                 SecurityContextHolder.clearContext();
             }

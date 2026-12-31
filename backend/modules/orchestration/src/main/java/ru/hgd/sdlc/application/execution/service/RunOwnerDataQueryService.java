@@ -7,12 +7,14 @@ import ru.hgd.sdlc.application.execution.port.in.RunOwnerDataQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.LocalArtifactContentReader;
+import ru.hgd.sdlc.application.execution.port.out.LocalArtifactDownloadReader;
 import ru.hgd.sdlc.application.execution.port.out.LocalGateReviewReader;
 import ru.hgd.sdlc.application.execution.port.out.LocalNodeLogReader;
 import ru.hgd.sdlc.application.execution.port.out.LocalRunPrStateReader;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
 import ru.hgd.sdlc.application.execution.port.out.RunPrObservationReader;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
+import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
@@ -39,6 +41,8 @@ public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
     private final Optional<LocalRunPrStateReader> localPrStates;
     private final RunPrObservationReader observations;
     private final Optional<LocalArtifactContentReader> localArtifacts;
+    private final Optional<LocalArtifactDownloadReader> localDownloads;
+    private final GateArtifactSelection selections;
     private final Optional<LocalNodeLogReader> localLogs;
     private final RunOwnerWorkspaceReader ownerReader;
     private final boolean apiRole;
@@ -47,6 +51,7 @@ public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
             ExecutionGateInstanceRepository gates, HumanApprovalContract approvalContract,
             Optional<LocalGateReviewReader> localGateReviews, Optional<LocalRunPrStateReader> localPrStates,
             Optional<LocalArtifactContentReader> localArtifacts, Optional<LocalNodeLogReader> localLogs,
+            Optional<LocalArtifactDownloadReader> localDownloads, GateArtifactSelection selections,
             Optional<RunOwnerWorkspaceReader> ownerReader, RunPrObservationReader observations,
             @Value("${hgsdlc.application.role:standalone}") String role) {
         this.authorizationService = authorizationService;
@@ -57,6 +62,8 @@ public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
         this.localPrStates = localPrStates;
         this.observations = observations;
         this.localArtifacts = localArtifacts;
+        this.localDownloads = localDownloads;
+        this.selections = selections;
         this.localLogs = localLogs;
         this.ownerReader = ownerReader.orElse(null);
         this.apiRole = "api".equalsIgnoreCase(role.trim());
@@ -116,6 +123,43 @@ public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
             throw new NotFoundException("Run not found: " + runId);
         }
         return reader.fetchPrStates(runId);
+    }
+
+    @Override
+    public UUID requireDownloadRun(UUID gateId, User user) {
+        return requireGateView(gateId, user).getRunId();
+    }
+
+    @Override
+    public ArtifactDownload openArtifactDownload(UUID runId, UUID gateId, UUID artifactVersionId, long expectedGateVersion,
+                                                 User user, String authorization) {
+        var before = requireDownload(runId, gateId, artifactVersionId, expectedGateVersion, user);
+        var download = ownerReader == null
+                ? requireLocalReader(localDownloads).openDownload(runId, gateId, artifactVersionId, expectedGateVersion)
+                : ownerReader.openArtifactDownload(runId, gateId, artifactVersionId, expectedGateVersion, authorization);
+        try {
+            var after = requireDownload(runId, gateId, artifactVersionId, expectedGateVersion, user);
+            if (!before.equals(after) || !after.filename().equals(download.filename()) || after.size() != download.size()) {
+                throw new ArtifactDownload.Failure(ArtifactDownload.Reason.ARTIFACT_VERSION_MISMATCH);
+            }
+            return download;
+        } catch (RuntimeException | Error failure) {
+            try {
+                download.close();
+            } catch (IOException closeFailure) {
+                failure.addSuppressed(closeFailure);
+            }
+            throw failure;
+        }
+    }
+
+    private GateArtifactSelection.Selection requireDownload(UUID runId, UUID gateId, UUID artifactVersionId,
+                                                            long expectedGateVersion, User user) {
+        GateInstanceEntity gate = requireGateView(gateId, user);
+        if (!runId.equals(gate.getRunId())) {
+            throw new NotFoundException("Gate not found");
+        }
+        return selections.require(runId, gateId, artifactVersionId, expectedGateVersion);
     }
 
     @Override
