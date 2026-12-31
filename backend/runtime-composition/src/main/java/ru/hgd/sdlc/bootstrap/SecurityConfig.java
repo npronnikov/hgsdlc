@@ -32,7 +32,10 @@ import ru.hgd.sdlc.application.auth.AuthProperties;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.WorkerSessionQuery;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerOwnerReadFilter;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerOwnerReadProof;
 import ru.hgd.sdlc.application.authz.IdentityAuthorization;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.domain.auth.User;
 
 @Configuration("securityConfig")
@@ -59,6 +62,15 @@ public class SecurityConfig {
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "hgsdlc.application.role",
+            havingValue = "worker")
+    public WorkerOwnerReadProof workerOwnerReadProof(Environment environment, WorkerSessionQuery sessions,
+                                                      AuthorizationViews access) {
+        return new WorkerOwnerReadProof(environment.getProperty("runtime.external-gate.secret-store-encryption-key"),
+                sessions, access);
+    }
+
+    @Bean
     public ApiKeyAuthFilter apiKeyAuthFilter(ApiKeyQueryUseCase apiKeyQueryUseCase,
                                              ObjectProvider<AuthenticationEvents> events) {
         return new ApiKeyAuthFilter(apiKeyQueryUseCase, events.getIfAvailable());
@@ -78,6 +90,7 @@ public class SecurityConfig {
                                                    // действий — свои): цепочка не знает ни их типов, ни имён
                                                    ObjectProvider<SecurityChainExtension> extensions,
                                                    ObjectProvider<JwtAuthFilter> jwtAuthFilterProvider,
+                                                   ObjectProvider<WorkerOwnerReadProof> ownerRead,
                                                    JsonAuthErrorHandler jsonAuthErrorHandler) throws Exception {
         // Бин появляется только при настроенном auth.oidc.jwk-set-uri (OidcAuthConfig):
         // без OIDC цепочка остаётся прежней — ApiKey + opaque-сессии.
@@ -153,6 +166,7 @@ public class SecurityConfig {
             http.addFilterBefore(apiKeyAuthFilter, UsernamePasswordAuthenticationFilter.class);
         }
 
+        ownerRead.ifAvailable(proof -> http.addFilterBefore(new WorkerOwnerReadFilter(proof), ApiKeyAuthFilter.class));
         return http.build();
     }
 

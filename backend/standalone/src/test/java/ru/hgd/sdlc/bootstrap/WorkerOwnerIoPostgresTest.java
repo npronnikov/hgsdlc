@@ -19,6 +19,15 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
+import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
+import ru.hgd.sdlc.application.execution.result.NodeLogSource;
+import ru.hgd.sdlc.domain.auth.ApiKeyActor;
+import ru.hgd.sdlc.domain.auth.ApiKeyPrincipal;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.access.AccessDeniedException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
@@ -252,6 +261,51 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
                 .andReturn().getResponse().getStatus();
     }
 
+    @Test
+    void apiKeyWithoutWorkspaceReadsOwnedLogAndRevocationStopsTheNextRead() throws Exception {
+        loginFresh("admin", "admin");
+        var calls = fixtureContext.getBean(WorkerHttpClient.class);
+        var keys = fixtureContext.getBean(ApiKeyCommandUseCase.class);
+        var user = userRepository.findByUsername("admin").orElseThrow();
+        var project = createProject(initGitRemoteRepoOnce().toUri().toString());
+        var issued = keys.createApiKey("log-reader", java.time.Instant.now().plusSeconds(120),
+                java.util.Set.of(project.getId().toString()), "issuer",
+                new ApiKeyActor(ApiKeyActor.Type.USER, user.getId()));
+        try (var worker = startWorker(mock(AssistantAcpPort.class), "owner-read-0")) {
+            var run = seedRun(project.getId(), worker.identity().workerId());
+            var root = tempDir.resolve(worker.identity().workerId()).resolve("runs").resolve(run.toString());
+            jdbcTemplate.update("UPDATE runs SET workspace_root=? WHERE id=?", root.toString(), run);
+            var attempt = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    INSERT INTO node_executions(id, run_id, node_id, node_kind, attempt_no, status, started_at)
+                    VALUES (?, ?, 'build', 'command', 1, 'SUCCEEDED', now())
+                    """, attempt, run);
+            var folder = Files.createDirectories(root.resolve(".hgsdlc/nodes/build/attempt-1"));
+            Files.writeString(folder.resolve("command.stdout.log"), "worker trace");
+            var url = "http://127.0.0.1:" + worker.port() + "/internal/worker/runs/" + run + "/node-log";
+            var direct = HttpRequest.newBuilder(URI.create(url)).header("Content-Type", "application/json")
+                    .header("X-User-Id", user.getId().toString())
+                    .header("Authorization", "ApiKey " + issued.plaintext())
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(Map.of(
+                            "worker_id", worker.identity().workerId(), "incarnation_id", worker.identity().incarnationId(),
+                            "item_id", attempt, "actor_user_id", user.getId())))).build();
+            assertThat(HttpClient.newHttpClient().send(direct, HttpResponse.BodyHandlers.discarding()).statusCode())
+                    .isIn(401, 403);
+            var context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(new UsernamePasswordAuthenticationToken(
+                    new ApiKeyPrincipal(issued.key()), null, List.of()));
+            SecurityContextHolder.setContext(context);
+            try {
+                assertThat(calls.readNodeLog(run, attempt, 0, NodeLogSource.STDOUT, null).content()).isEqualTo("worker trace");
+                keys.revokeApiKey(issued.key().getId());
+                assertThatThrownBy(() -> calls.readNodeLog(run, attempt, 0, NodeLogSource.STDOUT, null))
+                        .isInstanceOf(AccessDeniedException.class);
+            } finally {
+                SecurityContextHolder.clearContext();
+            }
+        }
+    }
+
     private UUID seedRun(UUID projectId, String workerId) {
         UUID runId = UUID.randomUUID();
         jdbcTemplate.update("""
@@ -329,7 +383,10 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private WorkerNode startWorker(AssistantAcpPort acp) throws Exception {
-        String name = "assistant-test-0";
+        return startWorker(acp, "assistant-test-0");
+    }
+
+    private WorkerNode startWorker(AssistantAcpPort acp, String name) throws Exception {
         var root = Files.createDirectories(tempDir.resolve(name)).toRealPath();
         var marker = root.resolve(".hgsdlc-volume-id");
         if (!Files.exists(marker)) {

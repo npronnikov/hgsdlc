@@ -50,6 +50,8 @@ import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import ru.hgd.sdlc.domain.auth.ApiKeyActor;
+import ru.hgd.sdlc.domain.auth.ApiKeyPrincipal;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.io.IOException;
@@ -76,10 +78,17 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
     private final RunOwnerQueries queue;
     private final WorkerRouteDirectory routes;
     private final ObjectMapper mapper;
+    private final WorkerOwnerReadProof ownerProof;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
     public WorkerHttpClient(RunOwnerQueries queue, WorkerRouteDirectory routes, ObjectMapper mapper) {
+        this(queue, routes, mapper, null);
+    }
+
+    public WorkerHttpClient(RunOwnerQueries queue, WorkerRouteDirectory routes, ObjectMapper mapper,
+                            WorkerOwnerReadProof ownerProof) {
+        this.ownerProof = ownerProof;
         this.queue = queue;
         this.routes = routes;
         this.mapper = mapper;
@@ -336,9 +345,62 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
 
     <T> T exchange(UUID runId, String operation, String authorization, String idempotencyKey, Class<T> resultType,
             Function<Identity, ?> payloadFactory) {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof ApiKeyPrincipal principal) {
+            if (!authentication.isAuthenticated() || principal.keyType() != ApiKeyActor.Type.USER
+                    || ownerProof == null || authorization != null || idempotencyKey != null) {
+                throw new AccessDeniedException("Worker owner read denied");
+            }
+            return ownerRead(runId, operation, principal, resultType, payloadFactory);
+        }
+        if (authorization != null && authorization.startsWith("ApiKey ")) {
+            throw new AccessDeniedException("External credentials cannot be forwarded");
+        }
         String path = WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString()) + operation;
         return exchangeOnRoute(queue.findOwner(runId).flatMap(routes::lookup), path, authorization, idempotencyKey,
                 resultType, payloadFactory);
+    }
+
+    private <T> T ownerRead(UUID runId, String operation, ApiKeyPrincipal principal, Class<T> resultType,
+                            Function<Identity, ?> payloadFactory) {
+        String path = WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString()) + operation;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var destination = requireOwner(runId);
+            try {
+                var request = signedRead(destination, path, principal, payloadFactory.apply(destination.identity()));
+                var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                if (response.statusCode() == 200) {
+                    return mapper.readValue(response.body(), resultType);
+                }
+                if (response.statusCode() == 503 && WorkerHttpRouteStatus.refreshIfRejected(response, destination, routes)) {
+                    // The owner refused before reading. Re-resolve the Run and repeat access checks only once.
+                    continue;
+                }
+                throw workerError(response.statusCode(), response.body());
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw unavailable();
+            } catch (IOException failure) {
+                routes.refreshAfterFailure(destination);
+                throw unavailable();
+            }
+        }
+        throw unavailable();
+    }
+
+    private HttpRequest signedRead(Route destination, String path, ApiKeyPrincipal principal, Object payload)
+            throws JsonProcessingException {
+        byte[] body = mapper.writeValueAsBytes(payload);
+        String proof = ownerProof.sign(principal, path, body);
+        return WorkerHttpProtocol.request(destination.endpoint().resolve(path))
+                .timeout(REQUEST_TIMEOUT)
+                .header(HttpHeaders.AUTHORIZATION, proof)
+                .header(HttpHeaders.CONTENT_TYPE, "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
+    }
+
+    private Route requireOwner(UUID runId) {
+        return requireHttpRoute(queue.findOwner(runId).flatMap(routes::lookup));
     }
 
     private <T> T exchangeOnRoute(Optional<Route> availableRoute,
@@ -378,6 +440,10 @@ public class WorkerHttpClient implements RunOwnerWorkspaceReader, RunOwnerWorksp
         if (authorization == null || authorization.isBlank()) {
             throw new AuthException("A user credential is required for worker I/O");
         }
+        return requireHttpRoute(availableRoute);
+    }
+
+    private Route requireHttpRoute(Optional<Route> availableRoute) {
         var destination = availableRoute
                 .filter(route -> route.state() == State.READY || route.state() == State.DRAINING)
                 .orElseThrow(this::unavailable);
