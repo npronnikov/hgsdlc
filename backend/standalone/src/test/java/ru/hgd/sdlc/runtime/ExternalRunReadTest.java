@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
+import ru.hgd.sdlc.application.execution.service.GateArtifactSelection;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -190,6 +191,46 @@ class ExternalRunReadTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void gateCardContainsOnlyArtifactsFromTheVisibleApprovalSnapshot() throws Exception {
+        var runId = run(project, "admin", CREATED, RunStatus.WAITING_GATE);
+        var execution = attempt(runId, 1, NodeExecutionStatus.WAITING_GATE);
+        var gateId = UUID.randomUUID();
+        var gate = mock(ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView.class);
+        when(gate.id()).thenReturn(gateId);
+        when(gate.runId()).thenReturn(runId);
+        when(gate.nodeExecutionId()).thenReturn(execution);
+        when(gate.resourceVersion()).thenReturn(7L);
+        when(gate.gateKind()).thenReturn(ru.hgd.sdlc.domain.execution.GateKind.HUMAN_APPROVAL);
+        when(gate.status()).thenReturn(ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_ASSIGNEE_DECISION);
+        var reader = mock(RuntimeReadViews.class);
+        var access = mock(ExternalApiAccess.class);
+        var owner = mock(RunOwnerDataQueryService.class);
+        var user = userRepository.findByUsername("admin").orElseThrow();
+        var actor = mock(ExternalActor.class);
+        when(actor.requireUser()).thenReturn(user);
+        var visible = ru.hgd.sdlc.domain.execution.GateInstanceEntity.builder()
+                .id(gateId).runId(runId).resourceVersion(7L).build();
+        var view = runtime.findRunView(runId);
+        when(access.requireRun(actor, runId)).thenReturn(view);
+        when(reader.findRunView(runId)).thenReturn(view);
+        when(reader.findCurrentGateView(runId)).thenReturn(java.util.Optional.of(gate));
+        when(owner.requireGateView(gateId, user)).thenReturn(visible);
+        var files = mock(GateArtifactSelection.class);
+        var selected = UUID.randomUUID();
+        when(files.visible(runId, gateId, 7L)).thenReturn(java.util.List.of(
+                new GateArtifactSelection.VisibleArtifact(selected, "draft.md", 17L)));
+        var queries = new ExternalRunQueryService(access, mock(AuthorizationService.class), reader,
+                owner, mock(ExternalGateRunViews.class), objectMapper, files);
+        var result = objectMapper.valueToTree(queries.read(actor, runId, null, null));
+        assertThat(result.at("/current_gate/approval/artifacts/0/artifact_version_id").textValue())
+                .isEqualTo(selected.toString());
+        assertThat(result.at("/current_gate/approval/artifacts/0/size_bytes").longValue()).isEqualTo(17);
+        when(owner.requireGateView(gateId, user)).thenThrow(new ru.hgd.sdlc.domain.shared.ForbiddenException("hidden"));
+        assertThat(objectMapper.valueToTree(queries.read(actor, runId, null, null)).at("/current_gate").isNull()).isTrue();
+        verify(files, times(1)).visible(runId, gateId, 7L);
+    }
+
+    @Test
     void twoChangesDuringAssemblyProduceAnExplicitUnstableSnapshot() {
         var id = run(project, "admin", CREATED, RunStatus.COMPLETED);
         var access = mock(ExternalApiAccess.class);
@@ -202,7 +243,7 @@ class ExternalRunReadTest extends RuntimeIntegrationTestBase {
         when(access.requireRun(actor, id)).thenReturn(initial);
         when(reader.findRunView(id)).thenReturn(newer);
         var queries = new ExternalRunQueryService(access, mock(AuthorizationService.class), reader,
-                mock(RunOwnerDataQueryService.class), mock(ExternalGateRunViews.class), objectMapper);
+                mock(RunOwnerDataQueryService.class), mock(ExternalGateRunViews.class), objectMapper, mock(GateArtifactSelection.class));
         var snapshot = (ExternalRunQueryService.Snapshot) queries.read(actor, id, null, null);
         assertThat(snapshot.snapshotChanged()).isTrue();
         verify(access, times(2)).requireRun(actor, id);

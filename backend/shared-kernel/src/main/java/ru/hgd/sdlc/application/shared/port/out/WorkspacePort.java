@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.shared.port.out;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.file.CopyOption;
 import java.nio.file.OpenOption;
@@ -70,6 +71,18 @@ public interface WorkspacePort {
      * Implementations must fail closed when their filesystem provider cannot offer race-safe directory traversal.
      */
     SecureReadResult readFileSecurely(Path trustedRoot, Path path, long maxBytes) throws IOException;
+
+    /** The caller owns a verified, detached copy. Unsupported providers must not fall back to path-based reads. */
+    default InputStream openVerifiedSnapshot(Path trustedRoot, Path path, long expectedSize, String sha256)
+            throws IOException {
+        throw new SecureFileAccessUnavailableException();
+    }
+
+    class FileVersionMismatchException extends IOException {
+        public FileVersionMismatchException() {
+            super("File no longer matches its published metadata");
+        }
+    }
 
     record ReadChunkResult(
             long normalizedOffset,

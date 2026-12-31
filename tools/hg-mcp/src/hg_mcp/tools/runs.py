@@ -14,12 +14,23 @@ class OutboundHook(BaseModel):
     hook_id: UUID
 
 
+class GateArtifact(BaseModel):
+    artifact_version_id: UUID
+    filename: str
+    size_bytes: int | None
+
+
+class GateApproval(BaseModel):
+    artifacts: list[GateArtifact]
+
+
 class CurrentGate(BaseModel):
     gate_id: UUID
     gate_version: int
     kind: str
     state: str
     node_execution_id: UUID
+    approval: GateApproval | None
 
 
 class Attempt(BaseModel):

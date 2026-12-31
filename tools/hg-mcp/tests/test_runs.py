@@ -94,7 +94,8 @@ async def test_first_launch_requires_verified_user(mock_hg, status, code):
     assert methods == ["GET"] * (3 if status == 503 else 1)
 
 
-async def test_run_filters_and_subpages(mock_hg):
+@pytest.mark.parametrize("with_gate", [False, True])
+async def test_run_filters_and_subpages(mock_hg, with_gate):
     calls = []
     project = str(uuid4())
     run = str(uuid4())
@@ -108,6 +109,16 @@ async def test_run_filters_and_subpages(mock_hg):
         "next_attempts_cursor": None, "next_artifacts_cursor": None, "external_gates": [], "error": None,
         "artifacts": [], "snapshot_changed": False,
     }
+
+    if with_gate:
+        snapshot["current_gate"] = {
+            "gate_id": str(uuid4()), "gate_version": 7, "kind": "HUMAN_APPROVAL", "state": "OPEN",
+            "node_execution_id": snapshot["attempts"][1]["node_execution_id"],
+            "approval": {"artifacts": [
+                {"artifact_version_id": str(uuid4()), "filename": "report.md", "size_bytes": None},
+                {"artifact_version_id": str(uuid4()), "filename": "empty", "size_bytes": 0},
+            ]},
+        }
 
     def handler(request):
         if request.url.path.endswith("/projects"):

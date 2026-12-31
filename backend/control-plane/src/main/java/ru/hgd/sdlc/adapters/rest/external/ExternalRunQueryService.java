@@ -6,6 +6,9 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.io.IOException;
 import java.time.Instant;
+import ru.hgd.sdlc.application.execution.service.GateArtifactSelection;
+import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
+import ru.hgd.sdlc.domain.execution.GateKind;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -33,9 +36,12 @@ public class ExternalRunQueryService {
     private final RunOwnerDataQueryService owner;
     private final ExternalGateRunViews checks;
     private final ObjectMapper mapper;
+    private final GateArtifactSelection gateFiles;
 
     public ExternalRunQueryService(ExternalApiAccess access, AuthorizationService authorization, RuntimeReadViews runtime,
-                                   RunOwnerDataQueryService owner, ExternalGateRunViews checks, ObjectMapper mapper) {
+                                   RunOwnerDataQueryService owner, ExternalGateRunViews checks, ObjectMapper mapper,
+                                   GateArtifactSelection gateFiles) {
+        this.gateFiles = gateFiles;
         this.access = access;
         this.authorization = authorization;
         this.runtime = runtime;
@@ -58,7 +64,15 @@ public class ExternalRunQueryService {
                            RunError error, boolean snapshotChanged) {}
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record CurrentGate(UUID gateId, long gateVersion, String kind, String state, UUID nodeExecutionId) {}
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record CurrentGate(UUID gateId, long gateVersion, String kind, String state, UUID nodeExecutionId,
+                              Approval approval) {}
+
+    public record Approval(List<GateFile> artifacts) {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record GateFile(UUID artifactVersionId, String filename, Long sizeBytes) {}
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.ALWAYS)
@@ -171,8 +185,19 @@ public class ExternalRunQueryService {
         try {
             var visible = owner.requireGateView(gate.id(), actor.requireUser());
             if (!runId.equals(visible.getRunId()) || visible.getResourceVersion() != gate.resourceVersion()) return null;
+            Approval approval = null;
+            if (gate.gateKind() == GateKind.HUMAN_APPROVAL) {
+                var files = gateFiles.visible(runId, gate.id(), gate.resourceVersion()).stream()
+                        .map(file -> new GateFile(file.artifactVersionId(), file.filename(), file.sizeBytes())).toList();
+                approval = new Approval(files);
+            }
             return new CurrentGate(gate.id(), gate.resourceVersion(), gate.gateKind().name(),
-                    gate.status().name(), gate.nodeExecutionId());
+                    gate.status().name(), gate.nodeExecutionId(), approval);
+        } catch (ArtifactDownload.Failure stale) {
+            if (stale.reason() != ArtifactDownload.Reason.GATE_VERSION_CONFLICT) {
+                throw stale;
+            }
+            return null;
         } catch (ForbiddenException | NotFoundException hidden) {
             return null;
         }

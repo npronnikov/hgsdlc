@@ -46,6 +46,16 @@ public class RunWorkspacePaths {
         return RunWorkspaceRoot.resolveRunRoot(storedWorkspaceRoot, runId, workspaceRootProvider);
     }
 
+    /** Start descriptor-relative traversal above the run itself so a replaced Run directory is not trusted. */
+    public Path trustedDownloadRoot(UUID runId, String storedRoot) throws IOException {
+        Path trusted = Path.of(workspaceRootProvider.getWorkspaceRoot()).toAbsolutePath().normalize();
+        Path expected = RunWorkspaceRoot.resolve(trusted, runId);
+        if (!expected.equals(resolveRunRoot(storedRoot, runId))) {
+            throw new IOException("Unexpected run workspace");
+        }
+        return trusted;
+    }
+
     public Path resolveProjectScopeRoot(Path runWorkspaceRoot) {
         Path runRoot = runWorkspaceRoot.toAbsolutePath().normalize();
         return runRoot.resolve(PRIMARY_REPOSITORY_SLUG);

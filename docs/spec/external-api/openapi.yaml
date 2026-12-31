@@ -624,16 +624,38 @@ components:
         snapshot_changed:
           type: boolean
           description: The run changed even after a second read. Refresh before deciding.
+    GateArtifact:
+      type: object
+      additionalProperties: false
+      required: [artifact_version_id, filename, size_bytes]
+      properties:
+        artifact_version_id: {type: string, format: uuid}
+        filename: {type: string}
+        size_bytes: {type: [integer, 'null'], format: int64, minimum: 0}
+    GateApproval:
+      type: object
+      additionalProperties: false
+      required: [artifacts]
+      properties:
+        artifacts:
+          type: array
+          description: Visible files selected for this opening of the gate.
+          items:
+            $ref: '#/components/schemas/GateArtifact'
     CurrentGate:
       type: object
       additionalProperties: false
-      required: [gate_id, gate_version, kind, state, node_execution_id]
+      required: [gate_id, gate_version, kind, state, node_execution_id, approval]
       properties:
         gate_id: {type: string, format: uuid}
         gate_version: {type: integer, format: int64}
         kind: {type: string}
         state: {type: string}
         node_execution_id: {type: string, format: uuid}
+        approval:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/GateApproval'
     Attempt:
       type: object
       additionalProperties: false

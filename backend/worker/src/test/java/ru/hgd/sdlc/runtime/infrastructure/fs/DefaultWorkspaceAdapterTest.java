@@ -19,6 +19,48 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 
 class DefaultWorkspaceAdapterTest {
 
+    @Test
+    void secureStreamingPinsVerifiedBytesAndRejectsDirectoryAndSymlink() throws IOException {
+        var adapter = new DefaultWorkspaceAdapter();
+        var original = tempDir.resolve("answer.bin");
+        byte[] bytes = new byte[512_001];
+        bytes[4] = (byte) 0xff;
+        Files.write(original, bytes);
+        String checksum = adapter.checksumFileSecurely(tempDir, original);
+        try (var copy = adapter.openVerifiedSnapshot(tempDir, original, bytes.length, checksum)) {
+            Files.writeString(original, "replacement");
+            Assertions.assertArrayEquals(bytes, copy.readAllBytes());
+        }
+        Assertions.assertThrows(WorkspacePort.FileVersionMismatchException.class,
+                () -> adapter.openVerifiedSnapshot(tempDir, original, bytes.length, checksum));
+        var link = Files.createSymbolicLink(tempDir.resolve("link"), original);
+        Assertions.assertThrows(IOException.class, () -> adapter.openVerifiedSnapshot(tempDir, link, 11, checksum));
+        Assertions.assertThrows(IOException.class, () -> adapter.openVerifiedSnapshot(tempDir, tempDir, 0, checksum));
+        var linkedDirectory = Files.createSymbolicLink(tempDir.resolve("alias"), tempDir);
+        Assertions.assertThrows(IOException.class, () -> adapter.openVerifiedSnapshot(tempDir,
+                linkedDirectory.resolve(original.getFileName()), 11, checksum));
+    }
+
+    @Test
+    void abortedCopyLeavesNoNamedSnapshot() throws IOException {
+        var adapter = new DefaultWorkspaceAdapter();
+        var file = Files.writeString(tempDir.resolve("data"), "original");
+        var checksum = adapter.checksumFileSecurely(tempDir, file);
+        try (var copy = adapter.openVerifiedSnapshot(tempDir, file, Files.size(file), checksum)) {
+            Assertions.assertEquals('o', copy.read());
+        }
+        try {
+            Thread.currentThread().interrupt();
+            Assertions.assertThrows(java.io.InterruptedIOException.class, () ->
+                    adapter.openVerifiedSnapshot(tempDir, file, 8, checksum));
+        } finally {
+            Thread.interrupted();
+        }
+        try (var paths = Files.list(tempDir)) {
+            Assertions.assertEquals(List.of(file), paths.toList());
+        }
+    }
+
     @TempDir
     Path tempDir;
 

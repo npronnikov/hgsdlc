@@ -9,12 +9,16 @@ import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -205,6 +209,34 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
         return readSecurely(trustedRoot, path, this::checksumNative);
     }
 
+    @Override
+    public InputStream openVerifiedSnapshot(Path trustedRoot, Path path, long expectedSize, String sha256)
+            throws IOException {
+        if (expectedSize < 0 || sha256 == null || !sha256.matches("[a-fA-F0-9]{64}")) {
+            throw secureReadFailure();
+        }
+        // The channel is created exclusively, owner-only, and unlinked on open on the supported Unix platforms.
+        Path temporary = Path.of(System.getProperty("java.io.tmpdir"), "hg-download-" + UUID.randomUUID());
+        var mode = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
+        var options = java.util.Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,
+                StandardOpenOption.WRITE, StandardOpenOption.DELETE_ON_CLOSE);
+        FileChannel copy = FileChannel.open(temporary, options, mode);
+        try {
+            var checksum = readSecurely(trustedRoot, path, descriptor -> copyVerified(descriptor, copy, expectedSize));
+            if (copy.size() != expectedSize || !checksum.equalsIgnoreCase(sha256)) {
+                throw new FileVersionMismatchException();
+            }
+            return Channels.newInputStream(copy.position(0));
+        } catch (IOException | RuntimeException | Error failure) {
+            try {
+                copy.close();
+            } catch (IOException closing) {
+                failure.addSuppressed(closing);
+            }
+            throw failure;
+        }
+    }
+
     private <T> T readSecurely(Path trustedRoot, Path path, NativeFileReader<T> reader) throws IOException {
         Path normalizedRoot = trustedRoot.toAbsolutePath().normalize();
         Path normalizedPath = path.toAbsolutePath().normalize();
@@ -297,20 +329,33 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
     }
 
     private String checksumNative(int descriptor) throws IOException {
+        return copyVerified(descriptor, null, Long.MAX_VALUE);
+    }
+
+    private String copyVerified(int descriptor, FileChannel copy, long expectedSize) throws IOException {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException unavailable) {
             throw new IllegalStateException("SHA-256 is unavailable", unavailable);
         }
-        byte[] buffer = new byte[READ_CHUNK_BYTES];
+        byte[] buffer = new byte[64 * 1024];
         while (true) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedIOException("Read cancelled");
+            }
             long read = LibC.INSTANCE.read(descriptor, buffer, buffer.length);
             if (read == 0) {
                 return HexFormat.of().formatHex(digest.digest());
             }
             if (read > 0) {
-                digest.update(buffer, 0, Math.toIntExact(read));
+                int count = Math.toIntExact(read);
+                if (copy != null) {
+                    if (count > expectedSize - copy.position()) throw new FileVersionMismatchException();
+                    var bytes = ByteBuffer.wrap(buffer, 0, count);
+                    while (bytes.hasRemaining()) copy.write(bytes);
+                }
+                digest.update(buffer, 0, count);
             } else if (Native.getLastError() != EINTR) {
                 throw secureReadFailure();
             }
