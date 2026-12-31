@@ -338,7 +338,7 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
         return plaintext;
     }
 
-    private String aiEnvFlowYaml(String flowId) {
+    static String aiEnvFlowYaml(String flowId) {
         return """
                 id: %s
                 version: "1.0"

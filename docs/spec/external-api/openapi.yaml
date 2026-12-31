@@ -194,6 +194,16 @@ components:
       name: Authorization
       description: 'Header format: Authorization: ApiKey <secret>'
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Supply a fresh UUID for each intentional command. Retry the identical request with
+        the same API key, method, path and payload only during receipt retention.
+        Receipts are scoped to the issuing API key ID and operation. A changed request
+        under the same key returns 409. Access is checked before every replay.
+      schema: {type: string, format: uuid}
     Search:
       name: search
       in: query
