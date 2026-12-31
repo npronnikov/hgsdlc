@@ -1,6 +1,8 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
+from uuid import uuid4
 from contextlib import asynccontextmanager
 
 import httpx
@@ -40,6 +42,43 @@ async def test_missing_key():
         result = await session.call_tool("list_projects", {})
         assert result.isError
         assert "CONFIG_MISSING" in result.content[0].text
+
+
+async def test_artifact_protocol_never_uses_header_as_path(mock_hg, monkeypatch, tmp_path):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    monkeypatch.setenv("HG_DOWNLOAD_DIR", str(root))
+    statuses = iter([409, 200])
+
+    def handler(request):
+        if request.url.path.endswith("/projects"):
+            return httpx.Response(200, json={"data": {"items": [], "next_cursor": None}})
+        status = next(statuses)
+        if status == 409:
+            return httpx.Response(409, json={"error": {"code": "ARTIFACT_VERSION_MISMATCH"}})
+        return httpx.Response(200, content=b"raw bytes", headers={
+            "Content-Disposition": "attachment; filename*=UTF-8''..%2F..%2F%D0%B4.bin",
+        })
+
+    mock_hg(handler)
+    args = {
+        "gate_id": str(uuid4()), "artifact_version_id": str(uuid4()),
+        "expected_gate_version": 1, "mode": "download",
+    }
+    async with create_connected_server_and_client_session(build_server()) as session:
+        denied = await session.call_tool("get_artifact", args)
+        assert denied.isError and denied.structuredContent["code"] == "ARTIFACT_VERSION_MISMATCH"
+        assert "get_gate" in denied.structuredContent["message"]
+        assert not list(root.iterdir())
+        saved = await session.call_tool("get_artifact", {**args, "expected_gate_version": 2})
+        assert not saved.isError
+        file = Path(saved.structuredContent["path"])
+        assert file.parent.parent == root and file.name.endswith("д.bin")
+        assert file.read_bytes() == b"raw bytes"
+        assert "raw bytes" not in saved.model_dump_json()
+        monkeypatch.delenv("HG_DOWNLOAD_DIR")
+        disabled = await session.call_tool("get_artifact", args)
+        assert disabled.isError and disabled.structuredContent["code"] == "DOWNLOAD_DIR_REQUIRED"
 
 
 def test_stdout_contains_only_protocol_messages():

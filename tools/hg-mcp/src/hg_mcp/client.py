@@ -74,6 +74,21 @@ async def request_json(
             raise HgError("HG_RESPONSE_ERROR", "HG вернул нечитаемый ответ.") from None
 
 
+async def stream_error(response: httpx.Response) -> HgError:
+    if response.status_code not in {400, 409, 422}:
+        return http_error(response)
+    prefix = bytearray()
+    async for chunk in response.aiter_bytes():
+        prefix.extend(memoryview(chunk)[:65536 - len(prefix)])
+        if len(prefix) == 65536:
+            break
+    error = httpx.Response(response.status_code, request=response.request, content=bytes(prefix))
+    failure = http_error(error)
+    if response.status_code == 409:
+        return HgError(failure.details["code"], "Обновите get_gate и заново выберите файл.")
+    return failure
+
+
 class HgClient:
     def __init__(self, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._verified: tuple[str, str] | None = None
@@ -99,6 +114,29 @@ class HgClient:
             yield client
             if projects:
                 self._verified = (base, key)
+
+    @asynccontextmanager
+    async def stream(self, path: str, **params: object):
+        headers = {"Accept": "application/octet-stream", "Accept-Encoding": "identity"}
+        async with self.session() as client:
+            for attempt in range(3):
+                opened = False
+                try:
+                    async with client.stream("GET", path, params=params, headers=headers) as response:
+                        if response.status_code in TRANSIENT and attempt < 2:
+                            await asyncio.sleep(retry_delay(response))
+                            continue
+                        if not response.is_success:
+                            raise await stream_error(response)
+                        if response.status_code != 200 or response.headers.get("Content-Encoding", "identity") != "identity":
+                            raise HgError("INCOMPLETE_DOWNLOAD", "Ожидается полный поток исходных байтов.")
+                        opened = True
+                        yield response
+                        return
+                except httpx.TransportError:
+                    if not opened and attempt < 2:
+                        continue
+                    raise HgError("INCOMPLETE_DOWNLOAD", "Передача файла прервана.") from None
 
     async def get_json(self, path: str, **params: object) -> dict:
         query = {k: v for k, v in params.items() if v is not None}

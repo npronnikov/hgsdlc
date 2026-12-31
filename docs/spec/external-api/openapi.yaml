@@ -417,7 +417,11 @@ paths:
         snapshot. Select artifact_version_id from its approval.artifacts. HG checks
         access and the current gate again before sending bytes. A closed gate,
         a changed file or a different attempt requires a fresh selection.
-        The mode argument belongs to MCP only. HTTP returns the original bytes.
+        HTTP returns original bytes. MCP adds a local mode argument and never
+        forwards it to HG. Preview (default) yields at most 64 KiB of UTF-8
+        or binary metadata. Download writes a unique local file under
+        HG_DOWNLOAD_DIR, subject to HG_MAX_DOWNLOAD_BYTES (256 MiB by default).
+        A conflict requires a new get_gate and explicit file selection.
       parameters:
         - $ref: '#/components/parameters/GateId'
         - name: artifact_version_id
