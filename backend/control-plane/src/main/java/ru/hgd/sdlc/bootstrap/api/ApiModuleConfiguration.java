@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
 import ru.hgd.sdlc.adapters.rest.StrayAsyncDispatchInterceptor;
 import ru.hgd.sdlc.adapters.rest.auth.LoginFailureAdvice;
+import ru.hgd.sdlc.adapters.rest.external.ExternalApiAccess;
 import ru.hgd.sdlc.adapters.rest.external.ExternalRuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunScheduleController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunScheduleRestMapper;
@@ -60,7 +61,7 @@ import ru.hgd.sdlc.scheduler.SchedulerRuntimeConfiguration;
         RunCreationConfiguration.class, ApiRunCreationConfiguration.class, ApiRunPreflightConfiguration.class,
         ApiRunReadConfiguration.class, ApiRunWorkspaceConfiguration.class, ApiRunPurgeConfiguration.class,
         ApiGateCommandConfiguration.class, ApiDebugContinuationConfiguration.class, ApiGateConversationRoutesConfiguration.class,
-        ApiTakeoverConfiguration.class, ApiWorkerDrainConfiguration.class, ExternalRuntimeController.class,
+        ApiTakeoverConfiguration.class, ApiWorkerDrainConfiguration.class, ExternalApiAccess.class, ExternalRuntimeController.class,
         ApiAssistantConfiguration.class, ApiBenchmarkAuthoringConfiguration.class, ApiBenchmarkCommandConfiguration.class,
         ApiBenchmarkReadConfiguration.class, ApiBenchmarkReportReadConfiguration.class,
         AnalyticsMetricConfiguration.class, ApiDashboardConfiguration.class, ApiServerStateConfiguration.class,

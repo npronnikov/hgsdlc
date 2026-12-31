@@ -276,7 +276,7 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
     // эндпоинта — локальный обработчик отдавал плоский {"error":"..."} и ломал единообразие
     @Test
     void launchRunForbiddenUsesCommonErrorEnvelope() throws Exception {
-        String apiKey = createApiKeyForProject(UUID.randomUUID());
+        String apiKey = createApiKeyForProject(createProject(projectRepoUrl(project)).getId());
         String body = """
                 {"project_id":"%s","flow_canonical_name":"test@1.0"}
                 """.formatted(project.getId());
@@ -291,10 +291,30 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.error.message").value(containsString("not authorized for project")));
     }
 
+    @Test
+    void systemDeniedBeforeBodyOrEntityLookupAndSessionCannotActAsKey() throws Exception {
+        String auth = "ApiKey " + createApiKeyForProject(project.getId());
+        String prefix = "/api/external/v1";
+        for (String path : List.of("/projects", "/flows", "/runs/" + UUID.randomUUID() + "/events",
+                "/gates/" + UUID.randomUUID(), "/future")) {
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(prefix + path)
+                    .header("Authorization", auth)).andExpect(status().isForbidden());
+        }
+        mockMvc.perform(post(prefix + "/gates/" + UUID.randomUUID() + "/approve")
+                .header("Authorization", auth).contentType(MediaType.APPLICATION_JSON).content("{"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(prefix + "/runs/launch").header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/settings/api-keys")
+                .header("Authorization", auth)).andExpect(status().isForbidden());
+    }
+
     private String createApiKeyForProject(UUID projectId) throws Exception {
         String body = objectMapper.writeValueAsString(Map.of(
                 "name", "runtime-external-test",
                 "expires_at", Instant.now().plus(Duration.ofDays(1)).toString(),
+                "key_type", "SYSTEM",
                 "allowed_project_ids", java.util.Set.of(projectId.toString())
         ));
 

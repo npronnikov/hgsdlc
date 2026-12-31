@@ -11,6 +11,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import ru.hgd.sdlc.adapters.http.auth.AuthenticationEvents.ApiKey;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyAuthentication;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
+import ru.hgd.sdlc.domain.auth.ApiKeyActor;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.auth.ApiKeyPrincipal;
 
@@ -30,6 +31,24 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         this.events = events;
     }
 
+    private static final String EXTERNAL = JsonAuthErrorHandler.EXTERNAL_API_PATH;
+
+    private static boolean permits(HttpServletRequest request, ApiKeyEntity key) {
+        if (!request.getRequestURI().startsWith(request.getContextPath() + EXTERNAL)) {
+            return false;
+        }
+        if (key.getKeyType() == ApiKeyActor.Type.USER) {
+            return true;
+        }
+        if (key.getKeyType() != ApiKeyActor.Type.SYSTEM) {
+            return false;
+        }
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        return ("POST".equals(request.getMethod()) && path.equals(EXTERNAL + "runs/launch"))
+                || ("GET".equals(request.getMethod())
+                    && path.matches(EXTERNAL + "runs/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"));
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
@@ -46,7 +65,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                 var auth = new UsernamePasswordAuthenticationToken(
                         new ApiKeyPrincipal(key),
                         null,
-                        List.of(new SimpleGrantedAuthority("ROLE_API_KEY"))
+                        permits(request, key) ? List.of(new SimpleGrantedAuthority("ROLE_API_KEY")) : List.of()
                 );
                 SecurityContextHolder.getContext().setAuthentication(auth);
                 // у запроса по ключу нет сессии: слушателю идёт идентификатор самого ключа

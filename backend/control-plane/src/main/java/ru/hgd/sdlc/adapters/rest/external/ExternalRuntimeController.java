@@ -18,7 +18,6 @@ import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.project.port.in.ProjectRepositoryQueries;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
-import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -32,10 +31,12 @@ public class ExternalRuntimeController {
     private final ProjectRepositoryQueries projectRepositoryRefRepository;
     private final RunCreationMapper mapper;
 
+    private final ExternalApiAccess access;
     private final RunCreationViews ownedCreation;
 
     public ExternalRuntimeController(ProjectQueries projectRepository, ProjectRepositoryQueries projectRepositoryRefRepository,
-            RunCreationMapper mapper, RunCreationViews ownedCreation) {
+            RunCreationMapper mapper, RunCreationViews ownedCreation, ExternalApiAccess access) {
+        this.access = access;
         this.projectRepository = projectRepository;
         this.projectRepositoryRefRepository = projectRepositoryRefRepository;
         this.mapper = mapper;
@@ -59,11 +60,8 @@ public class ExternalRuntimeController {
         if (request.projectId() == null) {
             throw new ValidationException("project_id is required");
         }
-        Runnable requireAccess = () -> {
-            if (!principal.allowedProjectIds().contains(request.projectId().toString())) {
-                throw new ForbiddenException("This API key is not authorized for project: " + request.projectId());
-            }
-        };
+        var actor = access.actor(principal);
+        Runnable requireAccess = () -> access.requireLaunch(actor, request.projectId());
         var receipt = IdempotencyAspect.delegatedRequest(RunCreationController.RunCreateResponse.class);
         return ownedCreation.createWithViewReceipt(receipt, request.projectId(), null, requireAccess,
                 () -> prepareCommand(request), mapper::toRunCreateResponse);
