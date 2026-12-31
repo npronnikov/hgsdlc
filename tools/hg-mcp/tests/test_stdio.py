@@ -93,6 +93,8 @@ async def test_safe_errors(status, code, mock_hg, capsys):
         result = await session.call_tool("list_projects", {})
         assert result.isError
         assert code in result.content[0].text
+        assert result.structuredContent["code"] == code
+        assert result.structuredContent["retryable"] == (status is None)
         output = result.model_dump_json() + capsys.readouterr().err
         for forbidden in ("fixture-key", "Authorization", "<html>"):
             assert forbidden not in output
@@ -120,3 +122,15 @@ async def test_preflight_cached_only_for_verified_configuration(mock_hg, monkeyp
         b"/api/external/v1/flows",
         b"/api/external/v1/projects?limit=1",
     ]
+
+
+async def test_reject_extra_arguments_without_logging_values(mock_hg, capsys):
+    def reject_request(request):
+        pytest.fail("validation must precede preflight")
+
+    mock_hg(reject_request)
+    async with create_connected_server_and_client_session(build_server()) as session:
+        for arguments in ({"api_key": "sensitive-field"}, {"limit": "sensitive-field"}):
+            result = await session.call_tool("list_projects", arguments)
+            assert result.isError and result.structuredContent["code"] == "INVALID_ARGUMENT"
+            assert "sensitive-field" not in result.model_dump_json() + capsys.readouterr().err

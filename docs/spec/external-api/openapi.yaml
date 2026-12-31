@@ -226,11 +226,55 @@ components:
   responses:
     BadRequest:
       description: Invalid parameters or cursor
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
     Unauthorized:
       description: Missing or invalid credentials
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
     Forbidden:
       description: The key type or actor does not allow this action
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    NotFound:
+      description: Resource missing, outside project scope, or unrelated to its parent
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Conflict:
+      description: |
+        Version conflict, changed request for an existing receipt, command in progress
+        or changed artifact content. Check the current resource before acting.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
   schemas:
+    ApiError:
+      type: object
+      required: [status, error]
+      properties:
+        status:
+          const: error
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: object
+        meta:
+          type: object
     RuleTemplate:
       type: object
       additionalProperties: false
