@@ -140,7 +140,7 @@ public final class UserActivityRoutes {
     public static final Set<String> VIEW_ROUTES = Set.of(
             "runs/{}/file", "runs/{}/file/raw", "runs/{}/diff", "runs/{}/changes", "runs/{}/tree",
             "runs/{}/artifacts", "runs/{}/artifacts/{}/content", "runs/{}/audit/{}", "runs/{}/audit/query", "runs/{}/events",
-            "gates/{}/changes", "gates/{}/diff", "gates/{}/chat", "gates/{}/clarification",
+            "gates/{}/artifacts/{}/download", "gates/{}/changes", "gates/{}/diff", "gates/{}/chat", "gates/{}/clarification",
             "runtime/gates/{}/review", "runtime/gates/{}/review-comments",
             "assistant/conversations/{}/messages", "benchmark/runs/{}/cases/{}/evaluations/{}/log",
             "benchmark/runs/{}/report", "benchmark/baskets/{}",

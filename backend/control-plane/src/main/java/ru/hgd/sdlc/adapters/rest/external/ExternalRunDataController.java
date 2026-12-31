@@ -2,6 +2,9 @@ package ru.hgd.sdlc.adapters.rest.external;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.UUID;
+import java.io.IOException;
+import jakarta.servlet.http.HttpServletResponse;
+import ru.hgd.sdlc.adapters.rest.runtime.ArtifactDownloadResponse;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -24,6 +27,18 @@ public class ExternalRunDataController {
         this.access = access;
         this.queries = queries;
         this.runtime = runtime;
+    }
+
+    @GetMapping("/api/external/v1/gates/{gateId}/artifacts/{artifactVersionId}/download")
+    public void download(@AuthenticationPrincipal ApiKeyPrincipal principal, @PathVariable UUID gateId,
+                         @PathVariable UUID artifactVersionId, @RequestParam("expected_gate_version") long expectedGateVersion,
+                         HttpServletResponse response) throws IOException {
+        var actor = access.actor(principal);
+        var user = actor.requireUser();
+        var runId = queries.requireDownloadRun(gateId, user);
+        access.requireRun(actor, runId);
+        var file = queries.openArtifactDownload(runId, gateId, artifactVersionId, expectedGateVersion, user, null);
+        ArtifactDownloadResponse.write(artifactVersionId, file, response);
     }
 
     public record Log(String content, @JsonProperty("next_offset") long nextOffset, boolean running) {}

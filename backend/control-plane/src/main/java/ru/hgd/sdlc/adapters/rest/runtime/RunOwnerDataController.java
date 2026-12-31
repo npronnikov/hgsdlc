@@ -35,6 +35,16 @@ public class RunOwnerDataController {
         this.queries = queries;
     }
 
+    @GetMapping("/gates/{gateId}/artifacts/{artifactVersionId}/download")
+    public void download(@PathVariable UUID gateId, @PathVariable UUID artifactVersionId,
+                         @RequestParam("expected_gate_version") long expectedGateVersion,
+                         @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+                         @AuthenticationPrincipal User user, HttpServletResponse response) throws IOException {
+        var runId = queries.requireDownloadRun(gateId, user);
+        var file = queries.openArtifactDownload(runId, gateId, artifactVersionId, expectedGateVersion, user, authorization);
+        ArtifactDownloadResponse.write(artifactVersionId, file, response);
+    }
+
     @GetMapping("/runs/{runId}/artifacts/{artifactVersionId}/content")
     public ArtifactContentResponse getArtifactContent(
             @PathVariable UUID runId,

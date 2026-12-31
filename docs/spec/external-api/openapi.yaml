@@ -407,6 +407,73 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /gates/{gate_id}/artifacts/{artifact_version_id}/download:
+    get:
+      operationId: get_artifact
+      x-key-types: [USER]
+      summary: Download a visible artifact from the current open gate
+      description: |
+        Read gate_id and gate_version from one get_gate or get_run.current_gate
+        snapshot. Select artifact_version_id from its approval.artifacts. HG checks
+        access and the current gate again before sending bytes. A closed gate,
+        a changed file or a different attempt requires a fresh selection.
+        The mode argument belongs to MCP only. HTTP returns the original bytes.
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - name: artifact_version_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: expected_gate_version
+          in: query
+          required: true
+          schema: {type: integer, format: int64, minimum: 0}
+      responses:
+        '200':
+          description: |
+            Unwrapped stream, including empty and binary files. Verify Content-Length
+            before publishing a local copy. Discard an interrupted stream.
+          headers:
+            Content-Disposition:
+              required: true
+              description: Attachment with a suggested name from the selected version
+              schema: {type: string}
+            Content-Length:
+              required: true
+              schema: {type: integer, format: int64, minimum: 0}
+            Cache-Control:
+              required: true
+              schema: {type: string, const: 'private, no-store'}
+            X-Content-Type-Options:
+              required: true
+              schema: {type: string, const: nosniff}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Missing or hidden gate or file, or CONTENT_UNAVAILABLE after workspace cleanup
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: GATE_VERSION_CONFLICT or ARTIFACT_VERSION_MISMATCH. Refresh get_gate and reselect.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Owner temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
 components:
   securitySchemes:
     ApiKey:
@@ -415,6 +482,11 @@ components:
       name: Authorization
       description: 'Header format: Authorization: ApiKey <secret>'
   parameters:
+    GateId:
+      name: gate_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
     RunId:
       name: run_id
       in: path
