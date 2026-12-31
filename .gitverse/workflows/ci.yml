@@ -3,7 +3,7 @@ name: CI
 # Профильные раннеры (ветка ci/5min): java (6c/9G и 4c/5G), ui (4c/3.5G), e2e (4c/5G),
 # docker (4c/6G), все — в локальном образе hgsdlc-ci:jdk21-pw1.61-full: OpenJDK 21, Node 22,
 # git, Playwright 1.61.1 headless-shell, docker CLI с buildx, Python 3, build-essential,
-# PostgreSQL и Rust-тулчейн из native/process-supervisor/rust-toolchain.toml. Сетап-шагов нет:
+# PostgreSQL и Rust-тулчейн из tools/process-supervisor/rust-toolchain.toml. Сетап-шагов нет:
 # джобы ничего не ставят и не скачивают. Персистентные тома раннера: /root/.gradle
 # (мультибилд-кэш + wrapper + зависимости) и /root/.npm.
 # Профиль раннер задаёт сам, через runner.envs: java ставит HGSDLC_TEST_FORKS и HGSDLC_TEST_HEAP
@@ -76,7 +76,7 @@ jobs:
         uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
         with:
           name: linux-process-supervisor
-          path: native/process-supervisor/target/release
+          path: tools/process-supervisor/target/release
 
       # Отчёт Gradle не заливаем артефактом: фейлы с трейсами и так печатаются
       # в лог джобы, а HTML-дубликаты исчерпали storage-квоту GitVerse (2026-10-24).
@@ -86,7 +86,7 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          supervisor="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          supervisor="$GITHUB_WORKSPACE/tools/process-supervisor/target/release/hgsdlc-process-supervisor"
           chmod +x "$supervisor"
           ./gradlew test --no-daemon --no-parallel --stacktrace --build-cache -Dhgsdlc.process-supervisor.path="$supervisor"
 
@@ -126,14 +126,14 @@ jobs:
         uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
         with:
           name: linux-process-supervisor
-          path: native/process-supervisor/target/release
+          path: tools/process-supervisor/target/release
 
       # postgresTest — все классы, поднимающие контейнер PostgreSQL (список postgresTests в корневой сборке);
       # в задаче test их нет. Шестнадцать из них — gate — сверяются по отчётам ниже.
       - name: Run PostgreSQL migrations, roles, split HTTP, Scheduler and events tests
         run: |
           docker version --format '{{.Server.Version}}'
-          supervisor="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          supervisor="$GITHUB_WORKSPACE/tools/process-supervisor/target/release/hgsdlc-process-supervisor"
           chmod +x "$supervisor"
           ./gradlew --no-daemon --no-parallel --stacktrace --build-cache \
             -Dhgsdlc.process-supervisor.path="$supervisor" \
@@ -212,7 +212,7 @@ jobs:
           printf '%s\n' "$cargo_bin" >> "$GITHUB_PATH"
 
       - name: Check and build the native supervisor
-        working-directory: native/process-supervisor
+        working-directory: tools/process-supervisor
         run: |
           export CARGO_TARGET_DIR="$PWD/target"
           cargo fmt --check
@@ -225,7 +225,7 @@ jobs:
         uses: actions/upload-artifact@3257ff7686350dafcc73fa80b6bdcc5406d92d6b # v4
         with:
           name: linux-process-supervisor
-          path: native/process-supervisor/target/release/hgsdlc-process-supervisor
+          path: tools/process-supervisor/target/release/hgsdlc-process-supervisor
           if-no-files-found: error
           retention-days: 1
 
@@ -236,7 +236,7 @@ jobs:
         run: |
           export HGSDLC_ENV_CANARY=synthetic-only
           unset QWEN_TEST_CLI
-          export HGSDLC_TEST_SUPERVISOR_BINARY="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          export HGSDLC_TEST_SUPERVISOR_BINARY="$GITHUB_WORKSPACE/tools/process-supervisor/target/release/hgsdlc-process-supervisor"
           test -x "$HGSDLC_TEST_SUPERVISOR_BINARY"
           mkdir -p /var/cache/hgsdlc/dependencies
 
@@ -438,7 +438,7 @@ jobs:
         uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
         with:
           name: linux-process-supervisor
-          path: native/process-supervisor/target/release
+          path: tools/process-supervisor/target/release
 
       - name: Download frontend dist
         uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
@@ -460,7 +460,7 @@ jobs:
 
       - name: Run Playwright on isolated standalone
         run: |
-          export HGSDLC_PROCESS_SUPERVISOR_PATH="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          export HGSDLC_PROCESS_SUPERVISOR_PATH="$GITHUB_WORKSPACE/tools/process-supervisor/target/release/hgsdlc-process-supervisor"
           chmod +x "$HGSDLC_PROCESS_SUPERVISOR_PATH"
           export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
           testing/e2e/scripts/run-local.sh --skip-build -b 8080 -f 4173

@@ -18,6 +18,6 @@
 
 ## Где смотреть
 
-- [Канал ошибок дочернего процесса и Root::outcome](../../../native/process-supervisor/src/linux.rs)
-- [Жизненный цикл супервизора](../../../native/process-supervisor/src/supervisor.rs)
+- [Канал ошибок дочернего процесса и Root::outcome](../../../tools/process-supervisor/src/linux.rs)
+- [Жизненный цикл супервизора](../../../tools/process-supervisor/src/supervisor.rs)
 - [Обработка событий в Java](../../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/LinuxSubreaperProcessLauncher.java)

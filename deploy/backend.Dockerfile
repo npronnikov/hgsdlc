@@ -108,9 +108,9 @@ RUN --mount=type=cache,target=/root/.gradle,sharing=locked --mount=type=cache,ta
 FROM rust:1.84.0-bookworm@sha256:e6e40c05cfe7dd55ad13794333d31b6d0818f0c6086876e7dc65871e6c8c0b21 AS process-supervisor-builder
 WORKDIR /workspace/process-supervisor
 
-COPY native/process-supervisor/Cargo.toml native/process-supervisor/Cargo.lock ./
-COPY native/process-supervisor/src ./src
-COPY native/process-supervisor/LICENSE-zeroshot native/process-supervisor/UPSTREAM.md ./
+COPY tools/process-supervisor/Cargo.toml tools/process-supervisor/Cargo.lock ./
+COPY tools/process-supervisor/src ./src
+COPY tools/process-supervisor/LICENSE-zeroshot tools/process-supervisor/UPSTREAM.md ./
 
 RUN cargo build --locked --release \
     && install -d /out/licenses \

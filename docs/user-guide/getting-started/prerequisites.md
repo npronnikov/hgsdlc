@@ -15,7 +15,7 @@
 - Java 21;
 - Node.js 22 (версия в `.nvmrc`) и npm;
 - PostgreSQL или Docker Engine/Desktop с Compose plugin для её запуска;
-- на Linux и WSL — Rust/Cargo и системные зависимости для [сборки process supervisor](../../../native/process-supervisor/README.md);
+- на Linux и WSL — Rust/Cargo и системные зависимости для [сборки process supervisor](../../../tools/process-supervisor/README.md);
 - для запуска AI-нод — CLI или ACP adapter выбранного coding agent.
 
 Для браузерных регрессий предусмотрен [изолированный стенд E2E с H2](../../../testing/e2e/README.md).

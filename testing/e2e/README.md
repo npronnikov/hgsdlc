@@ -257,10 +257,10 @@ Backend использует единственный профиль `e2e` и ф
 Заглушка не исполняет инструкции по созданию файлов.
 
 На macOS standalone использует встроенный адаптер процессов. На Linux используется
-супервизор из `native/process-supervisor/target/release` после `cargo build --release --locked`,
+супервизор из `tools/process-supervisor/target/release` после `cargo build --release --locked`,
 из `/usr/local/bin` или по абсолютному пути `HGSDLC_PROCESS_SUPERVISOR_PATH`.
 CI получает бинарник из задачи сборки Linux-супервизора и вызывает тот же раннер.
-[Сборка супервизора](../../native/process-supervisor/README.md)
+[Сборка супервизора](../../tools/process-supervisor/README.md)
 
 Smoke-сценарии используют собственную фикстуру `testing/e2e/fixtures/flows/smoke.yaml`.
 Её command-нода детерминированно создаёт файлы для код-ревью и human-form опросник;

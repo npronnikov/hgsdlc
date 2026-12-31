@@ -71,11 +71,11 @@ fi
 На Linux, включая WSL, соберите supervisor из корня репозитория.
 
 ```bash
-cargo build --release --locked --manifest-path native/process-supervisor/Cargo.toml
-printf '%s\n' "$PWD/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+cargo build --release --locked --manifest-path tools/process-supervisor/Cargo.toml
+printf '%s\n' "$PWD/tools/process-supervisor/target/release/hgsdlc-process-supervisor"
 ```
 
-Укажите выведенный абсолютный путь в `HGSDLC_PROCESS_SUPERVISOR_PATH` в файле окружения. На macOS `standalone` использует встроенную поддержку групп процессов. [Требования к сборке supervisor](../../../native/process-supervisor/README.md)
+Укажите выведенный абсолютный путь в `HGSDLC_PROCESS_SUPERVISOR_PATH` в файле окружения. На macOS `standalone` использует встроенную поддержку групп процессов. [Требования к сборке supervisor](../../../tools/process-supervisor/README.md)
 
 ## Запустить backend
 

@@ -151,13 +151,13 @@ if [[ "$SKIP_BACKEND" -eq 0 ]]; then
     Linux)
       if [[ -z "${HGSDLC_WORKER_PROCESS_CGROUP:-}" ]]; then
         if [[ -z "$SUPERVISOR_PATH" ]]; then
-          SUPERVISOR_PATH="$REPO_ROOT/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          SUPERVISOR_PATH="$REPO_ROOT/tools/process-supervisor/target/release/hgsdlc-process-supervisor"
           if [[ ! -x "$SUPERVISOR_PATH" ]]; then
             SUPERVISOR_PATH=/usr/local/bin/hgsdlc-process-supervisor
           fi
         fi
         if [[ ! -f "$SUPERVISOR_PATH" || ! -x "$SUPERVISOR_PATH" ]]; then
-          echo 'Linux: соберите native/process-supervisor командой cargo build --release --locked или задайте HGSDLC_PROCESS_SUPERVISOR_PATH.' >&2
+          echo 'Linux: соберите tools/process-supervisor командой cargo build --release --locked или задайте HGSDLC_PROCESS_SUPERVISOR_PATH.' >&2
           exit 2
         fi
         if [[ "$SUPERVISOR_PATH" != /* ]]; then

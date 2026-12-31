@@ -1563,8 +1563,8 @@ cd frontend && npm ci && npm run dev
 На Linux для тестов штатного standalone нужен нативный `hgsdlc-process-supervisor`. Если он установлен в `/usr/local/bin`, достаточно `./gradlew test`. Следующие команды собирают супервизор из репозитория и запускают тесты из каталога `backend`.
 
 ```bash
-cargo build --manifest-path ../native/process-supervisor/Cargo.toml --locked --release
-./gradlew test -Dhgsdlc.process-supervisor.path="$PWD/../native/process-supervisor/target/release/hgsdlc-process-supervisor"
+cargo build --manifest-path ../tools/process-supervisor/Cargo.toml --locked --release
+./gradlew test -Dhgsdlc.process-supervisor.path="$PWD/../tools/process-supervisor/target/release/hgsdlc-process-supervisor"
 ```
 
 Playwright запускается из корня репозитория командой `testing/e2e/scripts/run-local.sh`. Установка зависимостей, изолированный стенд и параметры выборочного прогона описаны в [руководстве E2E](../../testing/e2e/README.md).
