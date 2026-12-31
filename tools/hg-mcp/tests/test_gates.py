@@ -147,3 +147,106 @@ async def test_closed_opening_is_not_replaced_by_new_opening(mock_hg):
         for expected in [reopened, closed]:
             result = await session.call_tool("get_gate", {"gate_id": expected["gate_id"]})
             assert not result.isError and result.structuredContent == expected
+
+
+async def test_gate_diff_uses_list_path_and_head_in_the_query(mock_hg):
+    gate = str(uuid4())
+    path = "service/Анализ #1 + 2.py"
+    head = "ab" * 20
+    base = "cd" * 20
+    calls = []
+    changes = {
+        "gate_id": gate, "run_id": str(uuid4()), "gate_version": 0, "review_head_sha": head,
+        "review_base_head_sha": base, "repositories": [
+            {
+                "alias": alias, "review_head_sha": head, "review_base_head_sha": base, "working_tree": True,
+                "changes": [{"path": f"{alias}/Анализ #1 + 2.py", "file_path": "Анализ #1 + 2.py",
+                             "status": "MODIFIED", "binary": False, "added": 1, "removed": 1}],
+            } for alias in ("ui", "service")
+        ],
+        "run_scope_changes": [], "next_cursor": None,
+    }
+    diff = {
+        "gate_id": gate, "run_id": changes["run_id"], "gate_version": 0, "path": path,
+        "repository_alias": "service", "file_path": "Анализ #1 + 2.py", "patch": "-a\n+b\n",
+        "base_sha": base, "head_sha": head, "truncated": False, "binary": False, "deleted": False,
+        "working_tree": True, "content_sha256": "a" * 64, "base_content_sha256": "b" * 64,
+        "artifact_context": None,
+    }
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"data": changes if request.url.path.endswith("/changes") else diff})
+
+    async with connected(handler, mock_hg) as session:
+        page = await session.call_tool("list_gate_changes", {"gate_id": gate, "cursor": "page", "limit": 1})
+        assert not page.isError and page.structuredContent == changes
+        repository = page.structuredContent["repositories"][1]
+        result = await session.call_tool("get_gate_diff", {
+            "gate_id": gate, "path": repository["changes"][0]["path"],
+            "review_head_sha": repository["review_head_sha"], "expected_gate_version": 0,
+        })
+        assert not result.isError and result.structuredContent == diff
+    assert len(calls) == 2
+    assert calls[0].url.path == f"/api/external/v1/gates/{gate}/changes"
+    assert dict(calls[0].url.params) == {"cursor": "page", "limit": "1"}
+    assert calls[1].url.path == f"/api/external/v1/gates/{gate}/diff"
+    assert not calls[1].url.fragment
+    assert b"%23" in calls[1].url.query and b"%2B" in calls[1].url.query
+    assert dict(calls[1].url.params) == {"path": path, "review_head_sha": head, "expected_gate_version": "0"}
+
+
+@pytest.mark.parametrize("path", ["/root", "../private", "repo/../../path", r"C:\tmp", r"\\host\share",
+                                  "repo/..\\cfg", "\x00", "", "a/%2e%2e/b"])
+async def test_gate_diff_only_accepts_relative_paths(mock_hg, path):
+    calls = []
+    mock_hg(lambda request: calls.append(request))
+    result = await build_server().call_tool("get_gate_diff", {
+        "gate_id": str(uuid4()), "path": path, "review_head_sha": "f" * 40,
+    })
+    assert result.isError and result.structuredContent["code"] == "INVALID_ARGUMENT"
+    assert not calls
+
+
+@pytest.mark.parametrize(("binary", "deleted", "truncated"), [
+    (True, False, False), (False, True, False), (False, False, True),
+])
+async def test_run_scope_diff_preserves_flags_and_context(mock_hg, binary, deleted, truncated):
+    query = {"gate_id": str(uuid4()), "path": "output/report.md", "review_head_sha": ""}
+    data = {
+        "path": query["path"], "head_sha": None, "base_sha": None,
+        "patch": "" if binary else "-removed\r\n", "binary": binary,
+        "deleted": deleted, "truncated": truncated,
+        "artifact_context": {"workspace_path": query["path"], "content_sha256": "b" * 64},
+    }
+    calls = []
+
+    def handler(request):
+        calls.append(dict(request.url.params))
+        return httpx.Response(200, json={"data": data})
+
+    async with connected(handler, mock_hg) as session:
+        assert (await session.call_tool("get_gate_diff", query)).isError
+        assert not calls
+        result = await session.call_tool("get_gate_diff", {**query, "expected_gate_version": 1})
+        assert not result.isError and result.structuredContent == data
+    assert calls == [{"path": query["path"], "review_head_sha": "", "expected_gate_version": "1"}]
+
+
+async def test_stale_review_head_never_substitutes_fresh_patch(mock_hg):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(409, json={"error": {
+            "code": "REVIEW_HEAD_CHANGED", "message": "internal details", "details": {"env": "secret-test-data"},
+        }})
+
+    async with connected(handler, mock_hg) as session:
+        result = await session.call_tool("get_gate_diff", {
+            "gate_id": str(uuid4()), "path": "repo/build.md", "review_head_sha": "a" * 40,
+        })
+        assert result.isError and result.structuredContent["code"] == "REVIEW_HEAD_CHANGED"
+        assert not result.structuredContent["retryable"]
+        assert "secret-test-data" not in result.model_dump_json()
+    assert len(calls) == 1 and calls[0].method == "GET"

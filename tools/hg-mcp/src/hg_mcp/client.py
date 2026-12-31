@@ -139,7 +139,7 @@ class HgClient:
                         continue
                     raise HgError("INCOMPLETE_DOWNLOAD", "Передача файла прервана.") from None
 
-    async def get_json(self, path: str, **params: object) -> dict:
+    async def get_json(self, path: str, /, **params: object) -> dict:
         query = {k: v for k, v in params.items() if v is not None}
         projects = path == "/projects"
         async with self.session(projects=projects) as client:

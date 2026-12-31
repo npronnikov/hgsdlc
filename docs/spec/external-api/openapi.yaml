@@ -549,6 +549,99 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /gates/{gate_id}/changes:
+    get:
+      operationId: list_gate_changes
+      x-key-types: [USER]
+      summary: List visible repository and run-scope changes in the selected gate
+      description: |
+        Select a full workspace-relative path and its matching repository's review_head_sha.
+        Different repositories can contain identical file names. Keep the same filters
+        and authorization scope for the next page.
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of file references at one gate version
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GateChanges'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          description: Owner temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /gates/{gate_id}/diff:
+    get:
+      operationId: get_gate_diff
+      x-key-types: [USER]
+      summary: Inspect a visible patch by file path and revision
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - name: path
+          in: query
+          required: true
+          description: Exact relative path from list_gate_changes. Absolute paths and traversal are invalid.
+          schema: {type: string, minLength: 1}
+        - name: review_head_sha
+          in: query
+          required: true
+          allowEmptyValue: true
+          description: SHA from the selected repository. Send the empty value for a run-scope file.
+          schema: {type: string}
+        - name: expected_gate_version
+          in: query
+          description: Required for uncommitted changes and run-scope files.
+          schema: {type: integer, format: int64, minimum: 0}
+      responses:
+        '200':
+          description: UTF-8 patch of at most 128 KiB with line boundaries preserved and context for comments
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GateDiff'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: REVIEW_HEAD_CHANGED or stale gate version. Refresh list_gate_changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '503':
+          description: Owner temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
 components:
   securitySchemes:
     ApiKey:
@@ -1013,6 +1106,111 @@ components:
               reviewer_role: {type: string}
               slot_version: {type: integer, format: int64}
               status: {type: string}
+    GateChanges:
+      type: object
+      additionalProperties: false
+      required: [gate_id, run_id, gate_version, review_head_sha, review_base_head_sha, repositories, run_scope_changes, next_cursor]
+      properties:
+        gate_id: {type: string, format: uuid}
+        run_id: {type: string, format: uuid}
+        gate_version: {type: integer, format: int64}
+        review_head_sha: {type: [string, 'null']}
+        review_base_head_sha: {type: [string, 'null']}
+        repositories:
+          type: array
+          items:
+            $ref: '#/components/schemas/GateRepository'
+        run_scope_changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunScopeChange'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+    GateRepository:
+      type: object
+      additionalProperties: false
+      required: [alias, review_head_sha, review_base_head_sha, working_tree, changes]
+      properties:
+        alias: {type: string}
+        review_head_sha: {type: [string, 'null']}
+        review_base_head_sha: {type: [string, 'null']}
+        working_tree: {type: boolean}
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RepositoryChange'
+    RepositoryChange:
+      type: object
+      additionalProperties: false
+      required: [path, file_path, status, binary, added, removed]
+      properties:
+        path: {type: string, description: Full path relative to the workspace root}
+        file_path: {type: string, description: Path relative to the selected repository}
+        status: {type: string}
+        binary: {type: boolean}
+        added: {type: integer}
+        removed: {type: integer}
+    RunScopeChange:
+      type: object
+      additionalProperties: false
+      required: [path, status, size_bytes, checksum]
+      properties:
+        path: {type: string}
+        status: {type: string}
+        size_bytes: {type: integer, format: int64}
+        checksum: {type: [string, 'null']}
+    GateDiff:
+      type: object
+      additionalProperties: false
+      required:
+        - gate_id
+        - run_id
+        - gate_version
+        - path
+        - repository_alias
+        - file_path
+        - base_sha
+        - head_sha
+        - patch
+        - binary
+        - deleted
+        - truncated
+        - working_tree
+        - content_sha256
+        - base_content_sha256
+        - artifact_context
+      properties:
+        gate_id: {type: string, format: uuid}
+        run_id: {type: string, format: uuid}
+        gate_version: {type: integer, format: int64}
+        path: {type: string}
+        repository_alias: {type: [string, 'null']}
+        file_path: {type: [string, 'null']}
+        base_sha: {type: [string, 'null']}
+        head_sha: {type: [string, 'null']}
+        patch: {type: string}
+        binary: {type: boolean}
+        deleted: {type: boolean}
+        truncated:
+          type: boolean
+          description: A partial patch is insufficient evidence for an automated review verdict.
+        working_tree: {type: boolean}
+        content_sha256: {type: [string, 'null']}
+        base_content_sha256: {type: [string, 'null']}
+        artifact_context:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/ArtifactContext'
+    ArtifactContext:
+      type: object
+      additionalProperties: false
+      required: [workspace_path, content_sha256, producer_node_id, producer_node_execution_id, producer_attempt_no]
+      properties:
+        workspace_path: {type: string}
+        content_sha256: {type: string}
+        producer_node_id: {type: [string, 'null']}
+        producer_node_execution_id: {type: [string, 'null'], format: uuid}
+        producer_attempt_no: {type: [integer, 'null']}
     ApiError:
       type: object
       required: [status, error]

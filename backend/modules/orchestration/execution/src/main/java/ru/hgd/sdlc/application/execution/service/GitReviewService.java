@@ -123,8 +123,12 @@ public class GitReviewService implements LocalGateReviewReader {
         repositories = excludeGateAskRuntimePaths(repositories);
         List<GitChangeEntry> changes = flattenRepositoryChanges(repositories);
         if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
-            changes = excludeCurrentHumanInputEditableArtifacts(gate, changes);
-            repositories = RepositoryChangesResult.groupByRepository(changes);
+            var visibleChanges = excludeCurrentHumanInputEditableArtifacts(gate, changes);
+            changes = visibleChanges;
+            repositories = repositories.stream()
+                    .map(repository -> repository.withChanges(repository.changes().stream().filter(visibleChanges::contains).toList()))
+                    .filter(repository -> !repository.changes().isEmpty())
+                    .toList();
         }
         String statusLabel = gate.getGateKind() == GateKind.HUMAN_INPUT ? "Awaiting input" : "Ready for review";
         int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
@@ -162,8 +166,12 @@ public class GitReviewService implements LocalGateReviewReader {
         repositories = excludeRunScopeGitChanges(repositories);
         List<GitChangeEntry> changes = flattenRepositoryChanges(repositories);
         if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
-            changes = excludeCurrentHumanInputEditableArtifacts(gate, changes);
-            repositories = RepositoryChangesResult.groupByRepository(changes);
+            var visibleChanges = excludeCurrentHumanInputEditableArtifacts(gate, changes);
+            changes = visibleChanges;
+            repositories = repositories.stream()
+                    .map(repository -> repository.withChanges(repository.changes().stream().filter(visibleChanges::contains).toList()))
+                    .filter(repository -> !repository.changes().isEmpty())
+                    .toList();
         }
         String statusLabel = gate.getGateKind() == GateKind.HUMAN_INPUT ? "Awaiting input" : "Ready for review";
         int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
@@ -581,10 +589,18 @@ public class GitReviewService implements LocalGateReviewReader {
             Function<RunRepositoryWorkspace, RunGitReviewCore.DiffBase> baseResolver
     ) {
         return runRepositoryWorkspaceService.repositoriesForRun(run).stream()
-                .map(repository -> RepositoryChangesResult.from(
-                        repository.alias(),
-                        gitReviewCore.listChanges(run, repository, baseResolver.apply(repository))
-                ))
+                .map(repository -> {
+                    var comparison = baseResolver.apply(repository);
+                    var changes = gitReviewCore.listChanges(run, repository, comparison);
+                    var result = RepositoryChangesResult.from(repository.alias(), changes);
+                    if (comparison instanceof RunGitReviewCore.RangeBase range) {
+                        return result.withComparison(range.baseRef(), range.headRef(), false);
+                    }
+                    String head = gitRefs.resolveHead(run, repository);
+                    var working = (RunGitReviewCore.WorkingTreeBase) comparison;
+                    String base = "HEAD".equals(working.ref()) ? head : working.ref();
+                    return result.withComparison(base, head, true);
+                })
                 .toList();
     }
 
@@ -596,8 +612,7 @@ public class GitReviewService implements LocalGateReviewReader {
 
     private List<RepositoryChangesResult> excludeGateAskRuntimePaths(List<RepositoryChangesResult> repositories) {
         return repositories.stream()
-                .map(repository -> RepositoryChangesResult.from(
-                        repository.alias(),
+                .map(repository -> repository.withChanges(
                         repository.changes().stream()
                                 .filter(change -> !isGateAskRuntimeChange(change))
                                 .toList()
@@ -714,8 +729,7 @@ public class GitReviewService implements LocalGateReviewReader {
 
     private List<RepositoryChangesResult> excludeRunScopeGitChanges(List<RepositoryChangesResult> repositories) {
         return repositories.stream()
-                .map(repository -> RepositoryChangesResult.from(
-                        repository.alias(),
+                .map(repository -> repository.withChanges(
                         repository.changes().stream()
                                 .filter(change -> !isRunScopeGitChange(change))
                                 .toList()

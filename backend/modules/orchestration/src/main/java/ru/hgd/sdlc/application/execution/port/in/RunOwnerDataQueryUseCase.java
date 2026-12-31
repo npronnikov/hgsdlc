@@ -18,6 +18,8 @@ import java.util.UUID;
 public interface RunOwnerDataQueryUseCase {
     GateChangesResult findGateChanges(UUID gateId, User user, String authorization);
 
+    GateDiffResult findReviewDiff(UUID gateId, String path, String reviewHeadSha, Long expectedGateVersion, User user);
+
     GateDiffResult findGateDiff(UUID gateId, String path, String reviewHeadSha, User user, String authorization);
 
     List<RunPrStateView> findRunPrStates(UUID runId, User user, String authorization);

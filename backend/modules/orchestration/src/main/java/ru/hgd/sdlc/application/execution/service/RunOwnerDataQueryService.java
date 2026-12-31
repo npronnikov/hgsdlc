@@ -31,6 +31,12 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.List;
 import java.util.Optional;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.application.execution.result.RepositoryChangesResult;
+import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
+import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
+import java.util.Objects;
 import java.util.UUID;
 
 public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
@@ -96,6 +102,95 @@ public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
     public GateDiffResult findGateDiff(UUID gateId, String path, String reviewHeadSha, User user) {
         requireGateView(gateId, user);
         return requireLocalReader(localGateReviews).buildGateDiff(gateId, path, reviewHeadSha, user);
+    }
+
+    private record Selection(RepositoryChangesResult repository, GitChangeEntry change, RunScopeChangeEntry runFile) {
+        boolean workingTree() {
+            return repository == null || repository.workingTree();
+        }
+
+        void verify(GateDiffResult result, String path) {
+            if (repository == null) {
+                if (!path.equals(result.path()) || result.repositoryAlias() != null
+                        || result.headSha() != null || result.baseSha() != null
+                        || (result.artifactContext() != null && (!path.equals(result.artifactContext().workspacePath())
+                        || !Objects.equals(result.contentSha256(), result.artifactContext().contentSha256())))) {
+                    throw new GateDiffResult.ReviewHeadChanged();
+                }
+            } else if (!repository.alias().equals(result.repositoryAlias()) || !change.path().equals(result.filePath())
+                    || !repository.reviewHeadSha().equals(result.headSha())
+                    || !Objects.equals(repository.reviewBaseHeadSha(), result.baseSha())
+                    || result.workingTree() != repository.workingTree() || result.artifactContext() != null) {
+                throw new GateDiffResult.ReviewHeadChanged();
+            }
+        }
+    }
+
+    private static Selection select(GateChangesResult list, String path) {
+        for (var repository : list.repositories()) {
+            for (var file : repository.changes()) {
+                if (path.equals(file.workspacePath()) && repository.alias().equals(file.repoAlias())) {
+                    return new Selection(repository, file, null);
+                }
+            }
+        }
+        for (var file : list.runScopeChanges()) {
+            if (path.equals(GateDiffResult.runScopePath(file.path()))) {
+                return new Selection(null, null, file);
+            }
+        }
+        throw new ValidationException("Select a workspace path from gate changes");
+    }
+
+    @Override
+    public GateDiffResult findReviewDiff(UUID gateId, String path, String reviewHeadSha, Long expectedGateVersion, User user) {
+        if (path == null || path.isBlank() || path.startsWith("/") || path.contains("\\")
+                || path.matches("^[A-Za-z]:.*") || path.indexOf(0) >= 0
+                || java.util.Arrays.stream(path.split("/", -1)).anyMatch(part -> part.isEmpty()
+                        || part.equals(".") || part.equals(".."))) {
+            throw new ValidationException("Invalid workspace-relative path");
+        }
+        var gate = requireGateView(gateId, user);
+        if (expectedGateVersion != null && gate.getResourceVersion() != expectedGateVersion) {
+            throw new GateDiffResult.ReviewHeadChanged();
+        }
+        var listed = findGateChanges(gateId, user, null);
+        var selected = select(listed, path);
+        if (selected.workingTree() && expectedGateVersion == null) {
+            throw new ValidationException("expected_gate_version is required for mutable files");
+        }
+        String head = selected.repository() == null ? "" : selected.repository().reviewHeadSha();
+        if (head == null || !head.equals(reviewHeadSha)) {
+            throw new GateDiffResult.ReviewHeadChanged();
+        }
+        try {
+            var diff = findGateDiff(gateId, path, reviewHeadSha, user, null);
+            if (!gateId.equals(diff.gateId()) || !gate.getRunId().equals(diff.runId())) {
+                throw new GateDiffResult.ReviewHeadChanged();
+            }
+            selected.verify(diff, path);
+            if (selected.workingTree()) {
+                // HEAD and gate version alone miss in-place edits. Re-read the same owner source,
+                // using the full content bound by the review comment protocol, even for a short patch.
+                var confirmed = findGateDiff(gateId, path, reviewHeadSha, user, null);
+                if (!diff.equals(confirmed)) throw new GateDiffResult.ReviewHeadChanged();
+            }
+            var latest = findGateChanges(gateId, user, null);
+            if (!listed.runId().equals(latest.runId()) || !listed.gateId().equals(latest.gateId())
+                    || !gate.getRunId().equals(latest.runId()) || !gateId.equals(latest.gateId())) {
+                throw new GateDiffResult.ReviewHeadChanged();
+            }
+            try {
+                if (!selected.equals(select(latest, path))) throw new GateDiffResult.ReviewHeadChanged();
+            } catch (ValidationException gone) {
+                throw new GateDiffResult.ReviewHeadChanged();
+            }
+            boolean binary = diff.binary() || selected.change() != null && selected.change().binary();
+            var status = selected.change() == null ? selected.runFile().status() : selected.change().status();
+            return diff.withFlags(binary, diff.deleted() || "deleted".equalsIgnoreCase(status));
+        } catch (ConflictException moved) {
+            throw new GateDiffResult.ReviewHeadChanged();
+        }
     }
 
     public GateInstanceEntity requireGateView(UUID gateId, User user) {
