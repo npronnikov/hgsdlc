@@ -169,3 +169,31 @@ async def test_events_cursor_order_after_restart(mock_hg):
         (f"/api/external/v1/projects/{project}/runs", {"created_by": "me", "limit": "25"}),
         (f"/api/external/v1/runs/{run}/events", {"limit": "1", "cursor": "next"}),
     ]
+
+
+async def test_log_positions_are_opaque(mock_hg):
+    run, execution = str(uuid4()), str(uuid4())
+    queries = []
+    parts = [
+        {"content": "Шаг 1", "running": True, "next_offset": 11},
+        {"content": "", "running": True, "next_offset": 11},
+        {"content": "готов", "running": False, "next_offset": 26},
+    ]
+
+    def handler(request):
+        if request.url.path.endswith("/projects"):
+            return httpx.Response(200, json={"data": {"items": [], "next_cursor": None}})
+        assert request.url.path == f"/api/external/v1/runs/{run}/nodes/{execution}/log"
+        queries.append(dict(request.url.params))
+        return httpx.Response(200, json={"data": parts[len(queries)-1]})
+
+    mock_hg(handler)
+    args = {"run_id": run, "node_execution_id": execution, "source": "stderr"}
+    async with create_connected_server_and_client_session(build_server()) as session:
+        for part in parts:
+            result = await session.call_tool("get_log", args)
+            assert not result.isError and result.structuredContent == part
+            args["offset"] = result.structuredContent["next_offset"]
+        for invalid in ({"source": "../workspace"}, {"offset": -1}, {"offset": True}):
+            assert (await session.call_tool("get_log", {**args, **invalid})).isError
+    assert queries == [{"source": "stderr", "offset": value} for value in ("0", "11", "11")]

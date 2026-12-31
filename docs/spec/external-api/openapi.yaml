@@ -352,6 +352,61 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /runs/{run_id}/nodes/{node_execution_id}/log:
+    get:
+      operationId: get_log
+      x-key-types: [USER]
+      summary: Read stdout or stderr for one authorized execution attempt
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - name: node_execution_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: source
+          in: query
+          required: true
+          schema: {type: string, enum: [stdout, stderr]}
+        - name: offset
+          in: query
+          schema: {type: integer, format: int64, minimum: 0, default: 0}
+      responses:
+        '200':
+          description: A log chunk and position for the next request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required: [content, running, next_offset]
+                    properties:
+                      content: {type: string}
+                      running:
+                        type: boolean
+                        description: An empty chunk may be temporary while running.
+                      next_offset:
+                        type: integer
+                        format: int64
+                        minimum: 0
+                        description: Resume at this source position. Decoded text length may differ.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          description: Owner temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
 components:
   securitySchemes:
     ApiKey:
