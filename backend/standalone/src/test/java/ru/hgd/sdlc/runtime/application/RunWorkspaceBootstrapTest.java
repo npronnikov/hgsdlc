@@ -131,10 +131,18 @@ class RunWorkspaceBootstrapTest {
     void materializesOnlySelectedSettingsAndRemovesStaleFileOnReentry(String agent) throws Exception {
         Files.writeString(tempDir.resolve("private-source"), "fixture-secret");
         var settings = profile("""
-                qwen: {settings: {model: qwen-test}, auth: {type: settingsFile, file: private-source}}
-                gigacode: {settings: {model: gigacode-test}, auth: {type: settingsFile, file: private-source}}
-                codex: {settings: {model: codex-test}, auth: {type: apiKeyFile, file: private-source}}
-                claude: {settings: {model: claude-test}, auth: {type: apiKeyFile, file: private-source}}
+                qwen:
+                  settings: {model: qwen-test}
+                  connection: {baseUrl: https://gateway.invalid, apiKeyFile: private-source, defaultModel: initial}
+                gigacode:
+                  settings: {model: gigacode-test}
+                  connection: {baseUrl: https://gateway.invalid, apiKeyFile: private-source, defaultModel: initial}
+                codex:
+                  settings: {model: codex-test}
+                  connection: {baseUrl: https://gateway.invalid, apiKeyFile: private-source, defaultModel: initial}
+                claude:
+                  settings: {model: claude-test}
+                  connection: {baseUrl: https://gateway.invalid, apiKeyFile: private-source, defaultModel: initial}
                 """);
         var bootstrap = bootstrap(settings);
         Path a = tempDir.resolve("a");
@@ -149,7 +157,7 @@ class RunWorkspaceBootstrapTest {
         bootstrap.materializeAgentProjectSettings(agent, a);
         Assertions.assertEquals(expected, json.readTree(path.toFile()));
 
-        var missing = bootstrap(profile("qwen".equals(agent) ? "claude: {}" : "qwen: {}"));
+        var missing = bootstrap(profile("claude".equals(agent) ? "codex: {}" : "claude: {}"));
         Assertions.assertNull(missing.materializeAgentProjectSettings(agent, a));
         Assertions.assertFalse(Files.exists(path));
         Assertions.assertNull(missing.materializeAgentProjectSettings(agent, a));
@@ -168,7 +176,7 @@ class RunWorkspaceBootstrapTest {
         Path dir = run.resolve(".claude");
         if (directory) Files.createSymbolicLink(dir, outside);
         else Files.createSymbolicLink(Files.createDirectory(dir).resolve("settings.json"), original);
-        for (String yaml : List.of("claude: {settings: {language: French}}", "qwen: {}")) {
+        for (String yaml : List.of("claude: {settings: {language: French}}", "codex: {}")) {
             var bootstrap = bootstrap(profile(yaml));
             Assertions.assertThrows(ValidationException.class, () -> bootstrap.materializeAgentProjectSettings("claude", run));
             Assertions.assertEquals("original", Files.readString(original));

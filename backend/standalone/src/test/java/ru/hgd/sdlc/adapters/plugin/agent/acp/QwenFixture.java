@@ -11,15 +11,12 @@ final class QwenFixture {
     static AgentProfile profile(Path directory, String url) throws IOException {
         var yaml = Files.writeString(directory.resolve("profile.yaml"), """
                 qwen:
-                  auth: {type: apiKeyFile, file: key}
-                  settings:
-                    security: {auth: {selectedType: anthropic}}
-                    model: {name: claude-test-a, baseUrl: "%1$s"}
-                    modelProviders:
-                      anthropic:
-                        - {id: claude-test-a, baseUrl: "%1$s", envKey: OPENAI_API_KEY}
-                        - {id: claude-test-b, baseUrl: "%1$s", envKey: OPENAI_API_KEY}
-                """.formatted(url));
+                  connection:
+                    baseUrl: "%s"
+                    apiKeyFile: key
+                    defaultModel: claude-test-a
+                %s
+                """.formatted(url, Files.exists(directory.resolve("test.crt")) ? "    caFile: test.crt" : ""));
         return AgentProfileLoader.load(yaml.toString(), "profile", true);
     }
 

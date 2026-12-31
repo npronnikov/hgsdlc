@@ -3,14 +3,17 @@ set -euo pipefail
 
 usage() {
   cat <<EOF
-Usage: $0 {kubernetes|compose} STATE_DIRECTORY [--skip-build] [--with-test-tools]
+Usage: $0 {kubernetes|compose} STATE_DIRECTORY [--skip-build] [--with-test-tools] [--with-agents]
 
 Install the local split stack on Docker Desktop and create two test users.
+For a destructive rebuild of the dedicated local kind cluster use deploy/reset-local-kind.sh --reset.
+Use --with-agents in Kubernetes to include Codex and Claude ACP in the worker.
 Use a new private state directory for each empty database. Keep it with the
 database for retries and to retrieve test_admin and test_configurator passwords.
 Set HGSDLC_AGENT_PROFILE_FILE to profile.yaml in a dedicated directory (flat files).
+Ruby with YAML and OpenSSL is required for preflight.
 The installer snapshots that directory in STATE_DIRECTORY on the first run.
-With no input, QWEN_SETTINGS_FILE is converted to a profile, or an empty Qwen section is used.
+For retries with no input, the matching snapshot must already exist.
 Kubernetes: set KUBE_CONTEXT, KUBE_NODE, AGENT_SECRET_NAME and KIND_CLUSTER for kind.
 Defaults: docker-desktop, desktop-control-plane, hgsdlc-agents-v1, Docker Desktop import.
 For rotation, supply a new immutable AGENT_SECRET_NAME and a new profile directory.
@@ -29,30 +32,40 @@ mode=$1
 state_path=$2
 shift 2
 skip_build=false
+with_agents=false
 with_test_tools=false
 for option in "$@"; do
   case "$option" in
     --skip-build) skip_build=true ;;
+    --with-agents) with_agents=true ;;
     --with-test-tools) with_test_tools=true ;;
     *) usage >&2; exit 2 ;;
   esac
 done
-if [[ "$with_test_tools" == true && "$mode" != kubernetes ]]; then
-  echo '--with-test-tools is available only in Kubernetes mode' >&2
+if [[ "$mode" != kubernetes && ( "$with_test_tools" == true || "$with_agents" == true ) ]]; then
+  echo '--with-test-tools and --with-agents require Kubernetes mode' >&2
   exit 2
 fi
 
 umask 077
+agent_secret=${AGENT_SECRET_NAME:-hgsdlc-agents-v1}
+[[ "$agent_secret" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || exit 2
+source_profile=${HGSDLC_AGENT_PROFILE_FILE:-"$state_path/$agent_secret/profile.yaml"}
+ruby "$(dirname -- "${BASH_SOURCE[0]}")/validate-agent-profile.rb" "$source_profile"
+source_dir=$(cd -- "$(dirname -- "$source_profile")" && pwd -P)
 mkdir -p -- "$state_path"
 state_dir=$(cd -- "$state_path" && pwd -P)
 chmod 700 "$state_dir"
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 revision=$(git rev-parse HEAD)
+worker_image=hgsdlc-worker-v2/worker-runtime
+if [[ "$with_agents" == true ]]; then
+  worker_image=hgsdlc-worker-v2/worker-agents
+fi
 context=${KUBE_CONTEXT:-docker-desktop}
 node=${KUBE_NODE:-desktop-control-plane}
-agent_secret=${AGENT_SECRET_NAME:-hgsdlc-agents-v1}
-[[ "$node" =~ ^[a-z0-9][a-z0-9.-]*$ && "$agent_secret" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || exit 2
+[[ "$node" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || exit 2
 agents="$state_dir/$agent_secret"
 admin_user=test_admin
 configurator_user=test_configurator
@@ -130,6 +143,23 @@ forward_frontend() {
   done
 }
 
+prepare_profile() {
+  # Both Compose and kubectl consume a private snapshot with the same flat file names.
+  local staged="$session_dir/agents"
+  mkdir -m 755 "$staged"
+  (shopt -s dotglob; cp -- "$source_dir/"* "$staged/")
+  ruby deploy/validate-agent-profile.rb "$staged/profile.yaml"
+  (shopt -s dotglob; chmod 644 "$staged/"*)
+  if [[ -d "$agents" ]]; then
+    diff -qr "$agents" "$staged" >/dev/null || {
+      echo 'Profile changed. Set a new AGENT_SECRET_NAME to create another version.' >&2
+      return 1
+    }
+  else
+    mv "$staged" "$agents"
+  fi
+}
+
 prepare_config() {
   if [[ ! -s "$state_dir/db.password" ]]; then
     printf '%s' "$(openssl rand -hex 24)" > "$state_dir/db.password"
@@ -149,40 +179,6 @@ prepare_config() {
       printf '%s' "$(openssl rand -hex 12)" > "$state_dir/$user.password"
     fi
   done
-  # Both Compose and kubectl consume a private snapshot with the same flat file names.
-  local source=${HGSDLC_AGENT_PROFILE_FILE:-} item
-  local staged="$session_dir/agents"
-  mkdir -m 755 "$staged"
-  if [[ -n "$source" ]]; then
-    [[ -s "$source" && "${source##*/}" == profile.yaml ]] || {
-      echo 'Expected a non-empty profile.yaml in a dedicated directory' >&2
-      return 1
-    }
-    for item in "$(dirname -- "$source")"/*; do
-      [[ -f "$item" && ! -L "$item" && "${item##*/}" =~ ^[a-zA-Z0-9_.-]+$ ]] || {
-        echo 'Use flat regular files in the agent directory' >&2
-        return 1
-      }
-      cp -- "$item" "$staged/"
-    done
-  elif [[ -s "$agents/profile.yaml" ]]; then
-    cp -- "$agents/"* "$staged/"
-  elif [[ -n "${QWEN_SETTINGS_FILE:-}" ]]; then
-    jq -e 'type == "object"' "$QWEN_SETTINGS_FILE" >/dev/null
-    cp -- "$QWEN_SETTINGS_FILE" "$staged/qwen.json"
-    printf 'qwen: {auth: {type: settingsFile, file: qwen.json}}\n' > "$staged/profile.yaml"
-  else
-    printf 'qwen: {}\n' > "$staged/profile.yaml"
-  fi
-  chmod 644 "$staged/"*
-  if [[ -d "$agents" ]]; then
-    diff -qr "$agents" "$staged" >/dev/null || {
-      echo 'Profile changed. Set a new AGENT_SECRET_NAME to create another version.' >&2
-      return 1
-    }
-  else
-    mv "$staged" "$agents"
-  fi
   export HGSDLC_BUILD_COMMIT="$revision" HGSDLC_IMAGE_TAG="$revision" HGSDLC_WORKER_IMAGE_TAG="$revision"
   cat > "$state_dir/.env" <<EOF
 HGSDLC_BUILD_COMMIT=$revision
@@ -203,7 +199,7 @@ EOF
 apply_kubernetes() {
   kube kustomize "$1" | render_local |
     sed -e "s|image: hgsdlc/control-plane:dev|image: hgsdlc/control-plane:$revision|" \
-      -e "s|image: hgsdlc-worker-v2/worker-runtime:dev|image: hgsdlc-worker-v2/worker-runtime:$revision|" \
+      -e "s|image: hgsdlc-worker-v2/worker-runtime:dev|image: $worker_image:$revision|" \
       -e "s|image: hgsdlc-worker-v2/frontend:dev|image: hgsdlc-worker-v2/frontend-kubernetes:$revision|" |
     kube apply -f -
 }
@@ -240,7 +236,7 @@ install_kubernetes() {
     return 1
   fi
   platform=linux/$(kube get node "$node" -o jsonpath='{.status.nodeInfo.architecture}')
-  for image in hgsdlc/control-plane hgsdlc-worker-v2/worker-runtime hgsdlc-worker-v2/frontend-kubernetes; do
+  for image in hgsdlc/control-plane "$worker_image" hgsdlc-worker-v2/frontend-kubernetes; do
     # Docker Desktop and single-node kind both expose containerd in the node container.
     # Streaming the target architecture also works with containerd v4 configuration.
     dock image save --platform "$platform" "$image:$revision" |
@@ -278,7 +274,7 @@ install_kubernetes() {
   fi
   app_kube rollout status statefulset/hgsdlc-worker --timeout=240s
   if [[ "$with_test_tools" == true ]]; then
-    bash deploy/k8s-tools/start.sh "$context" hgsdlc "hgsdlc-worker-v2/worker-runtime:$revision"
+    bash deploy/k8s-tools/start.sh "$context" hgsdlc "$worker_image:$revision"
   fi
 }
 
@@ -315,6 +311,7 @@ verify_installation() {
     jq -e '(.data // .) | select(.globalRole == "FLOW_CONFIGURATOR") | {username, globalRole}'
 }
 
+prepare_profile
 prepare_config
 if [[ "$skip_build" == false ]]; then
   build_start=$SECONDS
@@ -326,6 +323,10 @@ if [[ "$skip_build" == false ]]; then
       -t "hgsdlc-worker-v2/frontend-kubernetes:$revision" .
   fi
   compose build "${services[@]}"
+  if [[ "$with_agents" == true ]]; then
+    dock build --build-arg "WORKER_BASE=hgsdlc-worker-v2/worker-runtime:$revision" \
+      -t "$worker_image:$revision" - < deploy/worker-agents.Dockerfile
+  fi
   echo "Image build completed in $((SECONDS - build_start)) s"
 fi
 deploy_start=$SECONDS

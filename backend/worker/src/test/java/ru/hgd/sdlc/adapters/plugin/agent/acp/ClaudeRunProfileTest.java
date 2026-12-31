@@ -7,6 +7,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentLaunchProfile;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentModelCatalog;
 import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfileLoader;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 
@@ -14,6 +16,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -55,7 +58,7 @@ class ClaudeRunProfileTest {
     }
 
     @Test
-    void selectedFileOverridesAllPersonalLoginSourcesWithoutPersistingItsValue() throws IOException {
+    void profileClearsPersonalLoginAndSuppliesSelectedGatewayModelAtLaunch() throws IOException {
         Files.writeString(user.resolve(".claude.json"), "{\"primaryApiKey\":\"personal\"}");
         Files.writeString(user.resolve(".credentials.json"), "{\"claudeAiOauth\":{}}");
         worker.put("CLAUDE_CONFIG_DIR", user.toString());
@@ -64,19 +67,45 @@ class ClaudeRunProfileTest {
         worker.put("ANTHROPIC_AUTH_TOKEN", "worker-auth");
         worker.put("CLAUDE_CODE_OAUTH_TOKEN", "worker-oauth");
         Path key = Files.writeString(home.resolve("chosen"), "fixture-chosen\n");
-        var yaml = Files.writeString(home.resolve("agents.yaml"), "claude: {auth: {type: apiKeyFile, file: chosen}}");
+        var yaml = Files.writeString(home.resolve("agents.yaml"), """
+                claude:
+                  connection: {baseUrl: https://gateway.invalid/anthropic, apiKeyFile: chosen, defaultModel: first}
+                  settings: {includeGitInstructions: true}
+                """);
         var selected = AgentProfileLoader.load(yaml.toString(), "profile", false);
         var config = new ClaudeRunProfile(json, run, selected);
         var meta = config.configure(worker, overrides, profile);
         var effective = new HashMap<>(worker);
         effective.putAll(overrides);
-        assertEquals("fixture-chosen", effective.get("ANTHROPIC_API_KEY"));
+        assertFalse(overrides.containsKey("ANTHROPIC_API_KEY"));
         assertTrue(effective.getOrDefault("ANTHROPIC_AUTH_TOKEN", "").isBlank());
         assertTrue(effective.getOrDefault("CLAUDE_CODE_OAUTH_TOKEN", "").isBlank());
         assertNotEquals(user.toString(), effective.get("CLAUDE_SECURESTORAGE_CONFIG_DIR"));
         assertFalse(meta.get().toString().contains("fixture-chosen"));
         assertFalse(Files.exists(profile.resolve(".credentials.json")));
         assertFalse(Files.exists(profile.resolve(".claude.json")));
+        var models = new AgentModelCatalog(List.of("first", "chosen"), "first");
+        for (boolean diagnostic : new boolean[]{true, false}) {
+            var builder = new ProcessBuilder("bash", "-lc", "claude-agent-acp");
+            var env = builder.environment();
+            env.clear();
+            env.putAll(effective);
+            try (var launch = new AgentLaunchProfile(selected, "claude", run, json, models)) {
+                launch.prepare(builder, "claude-agent-acp", diagnostic, false, diagnostic ? null : "chosen");
+                assertEquals(launch.home().toString(), env.get("HOME"));
+                assertEquals(launch.home().toString(), env.get("CLAUDE_CONFIG_DIR"));
+                assertEquals("fixture-chosen", env.get("ANTHROPIC_API_KEY"));
+                assertEquals("https://gateway.invalid/anthropic", env.get("ANTHROPIC_BASE_URL"));
+                assertEquals(diagnostic ? "first" : "chosen", env.get("ANTHROPIC_MODEL"));
+                var settings = json.readTree(launch.home().resolve("settings.json").toFile());
+                assertEquals(json.valueToTree(models.ids()), settings.get("availableModels"));
+                assertEquals(diagnostic, settings.path("includeGitInstructions").asBoolean());
+                assertFalse(settings.toString().contains("fixture-chosen"));
+                assertFalse(builder.command().toString().contains("fixture-chosen"));
+                assertTrue(env.getOrDefault("ANTHROPIC_AUTH_TOKEN", "").isBlank());
+                assertTrue(env.getOrDefault("CLAUDE_CODE_OAUTH_TOKEN", "").isBlank());
+            }
+        }
         Files.delete(key);
         assertThrows(IllegalArgumentException.class, () -> config.configure(worker, new HashMap<>(), profile));
     }

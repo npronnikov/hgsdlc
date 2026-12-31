@@ -160,17 +160,26 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     AcpRunProcess ensureRunProcess(AcpRunLaunch run, String codingAgent, Path stderrDumpPath, List<Path> roots) {
+        return ensureRunProcess(run, codingAgent, stderrDumpPath, roots, null);
+    }
+
+    boolean bindsModel(String agent) {
+        return processLauncher.bindsModel(agent);
+    }
+
+    AcpRunProcess ensureRunProcess(AcpRunLaunch run, String codingAgent, Path stderrDumpPath, List<Path> roots,
+            String model) {
         UUID runId = run.id();
         requireRunAdmission(runId);
         var inputs = List.copyOf(roots);
         Consumer consumer = run.launchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
                 ? Consumer.BENCHMARK : Consumer.RUN;
         try (var writer = processLauncher.enterWriter(runId)) {
-            var existing = reserveOrReuseRunProcess(run, codingAgent, consumer, inputs);
+            var existing = reserveOrReuseRunProcess(run, codingAgent, consumer, inputs, model);
             if (existing != null) {
                 return existing;
             }
-            return startReservedRunProcess(run, codingAgent, stderrDumpPath, consumer, inputs);
+            return startReservedRunProcess(run, codingAgent, stderrDumpPath, consumer, inputs, model);
         }
     }
 
@@ -194,7 +203,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private synchronized AcpRunProcess reserveOrReuseRunProcess(AcpRunLaunch run, String codingAgent,
-            Consumer consumer, List<Path> inputs) {
+            Consumer consumer, List<Path> inputs, String model) {
         UUID runId = run.id();
         awaitRunStartup(runId);
         requireRunAdmission(runId);
@@ -206,7 +215,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                 throw new AcpRuntimeException("ACP_SECTION_CONFIGURATION_CHANGED",
                         "The ACP process configuration cannot change inside an AI section");
             }
-            if (!existing.state().inputs.equals(inputs)
+            if (!java.util.Objects.equals(existing.state().launchModel, model)
+                    || !existing.state().inputs.equals(inputs)
                     || !existing.workspaceRoot().equals(runWorkspacePaths.resolveRunRoot(run.workspaceRoot(), runId)
                             .toAbsolutePath().normalize())
                     || !existing.state().settingsHash.equals(settingsHash(existing.workspaceRoot(), existing.codingAgent()))) {
@@ -251,7 +261,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private AcpRunProcess startReservedRunProcess(AcpRunLaunch run, String codingAgent,
-            Path stderrDumpPath, Consumer consumer, List<Path> inputs) {
+            Path stderrDumpPath, Consumer consumer, List<Path> inputs, String model) {
         UUID runId = run.id();
         AcpProcessLauncher.StartedAcpProcess started = null;
         AcpRunProcess candidate = null;
@@ -260,10 +270,14 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         try {
             workspaceRoot = runWorkspacePaths.resolveRunRoot(run.workspaceRoot(), run.id()).toAbsolutePath().normalize();
             settingsHash = settingsHash(workspaceRoot, TextUtil.normalize(codingAgent));
-            started = inputs.isEmpty()
-                    ? processLauncher.startRun(codingAgent, workspaceRoot, runId, stderrDumpPath)
-                    : processLauncher.startJudge(codingAgent, workspaceRoot, runId, stderrDumpPath, inputs);
-            candidate = createTrackedProcess(runId, codingAgent, settingsHash, workspaceRoot, started, inputs);
+            if (model != null) {
+                started = processLauncher.startWithModel(codingAgent, workspaceRoot, runId, stderrDumpPath, inputs, model);
+            } else if (inputs.isEmpty()) {
+                started = processLauncher.startRun(codingAgent, workspaceRoot, runId, stderrDumpPath);
+            } else {
+                started = processLauncher.startJudge(codingAgent, workspaceRoot, runId, stderrDumpPath, inputs);
+            }
+            candidate = createTrackedProcess(runId, codingAgent, settingsHash, workspaceRoot, started, inputs, model);
             requireRunAdmission(runId);
             writeProcessMarker(candidate);
             persistProcessState(runId, candidate, AcpProcessStatus.IDLE, started.process().pid());
@@ -273,7 +287,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             return candidate;
         } catch (IOException | RuntimeException failure) {
             if (failure instanceof AcpProcessLauncher.ManagedStopUnconfirmed pending) {
-                var tracked = createTrackedProcess(runId, codingAgent, settingsHash, workspaceRoot, pending.started(), inputs);
+                var tracked = createTrackedProcess(runId, codingAgent, settingsHash, workspaceRoot, pending.started(), inputs, model);
                 retainUnconfirmedProcess(tracked, consumer, pending);
                 throw pending;
             }
@@ -306,10 +320,10 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     private AcpRunProcess createTrackedProcess(UUID runId, String codingAgent, String settingsHash,
             Path workspaceRoot,
-            AcpProcessLauncher.StartedAcpProcess started, List<Path> inputs) {
+            AcpProcessLauncher.StartedAcpProcess started, List<Path> inputs, String model) {
         return new AcpRunProcess(runId, TextUtil.normalize(codingAgent), started.command(), started.process(),
                 started.connection(), workspaceRoot, started.startedAt(),
-                new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.now(), settingsHash, inputs));
+                new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.now(), settingsHash, inputs, model));
     }
 
     private synchronized void retainUnconfirmedProcess(AcpRunProcess process, Consumer consumer,

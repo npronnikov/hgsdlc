@@ -93,7 +93,7 @@ class WorkerAssistantRoleContextTest {
         var resources = new WorkerProcessConfiguration.WorkerProcessResources(workspace, lease, processes);
 
         var profile = java.nio.file.Files.writeString(workspace.resolve("profile.yaml"),
-                "codex:\n  auth: {type: apiKeyFile, file: test-key}\n");
+                "codex:\n  connection: {baseUrl: https://gateway.invalid/v1, apiKeyFile: test-key, defaultModel: test}\n");
         java.nio.file.Files.writeString(workspace.resolve("test-key"), java.util.UUID.randomUUID().toString());
         try (var context = RoleApplication.builder(WorkerApplication.class, ApplicationRole.WORKER)
                 .initializers(ctx -> ctx.addBeanFactoryPostProcessor(beans -> {

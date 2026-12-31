@@ -72,18 +72,30 @@ public final class AcpAgentModelProbe implements AcpModelCatalogProbe {
                 if (workspaceBootstrap != null) {
                     workspaceBootstrap.materializeAgentProjectSettings(codingAgent, workspace);
                 }
-                var environment = launcher.modelProbeEnvironment(TextUtil.normalize(codingAgent), workspace);
-                started = launcher.startTransient(codingAgent, workspace, slot, environment, remaining(deadline));
+                String agent = TextUtil.normalize(codingAgent);
+                var environment = launcher.modelProbeEnvironment(agent, workspace);
+                var catalog = launcher.discover(agent);
+                if (System.nanoTime() >= deadline) {
+                    throw new AcpRuntimeException("ACP_TIMEOUT", "Agent discovery timed out");
+                }
+                started = catalog == null
+                        ? launcher.startTransient(codingAgent, workspace, slot, environment, remaining(deadline))
+                        : launcher.startProbe(agent, workspace, slot, environment, remaining(deadline), catalog);
                 AcpClientSideConnection.SessionResult session = started.connection()
                         .newSession(workspace, remaining(deadline));
                 List<AcpClientSideConnection.ModelInfo> models = session.models() == null
                         || session.models().availableModels() == null
                         ? List.of()
                         : session.models().availableModels();
-                return models.stream()
+                var selected = models.stream()
                         .filter(java.util.Objects::nonNull)
                         .map(model -> new AcpModelInfo(model.modelId(), model.name(), model.description()))
                         .toList();
+                if (catalog != null) {
+                    if (selected.isEmpty()) throw new AcpModelProbeException(AcpModelProbeException.Reason.ACP_SESSION_FAILED);
+                    launcher.publish(agent, catalog);
+                }
+                return selected;
             } catch (AcpProcessLauncher.ManagedStopUnconfirmed pending) {
                 started = pending.started();
                 throw pending;

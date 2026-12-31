@@ -29,7 +29,7 @@ record ClaudeRunProfile(ObjectMapper objectMapper, Path root, AgentProfile agent
     Supplier<Map<String, Object>> configure(Map<String, String> worker, Map<String, String> env, Path profile)
             throws IOException {
         if (agents != null && agents.usesProfile()) {
-            String key = agents.apiKey("claude");
+            agents.authFile("claude");
             clearOverrides(profile);
             for (String file : List.of(".claude.json", ".credentials.json")) {
                 Files.deleteIfExists(profile.resolve(file));
@@ -38,7 +38,7 @@ record ClaudeRunProfile(ObjectMapper objectMapper, Path root, AgentProfile agent
             env.put("CLAUDE_SECURESTORAGE_CONFIG_DIR", profile.toString());
             env.put("ANTHROPIC_AUTH_TOKEN", "");
             env.put("CLAUDE_CODE_OAUTH_TOKEN", "");
-            env.put("ANTHROPIC_API_KEY", key);
+            env.remove("ANTHROPIC_API_KEY");
             return () -> Map.of("claudeCode", Map.of("options", Map.of("settingSources", List.of("project"))));
         }
         String original = worker.getOrDefault("CLAUDE_CONFIG_DIR", "");

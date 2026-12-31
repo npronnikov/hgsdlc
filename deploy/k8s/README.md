@@ -28,6 +28,41 @@ docker build --target kubernetes -f deploy/frontend.Dockerfile -t hgsdlc-worker-
 
 Образ Control Plane содержит `hgsdlc-control-plane.jar`. Образ worker содержит `hgsdlc-worker.jar`, Qwen Code 0.33.1, нативный supervisor и инструменты сборки JDK 21, Maven 3.9.11, Gradle 8.8, Node.js, npm и npx. Для выбора другого агента подготовьте свой образ worker из той же ревизии. [Установка и авторизация агентов](../../docs/user-guide/getting-started/coding-agents.md)
 
+## Чистый локальный kind на macOS
+
+Для одноразового стенда `hgsdlc-local` на Docker Desktop из корня репозитория выполните:
+
+```bash
+export HGSDLC_AGENT_PROFILE_FILE=/path/to/private-agents/profile.yaml
+bash deploy/reset-local-kind.sh --reset
+```
+
+**При повторном запуске команда удаляет кластер целиком**, включая PostgreSQL, рабочие каталоги Run,
+кэш зависимостей, Secret и каталог `~/local/hgsdlc-kubernetes` со старыми паролями.
+Скрипт проверяет метку `.local-kind` и имя единственного узла. Для обычного обновления
+используйте `deploy/install-local.sh` с существующим каталогом состояния.
+
+Для проверки профиля установите Ruby с YAML и OpenSSL. Нужны Docker Desktop (контекст `desktop-linux`), kind в PATH или в `bin/kind` стенда,
+kubectl, jq, Git, openssl и uuidgen. Скрипт создаёт кластер, собирает образы с Codex ACP,
+запускает тестовые сервисы и открывает frontend на [127.0.0.1:18082](http://127.0.0.1:18082).
+Логин — `test_admin`, пароль хранится в `~/local/hgsdlc-kubernetes/test_admin.password`.
+Для Codex укажите в мастере команду `codex-acp`. Перед запуском задайте
+`HGSDLC_AGENT_PROFILE_FILE` с путём к [профилю](../k8s-agents/README.md).
+Храните исходные файлы профиля вне удаляемого каталога. Скрипт проверяет их до удаления кластера.
+
+В `kind.yaml` нет `extraMounts` для данных. Provisioner kind создаёт каталоги
+`postgres-data`, `workspace` и `split-dependencies` под `/var/local-path-provisioner`
+в Linux-томе Docker. Скрипт проверяет ext4 до установки и повторно для каждого PV.
+Политика `Retain` сохраняет данные при удалении PVC, пока существует узел kind.
+Причина выбора Linux-тома и проверка Git на PVC описаны в разделе [Файловая изоляция worker](#файловая-изоляция-worker).
+
+```bash
+export KUBECONFIG="$HOME/local/hgsdlc-kubernetes/kubeconfig"
+kubectl -n hgsdlc get pvc
+kubectl get pv -o custom-columns=PVC:.spec.claimRef.name,PATH:.spec.hostPath.path
+kubectl -n hgsdlc exec hgsdlc-worker-0 -c worker -- grep ' /tmp/workspace ' /proc/self/mountinfo
+```
+
 ## PostgreSQL, workspace и Secret
 
 Для свежего стенда подготовьте файлы имени пользователя и пароля PostgreSQL вне репозитория, без завершающего перевода строки. Создайте Secret перед запуском PostgreSQL.
@@ -56,10 +91,15 @@ kubectl --context "$ctx" -n "$ns" create configmap hgsdlc-worker-volume \
 
 ```yaml
 codex:
-  auth: {type: apiKeyFile, file: codex-v1}
+  connection:
+    baseUrl: https://gateway.example.org/openai/v1
+    apiKeyFile: codex-v1
+    defaultModel: GLM-5.2
 ```
 
-Worker читает весь каталог Secret в режиме read-only. Control Plane не получает доступ к каталогу. Для запуска нужен образ с установленным мостом выбранного агента. Если мастер открылся с Qwen, нажмите «Проверить агента», закройте сообщение об отсутствующей конфигурации, выберите Codex и повторите проверку. Сохраните модель из списка.
+Для Codex нужен Responses API. Для Claude, Qwen и GigaCode укажите в `baseUrl` префикс Anthropic Messages, например `https://gateway.example.org/anthropic`. Поля `baseUrl`, `apiKeyFile`, `defaultModel` обязательны. Для частного центра сертификации добавьте в каталог его доверенный PEM и укажите `caFile: gateway.pem` внутри `connection`. [Профиль для всех четырёх агентов](../../docs/user-guide/getting-started/coding-agents.md#пример-profileyaml)
+
+Worker читает весь каталог Secret в режиме read-only по пути `/run/secrets/hgsdlc-agents` (`HGSDLC_AGENT_PROFILE_FILE=/run/secrets/hgsdlc-agents/profile.yaml`, `HGSDLC_AGENT_AUTH_MODE=profile`). Control Plane не получает доступ к каталогу. Для запуска нужен образ с установленным мостом выбранного агента. Если мастер открылся с Qwen, нажмите «Проверить агента», закройте сообщение об отсутствующей конфигурации, выберите Codex и повторите проверку. Сохраните модель из списка.
 
 Подготовьте файлы секретов вне репозитория. Сохраните ключ шифрования вместе с базой PostgreSQL. `hgsdlc-agents-v1` монтируется в worker, а bootstrap-секрет — в Control Plane при первом запуске.
 
@@ -84,11 +124,11 @@ kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-initial-admin \
 
 Сохраните команду агента в Runtime и нажмите «Проверить агента», чтобы получить список моделей из среды worker. При переходе на общий каталог обновите Control Plane и воркеры согласованно.
 
-Для `deploy/install-local.sh` на Docker Desktop укажите `HGSDLC_AGENT_PROFILE_FILE="$AGENT_DIR/profile.yaml"` и сохраните каталог состояния для повторной установки. Скрипт проверяет неизменяемость версии. Для новой версии задайте `AGENT_SECRET_NAME=hgsdlc-agents-v2` и новый каталог профиля. При работе с отдельным одноузловым kind задайте `KIND_CLUSTER`, `KUBE_CONTEXT=kind-$KIND_CLUSTER`, `KUBE_NODE=$KIND_CLUSTER-control-plane`. Убедитесь, что на узле доступны containerd и provisioner local-path, а рабочий контекст Docker Desktop видит контейнер узла. Скрипт проверяет соответствие контекста имени кластера. Для port-forward указывайте тот же контекст.
+Для `deploy/install-local.sh` на Docker Desktop установите Ruby с поддержкой YAML и OpenSSL. Перед первой установкой укажите `HGSDLC_AGENT_PROFILE_FILE="$AGENT_DIR/profile.yaml"` и сохраните каталог состояния для повторной установки. Скрипт проверяет YAML, ключи и сертификаты до установки. При повторном запуске без входного файла скрипт использует сохранённую версию. Для новой версии задайте `AGENT_SECRET_NAME=hgsdlc-agents-v2` и новый каталог профиля. При работе с отдельным одноузловым kind задайте `KIND_CLUSTER`, `KUBE_CONTEXT=kind-$KIND_CLUSTER`, `KUBE_NODE=$KIND_CLUSTER-control-plane`. Убедитесь, что на узле доступны containerd и provisioner local-path, а рабочий контекст Docker Desktop видит контейнер узла. Скрипт проверяет соответствие контекста имени кластера. Для port-forward указывайте тот же контекст.
 
 ## Ротация профиля и ключа
 
-1. Создайте новый закрытый каталог `AGENT_DIR_V2`. Поместите туда все файлы нового профиля. Назовите файл нового ключа `codex-v2` и укажите `file: codex-v2` в YAML. Сохраните прежний Secret и действующий ключ для отката.
+1. Создайте новый закрытый каталог `AGENT_DIR_V2`. Поместите туда все файлы нового профиля. Назовите файл нового ключа `codex-v2` и укажите `apiKeyFile: codex-v2` в YAML. Сохраните прежний образ worker, Secret и действующий ключ для совместного отката.
 2. Создайте неизменяемый Secret с новым именем. В [шаблоне worker](stand-worker.yaml) замените `volumes[].secret.secretName` для `agent-profile` с `hgsdlc-agents-v1` на `hgsdlc-agents-v2`. Примените изменённый манифест через свой overlay.
 
 ```bash
@@ -98,8 +138,8 @@ kubectl --context "$ctx" -n "$ns" apply -k "$overlay"
 kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker
 ```
 
-3. Дождитесь READY всех worker и нажмите «Проверить агента» в Runtime. Общий список моделей обновляется после проверки. Запустите новый Run и проверьте источник входа по журналу поставщика без значений ключей.
-4. Если проверка не прошла, верните `hgsdlc-agents-v1` в шаблон, примените overlay и дождитесь rollout. Если неготовый Pod блокирует откат StatefulSet, после возврата шаблона пересоздайте этот Pod. Проверьте агента повторно.
+3. При замене профиля перезапустите все реплики worker. До обновления каждой реплики остановите назначение новых задач на неё. Дождитесь READY и нажмите «Проверить агента» в Runtime. Перед возвращением реплики в работу сверьте её список моделей с остальными репликами. Общий список моделей обновляется после проверки. Запустите новый Run и проверьте источник входа по журналу поставщика без значений ключей.
+4. Если проверка не прошла, верните `hgsdlc-agents-v1` и соответствующий ему образ worker в шаблон, примените overlay и дождитесь rollout. Если неготовый Pod блокирует откат StatefulSet, после возврата шаблона пересоздайте этот Pod. Проверьте агента повторно.
 5. После успешной проверки новой версии отзовите прежний ключ у провайдера и удалите `hgsdlc-agents-v1` из namespace.
 
 ## Журнал действий
@@ -151,7 +191,7 @@ kubectl --context "$ctx" -n "$ns" rollout status deployment/frontend --timeout=1
 Для функциональной проверки MCP-тикетов и внешних гейтов можно установить тестовые интеграции вместе со стендом:
 
 ```bash
-bash deploy/install-local.sh kubernetes /path/to/private-state --with-test-tools
+HGSDLC_AGENT_PROFILE_FILE="$AGENT_DIR/profile.yaml" bash deploy/install-local.sh kubernetes /path/to/private-state --with-test-tools
 ```
 
 Флаг включает callback URL у Control Plane и worker, запускает MCP-сервер и Jenkins-эмуляторы polling и callback. Для подключения интеграций к проектам, повторного запуска и остановки используйте [инструкцию тестовых сервисов](../k8s-tools/README.md).

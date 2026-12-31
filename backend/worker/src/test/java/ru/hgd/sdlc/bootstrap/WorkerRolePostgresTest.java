@@ -140,7 +140,8 @@ class WorkerRolePostgresTest {
             schedulerPort = privateSocket.getLocalPort();
         }
         URI endpoint = URI.create("http://127.0.0.1:" + port);
-        var profile = Files.writeString(root.resolve("profile.yaml"), "codex: {auth: {type: apiKeyFile, file: codex-key}}");
+        var profile = Files.writeString(root.resolve("profile.yaml"),
+                "codex: {connection: {baseUrl: https://gateway.invalid/v1, apiKeyFile: codex-key, defaultModel: test}}");
         Files.writeString(root.resolve("codex-key"), UUID.randomUUID().toString());
         var application = SpringApplication.from(WorkerApplication::main).with(ProcessFixture.class).run(
                 "--HGSDLC_AGENT_PROFILE_FILE=" + profile,

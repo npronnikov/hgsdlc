@@ -24,6 +24,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -151,10 +152,8 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
 
     AcpPreparedTurn prepareNodeTurnOnce(NodeTurnRequest request, AcpSessionOperation operation,
             AtomicReference<String> sessionIdRef, boolean checkTrackedProcess) {
-        AcpRunProcess process = request.readOnlyRoots().isEmpty()
-                ? processManager.ensureRunProcess(request.run(), request.codingAgent(), request.stderrPath())
-                : processManager.ensureRunProcess(request.run(), request.codingAgent(), request.stderrPath(),
-                        request.readOnlyRoots());
+        var process = processForTurn(request.run(), request.codingAgent(), request.stderrPath(),
+                request.readOnlyRoots(), request.requestedModel());
         AcpClientSideConnection connection = process.connection();
         try {
             Duration sessionOpTimeout = nodeTurnTimeout(request);
@@ -275,11 +274,8 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         if (sessionId == null) {
             throw new AcpRuntimeException("ACP_ASK_SESSION_MISSING", "Gate ask requires an upstream ACP session");
         }
-        AcpRunProcess process = processManager.ensureRunProcess(
-                request.run(),
-                request.codingAgent(),
-                request.stderrPath()
-        );
+        var process = processForTurn(request.run(), request.codingAgent(), request.stderrPath(),
+                List.of(), request.requestedModel());
         AcpClientSideConnection connection = process.connection();
         Duration sessionOpTimeout = aiOpTimeout();
         try {
@@ -431,6 +427,15 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             }
         }
         return false;
+    }
+
+    private AcpRunProcess processForTurn(AcpRunLaunch run,
+            String agent, Path stderr, List<Path> inputs, String requested) {
+        if (processManager.bindsModel(agent)) {
+            return processManager.ensureRunProcess(run, agent, stderr, inputs, TextUtil.trimToNull(requested));
+        }
+        return inputs.isEmpty() ? processManager.ensureRunProcess(run, agent, stderr)
+                : processManager.ensureRunProcess(run, agent, stderr, inputs);
     }
 
     private AcpModelSelection selectModel(

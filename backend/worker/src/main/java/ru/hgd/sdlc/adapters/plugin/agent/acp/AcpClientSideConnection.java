@@ -7,6 +7,7 @@ import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentModelCatalog;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -40,6 +41,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     private final AcpJsonRpcClient client;
     private final Runnable confirmExitBeforeClose;
     private final String codingAgent;
+    private final AgentModelCatalog catalog;
     private final RunActivityRegistry activities;
     private final UUID runId;
     private final boolean diagnostic;
@@ -71,16 +73,24 @@ public class AcpClientSideConnection implements AutoCloseable {
     AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
             RunActivityRegistry activities, UUID runId, Runnable confirmExitBeforeClose,
             Supplier<Map<String, Object>> sessionMeta) {
-        this(process, workspaceRoot, objectMapper, codingAgent, activities, runId, confirmExitBeforeClose, sessionMeta, false);
+        this(process, workspaceRoot, objectMapper, codingAgent, activities, runId, confirmExitBeforeClose, sessionMeta, false, null, List.of());
     }
 
     public static AcpClientSideConnection forDiagnostics(Process process, Path workspaceRoot, ObjectMapper mapper) {
-        return new AcpClientSideConnection(process, workspaceRoot, mapper, null, null, null, null, null, true);
+        return forDiagnostics(process, workspaceRoot, mapper, List.of());
     }
 
-    private AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
+    static AcpClientSideConnection forDiagnostics(Process process, Path workspaceRoot, ObjectMapper mapper,
+            List<String> protectedValues) {
+        return new AcpClientSideConnection(process, workspaceRoot, mapper, null, null, null, null, null,
+                true, null, protectedValues);
+    }
+
+    AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
             RunActivityRegistry activities, UUID runId, Runnable confirmExitBeforeClose,
-            Supplier<Map<String, Object>> sessionMeta, boolean diagnostic) {
+            Supplier<Map<String, Object>> sessionMeta, boolean diagnostic, AgentModelCatalog catalog,
+            List<String> protectedValues) {
+        this.catalog = catalog;
         this.diagnostic = diagnostic;
         commandLists = diagnostic ? new ConcurrentHashMap<>() : Map.of();
         this.activities = activities;
@@ -103,7 +113,7 @@ public class AcpClientSideConnection implements AutoCloseable {
                         "session/requestCredentialsRefresh", params -> {
                             throw new AcpRuntimeException("AGENT_AUTH_REQUIRED", "Agent requires authentication");
                         }) : Map.of("session/update", this::handleSessionUpdate,
-                        "_qwencode/end_turn", this::handleBackgroundEndTurn), diagnostic
+                        "_qwencode/end_turn", this::handleBackgroundEndTurn), diagnostic, protectedValues
         );
         client.failureSignal().thenAccept(error -> {
             TurnScope scope = activeTurn.get();
@@ -195,6 +205,21 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     private SessionModelState modelsOf(SessionModelState models, List<ConfigOption> configOptions) {
+        var reported = reportedModels(models, configOptions);
+        if (catalog == null) return reported;
+        List<ModelInfo> available = reported == null || reported.availableModels() == null ? List.of()
+                : reported.availableModels().stream()
+                        .filter(java.util.Objects::nonNull)
+                        .filter(info -> catalog.providerId(codingAgent, info.modelId()) != null)
+                        .toList();
+        if (available.isEmpty()) {
+            throw new AcpRuntimeException("RUN_MODEL_UNAVAILABLE", "Agent reported no matching gateway models");
+        }
+        var current = catalog.providerId(codingAgent, reported.currentModelId()) == null ? null : reported.currentModelId();
+        return new SessionModelState(available, current);
+    }
+
+    private SessionModelState reportedModels(SessionModelState models, List<ConfigOption> configOptions) {
         ConfigOption model = configOptions == null ? null : configOptions.stream()
                 .filter(option -> option.id() != null && option.options() != null)
                 .filter(option -> "model".equals(option.category())

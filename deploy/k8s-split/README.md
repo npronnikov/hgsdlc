@@ -29,10 +29,15 @@ docker build --target worker-runtime -f deploy/backend.Dockerfile \
 
 ```yaml
 codex:
-  auth: {type: apiKeyFile, file: codex-v1}
+  connection:
+    baseUrl: https://gateway.example.org/openai/v1
+    apiKeyFile: codex-v1
+    defaultModel: GLM-5.2
 ```
 
-Worker читает весь каталог Secret в режиме read-only. Control Plane не получает доступ к каталогу. Для запуска нужен образ с установленным мостом выбранного агента. Если мастер открылся с Qwen, нажмите «Проверить агента», закройте сообщение об отсутствующей конфигурации, выберите Codex и повторите проверку. Сохраните модель из списка.
+Для Codex нужен Responses API. Для Claude, Qwen и GigaCode укажите в `baseUrl` префикс Anthropic Messages, например `https://gateway.example.org/anthropic`. Поля `baseUrl`, `apiKeyFile`, `defaultModel` обязательны. Для частного центра сертификации добавьте в каталог его доверенный PEM и укажите `caFile: gateway.pem` внутри `connection`. [Профиль для всех четырёх агентов](../../docs/user-guide/getting-started/coding-agents.md#пример-profileyaml)
+
+Worker читает весь каталог Secret в режиме read-only по пути `/run/secrets/hgsdlc-agents` (`HGSDLC_AGENT_PROFILE_FILE=/run/secrets/hgsdlc-agents/profile.yaml`, `HGSDLC_AGENT_AUTH_MODE=profile`). Control Plane не получает доступ к каталогу. Для запуска нужен образ с установленным мостом выбранного агента. Если мастер открылся с Qwen, нажмите «Проверить агента», закройте сообщение об отсутствующей конфигурации, выберите Codex и повторите проверку. Сохраните модель из списка.
 
 Подготовить новые файлы только для этого стенда. Использовать постоянный ключ шифрования длиной 32 байта в Base64 для его PostgreSQL. `split-agents-v1` читает только worker, а bootstrap-пароль монтируется только в Control Plane при отдельном применении `smoke/`.
 
@@ -77,7 +82,7 @@ kubectl --context "$ctx" -n "$ns" rollout status sts/hgsdlc-worker --timeout=240
 
 ## Ротация профиля и ключа
 
-1. Создайте новый закрытый каталог `AGENT_DIR_V2`. Поместите туда все файлы нового профиля. Назовите файл нового ключа `codex-v2` и укажите `file: codex-v2` в YAML. Сохраните прежний Secret и действующий ключ для отката.
+1. Создайте новый закрытый каталог `AGENT_DIR_V2`. Поместите туда все файлы нового профиля. Назовите файл нового ключа `codex-v2` и укажите `apiKeyFile: codex-v2` в YAML. Сохраните прежний образ worker, Secret и действующий ключ для совместного отката.
 2. Создайте неизменяемый Secret с новым именем. В [шаблоне worker](roles/worker.yaml) замените `volumes[].secret.secretName` для `agent-profile` с `split-agents-v1` на `split-agents-v2`. Примените изменённый манифест через свой overlay.
 
 ```bash
@@ -87,8 +92,8 @@ kubectl --context "$ctx" -n "$ns" apply -k "$overlay"
 kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker
 ```
 
-3. Дождитесь READY всех worker и нажмите «Проверить агента» в Runtime. Общий список моделей обновляется после проверки. Запустите новый Run и проверьте источник входа по журналу поставщика без значений ключей.
-4. Если проверка не прошла, верните `split-agents-v1` в шаблон, примените overlay и дождитесь rollout. Если неготовый Pod блокирует откат StatefulSet, после возврата шаблона пересоздайте этот Pod. Проверьте агента повторно.
+3. При замене профиля перезапустите все реплики worker. До обновления каждой реплики остановите назначение новых задач на неё. Дождитесь READY и нажмите «Проверить агента» в Runtime. Перед возвращением реплики в работу сверьте её список моделей с остальными репликами. Общий список моделей обновляется после проверки. Запустите новый Run и проверьте источник входа по журналу поставщика без значений ключей.
+4. Если проверка не прошла, верните `split-agents-v1` и соответствующий ему образ worker в шаблон, примените overlay и дождитесь rollout. Если неготовый Pod блокирует откат StatefulSet, после возврата шаблона пересоздайте этот Pod. Проверьте агента повторно.
 5. После успешной проверки новой версии отзовите прежний ключ у провайдера и удалите `split-agents-v1` из namespace.
 
 ## Git по SSH

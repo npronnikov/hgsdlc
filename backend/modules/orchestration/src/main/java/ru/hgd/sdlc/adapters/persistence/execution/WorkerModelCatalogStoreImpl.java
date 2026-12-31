@@ -51,6 +51,14 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
     }
 
     @Override
+    public long publishedRevision(String codingAgent) {
+        return jdbc.queryForObject("""
+                SELECT COALESCE(MAX(catalog_revision), 0) FROM agent_model_catalog
+                WHERE profile_key = ? AND snapshot_json IS NOT NULL
+                """, Long.class, WorkerModelCatalogStore.catalogKey(codingAgent));
+    }
+
+    @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Lookup readOrRequest(Selection selection) {
         if (!lockCurrentSettings(selection.settingsRevision())) {

@@ -119,6 +119,7 @@ export function useFirstRunAgent(
   return {
     agent, launchCommand,
     loadingCommand, saving, model, modelReady, models, check, checkOpen, setCheckOpen, formError,
+    checkFailed: readModels && !dirty && !check.busy && Boolean(check.error || (check.status && check.status.state !== 'SUCCEEDED')),
     checked: readModels && !dirty && check.status?.state === 'SUCCEEDED',
     selectAgent, changeCommand, saveAndCheck, setModel, saveModel,
   };

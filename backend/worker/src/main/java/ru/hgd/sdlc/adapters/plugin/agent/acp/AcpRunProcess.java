@@ -30,6 +30,7 @@ public record AcpRunProcess(
     }
 
     public static final class State {
+        final String launchModel;
         final String settingsHash;
         final List<Path> inputs;
         private volatile AcpProcessStatus status;
@@ -44,6 +45,11 @@ public record AcpRunProcess(
         }
 
         State(AcpProcessStatus status, Instant lastSeenAt, String settingsHash, List<Path> inputs) {
+            this(status, lastSeenAt, settingsHash, inputs, null);
+        }
+
+        State(AcpProcessStatus status, Instant lastSeenAt, String settingsHash, List<Path> inputs, String launchModel) {
+            this.launchModel = launchModel;
             this.inputs = List.copyOf(inputs);
             this.settingsHash = settingsHash;
             this.status = status;

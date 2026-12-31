@@ -23,6 +23,11 @@ const server = tls
 server.on('request', async (req, res) => {
   let body = ''
   for await (const chunk of req) body += chunk
+  if (req.url === '/v1/models' && req.headers.authorization === 'Bearer '+key) {
+    const ids = ['claude-test-a','claude-test-b',...Array.from({length:11}, (_,i)=>'test-'+i)]
+    res.writeHead(200, {'content-type':'application/json'}).end(JSON.stringify({data:ids.map(id=>({id}))}))
+    return
+  }
   if (req.url !== '/v1/messages' || req.headers.authorization !== 'Bearer '+key && req.headers['x-api-key'] !== key) {
     res.writeHead(403).end()
     return

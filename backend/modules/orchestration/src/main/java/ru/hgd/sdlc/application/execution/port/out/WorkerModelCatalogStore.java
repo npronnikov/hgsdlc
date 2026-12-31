@@ -18,7 +18,7 @@ public interface WorkerModelCatalogStore {
         }
 
         public String catalogKey() {
-            return "agent:" + codingAgent;
+            return WorkerModelCatalogStore.catalogKey(codingAgent);
         }
     }
 
@@ -37,6 +37,13 @@ public interface WorkerModelCatalogStore {
     record CheckStatus(UUID checkId, CheckState state, String workerId, int modelCount, String errorCode) {}
 
     record Lookup(Optional<CatalogModels> snapshot, Optional<UUID> checkId) {}
+
+    static String catalogKey(String codingAgent) {
+        return "agent:" + codingAgent;
+    }
+
+    /** Latest successful publication, including one made by another worker. Zero when no snapshot exists. */
+    long publishedRevision(String codingAgent);
 
     Lookup readOrRequest(Selection selection);
 

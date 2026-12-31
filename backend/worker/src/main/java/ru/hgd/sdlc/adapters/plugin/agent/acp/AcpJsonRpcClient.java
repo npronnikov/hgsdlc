@@ -65,6 +65,13 @@ public class AcpJsonRpcClient implements AutoCloseable {
             Map<String, NotificationHandler> notificationHandlers,
             boolean diagnostic
     ) {
+        this(process, objectMapper, requestHandlers, notificationHandlers, diagnostic, List.of());
+    }
+
+    AcpJsonRpcClient(Process process, ObjectMapper objectMapper, Map<String, RequestHandler> requestHandlers,
+            Map<String, NotificationHandler> notificationHandlers, boolean diagnostic, List<String> protectedValues) {
+        // Some CLIs print configuration errors immediately after spawn, before initialize.
+        if (!protectedValues.isEmpty()) protectValues(protectedValues);
         this.diagnostic = diagnostic;
         this.process = process;
         this.objectMapper = objectMapper;

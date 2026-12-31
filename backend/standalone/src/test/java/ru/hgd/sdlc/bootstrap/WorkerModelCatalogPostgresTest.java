@@ -54,6 +54,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.support.AcpShellFixture;
+import ru.hgd.sdlc.support.TestModelGateway;
 import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
 import java.io.IOException;
@@ -221,6 +222,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         assertThat(store.finish(claim, Outcome.PUBLISH, models, heartbeat)).isTrue();
         var next = store.readOrRequest(selected).snapshot().orElseThrow();
         assertThat(next.catalogRevision()).isEqualTo(first.catalogRevision() + 1);
+        assertThat(store.publishedRevision(selected.codingAgent())).isEqualTo(next.catalogRevision());
         assertThat(next.models()).containsExactlyElementsOf(models);
         assertThat(selection("default").settingsRevision()).isEqualTo(selected.settingsRevision());
         assertThat(store.readOrRequest(selected).checkId()).isEmpty();
@@ -291,14 +293,26 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                 + "(SELECT worker_id FROM runs WHERE worker_id IS NOT NULL)");
         var credentials = Files.createDirectory(tempDir.resolve("codex-only"));
         Files.writeString(credentials.resolve("key"), UUID.randomUUID().toString());
-        var file = Files.writeString(credentials.resolve("profile.yaml"),
-                "codex: {auth: {type: apiKeyFile, file: key}}");
+        try (var gateway = TestModelGateway.start(credentials, List.of("fixture-model"))) {
+            var file = Files.writeString(credentials.resolve("profile.yaml"), """
+                    codex:
+                      connection:
+                        baseUrl: %s/v1
+                        apiKeyFile: key
+                        defaultModel: fixture-model
+                        caFile: ca.pem
+                    """.formatted(gateway.baseUrl()));
+            verifyCodexOnlyWorker(tempDir, credentials, file);
+        }
+    }
+
+    private void verifyCodexOnlyWorker(Path tempDir, Path credentials, Path file) throws Exception {
         var peer = Files.createDirectory(tempDir.resolve("profile-peer"));
         var cli = Files.writeString(peer.resolve("codex-acp"), """
                 #!/bin/bash
                 [[ "$CODEX_API_KEY" == "$(<%s)" ]] || exit 3
                 %s
-                """.formatted(credentials.resolve("key"), AcpShellFixture.command(peer, "normal")));
+                """.formatted(credentials.resolve("key"), AcpShellFixture.command(peer, "normal", "fixture-model[none]")));
         assertThat(cli.toFile().setExecutable(true)).isTrue();
         jdbcTemplate.update("DELETE FROM system_settings WHERE setting_key = 'runtime.coding_agent'");
         assertThat(settingsService.getRuntimeSettings().codingAgent()).isEqualTo("qwen");
@@ -321,7 +335,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
             var selected = new Selection("codex", "local", selection("default").settingsRevision());
             assertThat(awaitCheck(context, selected, heartbeat)).isEqualTo(CheckState.SUCCEEDED);
             assertThat(store.readOrRequest(selected).snapshot().orElseThrow().models())
-                    .extracting(AcpModelInfo::modelId).containsExactly("fixture-model");
+                    .extracting(AcpModelInfo::modelId).containsExactly("fixture-model[none]");
             assertThat(context.getBean(WorkerRegistrationSession.class).identity()).isEqualTo(identity);
             assertReady(identity);
         }
@@ -362,7 +376,10 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
         String token = loginFresh("admin", "admin");
         String request = objectMapper.writeValueAsString(Map.of("flow_canonical_name", flow.getCanonicalName(),
                 "project_id", project.getId()));
-        try (var node = startDiscoveryWorker(ApplicationRole.WORKER)) {
+        var credentials = Files.createDirectory(tempDir.resolve("catalog-profile"));
+        try (var gateway = TestModelGateway.start(credentials, List.of("fixture-model"));
+                var node = startDiscoveryWorker(ApplicationRole.WORKER,
+                        StandaloneTestEnvironment.workerProfile(credentials, gateway.baseUrl(), "ca.pem"))) {
             var worker = node.context();
             mockMvc.perform(post("/api/runs/model-preflight").header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON).content(request))
@@ -905,7 +922,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     private DiscoveryWorker startDiscoveryWorker(ApplicationRole role, Path profile) throws Exception {
         Path root = Files.createDirectory(tempDir.resolve("discovery-worker")).toRealPath();
         String roleName = role.name().toLowerCase(Locale.ROOT);
-        String workerId = roleName + "-model-catalog-worker" + (profile == null ? "" : "-codex");
+        String workerId = roleName + "-model-catalog-worker-" + UUID.randomUUID();
         UUID volume = UUID.randomUUID();
         Files.writeString(root.resolve(".hgsdlc-volume-id"), volume.toString());
         int port;
