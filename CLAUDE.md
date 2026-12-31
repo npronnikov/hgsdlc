@@ -16,7 +16,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Стек
 
-- **Backend** — Spring Boot 3.3, Java 21, JPA (Hibernate), Liquibase и PostgreSQL. Изолированные E2E используют H2.
+- **Backend** — Spring Boot 3.4, Java 21, JPA (Hibernate), Liquibase и PostgreSQL. Изолированные E2E используют H2.
 - **Frontend** (`frontend/`): React + TypeScript + Vite; доменная архитектура `src/domains/<name>/<feature>/{api,model,ui,hooks}`, `src/shared`, `src/app`; react-i18next RU/EN, Ant Design, ReactFlow
 - **Build**: Gradle (backend), npm (frontend); Java 21, в CI Node 22
 - **Auth**: токен-сессии; `admin / admin` — только development seed профиля `local`, первый администратор production создаётся через bootstrap

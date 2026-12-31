@@ -118,7 +118,6 @@ public class McpSettingsService {
                 .createdAt(now)
                 .updatedBy(actorName(actor))
                 .updatedAt(now)
-                .resourceVersion(0L)
                 .build();
         McpServerSettingEntity saved = repository.save(entity);
         pendingSecrets.forEach(secretRepository::save);

@@ -25,8 +25,8 @@ class TeamControllerTest extends RuntimeIntegrationTestBase {
     @BeforeEach
     void setUp() {
         resetRuntimeData();
-        jdbcTemplate.execute("DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE username NOT IN ('test', 'admin'))");
-        jdbcTemplate.execute("DELETE FROM users WHERE username NOT IN ('test', 'admin')");
+        jdbcTemplate.execute("DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE username NOT IN ('test', 'admin', 'auditor'))");
+        jdbcTemplate.execute("DELETE FROM users WHERE username NOT IN ('test', 'admin', 'auditor')");
         jdbcTemplate.execute("DELETE FROM teams WHERE id <> '00000000-0000-0000-0000-000000000001'");
     }
 

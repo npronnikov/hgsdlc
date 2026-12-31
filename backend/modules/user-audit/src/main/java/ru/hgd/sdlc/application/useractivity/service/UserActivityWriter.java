@@ -962,7 +962,7 @@ public class UserActivityWriter implements SmartLifecycle {
     }
 
     /**
-     * Фаза ниже фаз веб-сервера (в Spring Boot 3.3 его запуск — {@code MAX - 2048}, graceful
+     * Фаза ниже фаз веб-сервера (в Spring Boot 3.4 его запуск — {@code MAX - 2048}, graceful
      * shutdown — {@code MAX - 1024}): писатель останавливается после graceful shutdown — события
      * последних запросов уходят в очередь писателя и дописываются при остановке, а не в нитях
      * запросов. Фаза одна на оба конца, поэтому стартует он раньше приёма запросов.
