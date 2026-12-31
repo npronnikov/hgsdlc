@@ -109,7 +109,24 @@ export interface SettingsFormValues {
   local_git_email: string;
 }
 
+export type ApiKeyType = 'SYSTEM' | 'USER';
+
+export type ApiKeyCreateRequest = {
+  name: string;
+  expires_at: string;
+  allowed_project_ids: string[];
+} & ({ key_type: 'SYSTEM' } | { key_type: 'USER'; actor_user_id: string });
+
+export interface ApiKeyUser {
+  id: string;
+  username: string;
+  enabled: boolean;
+}
+
 export interface ApiKey {
+  key_type: ApiKeyType | null;
+  actor_user_id: string | null;
+  created_by: string;
   id: string;
   name: string;
   key_prefix?: string;

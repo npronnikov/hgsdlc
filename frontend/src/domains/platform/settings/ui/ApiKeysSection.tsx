@@ -5,6 +5,8 @@
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useState } from 'react';
+import { canManageUsers, useAuth } from '@shared/index';
+import type { ApiKeyType } from '../model/types';
 import { EditOutlined } from '@ant-design/icons';
 import { Button, Space, Switch, Table, Tag, Tooltip } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -24,20 +26,20 @@ interface ApiKeysSectionProps {
 export function ApiKeysSection({
   readOnly,
 }: ApiKeysSectionProps): JSX.Element {
-  const modal = usePermissionModal(!readOnly);
+  const { user } = useAuth();
+  const canManage = !readOnly && canManageUsers(user);
+  const modal = usePermissionModal(canManage);
   const { t } = useTranslation();
-  const { keys, keysLoading, projectsById, revoking, load, revoke, updateProjects, loadActiveProjects } = useApiKeys();
+  const { keys, keysLoading, users, createKey, projectsById, revoking, load, revoke, updateProjects, loadActiveProjects } = useApiKeys(canManage);
   const [createOpen, setCreateOpen] = useState(false);
-  const [revealOpen, setRevealOpen] = useState(false);
-  const [newPlaintext, setNewPlaintext] = useState('');
+  const [issued, setIssued] = useState<{ plaintext: string; type: ApiKeyType } | null>(null);
   const [showRevoked, setShowRevoked] = useState(false);
   const [editingKey, setEditingKey] = useState<ApiKey | null>(null);
   const [savingProjects, setSavingProjects] = useState(false);
 
-  const handleCreated = (plaintext: string): void => {
+  const handleCreated = (plaintext: string, type: ApiKeyType): void => {
     setCreateOpen(false);
-    setNewPlaintext(plaintext);
-    setRevealOpen(true);
+    setIssued({ plaintext, type });
     void load();
   };
 
@@ -45,7 +47,8 @@ export function ApiKeysSection({
     void revoke(id);
   };
 
-  const visibleKeys = showRevoked ? keys : keys.filter((k) => !k.revoked_at);
+  const visibleKeys = showRevoked ? keys : keys.filter((k) => k.key_type && !k.revoked_at);
+  const usernames = new Map(users.map(({ id, username }) => [id, username]));
 
   const columns: ColumnsType<ApiKey> = [
     {
@@ -61,6 +64,25 @@ export function ApiKeysSection({
           </span>
         </Space>
       ),
+    },
+    {
+      title: t('settingsPage.keyType'),
+      key: 'key_type',
+      render: (_value: unknown, record: ApiKey) => {
+        if (!record.key_type) return '—';
+        if (record.key_type === 'SYSTEM') return t('settingsPage.systemKey');
+        return (
+          <Space direction="vertical" size={2}>
+            {t('settingsPage.userKey')}
+            {record.actor_user_id && <span>{usernames.get(record.actor_user_id) ?? record.actor_user_id}</span>}
+          </Space>
+        );
+      },
+    },
+    {
+      title: t('settingsPage.issuedBy'),
+      dataIndex: 'created_by',
+      key: 'created_by',
     },
     {
       title: t('settingsPage.allowedProjects'),
@@ -113,12 +135,13 @@ export function ApiKeysSection({
       key: 'actions',
       width: 90,
       render: (_value: unknown, record: ApiKey) =>
-        record.revoked_at ? null : (
+        record.revoked_at || !record.key_type ? null : (
           <Space size={4}>
           <Tooltip title={t('settingsPage.editKeyProjects')}>
             <Button
               size="small"
-              disabled={readOnly}
+              disabled={!canManage}
+              aria-label={t('settingsPage.editKeyProjects')}
               icon={<EditOutlined />}
               onClick={() => setEditingKey(record)}
             />
@@ -127,7 +150,7 @@ export function ApiKeysSection({
             <Button
               size="small"
               danger
-              disabled={readOnly}
+              disabled={!canManage}
               loading={revoking === record.id}
               onClick={() => {
                 modal.confirm({
@@ -150,7 +173,15 @@ export function ApiKeysSection({
       key: 'status',
       width: 100,
       render: (_value: unknown, record: ApiKey) => {
-        if (record.revoked_at) return <Tag color="red">{t('settingsPage.revoked')}</Tag>;
+        if (record.revoked_at || !record.key_type) {
+          return (
+            <Space direction="vertical" size={2}>
+              <Tag color="red">{t('settingsPage.revoked')}</Tag>
+              {record.revoked_at && <span>{new Date(record.revoked_at).toLocaleString()}</span>}
+              {!record.key_type && <span>{t('settingsPage.reissueKey')}</span>}
+            </Space>
+          );
+        }
         if (record.expires_at && new Date(record.expires_at) < new Date()) {
           return <Tag color="orange">{t('settingsPage.expired')}</Tag>;
         }
@@ -159,7 +190,7 @@ export function ApiKeysSection({
     },
   ];
 
-  const revokedCount = keys.filter((k) => k.revoked_at).length;
+  const revokedCount = keys.filter((k) => k.revoked_at || !k.key_type).length;
 
   return (
     <div>
@@ -170,7 +201,7 @@ export function ApiKeysSection({
             icon={<PlusOutlined />}
             aria-label={t('settingsPage.apiKeyCreateAction')}
             onClick={() => setCreateOpen(true)}
-            disabled={readOnly}
+            disabled={!canManage}
           >
             {t('settingsPage.apiKeyCreateAction')}
           </Button>
@@ -182,7 +213,6 @@ export function ApiKeysSection({
             size="small"
             checked={showRevoked}
             onChange={setShowRevoked}
-            disabled={readOnly}
           />
           <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
             {t('settingsPage.showRevoked')}{revokedCount > 0 ? ` (${revokedCount})` : ''}
@@ -202,7 +232,9 @@ export function ApiKeysSection({
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         onCreated={handleCreated}
-        readOnly={readOnly}
+        users={users}
+        createKey={createKey}
+        readOnly={!canManage}
       />
       <EditKeyProjectsModal
         loadProjects={loadActiveProjects}
@@ -221,14 +253,14 @@ export function ApiKeysSection({
           }
         }}
       />
-      <NewKeyRevealModal
-        open={revealOpen}
-        plaintext={newPlaintext}
-        onClose={() => {
-          setRevealOpen(false);
-          setNewPlaintext('');
-        }}
-      />
+      {issued && (
+        <NewKeyRevealModal
+          open
+          type={issued.type}
+          plaintext={issued.plaintext}
+          onClose={() => setIssued(null)}
+        />
+      )}
     </div>
   );
 }

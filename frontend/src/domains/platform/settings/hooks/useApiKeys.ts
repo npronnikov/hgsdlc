@@ -7,7 +7,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 import { createApiKey, listApiKeys, revokeApiKey, updateApiKeyProjects, listActiveProjects } from '../api';
-import type { ApiKey } from '../model';
+import { listApiKeyUsers } from '../api/settingsApi';
+import type { ApiKey, ApiKeyCreateRequest, ApiKeyUser } from '../model/types';
 
 export interface UseApiKeysResult {
   keys: ApiKey[];
@@ -15,18 +16,29 @@ export interface UseApiKeysResult {
   projectsById: Record<string, string>;
   revoking: string | null;
   load: () => Promise<void>;
-  createKey: (payload: {
-    name: string;
-    expires_at: string;
-    allowed_project_ids: string[];
-  }) => Promise<string>;
+  users: ApiKeyUser[];
+  createKey: (payload: ApiKeyCreateRequest) => Promise<string>;
   revoke: (id: string) => Promise<void>;
   updateProjects: (id: string, allowedProjectIds: string[]) => Promise<void>;
   loadActiveProjects: () => Promise<{ id: string; name?: string }[]>;
 }
 
-export function useApiKeys(): UseApiKeysResult {
+export function useApiKeys(canManage: boolean): UseApiKeysResult {
   const { t } = useTranslation();
+  const [users, setUsers] = useState<ApiKeyUser[]>([]);
+  useEffect(() => {
+    if (!canManage) return;
+    let current = true;
+    listApiKeyUsers()
+      .then((accounts) => {
+        if (current) setUsers(accounts.filter((account) => account.enabled));
+      })
+      .catch((err) => {
+        if (current) message.errorFrom(err as Error, t('settingsPage.failedLoadApiKeyUsers'));
+      });
+    return () => { current = false; };
+  }, [canManage, t]);
+
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [keysLoading, setKeysLoading] = useState(true);
   const [projectsById, setProjectsById] = useState<Record<string, string>>({});
@@ -59,11 +71,7 @@ export function useApiKeys(): UseApiKeysResult {
   }, [load]);
 
   const createKey = useCallback(
-    async (payload: {
-      name: string;
-      expires_at: string;
-      allowed_project_ids: string[];
-    }): Promise<string> => {
+    async (payload: ApiKeyCreateRequest): Promise<string> => {
       const result = await createApiKey(payload);
       return result?.api_key || result?.key?.api_key || '';
     },
@@ -98,6 +106,7 @@ export function useApiKeys(): UseApiKeysResult {
   const loadActiveProjects = useCallback(async () => listActiveProjects(), []);
 
   return {
+    users,
     keys,
     keysLoading,
     projectsById,

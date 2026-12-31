@@ -5,6 +5,7 @@
  * Idempotency: createApiKey — через idempotencyHeader() (POST /settings/api-keys).
  */
 
+import type { ApiKeyCreateRequest, ApiKeyUser } from '../model/types';
 import { apiRequest, withIdempotencyKey, fetchProjectsLookup, fetchRuntimeSettingsLookup } from '@shared/index';
 import type {
   RuntimeSettingsData,
@@ -223,6 +224,10 @@ export async function listActiveProjects(): Promise<{ id: string; name?: string;
   return Array.isArray(data) ? data.filter((p) => p.status === 'active') : [];
 }
 
+export function listApiKeyUsers(): Promise<ApiKeyUser[]> {
+  return apiRequest<ApiKeyUser[]>('/admin/users');
+}
+
 /** GET /settings/api-keys. */
 export async function listApiKeys(): Promise<ApiKey[]> {
   const data = await apiRequest<ApiKey[]>('/settings/api-keys');
@@ -230,11 +235,7 @@ export async function listApiKeys(): Promise<ApiKey[]> {
 }
 
 /** POST /settings/api-keys (idempotency). */
-export function createApiKey(payload: {
-  name: string;
-  expires_at: string;
-  allowed_project_ids: string[];
-}): Promise<ApiKeyCreateResponse> {
+export function createApiKey(payload: ApiKeyCreateRequest): Promise<ApiKeyCreateResponse> {
   return apiRequest<ApiKeyCreateResponse>('/settings/api-keys', {
     method: 'POST',
     headers: withIdempotencyKey(),

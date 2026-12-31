@@ -4,16 +4,19 @@
  */
 
 import { useState } from 'react';
-import { Button, Modal, Space } from 'antd';
+import { Button, Modal, Space, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 
+import type { ApiKeyType } from '../model/types';
+
 interface NewKeyRevealModalProps {
+  type: ApiKeyType;
   open: boolean;
   plaintext: string;
   onClose: () => void;
 }
 
-export function NewKeyRevealModal({ open, plaintext, onClose }: NewKeyRevealModalProps): JSX.Element {
+export function NewKeyRevealModal({ open, type, plaintext, onClose }: NewKeyRevealModalProps): JSX.Element {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
 
@@ -67,6 +70,22 @@ export function NewKeyRevealModal({ open, plaintext, onClose }: NewKeyRevealModa
         <Button onClick={handleCopy} style={{ width: '100%' }}>
           {copied ? t('common.copied') : t('settingsPage.copyToClipboard')}
         </Button>
+        {type === 'USER' ? (
+          <>
+            <span>{t('settingsPage.mcpKeyInstructions')}</span>
+            <div>
+              <Typography.Text copyable>HG_BASE_URL</Typography.Text>
+              {' = '}
+              <Typography.Text copyable>{window.location.origin}</Typography.Text>
+            </div>
+            <Typography.Text copyable>HG_API_KEY</Typography.Text>
+          </>
+        ) : (
+          <ol>
+            <li>{t('settingsPage.systemLaunch')}</li>
+            <li>{t('settingsPage.systemStatus')}</li>
+          </ol>
+        )}
       </Space>
     </Modal>
   );

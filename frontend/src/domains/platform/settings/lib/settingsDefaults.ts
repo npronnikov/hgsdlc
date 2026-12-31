@@ -4,6 +4,8 @@
 
 export const DEFAULT_CATALOG_REPO_URL = 'https://gitverse.ru/kakvsbere/hgsdlc-catalog.git';
 
+export const API_KEY_TYPES = ['SYSTEM', 'USER'] as const;
+
 export const BASE_EDITOR_OPTIONS = {
   minimap: { enabled: false },
   scrollBeyondLastLine: false,

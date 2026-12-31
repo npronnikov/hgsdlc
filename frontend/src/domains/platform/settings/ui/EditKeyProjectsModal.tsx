@@ -34,11 +34,11 @@ export function EditKeyProjectsModal({
   const [projects, setProjects] = useState<{ id: string; name?: string }[]>([]);
 
   useEffect(() => {
-    if (open) {
+    if (open && apiKey?.key_type && !apiKey.revoked_at) {
       setSelected(apiKey?.allowed_project_ids ?? []);
       void loadProjects().then(setProjects);
     }
-  }, [open, apiKey]);
+  }, [open, apiKey, loadProjects]);
 
   const options = (() => {
     const known = new Map(projects.map((p) => [p.id, p.name || p.id]));
@@ -53,7 +53,7 @@ export function EditKeyProjectsModal({
   return (
     <Modal
       title={t('settingsPage.editKeyProjectsTitle', { name: apiKey?.name ?? '' })}
-      open={open}
+      open={open && Boolean(apiKey?.key_type && !apiKey.revoked_at)}
       onCancel={onClose}
       onOk={() => void onSave(selected)}
       okText={t('common.save')}
