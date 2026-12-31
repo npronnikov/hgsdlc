@@ -60,7 +60,11 @@ class LinuxCgroupProcessGroupsTest {
             var ticket = new LaunchTicket(instanceId, workerId, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                     volume, volume.resolve("stdout"), volume.resolve("stderr"));
             var request = new ProcessExecutionRequest(ticket.runId(),
-                    List.of("/bin/sh", "-c", "(/bin/sleep 120) & echo $! > child.pid"),
+                    List.of("/bin/sh", "-c", """
+                            test -z "${HGSDLC_ENV_CANARY+x}${HGSDLC_SUPERVISOR_NONCE+x}" || exit 41
+                            test "$HGSDLC_PROCESS_LAUNCH_ID" = "$1" || exit 42
+                            (/bin/sleep 120) & echo $! > child.pid
+                            """, "check", ticket.launchId().toString()),
                     volume, 10, ticket.stdoutPath(), ticket.stderrPath(), true);
             var process = controller.spawn(ticket, request).process();
             ProcessHandle child = null;

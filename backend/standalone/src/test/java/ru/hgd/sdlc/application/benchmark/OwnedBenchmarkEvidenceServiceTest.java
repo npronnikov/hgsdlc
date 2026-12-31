@@ -421,6 +421,37 @@ public class OwnedBenchmarkEvidenceServiceTest {
     }
 
     @Test
+    void reviewLogsDuringJudgingAndRetryDoNotInvalidateEitherRun() throws Exception {
+        evidence.collectPending();
+        var reference = Files.createDirectories(sourceRoot.resolve(".hgsdlc/.runtime/gate-review"));
+        Files.writeString(reference.resolve("git-1.stdout.log"), "review before Judge");
+        when(acp.executeNodeTurn(any())).thenAnswer(call -> {
+            var candidate = Files.createDirectories(candidateRoot.resolve(".hgsdlc/.runtime/gate-review"));
+            Files.writeString(candidate.resolve("git-2.stderr.log"), "review during Judge");
+            Files.writeString(reference.resolve("git-1.stdout.log"), "updated review");
+            return validResult();
+        });
+        judgeService().tick();
+        assertEquals("EVALUATED", status());
+        Files.delete(reference.resolve("git-1.stdout.log"));
+        retry();
+        judgeService().tick();
+        assertEquals(List.of("VALID", "VALID"), evaluationStatuses());
+    }
+
+    @Test
+    void changedNodeArtifactStillInvalidatesTheJudgeResult() throws Exception {
+        evidence.collectPending();
+        when(acp.executeNodeTurn(any())).thenAnswer(call -> {
+            Files.writeString(candidateRoot.resolve(".hgsdlc/candidate.txt"), "changed after freeze");
+            return validResult();
+        });
+        judgeService().tick();
+        assertEquals("EVIDENCE_FAILED", status());
+        assertTrue(errorMessage().contains("runtime differs for candidate"));
+    }
+
+    @Test
     void collectsWithoutCopiesAndJudgeCanEvaluateAndRetryUsingOriginalWorkspaces() throws Exception {
         evidence.collectPending();
         assertEquals("JUDGING", status());

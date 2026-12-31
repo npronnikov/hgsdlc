@@ -66,7 +66,6 @@ public class AdminPageContextResolver implements PageContextResolver {
         root.put("assistantStalenessMarginTokens", s.assistantStalenessMarginTokens());
         root.put("allowParallelRuns", s.allowParallelRuns());
         root.put("agentLoginShellEnabled", s.agentLoginShellEnabled());
-        root.put("agentSettingsJsonEnabled", s.agentSettingsJsonEnabled());
         if (authorizationService.isPlatformOperator(user)) {
             try {
                 AcpRuntimeStatusSnapshot snap = processStatus.snapshot();

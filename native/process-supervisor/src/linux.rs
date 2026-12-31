@@ -164,6 +164,7 @@ impl Payload {
     channel: RawFd,
     signals: &Signals,
     start_deadline: Instant,
+    rules: Option<OwnedFd>,
   ) -> io::Result<Root> {
     let mut argv: Vec<_> = self.argv.iter().map(|arg| arg.as_ptr()).collect();
     argv.push(ptr::null());
@@ -193,6 +194,11 @@ impl Payload {
         libc::close(reader.as_raw_fd());
         libc::close(channel);
         libc::close(signals.raw_fd());
+        if let Some(set) = &rules {
+          if let Err(record) = crate::landlock::restrict_child(set.as_raw_fd()) {
+            fail_child(writer.as_raw_fd(), record);
+          }
+        }
         exec_payload(&self.paths, &argv, &signals.child_mask, writer.as_raw_fd());
       }
     }
@@ -230,7 +236,11 @@ unsafe fn exec_payload(
   } else {
     error = *libc::__errno_location();
   }
-  let bytes = error.to_ne_bytes();
+  fail_child(error_fd, [0, error]);
+}
+
+unsafe fn fail_child(error_fd: RawFd, record: [i32; 2]) -> ! {
+  let bytes = std::mem::transmute::<[i32; 2], [u8; 8]>(record);
   while libc::write(error_fd, bytes.as_ptr().cast(), bytes.len()) == -1
     && *libc::__errno_location() == libc::EINTR
   {}
@@ -243,12 +253,27 @@ pub struct Root {
   status: Option<libc::c_int>,
 }
 
-#[derive(Clone, Copy, Serialize)]
-#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+#[derive(Clone, Copy)]
 pub enum RootExit {
   ExitCode(i32),
   Signal(i32),
   ExecError(i32),
+  SandboxError { stage: &'static str, value: i32 },
+}
+
+impl Serialize for RootExit {
+  fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    use serde_json::json;
+    match self {
+      Self::ExitCode(code) => json!({"kind":"exitCode","value":code}),
+      Self::Signal(signal) => json!({"kind":"signal","value":signal}),
+      Self::ExecError(errno) => json!({"kind":"execError","value":errno}),
+      Self::SandboxError { stage, value } => {
+        json!({"kind":"sandboxError","stage":stage,"value":value})
+      }
+    }
+    .serialize(serializer)
+  }
 }
 
 impl Root {
@@ -270,14 +295,28 @@ impl Root {
     let status = self
       .status
       .ok_or_else(|| io::Error::other("root status was not reaped"))?;
-    let mut errno = [0; 4];
+    let mut errno = [0; 8];
     loop {
       match self.exec_error.read(&mut errno) {
         Ok(0) if libc::WIFEXITED(status) => {
           return Ok(RootExit::ExitCode(libc::WEXITSTATUS(status)))
         }
         Ok(0) => return Ok(RootExit::Signal(libc::WTERMSIG(status))),
-        Ok(4) => return Ok(RootExit::ExecError(i32::from_ne_bytes(errno))),
+        Ok(8) => {
+          let code = i32::from_ne_bytes(errno[4..].try_into().unwrap());
+          return Ok(match i32::from_ne_bytes(errno[..4].try_into().unwrap()) {
+            0 => RootExit::ExecError(code),
+            1 => RootExit::SandboxError {
+              stage: "noNewPrivs",
+              value: code,
+            },
+            2 => RootExit::SandboxError {
+              stage: "restrict",
+              value: code,
+            },
+            _ => return Err(io::Error::other("invalid exec stage")),
+          });
+        }
         Ok(_) => return Err(io::Error::other("truncated exec error record")),
         Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
         Err(error) => return Err(error),

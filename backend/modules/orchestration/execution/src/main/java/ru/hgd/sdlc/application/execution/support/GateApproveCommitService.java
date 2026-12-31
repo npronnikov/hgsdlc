@@ -116,7 +116,7 @@ public class GateApproveCommitService {
         String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername,
                 operationMarker, approvalIdentity.mode());
         CommandResult commitResult = reviewTrees.runGitWithEnvironment(
-                run.getId(),
+                run,
                 List.of("git", "commit", "--allow-empty", "-m", message),
                 workingDirectory,
                 operationRoot,
@@ -330,7 +330,7 @@ public class GateApproveCommitService {
             }
         }
         ensureSuccess("git commit", reviewTrees.runGitWithEnvironment(
-                run.getId(),
+                run,
                 List.of("git", "commit", "--allow-empty", "-m", message),
                 workingDirectory,
                 repositoryOperationRoot,

@@ -9,12 +9,92 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
+import java.util.UUID;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.Sandbox;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class BenchmarkJudgeWorkspaceTest {
     @TempDir Path root;
     private final ObjectMapper json = new ObjectMapper();
+
+    @org.junit.jupiter.api.BeforeEach
+    void canonicalWorkspace() throws IOException {
+        root = root.toRealPath();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void judgeProbeReceivesBothInputsAsDistinctArguments(boolean links) throws Exception {
+        prepareProbe(links);
+    }
+
+    private BenchmarkJudgeWorkspace.Inputs prepareProbe(boolean links) throws Exception {
+        var reference = Files.createDirectory(root.resolve("source run"));
+        var candidate = Files.createDirectory(root.resolve("candidate run"));
+        var stage = evidence("stage", reference, candidate);
+        var inputs = links ? BenchmarkJudgeWorkspace.prepare(stage, json)
+                : BenchmarkJudgeWorkspace.prepare(stage, json, (link, target) -> { throw new IOException("denied"); });
+        assertEquals(!links, Path.of(inputs.reference()).isAbsolute());
+        assertEquals(!links, Path.of(inputs.candidate()).isAbsolute());
+        assertEquals(java.util.List.of(reference, candidate), inputs.readOnlyRoots());
+        var judge = stage.resolve("judge");
+        for (var input : inputs.readOnlyRoots()) Files.writeString(input.resolve("probe"), "original");
+        assertEquals(reference, judge.resolve(inputs.reference()).toRealPath());
+        assertEquals(candidate, judge.resolve(inputs.candidate()).toRealPath());
+        return inputs;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "HGSDLC_TEST_SUPERVISOR_BINARY", matches = ".+")
+    void nativeJudgeReadsBothRootsAndWritesOnlyItsOwnTree(boolean links) throws Exception {
+        var inputs = prepareProbe(links);
+        var judge = root.resolve("stage/judge");
+        var state = Files.createDirectory(root.resolve("state"));
+        var ticket = new LaunchTicket(UUID.randomUUID(), "test-worker", UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), judge, null, root.resolve("stderr.txt"));
+        var tickets = new LaunchTicketStore(root.resolve("tickets"), ticket.instanceId(), ticket.workerId(), json);
+        tickets.persist(ticket);
+        var control = Files.createTempDirectory(Path.of("/tmp"), "hg-test-",
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        try {
+            var launcher = LinuxSubreaperProcessLauncher.open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")),
+                    control, tickets, json, ignored -> {}, true);
+            var command = List.of("/bin/sh", "-c", """
+                    set -eu
+                    test "$#" -eq 2 || exit 50
+                    for input in "$@"; do
+                      test -r "$input/probe" || exit 51
+                      if (printf changed > "$input/probe") 2>/dev/null; then exit 52; fi
+                    done
+                    printf '{}\\n' > sandbox-probe.json
+                    """, "judge", inputs.reference(), inputs.candidate());
+            var request = new ProcessExecutionRequest(ticket.runId(), command, judge, Map.of(),
+                    0, null, ticket.stderrPath(), false).withSandbox(
+                    Sandbox.agent(judge, state, inputs.readOnlyRoots(), false));
+            var process = launcher.spawn(ticket, request);
+            try {
+                assertTrue(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals(0, process.exitValue());
+                assertEquals("{}\n", Files.readString(judge.resolve("sandbox-probe.json")));
+                for (var input : inputs.readOnlyRoots()) {
+                    assertEquals("original", Files.readString(input.resolve("probe")));
+                }
+            } finally {
+                assertTrue(launcher.stopAndConfirm(ticket, java.time.Duration.ofSeconds(5)).groupExited());
+            }
+        } finally {
+            Files.delete(control);
+        }
+    }
 
     @Test
     void linksPointToOriginalWorkspacesAndSurvivePublicationAndRetry() throws Exception {
@@ -81,6 +161,17 @@ class BenchmarkJudgeWorkspaceTest {
         assertEquals(candidate.toRealPath(), inputs.candidateRoot());
         Files.delete(candidate);
         assertThrows(IOException.class, () -> BenchmarkJudgeWorkspace.prepare(evidence, json));
+    }
+
+    @Test
+    void rejectsOverlappingOrRedirectedInputs() throws Exception {
+        Path reference = Files.createDirectory(root.resolve("source"));
+        Path nested = Files.createDirectory(reference.resolve("nested"));
+        Path staging = evidence("stage", reference, nested);
+        assertThrows(IOException.class, () -> BenchmarkJudgeWorkspace.prepare(staging, json));
+        Files.delete(nested);
+        Files.createSymbolicLink(nested, Files.createDirectory(root.resolve("other")));
+        assertThrows(IOException.class, () -> BenchmarkJudgeWorkspace.prepare(staging, json));
     }
 
     private Path evidence(String name, Path reference, Path candidate) throws Exception {

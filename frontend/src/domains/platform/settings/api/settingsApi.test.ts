@@ -12,9 +12,26 @@ vi.mock('@shared/index', () => ({
 }));
 
 import { apiRequest } from '@shared/index';
-import { getServerStateMetrics, updateCatalogSettings, updateRuntimeSettings } from './settingsApi';
+import {
+  getServerStateMetrics, saveFirstRunModel, updateAgentRuntimeSettings, updateCatalogSettings, updateRuntimeSettings,
+} from './settingsApi';
 
 const requestMock = vi.mocked(apiRequest);
+
+it('sends only the selected agent configuration and checked model during first run', async () => {
+  requestMock.mockReset();
+  const command = { coding_agent: 'qwen', agent_launch_command: 'qwen --acp', default_coding_model: '' };
+  await updateAgentRuntimeSettings(command);
+  await saveFirstRunModel('check-1', 'test-model');
+
+  expect(requestMock).toHaveBeenCalledTimes(2);
+  const [agentPath, agentOptions] = requestMock.mock.calls[0]!;
+  const [modelPath, modelOptions] = requestMock.mock.calls[1]!;
+  expect(agentPath).toBe('/settings/runtime');
+  expect(JSON.parse(String(agentOptions?.body))).toEqual(command);
+  expect(modelPath).toBe('/settings/first-run/model');
+  expect(JSON.parse(String(modelOptions?.body))).toEqual({ check_id: 'check-1', model_id: 'test-model' });
+});
 
 describe('getServerStateMetrics', () => {
   beforeEach(() => {

@@ -457,7 +457,7 @@ public class RunGitReviewCore {
                             stdoutPath,
                             stderrPath,
                             true
-                    )
+                    ).withSandbox(ProcessExecutionPort.Sandbox.project(runWorkspacePaths.resolveRunWorkspaceRoot(run)))
             );
             return new CommandResult(result.exitCode(), result.stdout(), result.stderr(), result.stdoutPath(), result.stderrPath());
         } catch (IOException ex) {

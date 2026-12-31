@@ -4,6 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.Yaml;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
+import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
+import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
+import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -20,7 +24,7 @@ import java.util.regex.Pattern;
  * {@code kind:} discriminator (the FlowYamlParser only accepts {@code type:}),
  * every copied proposal produces a flow the platform cannot save. Extracts the
  * first {@code assistant-proposal} example, parses its {@code payload.yaml} as
- * YAML and pins the node discriminator contract. No Spring context.
+ * a flow and pins the node discriminator contract. No Spring context.
  */
 class ProposalExampleGuardTest {
 
@@ -39,6 +43,12 @@ class ProposalExampleGuardTest {
         Map<String, Object> payload = (Map<String, Object>) block.get("payload");
         Assertions.assertNotNull(payload.get("yaml"), "payload.yaml must be present");
         String yamlText = payload.get("yaml").toString();
+
+        var parser = new FlowYamlParser(new JsonSchemaValidator(new ObjectMapper()));
+        var flow = parser.parse(yamlText);
+        var validator = new FlowValidator(CatalogTextLength.CODE_POINTS);
+        Assertions.assertEquals(List.of(), validator.validate(flow));
+        Assertions.assertEquals(List.of(), validator.validateForPublish(flow));
 
         List<Map<String, Object>> nodes = yamlNodes(yamlText);
         Assertions.assertFalse(nodes.isEmpty(), "payload.yaml must contain nodes");

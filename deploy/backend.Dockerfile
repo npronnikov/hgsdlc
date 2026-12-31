@@ -131,6 +131,7 @@ LABEL org.opencontainers.image.revision="${HGSDLC_BUILD_COMMIT}"
 LABEL org.hgsdlc.auth-initialization="explicit-v1"
 LABEL org.hgsdlc.ai-clarification="v1"
 
+ENV HGSDLC_IMAGE_RUNTIME=true
 ENV HOME=/home/app
 ENV SPRING_PROFILES_ACTIVE=prod
 
@@ -154,7 +155,7 @@ FROM maven:3.9.11-eclipse-temurin-21-noble AS maven-toolchain
 FROM eclipse-temurin:21-jdk-noble AS worker-tools
 
 ARG HGSDLC_BUILD_COMMIT
-ARG QWEN_CLI_VERSION=0.20.1
+ARG QWEN_CLI_VERSION=0.33.1
 ARG NODE_VERSION
 LABEL org.opencontainers.image.revision="${HGSDLC_BUILD_COMMIT}"
 LABEL org.hgsdlc.auth-initialization="explicit-v1"
@@ -169,7 +170,7 @@ COPY --from=gradle-toolchain /opt/gradle /opt/gradle
 COPY --from=maven-toolchain /usr/share/maven /usr/share/maven
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl bash git tini unzip xz-utils \
+    && apt-get install -y --no-install-recommends ca-certificates curl bash git openssh-client tini unzip xz-utils \
     && arch="$(dpkg --print-architecture)" \
     && case "${arch}" in \
         amd64) node_arch='x64' ;; \
@@ -193,6 +194,7 @@ COPY --from=process-supervisor-builder --chown=0:0 --chmod=0555 \
 COPY --from=process-supervisor-builder --chown=0:0 \
     /out/licenses/ /usr/local/share/licenses/hgsdlc-process-supervisor/
 
+ENV HGSDLC_IMAGE_RUNTIME=true
 ENV HOME=/home/app
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport"
 USER app

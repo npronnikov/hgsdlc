@@ -18,8 +18,6 @@ public interface SkillMaterializerPort {
      */
     void materializeAdminSkillsInto(Path skillsDir);
 
-    void materializeRunSkills(Path skillsDir);
-
     Optional<String> globalGuidance();
 
     /** Screen-hint stems, log-gated stems dropped unless {@code includeAdminOnly}. */

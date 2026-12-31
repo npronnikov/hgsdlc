@@ -107,7 +107,7 @@ public class WorkerBenchmarkJudgeOperations implements BenchmarkJudgeOperations 
             requireCurrent.run();
             Path runtime = (role.equals("source") ? sourceRoot : candidateRoot).resolve(".hgsdlc");
             BenchmarkJudgeWorkspace.requireDirectory(runtime);
-            if (!BenchmarkEvidenceFiles.hashTree(runtime, true).equals(manifest.path(role + "_runtime_sha256").asText())) {
+            if (!BenchmarkEvidenceFiles.runtimeHash(runtime).equals(manifest.path(role + "_runtime_sha256").asText())) {
                 throw new IOException("Frozen Judge evidence runtime differs for " + role);
             }
         }

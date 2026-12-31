@@ -220,7 +220,7 @@ class SettingsControllerTest {
         try {
             settingsService.updateRuntimeSettings(new ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand(
                     null, null, null, null, null, assistant, benchmark,
-                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test"));
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test"));
             return true;
         } catch (ru.hgd.sdlc.domain.shared.ValidationException | org.springframework.dao.DataAccessException expected) {
             return false;

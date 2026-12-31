@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,6 +18,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.useractivity.model.UserActivitySettingsChangedEvent;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
 import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository.UserActivityEventFilter;
@@ -36,6 +38,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
@@ -50,6 +54,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class AssistantStreamJournalIntegrationTest {
+
+    @SpyBean
+    private AcpProcessSettings agentSettings;
 
     private static final long AWAIT_TIMEOUT_SECONDS = 6;
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
@@ -69,6 +76,8 @@ class AssistantStreamJournalIntegrationTest {
 
     @BeforeEach
     void resetJournal() {
+        // Ошибка запуска должна воспроизводиться и на машине с установленным агентом.
+        doReturn("exit 1").when(agentSettings).getRuntimeAgentLaunchCommand(anyString());
         jdbcTemplate.update("DELETE FROM audit.user_activity_events");
         jdbcTemplate.update("DELETE FROM system_settings WHERE setting_key LIKE 'audit.user_activity.%'");
         eventPublisher.publishEvent(new UserActivitySettingsChangedEvent());
@@ -96,7 +105,6 @@ class AssistantStreamJournalIntegrationTest {
         String token = login("admin", "admin");
         String conversationId = createConversation(token);
 
-        // в тестовом профиле агент не запускается: ход заканчивается ошибкой агента внутри потока
         JsonNode error = stream(token, conversationId, "{\"message\":\"hello\"}");
 
         assertThat(error.path("type").asText()).isEqualTo("error");
@@ -198,8 +206,7 @@ class AssistantStreamJournalIntegrationTest {
         JsonNode terminal = stream(token, conversation.toString(), "{\"message\":\"same question\"}", key);
         assertThat(terminal.path("type").asText()).isNotEqualTo("error");
 
-        // ход под другим ключом выполняется (в тестовом профиле агент не запускается — ход заканчивается
-        // ошибкой агента): три обращения — три строки, неудачна только выполненная
+        // Три обращения — три строки, ошибкой запуска заканчивается только ход под новым ключом.
         mockMvc.perform(chat(token, conversation.toString(), UUID.randomUUID().toString(), "{\"message\":\"hello\"}"))
                 .andReturn();
         awaitRequestEvent();

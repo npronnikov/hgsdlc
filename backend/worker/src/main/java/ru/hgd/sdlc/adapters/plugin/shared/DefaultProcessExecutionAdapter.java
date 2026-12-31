@@ -47,6 +47,13 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
 
     @Override
     public ProcessExecutionResult execute(ProcessExecutionRequest request) throws IOException {
+        if (workerProcesses != null && workerProcesses.landlock() && request.runId() == null
+                && request.sandbox().purpose() != Purpose.SERVICE) {
+            // Repository preparation can precede Run admission. Give it a managed launch of its own.
+            request = new ProcessExecutionRequest(java.util.UUID.randomUUID(), request.command(),
+                    request.workingDirectory(), request.environment(), request.timeoutSeconds(), request.stdoutPath(),
+                    request.stderrPath(), false, request.stdoutReadLimitBytes(), request.sandbox());
+        }
         boolean managed = workerProcesses != null && request.runId() != null;
         try (var writer = managed ? workerProcesses.activities().enterWriter(request.runId()) : null) {
             return executeAdmitted(request, managed);
@@ -63,7 +70,9 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
             createParentDirectory(request.stderrPath());
             preparedCommand = materializeWindowsBashScriptIfNeeded(request.command());
             ProcessBuilder builder = new ProcessBuilder(preparedCommand.command());
-            builder.environment().putAll(request.environment());
+            var environment = ChildProcessEnvironment.base();
+            environment.putAll(request.environment());
+            ChildProcessEnvironment.install(builder, environment);
             ProcessShells.configureBashEnvironment(builder);
             if (request.workingDirectory() != null) {
                 builder.directory(request.workingDirectory().toFile());
@@ -73,7 +82,7 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
                     ? workerProcesses.spawn(new ProcessExecutionRequest(request.runId(), builder.command(),
                             request.workingDirectory(), builder.environment(), request.timeoutSeconds(),
                             request.stdoutPath(), request.stderrPath(), request.cancelOnRunCancellation(),
-                            request.stdoutReadLimitBytes()))
+                            request.stdoutReadLimitBytes(), request.sandbox()))
                     : builder.redirectOutput(request.stdoutPath().toFile())
                             .redirectError(request.stderrPath().toFile()).start();
             try (ProcessCleanup cleanup = managed ? () -> confirmGroupExit(process) : () -> {}) {

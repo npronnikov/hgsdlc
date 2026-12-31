@@ -145,8 +145,9 @@ class GateApproveCommitServiceTest {
                 new CommandResult(0, "", "", "", ""),
                 new CommandResult(0, "abc123\n", "", "", "")
         );
-        Mockito.when(gitCommandRunner.runGitCommand(Mockito.eq(runId), Mockito.anyList(),
-                Mockito.eq(Path.of("/workspace/project")), Mockito.anyMap(), Mockito.anyInt(),
+        Mockito.when(gitCommandRunner.runWorkspaceGitCommand(Mockito.eq(runId), Mockito.anyList(),
+                Mockito.eq(Path.of("/workspace/project")), Mockito.eq(Path.of("/workspace/project")),
+                Mockito.anyMap(), Mockito.anyInt(),
                 Mockito.any(Path.class), Mockito.any(Path.class)))
                 .thenReturn(new CommandResult(0, "", "", "", ""));
 
@@ -164,8 +165,9 @@ class GateApproveCommitServiceTest {
         service.commitApprove(run, gate, "Looks good", "legacy-user");
 
         ArgumentCaptor<List<String>> commandCaptor = ArgumentCaptor.forClass(List.class);
-        Mockito.verify(gitCommandRunner).runGitCommand(Mockito.eq(runId), commandCaptor.capture(),
-                Mockito.eq(Path.of("/workspace/project")), Mockito.anyMap(), Mockito.anyInt(),
+        Mockito.verify(gitCommandRunner).runWorkspaceGitCommand(Mockito.eq(runId), commandCaptor.capture(),
+                Mockito.eq(Path.of("/workspace/project")), Mockito.eq(Path.of("/workspace/project")),
+                Mockito.anyMap(), Mockito.anyInt(),
                 Mockito.any(Path.class), Mockito.any(Path.class));
         String commitMessage = commandCaptor.getAllValues().stream()
                 .filter(command -> command.contains("commit"))
@@ -254,8 +256,8 @@ class GateApproveCommitServiceTest {
             }
             return new CommandResult(0, "", "", "", "");
         });
-        Mockito.when(gitCommandRunner.runGitCommand(Mockito.eq(runId), Mockito.anyList(),
-                Mockito.any(Path.class), Mockito.anyMap(), Mockito.anyInt(),
+        Mockito.when(gitCommandRunner.runWorkspaceGitCommand(Mockito.eq(runId), Mockito.anyList(),
+                Mockito.any(Path.class), Mockito.eq(Path.of("/workspace/run")), Mockito.anyMap(), Mockito.anyInt(),
                 Mockito.any(Path.class), Mockito.any(Path.class)))
                 .thenReturn(new CommandResult(0, "", "", "", ""));
 
@@ -352,8 +354,8 @@ class GateApproveCommitServiceTest {
             }
             return new CommandResult(0, "", "", "", "");
         });
-        Mockito.when(gitCommandRunner.runGitCommand(Mockito.eq(runId), Mockito.anyList(),
-                Mockito.any(Path.class), Mockito.anyMap(), Mockito.anyInt(),
+        Mockito.when(gitCommandRunner.runWorkspaceGitCommand(Mockito.eq(runId), Mockito.anyList(),
+                Mockito.any(Path.class), Mockito.eq(Path.of("/workspace/run")), Mockito.anyMap(), Mockito.anyInt(),
                 Mockito.any(Path.class), Mockito.any(Path.class)))
                 .thenReturn(new CommandResult(0, "", "", "", ""));
 
@@ -378,8 +380,9 @@ class GateApproveCommitServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals("frontend-sha", results.get(1).commitSha());
 
         ArgumentCaptor<List<String>> commandCaptor = ArgumentCaptor.forClass(List.class);
-        Mockito.verify(gitCommandRunner, Mockito.times(2)).runGitCommand(Mockito.eq(runId),
-                commandCaptor.capture(), Mockito.any(Path.class), Mockito.anyMap(), Mockito.anyInt(),
+        Mockito.verify(gitCommandRunner, Mockito.times(2)).runWorkspaceGitCommand(Mockito.eq(runId),
+                commandCaptor.capture(), Mockito.any(Path.class), Mockito.eq(Path.of("/workspace/run")),
+                Mockito.anyMap(), Mockito.anyInt(),
                 Mockito.any(Path.class), Mockito.any(Path.class));
         org.junit.jupiter.api.Assertions.assertEquals(
                 2,

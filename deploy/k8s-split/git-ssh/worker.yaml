@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hgsdlc-worker
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: git-ssh
+          image: worker-image
+          imagePullPolicy: Never
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              install -m 0400 /source/id_ed25519 /keys/id_ed25519
+              install -m 0400 /source/known_hosts /keys/known_hosts
+          volumeMounts:
+            - name: git-ssh-source
+              mountPath: /source
+              readOnly: true
+            - name: git-ssh
+              mountPath: /keys
+      containers:
+        - name: worker
+          env:
+            - name: HGSDLC_WORKER_GIT_SSH_DIR
+              value: 'SSH_MOUNT_PATH'
+          volumeMounts:
+            - name: git-ssh
+              mountPath: 'SSH_MOUNT_PATH'
+              readOnly: true
+      volumes:
+        - name: git-ssh-source
+          secret:
+            secretName: hgsdlc-worker-git-ssh
+            defaultMode: 0440
+            items:
+              - key: id_ed25519
+                path: id_ed25519
+              - key: known_hosts
+                path: known_hosts
+        - name: git-ssh
+          emptyDir:
+            medium: Memory

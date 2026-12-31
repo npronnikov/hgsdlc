@@ -474,6 +474,23 @@ function reparseNode(result: { reparsed: Record<string, unknown> }, id: string):
 }
 
 describe('buildFlowYamlFromGraph — roundtrip без потерь', () => {
+  it.each(['mcp_refs', 'skill_refs', 'subagent_refs'])('omits cleared %s list items when saving from the graph', field => {
+    const result = roundtrip(`nodes:
+  - id: ai
+    type: ai
+    ${field}:
+      -
+      - ""
+      - github
+`);
+    expect(reparseNode(result, 'ai')[field]).toEqual(['github']);
+  });
+
+  it.each(['mcp_refs', 'skill_refs', 'subagent_refs'])('preserves scalar %s for server validation', field => {
+    const result = roundtrip(`nodes:\n  - { id: ai, type: ai, ${field}: github }\n`);
+    expect(reparseNode(result, 'ai')[field]).toBe('github');
+  });
+
   it.each([
     ['{ enabled: false }', { enabled: false }],
     ['{ enabled: true }', { enabled: true }],

@@ -52,6 +52,26 @@ public class BenchmarkSourceWorkspace {
         }
     }
 
+    // A Git child can execute repository filters. Export only the frozen commit and its
+    // ancestors through stdout, so no child ever needs access to both Run directories.
+    void exportBase(UUID runId, Path repo, String base, Path bundle) throws IOException {
+        var command = List.of("sh", "-ec", """
+                printf '# v3 git bundle\\n@object-format=%s\\n%s refs/heads/base\\n\\n' "$1" "$2"
+                printf '%s\\n' "$2" | git -c protocol.allow=never pack-objects --revs --stdout
+                """, "export-base", base.length() == 40 ? "sha1" : "sha256", base);
+        Path stderr = Files.createTempFile("hgsdlc-benchmark-export-", ".stderr");
+        try {
+            var result = processes.execute(new ProcessExecutionRequest(runId, command, repo,
+                    Map.of("GIT_NO_LAZY_FETCH", "1", "GIT_NO_REPLACE_OBJECTS", "1"),
+                    120, bundle, stderr, false, 1).withSandbox(ProcessExecutionPort.Sandbox.project(repo)));
+            if (result.exitCode() != 0) {
+                throw new IOException("Cannot export benchmark base for " + repo.getFileName());
+            }
+        } finally {
+            Files.deleteIfExists(stderr);
+        }
+    }
+
     String git(UUID sourceRunId, Path repo, String... arguments) throws IOException {
         return git(sourceRunId, repo, 30, false, arguments);
     }
@@ -66,7 +86,8 @@ public class BenchmarkSourceWorkspace {
         try {
             var result = processes.execute(new ProcessExecutionRequest(runId, command, repo,
                     Map.of("GIT_OPTIONAL_LOCKS", "0", "GIT_NO_LAZY_FETCH", "1", "GIT_NO_REPLACE_OBJECTS", "1"),
-                    timeout, stdout, stderr, cancelOnRunCancellation, 64 * 1024));
+                    timeout, stdout, stderr, cancelOnRunCancellation, 64 * 1024)
+                    .withSandbox(ProcessExecutionPort.Sandbox.project(repo)));
             if (result.exitCode() != 0) {
                 throw new IOException("Local Git validation failed: " + result.stderr().strip());
             }

@@ -3,7 +3,7 @@ kind: Kustomization
 resources:
   - ../workloads
 patches:
-  - path: api-test-schema.yaml
+  - path: control-plane-test-schema.yaml
   - target:
       kind: StatefulSet
       name: hgsdlc-worker

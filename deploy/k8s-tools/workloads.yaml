@@ -37,7 +37,7 @@ spec:
                   name: acceptance-tools
                   key: mcp-token
             - name: HGSDLC_BASE_URL
-              value: http://backend:8080
+              value: http://control-plane:8080
             - name: HGSDLC_TOKEN
               valueFrom:
                 secretKeyRef:

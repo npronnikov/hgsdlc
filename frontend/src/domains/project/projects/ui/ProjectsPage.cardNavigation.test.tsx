@@ -32,9 +32,9 @@ function renderProjects(permissions: Record<string, boolean>, project = PROJECT)
   currentUser = { permissions };
   vi.mocked(useProjects).mockReturnValue({
     projects: [project], teams: [], scmProviders: [], loading: false, submitting: false,
-    isModalOpen: false, editingProject: null, statusFilter: project.status === 'archived' ? 'inactive' : 'active', canAssignTeam: false, canCreate: false,
+    isModalOpen: false, editingProject: null, filters: { search: '', teamId: null, status: project.status === 'archived' ? 'inactive' : 'active' }, teamsLoaded: true, canAssignTeam: false, canCreate: false,
     load: vi.fn().mockResolvedValue(undefined),
-    setStatusFilter: vi.fn(), openCreate: vi.fn(), openEdit: vi.fn(), closeModal: vi.fn(),
+    setFilters: vi.fn(), openCreate: vi.fn(), openEdit: vi.fn(), closeModal: vi.fn(),
     submit: vi.fn(), archive: vi.fn(), restore: vi.fn(),
   });
   return render(

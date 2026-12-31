@@ -1,26 +1,32 @@
 package ru.hgd.sdlc.adapters.externalgate;
 
 import jakarta.annotation.PreDestroy;
-import ru.hgd.sdlc.application.externalgate.service.ExternalGateRedactor;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
+import ru.hgd.sdlc.application.externalgate.model.RequestParameter;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpRequest;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpResponse;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateRedactor;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.UnknownHostException;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
+import java.util.StringJoiner;
 import java.util.TreeMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -79,14 +85,28 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
             if (request.headers() != null) {
                 request.headers().forEach(builder::header);
             }
-            String method = request.method() == null ? "GET" : request.method().toUpperCase();
+            String method = request.method() == null ? "GET" : request.method().toUpperCase(Locale.ROOT);
             if ("GET".equals(method)) {
                 builder.GET();
             } else {
                 builder.method(method, HttpRequest.BodyPublishers.ofString(request.body() == null ? "" : request.body()));
             }
-            HttpResponse<InputStream> response =
-                    httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            HttpRequest initial = builder.build();
+            long start = System.nanoTime();
+            var response = httpClient.send(initial, HttpResponse.BodyHandlers.ofInputStream());
+            URI target = redirectTarget(request, response.statusCode(), response.headers());
+            if (target != null) {
+                // Один переход в пределах исходного таймаута. Второй ответ получает провайдер как есть.
+                response.body().close();
+                Duration remaining = timeout.minusNanos(System.nanoTime() - start);
+                if (!remaining.isPositive()) throw new HttpTimeoutException("redirect timeout");
+                boolean seeOther = response.statusCode() == 303;
+                var next = HttpRequest.newBuilder(initial, (name, value) -> !seeOther
+                        || name.equalsIgnoreCase("Authorization") || name.equalsIgnoreCase("PRIVATE-TOKEN"))
+                        .uri(target).timeout(remaining);
+                if (seeOther) next.GET();
+                response = httpClient.send(next.build(), HttpResponse.BodyHandlers.ofInputStream());
+            }
             // JDK отдаёт имена заголовков в нижнем регистре — делаем lookup
             // регистронезависимым, провайдеры читают канонические имена (Location и т.п.)
             Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
@@ -116,6 +136,59 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
         } catch (IllegalArgumentException ex) {
             throw new ExternalGateTransportException("invalid url: " + ExternalGateRedactor.safeUrl(request.url()), false, null);
         }
+    }
+
+    static URI redirectTarget(ExternalGateHttpRequest request, int status, HttpHeaders headers) {
+        if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) return null;
+        var locations = headers.allValues("Location");
+        if (locations.size() != 1 || locations.getFirst().isBlank()) return null;
+        URI source = URI.create(request.url());
+        String location = locations.getFirst();
+        try {
+            // URI.resolve("?query") в JDK удаляет последний сегмент пути.
+            URI target = location.startsWith("?")
+                    ? URI.create(source.toString().split("[?#]", 2)[0] + location)
+                    : source.resolve(location);
+            if (target.getHost() == null || !target.getHost().equalsIgnoreCase(source.getHost())
+                    || target.getRawUserInfo() != null || target.getRawFragment() != null) return null;
+            boolean sameOrigin = source.getScheme().equalsIgnoreCase(target.getScheme()) && port(source) == port(target);
+            boolean upgrade = "http".equalsIgnoreCase(source.getScheme()) && port(source) == 80
+                    && "https".equalsIgnoreCase(target.getScheme()) && port(target) == 443;
+            if (!sameOrigin && !upgrade) return null;
+            if (status == 303) return target;
+            if ("POST".equalsIgnoreCase(request.method())) target = withTriggerQuery(request, source, target);
+            return source.equals(target) ? null : target;
+        } catch (IllegalArgumentException invalidLocation) {
+            return null;
+        }
+    }
+
+    private static URI withTriggerQuery(ExternalGateHttpRequest request, URI source, URI target) {
+        if (source.getRawQuery() == null) return target;
+        var names = new HashSet<String>();
+        for (var parameter : request.privateParameters()) {
+            if (parameter.in() == RequestParameter.Location.QUERY) names.add(parameter.name());
+        }
+        if (names.isEmpty()) return target;
+        // Переносим настроенные параметры без повторного кодирования.
+        var query = new StringJoiner("&");
+        for (String field : source.getRawQuery().split("&")) {
+            if (names.contains(queryName(field))) query.add(field);
+        }
+        if (target.getRawQuery() != null && !target.getRawQuery().isEmpty()) {
+            for (String field : target.getRawQuery().split("&")) {
+                if (!names.contains(queryName(field))) query.add(field);
+            }
+        }
+        return URI.create(target.toString().split("\\?", 2)[0] + (query.length() == 0 ? "" : "?" + query));
+    }
+
+    private static String queryName(String field) {
+        return URLDecoder.decode(field.split("=", 2)[0], StandardCharsets.UTF_8);
+    }
+
+    private static int port(URI uri) {
+        return uri.getPort() >= 0 ? uri.getPort() : ("https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80);
     }
 
     private String readCapped(InputStream body, int maxBytes) throws IOException {

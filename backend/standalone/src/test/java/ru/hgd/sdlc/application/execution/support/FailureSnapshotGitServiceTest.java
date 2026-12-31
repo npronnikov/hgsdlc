@@ -36,6 +36,50 @@ class FailureSnapshotGitServiceTest {
     @TempDir Path tempDir;
 
     @Test
+    void snapshotGitInputsStayInTheRunSandboxAndAreCleanedUp() throws Exception {
+        var fixture = fixture("isolated");
+        Files.writeString(fixture.repository.root().resolve("change.txt"), "change");
+        var inputs = new ArrayList<Path>();
+        var snapshots = service(request -> {
+            var command = request.command();
+            var index = request.environment().get("GIT_INDEX_FILE");
+            if (index != null) inputs.add(Path.of(index));
+            if (command.contains("-F") || command.contains("hash-object")) {
+                inputs.add(Path.of(command.getLast()));
+            }
+            for (Path input : inputs) {
+                assertEquals(Path.of(fixture.run.getWorkspaceRoot()), request.sandbox().workspace());
+                assertEquals(fixture.repository.root(), request.workingDirectory());
+                assertTrue(input.startsWith(request.sandbox().workspace().resolve(".hgsdlc")), input.toString());
+            }
+            return fixture.process.execute(request);
+        });
+        var snapshot = snapshots.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
+        assertTrue(snapshots.compareCurrentTree(fixture.run, fixture.repository, snapshot.snapshotSha()).sameAsSnapshot());
+        assertTrue(inputs.stream().anyMatch(path -> path.endsWith("empty.index")));
+        assertTrue(inputs.stream().anyMatch(path -> path.endsWith("snapshot.index")));
+        assertTrue(inputs.stream().anyMatch(path -> path.endsWith("snapshot-commit-message")));
+        assertTrue(inputs.stream().anyMatch(path -> path.endsWith("snapshot-commit-object")));
+        for (Path input : inputs) assertFalse(Files.exists(input.getParent()));
+        assertEquals("change.txt", git(fixture.repository.root(), "ls-tree", "-r", "--name-only", snapshot.snapshotSha()).strip());
+    }
+
+    @Test
+    void snapshotAtRunRootExcludesRuntimeFilesIncludingItsOwnIndex() throws Exception {
+        var fixture = fixture("legacy");
+        Path root = fixture.repository.root();
+        fixture.run.setWorkspaceRoot(root.toString());
+        Path metadata = Files.createDirectory(root.resolve(".hgsdlc"));
+        Files.writeString(metadata.resolve("runtime.txt"), "runtime");
+        Files.writeString(root.resolve("change.txt"), "change");
+
+        var snapshot = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID(), fixture.branch());
+
+        assertEquals("change.txt", git(root, "ls-tree", "-r", "--name-only", snapshot.snapshotSha()).strip());
+        assertEquals("runtime", Files.readString(metadata.resolve("runtime.txt")));
+    }
+
+    @Test
     void customPushDoesNotOverwriteDivergedHistoryOrFallBackToDefault() throws Exception {
         var fixture = fixtureWithCommittedChanges("diverged");
         Path repo = fixture.repository.root();
@@ -762,7 +806,8 @@ class FailureSnapshotGitServiceTest {
         ProjectPublicationTemplatesResult values = Mockito.mock(ProjectPublicationTemplatesResult.class);
         when(values.failureSnapshotCommitMessageTemplate()).thenReturn(template);
         when(templates.resolveEffectiveTemplates(Mockito.nullable(UUID.class))).thenReturn(values);
-        return new FailureSnapshotGitService(runner, settings,
+        var paths = new RunWorkspacePaths(tempDir::toString, Mockito.mock(WorkspaceFs.class));
+        return new FailureSnapshotGitService(runner, paths, settings,
                 Mockito.mock(ProjectRepository.class), Mockito.mock(ScmProviderConfigReader.class), auth,
                 templates, new InstructionTemplateRenderer(),
                 new StepContextResolver(Mockito.mock(ExecutionNodeExecutionRepository.class), new ObjectMapper()));

@@ -4,6 +4,7 @@
  * Stderr-переключатель появляется только когда агент/команда писали в stderr.
  */
 
+import { WarningOutlined } from '@ant-design/icons';
 import { Segmented, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
@@ -20,32 +21,46 @@ export interface NodeLogViewerProps {
   monacoTheme: string;
   controlsContainer?: HTMLElement | null;
   visible?: boolean;
+  attemptStatus?: string;
 }
 
 type LogSource = 'stdout' | 'stderr';
 
-export function NodeLogViewer({ runId, nodeExecutionId, monacoTheme, controlsContainer, visible = true }: NodeLogViewerProps): JSX.Element {
+export function NodeLogViewer({ runId, nodeExecutionId, monacoTheme, controlsContainer, visible = true, attemptStatus }: NodeLogViewerProps): JSX.Element {
   const { t } = useTranslation();
-  const stdoutLog = useNodeExecutionLog({ runId, nodeExecutionId, enabled: visible });
-  const stderrLog = useNodeExecutionLog({ runId, nodeExecutionId, source: 'stderr', enabled: visible });
   const [selected, setSelected] = useState<LogSource>('stdout');
+  const [reading, setReading] = useState<LogSource | null>(null);
+  const stdoutLog = useNodeExecutionLog({
+    runId, nodeExecutionId, attemptStatus, enabled: visible && selected === 'stdout', holdOnTrim: reading === 'stdout',
+  });
+  const stderrLog = useNodeExecutionLog({
+    runId, nodeExecutionId, attemptStatus, source: 'stderr',
+    enabled: visible && selected === 'stderr', holdOnTrim: reading === 'stderr',
+  });
 
   useEffect(() => {
     setSelected('stdout');
   }, [runId, nodeExecutionId]);
 
-  const hasStderr = stderrLog.content.trim().length > 0;
-  const source = selected === 'stderr' && hasStderr ? 'stderr' : 'stdout';
+  const hasStderr = selected === 'stderr' || (stdoutLog.hasStderr ?? Boolean(stderrLog.content.trim()));
+  const source = selected;
   const active = source === 'stderr' ? stderrLog : stdoutLog;
-  const value = active.content || (active.running ? t('runInfo.waitingForLog') : t('runInfo.noLog'));
+  const empty = active.running
+    ? t('runInfo.waitingForLog')
+    : t(active.missing ? 'runInfo.logMissing' : 'runInfo.noLog');
+  const value = active.content || (active.failed || active.oversizedEvent ? '' : empty);
   const identity = JSON.stringify([runId, nodeExecutionId, source]);
   const { onMount, showJump, scrollbarWidth, jumpToLatest, focusEditor } = useMonacoLogFollowing(
     value, { identity, followWhile: active.running },
   );
 
+  useEffect(() => {
+    setReading(showJump && active.running ? source : null);
+  }, [source, showJump, active.running]);
+
   const controls = active.running || hasStderr ? (
     <div className="node-detail-log-controls">
-      {active.running && <Spin size="small" />}
+      {active.running && !active.paused && <Spin size="small" />}
       {hasStderr && (
         <Segmented className="node-detail-log-switch"
           size="small"
@@ -63,6 +78,28 @@ export function NodeLogViewer({ runId, nodeExecutionId, monacoTheme, controlsCon
   return (
     <div className="node-detail-log-viewer">
       {controlsContainer ? createPortal(controls, controlsContainer) : controls}
+      {active.failed && (
+        <div className="node-detail-log-notice" role="alert">
+          <WarningOutlined aria-hidden="true" />
+          <span>{t('runInfo.logFailed')}</span>
+          <button type="button" onClick={active.retry}>{t('runInfo.retryLog')}</button>
+        </div>
+      )}
+      {active.oversizedEvent && (
+        <div className="node-detail-log-notice" role="status">
+          <WarningOutlined aria-hidden="true" />
+          <span>{t('runInfo.logOversizedEvent')}</span>
+        </div>
+      )}
+      {((active.truncated && !active.oversizedEvent) || active.paused) && (
+        <div className="node-detail-log-notice" role="status">
+          <WarningOutlined aria-hidden="true" />
+          <span>{active.paused ? t('runInfo.logPaused') : t('runInfo.logTail')}</span>
+          {active.paused && (
+            <button type="button" onClick={jumpToLatest}>{t('runInfo.resumeLog')}</button>
+          )}
+        </div>
+      )}
       <div className="node-detail-log-editor">
         <Editor
           height="100%"

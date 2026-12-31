@@ -9,7 +9,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-pub(crate) const VERSION: u8 = 1;
+pub(crate) const VERSION: u8 = 2;
 pub(crate) const MAX_FRAME: usize = 4096;
 const MAX_READS: usize = 4;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
@@ -59,6 +59,8 @@ struct Request {
   nonce: String,
   #[serde(rename = "type")]
   command: Command,
+  #[serde(default, deserialize_with = "present")]
+  sandbox: Option<crate::landlock::Sandbox>,
 }
 
 #[derive(Deserialize)]
@@ -68,9 +70,15 @@ enum Command {
   Stop,
 }
 
+fn present<'de, D: serde::Deserializer<'de>>(
+  d: D,
+) -> Result<Option<crate::landlock::Sandbox>, D::Error> {
+  Deserialize::deserialize(d).map(Some)
+}
+
 #[derive(Default)]
 pub struct Commands {
-  pub start: bool,
+  pub start: Option<crate::landlock::Sandbox>,
   pub stop: bool,
   pub closed: bool,
 }
@@ -186,7 +194,7 @@ impl Channel {
         Err(error) => return Err(error),
       }
     }
-    Err(invalid("control burst exceeds the v1 limit"))
+    Err(invalid("control burst exceeds the v2 limit"))
   }
 
   fn consume(&mut self, byte: u8, start_allowed: bool, commands: &mut Commands) -> io::Result<()> {
@@ -199,9 +207,14 @@ impl Channel {
       {
         return Err(invalid("control frame version, ticket or nonce mismatch"));
       }
+      if matches!(request.command, Command::Start) != request.sandbox.is_some() {
+        return Err(invalid("invalid sandbox field"));
+      }
       match request.command {
         Command::Start if commands.stop => {}
-        Command::Start if start_allowed && !commands.start => commands.start = true,
+        Command::Start if start_allowed && commands.start.is_none() => {
+          commands.start = request.sandbox
+        }
         Command::Start => return Err(invalid("START has already been consumed")),
         Command::Stop => commands.stop = true,
       }

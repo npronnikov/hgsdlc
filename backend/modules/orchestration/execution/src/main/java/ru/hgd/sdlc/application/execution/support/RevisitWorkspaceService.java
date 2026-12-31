@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -145,7 +146,7 @@ public class RevisitWorkspaceService {
     public RevisitCheckpoint verifyCheckpoint(RunEntity run, UUID executionId) {
         var target = requireCheckpointTarget(run, executionId);
         RevisitCheckpoint frozen = freezeCheckpoint(run, target, target.getNodeId(), false);
-        verifyFrozenRepositories(run, target.getNodeId(), frozen);
+        verifyFrozenRepositories(run, target.getNodeId(), frozen, false);
         return frozen;
     }
 
@@ -190,7 +191,7 @@ public class RevisitWorkspaceService {
             throw new ConflictException("Frozen checkpoint execution changed");
         }
         requireWorkspace(run);
-        verifyFrozenRepositories(run, target.getNodeId(), frozen);
+        verifyFrozenRepositories(run, target.getNodeId(), frozen, false);
         Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                 .resolve(".runtime/revisit-reset");
         return restoreRepositoriesFromCheckpoint(run, target, frozen.preAttemptSha(), frozen.checkpointRef(),
@@ -239,11 +240,11 @@ public class RevisitWorkspaceService {
                         : repository == repositories.getFirst() ? primarySha : ref;
                 Path logs = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                         .resolve(".runtime/revisit-reset").resolve(repository.alias());
-                if (readOnly) {
-                    validateWorkBranch(primarySha, targetNodeId, repository.workBranch(),
-                            readCheckpointGit(() -> gitCommandRunner.readWorkBranch(repository.root())));
-                } else if (run.usesPerAttemptCheckpoints()) {
+                if (keepChanges) {
                     ensureStillOnWorkBranch(run, primarySha, repository.root(), logs, targetNodeId);
+                } else if (readOnly) {
+                    var branch = readCheckpointGit(() -> gitCommandRunner.readWorkBranch(repository.root()));
+                    planBranchSwitch(run, repository, branch, primarySha, targetNodeId);
                 }
                 var resolved = readOnly
                         ? readCheckpointGit(() -> gitCommandRunner.readCheckpointCommit(repository.root(), requested))
@@ -325,7 +326,7 @@ public class RevisitWorkspaceService {
         }
         if (run.usesPerAttemptCheckpoints()) {
             RevisitCheckpoint frozen = freezeCheckpoint(run, failedExecution, failedExecution.getNodeId(), false);
-            verifyFrozenRepositories(run, failedExecution.getNodeId(), frozen);
+            verifyFrozenRepositories(run, failedExecution.getNodeId(), frozen, false);
             Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                     .resolve(".runtime/revisit-reset");
             List<java.util.Map<String, Object>> restored = restoreRepositoriesFromCheckpoint(run, failedExecution,
@@ -377,7 +378,7 @@ public class RevisitWorkspaceService {
         if (!target.getId().equals(frozen.executionId()) || target.getResourceVersion() != frozen.version()) {
             throw new ConflictException("Revisit target changed before restore");
         }
-        verifyFrozenRepositories(run, targetNodeId, frozen);
+        verifyFrozenRepositories(run, targetNodeId, frozen, keepChanges);
         requireCurrentRevisit(progress.current());
         RevisitSelection selection = new RevisitSelection(target.getId(), target.getResourceVersion(),
                 excludedIds, frozen.repositories());
@@ -391,7 +392,8 @@ public class RevisitWorkspaceService {
                 List.of(), List.of(), selection);
     }
 
-    private void verifyFrozenRepositories(RunEntity run, String targetNodeId, RevisitCheckpoint frozen) {
+    private void verifyFrozenRepositories(RunEntity run, String targetNodeId, RevisitCheckpoint frozen,
+            boolean keepChanges) {
         var evidence = CheckpointAudit.read(auditEventRepository, jsonPayloads, run.getId(), frozen.executionId());
         if (runRepositoryWorkspaceService.repositoriesForRun(run).size() != frozen.repositories().size()) {
             throw new ConflictException("Selected repositories changed after checkpoint freeze");
@@ -410,7 +412,10 @@ public class RevisitWorkspaceService {
             }
             Path logs = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                     .resolve(".runtime/revisit-reset").resolve(repository.alias());
-            ensureStillOnWorkBranch(run, expected.commitSha(), repository.root(), logs, targetNodeId);
+
+            if (keepChanges) {
+                ensureStillOnWorkBranch(run, expected.commitSha(), repository.root(), logs, targetNodeId);
+            }
             var resolved = runGitCommand(run, List.of("git", "rev-parse", "--verify",
                     expected.checkpointRef() + "^{commit}"), repository.root(),
                     logs.resolve("prepare-verify.stdout.log"), logs.resolve("prepare-verify.stderr.log"));
@@ -556,10 +561,20 @@ public class RevisitWorkspaceService {
             Path operationRoot, String targetNodeId, RevisitCheckpoint frozen, RevisitProgress progress) {
         List<java.util.Map<String, Object>> result = new ArrayList<>();
         List<RunRepositoryWorkspace> runRepositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+        var switches = new HashMap<String, BranchSwitch>();
+        // Check all branch sources before discarding changes in the first repository.
+        for (var repository : runRepositories) {
+            requireCurrentRevisit(progress.current());
+            Path logs = operationRoot.resolve(repository.alias());
+            ensureOperationRoot(logs);
+            var branch = readBranch(run, repository.root(), logs);
+            var change = planBranchSwitch(run, repository, branch, primaryPreAttemptSha, targetNodeId);
+            if (change != null) switches.put(repository.alias(), change);
+        }
         for (RunRepositoryWorkspace repository : runRepositories) {
             requireCurrentRevisit(progress.current());
             Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
-            ensureOperationRoot(repositoryOperationRoot);
+
             String checkpointRef = checkpointRefFor(run, targetExecution, repository, primaryCheckpointRef);
             String restoreTarget = repository.alias().equals(runRepositories.getFirst().alias())
                     ? primaryPreAttemptSha
@@ -579,6 +594,10 @@ public class RevisitWorkspaceService {
                     repositoryOperationRoot,
                     "revisit_pre_restore_clean"
             );
+            var branch = switches.get(repository.alias());
+            if (branch != null) {
+                switchWorkBranch(run, repository, branch, repositoryOperationRoot, restoreTarget, targetNodeId);
+            }
             boolean restored = false;
             if (frozen != null) {
                 var diff = runGitCommand(run, List.of("git", "diff", "--quiet", restoreTarget, "--", "."),
@@ -602,6 +621,13 @@ public class RevisitWorkspaceService {
             );
             if (run.usesPerAttemptCheckpoints()) {
                 verifyRestoredTree(run, restoreTarget, targetNodeId, repository.root(), repositoryOperationRoot);
+            }
+            if (branch != null && auditTxService != null) {
+                auditTxService.appendAudit(run.getId(), targetExecution.getId(), null,
+                        "revisit_work_branch_restored", ActorType.SYSTEM, "runtime",
+                        jsonPayloads.mapOf("alias", repository.alias(), "expected", branch.expected(), "actual", branch.actual()));
+            }
+            if (run.usesPerAttemptCheckpoints()) {
                 progress.restored().accept(repository.alias(), restoreTarget);
             }
             result.add(jsonPayloads.mapOf(
@@ -768,6 +794,56 @@ public class RevisitWorkspaceService {
         return List.of("git", "clean", "-fd");
     }
 
+    private record BranchSwitch(String expected, String actual, String startPoint) {}
+
+    private CommandResult readBranch(RunEntity run, Path root, Path logs) {
+        return runGitCommand(run, List.of("git", "rev-parse", "--abbrev-ref", "HEAD"), root,
+                logs.resolve("revisit_branch.stdout.log"), logs.resolve("revisit_branch.stderr.log"));
+    }
+
+    private BranchSwitch planBranchSwitch(RunEntity run, RunRepositoryWorkspace repository,
+            CommandResult branch, String checkpointSha, String targetNodeId) {
+        ensureCommandSuccess("read HEAD", checkpointSha, targetNodeId, branch);
+        String expected = run.usesPerAttemptCheckpoints() ? repository.workBranch() : run.getWorkBranch();
+        String actual = branch.stdout().trim();
+        if (expected.equals(actual)) return null;
+
+        String local = "refs/heads/" + expected;
+        if (readCheckpointGit(() -> gitCommandRunner.readCheckpointCommit(repository.root(), local)).exitCode() == 0) {
+            return new BranchSwitch(expected, actual, null);
+        }
+        String remote = "refs/remotes/origin/" + repository.targetBranch();
+        var base = readCheckpointGit(() -> gitCommandRunner.readCheckpointCommit(repository.root(), remote));
+        if (base.exitCode() != 0) {
+            throw new NodeFailureException("REVISIT_WORKSPACE_RESET_FAILED",
+                    "Work branch not found for " + repository.alias() + ": " + local + " or " + remote,
+                    false, jsonPayloads.mapOf("alias", repository.alias(), "target_node_id", targetNodeId,
+                            "pre_attempt_sha", checkpointSha, "expected_work_branch", expected,
+                            "actual_work_branch", actual, "reason", "branch_not_found", "source_ref", remote));
+        }
+        return new BranchSwitch(expected, actual, base.stdout().trim());
+    }
+
+    private void switchWorkBranch(RunEntity run, RunRepositoryWorkspace repository, BranchSwitch branch,
+            Path logs, String checkpointSha, String targetNodeId) {
+        // Full rollback discards tracked edits. Avoid forcing checkout over untracked or ignored paths.
+        var discard = runGitCommand(run, List.of("git", "restore", "--source=HEAD", "--staged", "--worktree", "--", "."),
+                repository.root(), logs.resolve("discard.stdout.log"), logs.resolve("discard.stderr.log"));
+        ensureCommandSuccess("discard tracked changes", checkpointSha, targetNodeId, discard);
+        var command = new ArrayList<>(List.of("git", "switch", "--no-guess", "--no-overwrite-ignore"));
+        if (branch.startPoint() == null) {
+            command.add(branch.expected());
+        } else {
+            command.addAll(List.of("--no-track", "-c", branch.expected(), branch.startPoint()));
+        }
+        var result = runGitCommand(run, command, repository.root(),
+                logs.resolve("switch.stdout.log"), logs.resolve("switch.stderr.log"));
+        ensureCommandSuccess("switch " + repository.alias() + " from " + branch.actual() + " to " + branch.expected(),
+                checkpointSha, targetNodeId, result);
+        validateWorkBranch(checkpointSha, targetNodeId, branch.expected(),
+                readBranch(run, repository.root(), logs));
+    }
+
     private void ensureStillOnWorkBranch(
             RunEntity run,
             String checkpointSha,
@@ -775,13 +851,7 @@ public class RevisitWorkspaceService {
             Path operationRoot,
             String targetNodeId
     ) {
-        CommandResult branchResult = runGitCommand(
-                run,
-                List.of("git", "rev-parse", "--abbrev-ref", "HEAD"),
-                workingDirectory,
-                operationRoot.resolve("revisit_branch.stdout.log"),
-                operationRoot.resolve("revisit_branch.stderr.log")
-        );
+        CommandResult branchResult = readBranch(run, workingDirectory, operationRoot);
         String expectedBranch = run.getWorkBranch();
         if (run.usesPerAttemptCheckpoints()) {
             expectedBranch = runRepositoryWorkspaceService.repositoriesForRun(run).stream()

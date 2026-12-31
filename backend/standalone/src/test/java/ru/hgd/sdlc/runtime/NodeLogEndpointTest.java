@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.UUID;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +51,133 @@ class NodeLogEndpointTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void validatesOwnershipOfTheRequestedAttemptBeforeOpeningAStream() throws Exception {
+        RunEntity run = createRun("logger", "command", "qwen", false);
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "logger", "command", 1, NodeExecutionStatus.SUCCEEDED);
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), UUID.randomUUID())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("stream", "true"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .param("stream", "true"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void skipsOldBytesAndResumesAtAWholeLineWhenReaderFallsBehind() throws Exception {
+        RunEntity run = createRun("logger", "command", "qwen", false);
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "logger", "command", 1, NodeExecutionStatus.SUCCEEDED);
+        Path dir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc/nodes/logger/attempt-1");
+        Files.createDirectories(dir);
+        int limit = 3 * 1024 * 1024;
+        String prefix = "old data".repeat(900_000) + "\n";
+        String tail = "a".repeat(limit - 8) + "🚀 end";
+        Files.writeString(dir.resolve("command.stderr.log"), prefix + tail);
+        String body = mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("source", "stderr").param("stream", "true").param("offset", "17"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        var frames = body.lines().toList();
+        Assertions.assertEquals(13, frames.size());
+        Assertions.assertEquals(prefix.length(), objectMapper.readTree(frames.getFirst()).get("from").asLong());
+        var text = new StringBuilder();
+        for (String frame : frames) {
+            text.append(objectMapper.readTree(frame).get("content").asText());
+        }
+        Assertions.assertEquals(tail, text.toString());
+        Assertions.assertEquals(prefix.length() + limit,
+                objectMapper.readTree(frames.getLast()).get("offset").asLong());
+    }
+
+    @Test
+    void reportsStderrAndDistinguishesMissingEmptyAppendedAndReplacedLogs() throws Exception {
+        RunEntity run = createRun("logger", "command", "qwen", false);
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "logger", "command", 1, NodeExecutionStatus.SUCCEEDED);
+        Path dir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc/nodes/logger/attempt-1");
+        Files.createDirectories(dir);
+        var stdout = dir.resolve("command.stdout.log");
+        var stderr = dir.resolve("command.stderr.log");
+        var missing = logEnd(run.getId(), execution.getId());
+        Assertions.assertTrue(missing.get("fileId").isNull());
+        Assertions.assertFalse(missing.get("hasStderr").asBoolean());
+
+        Files.createFile(stdout);
+        Files.createFile(stderr);
+        var empty = logEnd(run.getId(), execution.getId());
+        Assertions.assertTrue(empty.get("fileId").isTextual());
+        Assertions.assertFalse(empty.get("hasStderr").asBoolean());
+        Files.writeString(stdout, "first");
+        Files.writeString(stderr, "late error");
+        var grown = logEnd(run.getId(), execution.getId());
+        Assertions.assertEquals(empty.get("fileId"), grown.get("fileId"));
+        Assertions.assertTrue(grown.get("hasStderr").asBoolean());
+
+        Path other = Files.writeString(dir.resolve("replacement"), "other");
+        Files.move(other, stdout, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        var replaced = logEnd(run.getId(), execution.getId());
+        Assertions.assertNotEquals(grown.get("fileId"), replaced.get("fileId"));
+        Assertions.assertEquals(grown.get("size"), replaced.get("size"));
+    }
+
+    private JsonNode logEnd(UUID runId, UUID attemptId) throws Exception {
+        var response = mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", runId, attemptId)
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("stream", "true"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        return objectMapper.readTree(response.lines().toList().getLast());
+    }
+
+    @Test
+    void legacyAndStreamedStderrAgreeForTheSameByteCursor() throws Exception {
+        RunEntity run = createRun("logger", "command", "qwen", false);
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "logger", "command", 1, NodeExecutionStatus.SUCCEEDED);
+        Path dir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc/nodes/logger/attempt-1");
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve("command.stderr.log"), "prefix\nlast line", StandardCharsets.UTF_8);
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("source", "stderr").param("offset", "7"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("last line"))
+                .andExpect(jsonPath("$.data.offset").value(16))
+                .andExpect(jsonPath("$.data.running").value(false));
+        String body = mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("source", "stderr").param("offset", "7").param("stream", "true"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        var frames = body.lines().toList();
+        Assertions.assertEquals("last line", objectMapper.readTree(frames.getFirst()).get("content").asText());
+        Assertions.assertEquals(16, objectMapper.readTree(frames.getLast()).get("offset").asLong());
+    }
+
+    @Test
+    void streamsMultipleBlocksAndEndsAtTheFileLength() throws Exception {
+        RunEntity run = createRun("logger", "command", "qwen", false);
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "logger", "command", 1, NodeExecutionStatus.SUCCEEDED);
+        Path dir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc/nodes/logger/attempt-1");
+        Files.createDirectories(dir);
+        String content = "x".repeat(256 * 1024 - 1) + "🚀 последняя строка";
+        Files.writeString(dir.resolve("command.stderr.log"), content);
+        String body = mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("source", "stderr").param("stream", "true"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        var frames = body.lines().toList();
+        Assertions.assertEquals(3, frames.size());
+        Assertions.assertEquals(content, objectMapper.readTree(frames.get(0)).get("content").asText()
+                + objectMapper.readTree(frames.get(1)).get("content").asText());
+        JsonNode end = objectMapper.readTree(frames.getLast());
+        Assertions.assertEquals("end", end.get("type").asText());
+        Assertions.assertEquals(content.getBytes(StandardCharsets.UTF_8).length, end.get("offset").asLong());
+        Assertions.assertFalse(end.get("running").asBoolean());
+        Assertions.assertTrue(end.get("complete").asBoolean());
+    }
+
+    @Test
     void aiNodeLogStreamsParsedDeltasByOffset() throws Exception {
         RunEntity run = createRun("ai-writer", "ai", "qwen", true);
         NodeExecutionEntity execution = createNodeExecution(run.getId(), "ai-writer", "ai", 1, NodeExecutionStatus.RUNNING);
@@ -66,6 +194,17 @@ class NodeLogEndpointTest extends RuntimeIntegrationTestBase {
         String tailWithoutNewline = "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"?\"}}}";
         Files.writeString(nodeDir.resolve("agent.stdout.log"), logContent + tailWithoutNewline, StandardCharsets.UTF_8);
 
+        var streamed = mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("stream", "true"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        var end = objectMapper.readTree(streamed.lines().toList().getLast());
+        Assertions.assertFalse(end.get("complete").asBoolean());
+        Assertions.assertTrue(end.get("running").asBoolean());
+        Assertions.assertEquals(logContent.getBytes(StandardCharsets.UTF_8).length,
+                end.get("offset").asLong());
+
         String firstResponseBody = mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
                         .header("Authorization", "Bearer " + authToken)
                         .param("offset", "0"))
@@ -79,7 +218,7 @@ class NodeLogEndpointTest extends RuntimeIntegrationTestBase {
         JsonNode firstResponse = objectMapper.readTree(firstResponseBody);
         long firstOffset = firstResponse.path("data").path("offset").asLong();
         long expectedFirstOffset = (logContent).getBytes(StandardCharsets.UTF_8).length;
-        org.junit.jupiter.api.Assertions.assertEquals(expectedFirstOffset, firstOffset);
+        Assertions.assertEquals(expectedFirstOffset, firstOffset);
 
         mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
                         .header("Authorization", "Bearer " + authToken)
@@ -88,6 +227,81 @@ class NodeLogEndpointTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.content").value("?"))
                 .andExpect(jsonPath("$.data.offset").value((int) (expectedFirstOffset + tailWithoutNewline.getBytes(StandardCharsets.UTF_8).length)))
                 .andExpect(jsonPath("$.data.running").value(true));
+    }
+
+    @Test
+    void suppressesARepeatedResultAcrossBlocksButAdvancesItsByteCursor() throws Exception {
+        RunEntity run = createRun("ai-writer", "ai", "qwen", false);
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "ai-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
+        Path nodeDir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+        String message = "{\"type\":\"result\",\"result\":\"hello\"}";
+        String first = message + " ".repeat(256 * 1024 - message.length() - 2) + "\r\n";
+        Files.writeString(nodeDir.resolve("agent.stdout.log"), first + message);
+        var response = mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken).param("stream", "true"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        var frames = response.lines().toList();
+        Assertions.assertEquals(3, frames.size());
+        var firstBlock = objectMapper.readTree(frames.getFirst());
+        var secondBlock = objectMapper.readTree(frames.get(1));
+        Assertions.assertEquals("hello", firstBlock.get("content").asText());
+        Assertions.assertEquals("", secondBlock.get("content").asText());
+        Assertions.assertEquals(first.length() + message.length(), secondBlock.get("offset").asLong());
+        Assertions.assertTrue(objectMapper.readTree(frames.getLast()).get("complete").asBoolean());
+    }
+
+    @Test
+    void reportsAnOversizedAiEventWithoutEmittingItsPayload() throws Exception {
+        RunEntity run = createRun("ai-writer", "ai", "qwen", false);
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "ai-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
+        Path nodeDir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+        Files.writeString(nodeDir.resolve("agent.stdout.log"), "x".repeat(3 * 1024 * 1024 + 1));
+        var response = mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken).param("stream", "true"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        var frames = response.lines().toList();
+        Assertions.assertEquals(1, frames.size());
+        var end = objectMapper.readTree(frames.getFirst());
+        Assertions.assertEquals("end", end.get("type").asText());
+        Assertions.assertTrue(end.get("oversizedEvent").asBoolean());
+        Assertions.assertTrue(end.get("complete").asBoolean());
+        Assertions.assertEquals(3 * 1024 * 1024 + 1, end.get("offset").asLong());
+        Assertions.assertEquals("", end.get("content").asText());
+        Files.writeString(nodeDir.resolve("agent.stdout.log"), "continuation\nnext record\n",
+                java.nio.file.StandardOpenOption.APPEND);
+        var resumed = mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken).param("stream", "true").param("offset", end.get("offset").asText()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        var first = objectMapper.readTree(resumed.lines().findFirst().orElseThrow());
+        Assertions.assertEquals("next record\n", first.get("content").asText());
+    }
+
+    @Test
+    void startsLargeAiLogAtACompleteRecord() throws Exception {
+        RunEntity run = createRun("ai-writer", "ai", "qwen", false);
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "ai-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
+        Path nodeDir = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+        // A sparse file makes a large gap cheap to exercise.
+        try (var log = new java.io.RandomAccessFile(nodeDir.resolve("agent.stdout.log").toFile(), "rw")) {
+            log.seek(100L * 1024 * 1024);
+            log.write("discard partial record\nпоследняя запись\n".getBytes(StandardCharsets.UTF_8));
+        }
+        var response = mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken).param("stream", "true"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        var frames = response.lines().toList();
+        Assertions.assertEquals(2, frames.size());
+        var first = objectMapper.readTree(frames.getFirst());
+        Assertions.assertEquals("последняя запись\n", first.get("content").asText());
+        Assertions.assertEquals(100L * 1024 * 1024 + "discard partial record\n".length(),
+                first.get("from").asLong());
     }
 
     @Test

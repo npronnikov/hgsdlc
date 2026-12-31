@@ -11,10 +11,14 @@ const scrollLineDownKey = process.platform === 'darwin' ? 'Control+PageDown' : '
 const cursorTopKey = process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home';
 const cursorBottomKey = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
 
-async function prepare(page: Page, debuggerView = false, running = true) {
+async function prepare(
+  page: Page, debuggerView = false, running = true, stdout = lines('initial'),
+  stdoutStream?: (offset: number) => string, stderr = lines('error'),
+  legacyJson: boolean | 'unsupported' | 'missing' = false,
+) {
   page.on('pageerror', error => console.error('pageerror:', error.message));
   page.on('console', message => { if (message.type() === 'error') console.error('browser:', message.text()); });
-  const logs = { stdout: lines('initial'), stderr: lines('error'), running };
+  const logs = { stdout, stderr, running, reads: { stdout: 0, stderr: 0 } };
   await page.addInitScript(() => {
     localStorage.setItem('authToken', 'ui-regression');
     localStorage.setItem('hg-i18n-lang', 'en');
@@ -49,8 +53,30 @@ async function prepare(page: Page, debuggerView = false, running = true) {
     }];
     else if (endpoint.endsWith('/log')) {
       const source = url.searchParams.get('source') === 'stderr' ? 'stderr' : 'stdout';
+      logs.reads[source]++;
       const text = logs[source];
-      data = { content: text.slice(Number(url.searchParams.get('offset'))), offset: text.length, running: logs.running };
+      const offset = Number(url.searchParams.get('offset'));
+      if (url.searchParams.get('stream') === 'true' && typeof legacyJson === 'string') {
+        await route.fulfill({ status: legacyJson === 'unsupported' ? 501 : 404, body: '' });
+        return;
+      }
+      if (source === 'stdout' && stdoutStream && url.searchParams.get('stream') === 'true') {
+        await route.fulfill({ contentType: 'application/x-ndjson', body: stdoutStream(offset) });
+        return;
+      }
+      // ASCII fixture, with the same byte cursor and record boundary as the Worker.
+      const boundary = text.length - 3 * 1024 * 1024;
+      const from = boundary > offset ? text.indexOf('\n', boundary - 1) + 1 : offset;
+      const content = text.slice(from);
+      const running = logs.running;
+      if (!legacyJson && url.searchParams.get('stream') === 'true') {
+        const frames = [];
+        if (content) frames.push({ type: 'data', content, from, offset: text.length, running });
+        frames.push({ type: 'end', content: '', offset: text.length, running, hasStderr: logs.stderr.length > 0 });
+        await route.fulfill({ contentType: 'application/x-ndjson', body: frames.map(frame => JSON.stringify(frame)).join('\n') + '\n' });
+        return;
+      }
+      data = { content, offset: text.length, running };
     } else if (endpoint.endsWith('/audit/count')) data = { count: 0 };
     else if (endpoint.endsWith('/audit/query')) data = { events: [] };
     else if (endpoint === '/settings/runtime') data = {};
@@ -84,6 +110,170 @@ async function metrics(page: Page) {
     };
   });
 }
+
+test('uses the old endpoint only on explicit lack of support', async ({ page }) => {
+  const logs = await prepare(page, false, false, lines('old worker'), undefined, '', 'unsupported');
+  await expect.poll(async () => (await metrics(page)).value).toBe(logs.stdout);
+  expect(logs.reads.stdout).toBe(2);
+});
+
+test('never retries a missing attempt through the old endpoint', async ({ page }) => {
+  const logs = await prepare(page, false, false, '', undefined, '', 'missing');
+  await expect(page.locator('.node-detail-log-notice[role="alert"]')).toBeVisible();
+  expect(logs.reads.stdout).toBe(1);
+});
+
+test('reads a legacy JSON envelope without probing stderr or repeating a completed request', async ({ page }) => {
+  const logs = await prepare(page, false, false, lines('legacy'), undefined, lines('error'), true);
+  await expect.poll(async () => (await metrics(page)).value).toBe(logs.stdout);
+  await expectTail(page);
+  expect(logs.reads).toEqual({ stdout: 1, stderr: 0 });
+  await page.getByText('Stderr', { exact: true }).click();
+  await expect.poll(async () => (await metrics(page)).value).toBe(logs.stderr);
+  expect(logs.reads).toEqual({ stdout: 1, stderr: 1 });
+});
+
+test('stops polling after a stable terminal snapshot and keeps the final text', async ({ page }) => {
+  const logs = await prepare(page, false, true, lines('live'));
+  await expectTail(page);
+  const initialReads = logs.reads.stdout;
+  logs.stdout += '\nTERMINAL-LINE';
+  logs.running = false;
+  await expect.poll(async () => (await metrics(page)).value).toBe(logs.stdout);
+  await expect.poll(() => logs.reads.stdout).toBe(initialReads + 2);
+  // One normal idle interval must elapse without a background read.
+  await page.waitForTimeout(5500);
+  expect(logs.reads.stdout).toBe(initialReads + 2);
+  expect(logs.reads.stderr).toBe(0);
+});
+
+test('discovers late stderr without downloading it and polls only the selected source', async ({ page }) => {
+  const logs = await prepare(page, false, true, lines('initial'), undefined, '');
+  await expectTail(page);
+  await expect(page.getByText('Stderr', { exact: true })).toHaveCount(0);
+  logs.stderr = lines('late');
+  await expect(page.getByText('Stderr', { exact: true })).toBeVisible({ timeout: 8000 });
+  expect(logs.reads.stderr).toBe(0);
+  await page.getByText('Stderr', { exact: true }).click();
+  await expect.poll(async () => (await metrics(page)).value).toBe(logs.stderr);
+  const previous = logs.reads.stdout;
+  logs.stderr += '\nnew stderr';
+  await expect.poll(async () => (await metrics(page)).value.endsWith('new stderr')).toBe(true);
+  expect(logs.reads.stdout).toBe(previous);
+  await page.getByText('Stdout', { exact: true }).click();
+  await expect.poll(async () => (await metrics(page)).value).toBe(logs.stdout);
+});
+
+test('retains accepted frames across premature EOF and resumes after manual retry', async ({ page }) => {
+  const calls: number[] = [];
+  await prepare(page, false, false, '', (offset) => {
+    calls.push(offset);
+    if (calls.length === 1) {
+      return '{"type":"data","content":"first","offset":12,"running":false}\n{"type":"data","content":"unconfirmed';
+    }
+    if (calls.length <= 4) return '';
+    return '{"type":"data","content":" second","from":12,"offset":19,"running":false}\n'
+      + '{"type":"end","content":"","from":19,"offset":19,"size":19,"running":false,"complete":true}\n';
+  });
+  await expect.poll(async () => (await metrics(page)).value).toBe('first');
+  const alert = page.locator('.node-detail-log-notice[role="alert"]');
+  await expect(alert).toContainText('Could not finish reading the log.', { timeout: 22000 });
+  expect(calls).toEqual([0, 12, 12, 12]);
+  await alert.getByRole('button', { name: 'Retry' }).click();
+  await expect.poll(async () => (await metrics(page)).value).toBe('first second');
+  await expect(alert).toHaveCount(0);
+  expect(calls).toEqual([0, 12, 12, 12, 12]);
+});
+
+test('explains why an oversized agent record leaves the editor empty', async ({ page }) => {
+  await prepare(page, false, false, '', () =>
+    '{"type":"end","hasStderr":true,"content":"","from":4000000,"offset":4000000,"size":4000000,"running":false,"complete":true,"oversizedEvent":true}\n');
+  await expect(page.locator('.node-detail-log-notice')).toContainText('An AI event larger than 3 MiB was skipped');
+  await expect.poll(async () => (await metrics(page)).value).toBe('');
+  await page.getByText('Stderr', { exact: true }).click();
+  await expect(page.locator('.node-detail-log-notice')).toHaveCount(0);
+});
+
+test('shows a fixed notice on opening a completed large log only for the trimmed source', async ({ page }) => {
+  const end = lines('tail') + '\nLAST-RECORD';
+  await prepare(page, false, false, 'a'.repeat(3 * 1024 * 1024) + '\n' + end);
+  const notice = page.locator('.node-detail-log-notice');
+  await expect(notice).toHaveText('Log exceeds 3 MiB. Only the end of the file is shown.');
+  await expect.poll(async () => (await metrics(page)).value).toBe(end);
+  await expectTail(page);
+  const top = (await notice.boundingBox())!.y;
+  await page.locator('.node-detail-log-editor').hover();
+  await page.mouse.wheel(0, -500);
+  await expect.poll(async () => (await metrics(page)).gap).toBeGreaterThan(0);
+  expect((await notice.boundingBox())!.y).toBe(top);
+  await page.getByText('Stderr', { exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  await page.getByText('Stdout', { exact: true }).click();
+  await expect(notice).toBeVisible();
+});
+
+test('keeps a large tail stable while reading history and replaces it on jump', async ({ page }) => {
+  const logs = await prepare(page);
+  await expectTail(page);
+  await expect(page.locator('.node-detail-log-notice')).toHaveCount(0);
+  logs.stdout = 'a'.repeat(3 * 1024 * 1024) + '\n' + lines('new window') + '\nWINDOW-END';
+  await expect.poll(async () => (await metrics(page)).value.endsWith('WINDOW-END')).toBe(true);
+  await expect(page.getByText(/Only the end of the file is shown/)).toBeVisible();
+  await expectTail(page);
+  await page.locator('.node-detail-log-editor').hover();
+  await page.mouse.wheel(0, -500);
+  const jump = page.getByRole('button', { name: 'Jump to end of log', exact: true });
+  await expect(jump).toBeVisible();
+  const before = await metrics(page);
+  logs.stdout += '\n' + 'b'.repeat(3 * 1024 * 1024) + '\n' + lines('latest') + '\nLATEST-END';
+  await expect(page.getByText(/Updates paused/)).toBeVisible({ timeout: 8000 });
+  expect((await metrics(page)).value).toBe(before.value);
+  await page.getByRole('button', { name: 'Show latest' }).click();
+  await expect.poll(async () => (await metrics(page)).value).toBe(lines('latest') + '\nLATEST-END');
+  await expectTail(page);
+});
+
+test('renders stdout before the final stream frame arrives', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    window.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+      if (!url.pathname.endsWith('/log') || url.searchParams.get('source') !== 'stdout'
+          || url.searchParams.get('stream') !== 'true') return original(input, init);
+      const encoder = new TextEncoder();
+      const body = new ReadableStream({
+        start(controller) {
+          const first = encoder.encode(JSON.stringify({ type: 'data', content: 'начало', offset: 12, running: false }) + '\n');
+          controller.enqueue(first.slice(0, first.length - 7));
+          controller.enqueue(first.slice(first.length - 7));
+          window.addEventListener('finish-log', () => {
+            const block = ('x'.repeat(127) + '\n').repeat(2048);
+            let offset = 12;
+            for (let i = 0; i < 12; i++) {
+              const from = offset;
+              // The first frame already contains 12 UTF-8 bytes.
+              const content = i === 0 ? block.slice(12) : block;
+              offset += content.length;
+              controller.enqueue(encoder.encode(JSON.stringify({ type: 'data', content, from, offset, running: false }) + '\n'));
+            }
+            controller.enqueue(encoder.encode(JSON.stringify({ type: 'end', content: '', offset, running: false }) + '\n'));
+            controller.close();
+          }, { once: true });
+        },
+      });
+      return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } });
+    };
+  });
+  await prepare(page, false, false);
+  await expect.poll(async () => (await metrics(page)).value).toBe('начало');
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-log')));
+  await expect.poll(() => page.evaluate(() => {
+    const monaco = (window as unknown as { monaco: { editor: { getEditors(): editor.IStandaloneCodeEditor[] } } }).monaco;
+    const instance = monaco.editor.getEditors().find(e => e.getDomNode()?.closest('.node-detail-log-editor'));
+    return instance?.getValue() === 'начало' + ('x'.repeat(127) + '\n').repeat(2048 * 12).slice(12);
+  }), { timeout: 15000 }).toBe(true);
+  await expect(page.locator('.node-detail-log-notice')).toHaveCount(0);
+});
 
 test('follows successive large chunks to their actual end', async ({ page }) => {
   const logs = await prepare(page);
@@ -139,9 +329,16 @@ for (const scenario of [
     }
     await page.screenshot({ path: test.info().outputPath('first-upward-step.png') });
 
+    async function appendAndWaitForDisplay(text: string) {
+      const reads = logs.reads.stdout;
+      logs.stdout += text;
+      // Allow the next poll to start before timing the editor update.
+      await expect.poll(() => logs.reads.stdout).toBeGreaterThan(reads);
+      await expect.poll(async () => (await metrics(page)).value.endsWith(text)).toBe(true);
+    }
+
     if (scenario.running) {
-      logs.stdout += '\n' + lines('after small scroll') + '\nSMALL-SCROLL-END';
-      await expect.poll(async () => (await metrics(page)).value.endsWith('SMALL-SCROLL-END')).toBe(true);
+      await appendAndWaitForDisplay('\n' + lines('after small scroll') + '\nSMALL-SCROLL-END');
       await settleScroll(page);
       expect((await metrics(page)).top).toBe(after.top);
       expect((await metrics(page)).selection).toEqual(after.selection);
@@ -158,8 +355,7 @@ for (const scenario of [
     await jump.click();
     await expectTail(page);
     if (scenario.running) {
-      logs.stdout += '\nRESUMED-END';
-      await expect.poll(async () => (await metrics(page)).value.endsWith('RESUMED-END')).toBe(true);
+      await appendAndWaitForDisplay('\nRESUMED-END');
       await expectTail(page);
     }
   });
@@ -272,8 +468,16 @@ test('follows wrapped lines, resize, hidden layout and final output in both sour
   await page.getByText('Stderr', { exact: true }).click();
   await expect.poll(async () => (await metrics(page)).value.startsWith('error')).toBe(true);
   await expectTail(page);
+  // Idle stderr polls every 5 s. Verify the response and rendering separately.
+  const previousOffset = logs.stderr.length;
+  const finalError = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/log') && url.searchParams.get('source') === 'stderr'
+      && url.searchParams.get('offset') === String(previousOffset);
+  }, { timeout: 7000 });
   logs.stderr += '\n' + lines('final error') + '\nFINAL-ERROR';
   logs.running = false;
+  expect(await (await finalError).text()).toContain('FINAL-ERROR');
   await expect.poll(async () => (await metrics(page)).value.endsWith('FINAL-ERROR')).toBe(true);
   await expectTail(page);
   await page.getByText('Stdout', { exact: true }).click();

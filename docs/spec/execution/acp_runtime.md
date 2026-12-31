@@ -6,6 +6,96 @@ ACP mode it starts the ACP server process, for example `qwen --acp` or
 `npx -y @agentclientprotocol/codex-acp`. Prompt text and model selection are sent
 through ACP, not shell placeholders.
 
+The worker loads `HGSDLC_AGENT_PROFILE_FILE` at startup. The same
+`HGSDLC_AGENT_AUTH_MODE` applies to all agents. Separate workers require
+`profile`. Standalone defaults to `local` and also accepts a settings-only file.
+Standalone with `profile` uses worker authentication. The API needs neither file
+nor credentials. A missing section in profile mode blocks the selected process
+before spawn. It does not prevent worker registration.
+
+Run, assistant, model discovery and MCP probes use the selected agent's section.
+Only public settings go to the workspace. The launcher prepares credentials for
+the process separately. A configured node model takes precedence over defaults.
+Restart every worker after changing the mounted profile and check the agent to
+refresh the shared model catalog. Resume sessions created in the same mode.
+
+### Worker filesystem isolation
+
+The worker reads `hgsdlc.worker.agent-sandbox` at startup. The default is
+`off`. The shipped split worker templates select `landlock` explicitly. This
+requires a Linux worker in profile mode using the native supervisor. A delegated
+cgroup or standalone role rejects that choice. Verify Linux Landlock ABI 3 or
+later, openat2 and the deployed seccomp profile with
+`hgsdlc-process-supervisor self-check landlock`. Java and the native helper must
+both support protocol v2, even with sandboxing off. The worker refuses startup
+when mandatory checks fail. A failed launch cannot retry as off.
+
+The authenticated START carries the launch permissions. The parent pins paths
+and prepares the rules. The payload applies them before exec and descendants
+inherit them. STARTED records fork. A later sandboxError identifies the failed
+stage and errno. The owner waits for evidence that the whole tree stopped.
+
+* Agents, Git children and Shell steps may modify their assigned workspace.
+  Run agents and Shell steps get the entire Run, including all repositories,
+  Git metadata, issued credentials and `.hgsdlc/acp/process.json`. Treat files
+  written there as untrusted input. A nested cwd does not narrow the Run.
+* Assistant, discovery and diagnostic launches have a session or probe directory.
+  The Final Judge can write its judge directory and read both complete inputs,
+  including any credentials they contain. Java ACP reads and writes also check
+  the owner and resolve file paths. A symlink does not extend the grant.
+* A private launch directory holds HOME, selected settings and temporary files.
+  Run history stays on the workspace volume. The selected CLI can read its
+  credentials. The shared dependency mount is read-only for project jobs and Run
+  agents. Keep credentials, private project files and user settings out of it.
+* Landlock here mediates filesystem access. It permits arbitrary executable
+  names, with OS permissions still in force. It leaves network access to the
+  container network policy. A login shell in local mode can introduce new
+  variables, commands and credentials through its startup scripts.
+
+### Git over SSH
+
+A split worker with Landlock can mount a dedicated read-only directory such as
+`HGSDLC_WORKER_GIT_SSH_DIR=/home/app/.ssh`. Leave the setting empty or unset to
+disable the grant. Supply a passphrase-free `id_ed25519` owned by the worker
+(mode 0400 or 0600) and a verified `known_hosts`. Mount regular files outside
+the workspace. The worker validates the directory at startup.
+
+Platform Git, ACP agents and Shell steps use `GIT_SSH_COMMAND` with explicit
+paths, batch mode and strict host key checking. Each launch keeps its private
+HOME. Every Run on the worker can read and copy the key. Restart all affected
+workers after rotating the files. Merge Request operations still use the SCM API token.
+
+### Child process environment
+
+The worker replaces the JVM environment before launching Bash, Git, an ACP
+bridge or a supervised job. This applies to direct launches, POSIX process
+groups, cgroups and the native supervisor, including when Landlock is off.
+The macOS memory probe runs `/usr/bin/vm_stat` with only `LC_ALL=C`.
+Catalog Git uses a separate minimal environment with absolute search paths,
+Windows SystemRoot when applicable, explicit Git settings and `GIT_TERMINAL_PROMPT=0`.
+
+The base includes nonblank `LANG`, `LC_CTYPE`, `LC_ALL` and `TZ`, absolute
+`HOME`, `TMPDIR`, `JAVA_HOME`, `SystemRoot`, `TEMP`, `TMP` and `USERPROFILE`,
+and absolute entries of `PATH`. The shipped runtime sets `HGSDLC_IMAGE_RUNTIME=true`
+to select a fixed image search path. On Windows the worker adds the selected
+Git Bash tools. Jobs add their own parameters, including Git prompt controls.
+MCP server variables travel in the ACP session request.
+
+In `local`, the worker reads the selected CLI's directories and runs a login
+shell. Shell startup files and the configured command can export additional
+variables. In `profile`, Bash skips startup files. The launcher filters competing
+authentication overrides and prepares a private home from the selected section.
+Codex receives `CODEX_API_KEY` and `DEFAULT_AUTH_REQUEST`, Claude receives
+`ANTHROPIC_API_KEY`, and Qwen and GigaCode use the selected provider settings.
+The history directory belongs to the job.
+
+The supervisor receives the prepared job environment, including explicitly
+issued credentials, a launch ID and a control nonce. It removes the nonce before
+exec. The self-check receives only the probe directory. Environment filtering
+limits inheritance. A process with permission to read another process's initial
+environment can still access it via Linux procfs. See [ProcessBuilder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ProcessBuilder.html)
+and [proc_pid_environ](https://man7.org/linux/man-pages/man5/proc_pid_environ.5.html).
+
 Runtime settings:
 
 - `runtime.agent_launch_command.<agent>`: ACP server startup command for the selected agent.

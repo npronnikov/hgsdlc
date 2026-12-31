@@ -14,7 +14,7 @@
  *   - GET  /runs/<runId>/audit/query?cursor=...                 (audit query в AuditTab)
  */
 
-import { apiRequest } from '@shared/index';
+import { apiRequest, apiRequestBlobResponse } from '@shared/index';
 import type {
   AiExecutionDetails,
   AuditQueryResponse,
@@ -27,23 +27,80 @@ import type {
 
 export interface NodeExecutionLogResponse {
   content: string;
+  fileId?: string | null;
+  hasStderr?: boolean;
+  from?: number;
+  complete?: boolean;
+  oversizedEvent?: boolean;
+  size?: number;
   offset: number;
   running: boolean;
 }
 
 export type NodeLogSource = 'stdout' | 'stderr';
 
-export function fetchNodeExecutionLog(
+export async function fetchNodeExecutionLog(
   runId: string,
   nodeExecutionId: string,
   offset: number,
-  source: NodeLogSource = 'stdout',
-  signal?: AbortSignal,
+  source: NodeLogSource,
+  signal: AbortSignal,
+  onBlock: (block: NodeExecutionLogResponse) => void,
 ): Promise<NodeExecutionLogResponse> {
-  return apiRequest<NodeExecutionLogResponse>(
-    `/runs/${runId}/nodes/${nodeExecutionId}/log?offset=${offset}&source=${source}`,
-    signal ? { signal } : undefined,
-  );
+  const path = `/runs/${runId}/nodes/${nodeExecutionId}/log?offset=${offset}&source=${source}`;
+
+  let response: Response;
+  try {
+    response = await apiRequestBlobResponse(path + '&stream=true', { signal });
+  } catch (error) {
+    // A missing attempt (404), a denied read and a partial stream must never
+    // cause a second request through the legacy endpoint.
+    if (!signal.aborted && error && typeof error === 'object' && 'status' in error && error.status === 501) {
+      const legacy = await apiRequest<NodeExecutionLogResponse>(path, { signal });
+      return { ...legacy, hasStderr: true };
+    }
+    throw error;
+  }
+  if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
+    // Older servers ignore the stream parameter and return the JSON envelope.
+    const legacy = (await response.json()).data;
+    // A JSON response has no sibling metadata. Keep stderr selectable on older servers.
+    return { ...legacy, hasStderr: true };
+  }
+  if (!response.body) throw new Error('Missing log stream');
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const initialOffset = offset;
+  let pending = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error('Incomplete log stream');
+      const lines = (pending + value).split('\n');
+      pending = lines.pop() ?? '';
+      for (const line of lines) {
+        const frame: NodeExecutionLogResponse & { type: string } = JSON.parse(line);
+        if (!Number.isSafeInteger(frame.offset) || frame.offset < 0 || typeof frame.content !== 'string'
+            || typeof frame.running !== 'boolean') throw new Error('Invalid log frame');
+        if (frame.from !== undefined) {
+          if (!Number.isSafeInteger(frame.from) || frame.from < 0 || (frame.from !== offset && offset !== initialOffset)) {
+            throw new Error('Invalid log start');
+          }
+          offset = frame.from;
+        }
+        if (frame.type === 'end') {
+          if (frame.offset !== offset || (frame.complete && (frame.running || frame.offset !== frame.size))) {
+            throw new Error('Invalid log end');
+          }
+          return frame;
+        }
+        if (frame.type !== 'data' || frame.offset <= offset) throw new Error('Invalid log frame');
+        onBlock(frame);
+        offset = frame.offset;
+      }
+    }
+  } finally {
+    await reader.cancel();
+  }
 }
 
 // ───────── GET: AI execution details (rendered prompt + skill refs) ─────────

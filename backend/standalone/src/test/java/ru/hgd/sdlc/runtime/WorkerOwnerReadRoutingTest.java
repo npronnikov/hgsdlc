@@ -144,6 +144,36 @@ class WorkerOwnerReadRoutingTest {
     }
 
     @Test
+    void reportsAnExplicitlyUnsupportedStreamBeforeCommittingAnyBytes() throws Exception {
+        var runId = UUID.randomUUID();
+        var actor = mock(User.class);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
+        var remote = mock(RunOwnerWorkspaceReader.class);
+        var mvc = ownerDataMvc(ownerDataQueries(Optional.of(remote), "api"));
+        mvc.perform(get("/api/runs/{runId}/nodes/{attemptId}/log", runId, UUID.randomUUID())
+                        .param("stream", "true").header("Authorization", "Bearer client-test-token"))
+                .andExpect(status().isNotImplemented())
+                .andExpect(content().string(""));
+        verify(authorization).requireRunView(runId, actor);
+        verify(remote).tryStreamNodeLog(eq(runId), any(), eq(0L), any(), eq("Bearer client-test-token"), any());
+        verifyNoMoreInteractions(remote);
+    }
+
+    @Test
+    void refusesStreamingBeforeCallingTheWorkerAfterReadAccessIsRevoked() throws Exception {
+        var runId = UUID.randomUUID();
+        var actor = mock(User.class);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
+        var remote = mock(RunOwnerWorkspaceReader.class);
+        var mvc = ownerDataMvc(ownerDataQueries(Optional.of(remote), "api"));
+        when(authorization.requireRunView(runId, actor)).thenThrow(new AccessDeniedException("Run access revoked"));
+        mvc.perform(get("/api/runs/{runId}/nodes/{attemptId}/log", runId, UUID.randomUUID())
+                        .param("stream", "true").header("Authorization", "Bearer client-test-token"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(remote);
+    }
+
+    @Test
     void apiWithNoRemoteWorkspaceReaderReturnsUnavailableWithoutReadingLocalFiles() throws Exception {
         var runId = UUID.randomUUID();
         var actor = mock(User.class);
@@ -350,6 +380,20 @@ class WorkerOwnerReadRoutingTest {
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(200, response.length);
                     exchange.getResponseBody().write(response);
+                } else if ("node-log-stream".equals(operation)) {
+                    assertEquals(attemptId.toString(), request.path("item_id").asText());
+                    assertEquals(47L, request.path("offset").asLong());
+                    assertEquals("STDERR", request.path("source").asText());
+                    exchange.getResponseHeaders().set("Content-Type", "application/x-ndjson");
+                    exchange.sendResponseHeaders(200, 0);
+                    var output = exchange.getResponseBody();
+                    output.write("""
+                            {"type":"data","content":"tail","offset":51,"running":false}
+                            """.getBytes(StandardCharsets.UTF_8));
+                    output.flush();
+                    output.write("""
+                            {"type":"end","content":"","offset":51,"running":false}
+                            """.getBytes(StandardCharsets.UTF_8));
                 } else {
                     Object body;
                     if ("node-log".equals(operation)) {
@@ -413,6 +457,15 @@ class WorkerOwnerReadRoutingTest {
                             .param("offset", "47").param("source", "stderr").header("Authorization", "Bearer client-test-token"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.content").value("tail"))
                     .andExpect(jsonPath("$.data.offset").value(51)).andExpect(jsonPath("$.data.running").value(true));
+            var stream = mvc.perform(get("/api/runs/{runId}/nodes/{attemptId}/log", runId, attemptId)
+                            .param("offset", "47").param("source", "stderr").param("stream", "true")
+                            .header("Authorization", "Bearer client-test-token"))
+                    .andExpect(status().isOk()).andExpect(content().contentType("application/x-ndjson"))
+                    .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+            assertEquals("""
+                    {"type":"data","content":"tail","offset":51,"running":false}
+                    {"type":"end","content":"","offset":51,"running":false}
+                    """, stream);
             mvc.perform(get("/api/runs/{runId}/artifacts/{artifactVersionId}/content", runId, artifactId)
                             .header("Authorization", "Bearer client-test-token"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.content").value("worker report"))
@@ -443,8 +496,8 @@ class WorkerOwnerReadRoutingTest {
                              "point":{"x":0.5,"y":0.5},"viewport":{"width":1440,"height":900},"quote":"Review"}}
                             """.formatted("a".repeat(64))))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.context_signature").value("confirmed-on-worker"));
-            assertEquals(11, calls.get());
-            verify(authorization, times(6)).requireRunView(runId, actor);
+            assertEquals(12, calls.get());
+            verify(authorization, times(7)).requireRunView(runId, actor);
             verify(authorization, times(2)).requireRunOperate(runId, actor);
             verify(registry, times(3)).findRoutes();
             verify(gateComments, never()).confirmContext(eq(gateId), any(), eq(actor));

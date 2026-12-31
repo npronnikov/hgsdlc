@@ -7,6 +7,8 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfile;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunOwnerDataController;
@@ -55,6 +57,11 @@ class WorkspaceWorkerProcess {
 
         var context = SpringApplication.run(WorkspaceWorkerProcess.class, args);
         Files.createFile(Path.of(context.getEnvironment().getRequiredProperty("hgsdlc.workspace-fixture.ready-file")));
+    }
+
+    @Bean
+    AgentProfile agentProfile(Environment environment) {
+        return new WorkerProcessConfiguration().agentProfile(environment);
     }
 
     @Bean

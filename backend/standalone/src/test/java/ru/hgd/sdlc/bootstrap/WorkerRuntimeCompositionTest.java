@@ -43,7 +43,6 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -85,11 +84,7 @@ class WorkerRuntimeCompositionTest {
     @Test
     @EnabledOnOs({OS.MAC, OS.LINUX})
     void localStandaloneCreatesAndReopensTheDefaultWorkspaceWithoutWorkerConfiguration() throws Exception {
-        var supervisor = Files.writeString(volume.resolve("supervisor"), """
-                #!/bin/sh
-                test "$#" -eq 1 && test "$1" = self-check
-                """);
-        Files.setPosixFilePermissions(supervisor, PosixFilePermissions.fromString("rwx------"));
+        var supervisor = StandaloneTestEnvironment.standaloneSupervisor(volume);
         var registry = mock(WorkerRegistryRepository.class);
         Path root = volume.resolve("workspace");
         var runner = new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())
@@ -145,9 +140,29 @@ class WorkerRuntimeCompositionTest {
     }
 
     @Test
+    void splitWorkerRequiresAnAgentProfileBeforeReadiness() {
+        var resources = StandaloneTestEnvironment.processResources(volume, "worker-0");
+        new ApplicationContextRunner().withUserConfiguration(WorkerProcessConfiguration.class)
+                .withPropertyValues("hgsdlc.application.role=worker", "hgsdlc.worker.endpoint=" + ENDPOINT,
+                        "hgsdlc.worker.execution-profile-key=" + PROFILE)
+                .withInitializer(context -> {
+                    var sources = context.getEnvironment().getPropertySources();
+                    sources.remove("systemEnvironment");
+                    sources.remove("systemProperties");
+                    context.addBeanFactoryPostProcessor(factory ->
+                            factory.registerSingleton("workerProcessResources", resources));
+                })
+                .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
+                .run(context -> assertThat(context.getStartupFailure())
+                        .hasRootCauseMessage("HGSDLC_AGENT_PROFILE_FILE is required for worker"));
+    }
+
+    @Test
     void splitWorkerRequiresAnExplicitId() {
         new ApplicationContextRunner().withUserConfiguration(WorkerProcessConfiguration.class)
-                .withPropertyValues("hgsdlc.application.role=worker", "hgsdlc.worker.workspace-root=" + volume,
+                .withPropertyValues("HGSDLC_AGENT_PROFILE_FILE=" + StandaloneTestEnvironment.workerProfile(),
+                        "HGSDLC_AGENT_AUTH_MODE=profile",
+                        "hgsdlc.application.role=worker", "hgsdlc.worker.workspace-root=" + volume,
                         "hgsdlc.worker.workspace-volume-id=" + UUID.randomUUID())
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
@@ -281,7 +296,9 @@ class WorkerRuntimeCompositionTest {
         new ApplicationContextRunner().withUserConfiguration(WorkerProcessConfiguration.class)
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
-                .withPropertyValues("hgsdlc.application.role=worker",
+                .withPropertyValues("HGSDLC_AGENT_PROFILE_FILE=" + StandaloneTestEnvironment.workerProfile(),
+                        "HGSDLC_AGENT_AUTH_MODE=profile",
+                        "hgsdlc.application.role=worker",
                         "hgsdlc.worker.id=worker-0", "hgsdlc.worker.workspace-root=" + volume,
                         "hgsdlc.worker.workspace-volume-id=" + UUID.randomUUID(),
                         "hgsdlc.worker.process-cgroup=" + volume)
@@ -302,7 +319,9 @@ class WorkerRuntimeCompositionTest {
         new ApplicationContextRunner().withUserConfiguration(WorkerProcessConfiguration.class)
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
-                .withPropertyValues("hgsdlc.application.role=worker",
+                .withPropertyValues("HGSDLC_AGENT_PROFILE_FILE=" + StandaloneTestEnvironment.workerProfile(),
+                        "HGSDLC_AGENT_AUTH_MODE=profile",
+                        "hgsdlc.application.role=worker",
                         "hgsdlc.worker.id=worker-0", "hgsdlc.worker.workspace-root=" + volume,
                         "hgsdlc.worker.workspace-volume-id=" + volumeId,
                         "hgsdlc.worker.process-cgroup=" + volume)

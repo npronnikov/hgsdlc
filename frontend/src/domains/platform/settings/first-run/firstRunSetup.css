@@ -91,16 +91,6 @@
   color: var(--text-muted);
 }
 
-.first-run-template {
-  margin: 0 0 16px;
-  color: var(--text-muted);
-}
-
-.first-run-template pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .first-run-errors {
   margin: 6px 0 0;
   padding-inline-start: 20px;

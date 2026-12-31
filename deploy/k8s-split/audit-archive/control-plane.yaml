@@ -1,0 +1,22 @@
+# Control Plane очищает журнал и записывает архив на этот том.
+# Одна реплика: том ReadWriteOnce нельзя подключить к двум Pod одновременно.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hgsdlc-control-plane
+spec:
+  replicas: 1
+  template:
+    spec:
+      containers:
+        - name: control-plane
+          env:
+            - name: USER_AUDIT_ARCHIVE_DIR
+              value: /var/lib/hgsdlc/audit-archive
+          volumeMounts:
+            - name: audit-archive
+              mountPath: /var/lib/hgsdlc/audit-archive
+      volumes:
+        - name: audit-archive
+          persistentVolumeClaim:
+            claimName: audit-archive

@@ -102,6 +102,9 @@ class WorkBranchServiceTest {
                         Mockito.any(), Mockito.any()))
                 .thenAnswer(invocation -> {
                     List<String> command = invocation.getArgument(1);
+                    if (command.contains("clone") || command.contains("ls-remote")) {
+                        Assertions.assertEquals(tempDir.resolve("run-root"), invocation.getArgument(2, Path.class));
+                    }
                     if (command.contains("ls-remote")) {
                         return new CommandResult(0, "", "", "stdout.log", "stderr.log");
                     }

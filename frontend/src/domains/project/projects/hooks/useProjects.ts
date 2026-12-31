@@ -7,6 +7,7 @@
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { canCreateProject, useAuth, canAssignProjectTeam, message } from '@shared/index';
 import {
@@ -103,6 +104,73 @@ export function normalizeRepositories(values: ProjectFormValues): {
     .filter((repository) => repository.repo_url);
 }
 
+export type ProjectStatusFilter = 'active' | 'inactive';
+
+export interface ProjectFilters {
+  /** Подстрока без учёта регистра: имя, описание, алиас или адрес репозитория. */
+  search: string;
+  teamId: string | null;
+  status: ProjectStatusFilter;
+}
+
+export function emptyProjectFilters(): ProjectFilters {
+  return { search: '', teamId: null, status: 'active' };
+}
+
+export function parseProjectFilters(params: URLSearchParams): ProjectFilters {
+  return {
+    search: params.get('q') ?? '',
+    teamId: params.get('team') || null,
+    status: params.get('status') === 'inactive' ? 'inactive' : 'active',
+  };
+}
+
+/**
+ * Значения по умолчанию в адрес не пишутся, чтобы ссылка оставалась короткой.
+ * Пробелы в поиске сохраняются как есть, иначе между словами нельзя поставить пробел.
+ */
+export function projectFilterParams(filters: ProjectFilters): URLSearchParams {
+  const params = new URLSearchParams();
+  if (filters.search) params.set('q', filters.search);
+  if (filters.teamId) params.set('team', filters.teamId);
+  if (filters.status !== 'active') params.set('status', filters.status);
+  return params;
+}
+
+/**
+ * Команда из адреса, которой у пользователя нет (например, ссылка от администратора), не сужает
+ * список: иначе фильтр показывал бы голый идентификатор и пустой результат. Пока команды не
+ * загружены (knownTeamIds === null), идентификатор остаётся как есть — после загрузки адрес
+ * пересматривается. Пустой набор после ошибки запроса считается загруженным: фильтр по команде
+ * тогда скрыт, и оставлять его в действии значило бы показать пустой список без видимой причины.
+ */
+export function resolveProjectFilters(filters: ProjectFilters, knownTeamIds: ReadonlySet<string> | null): ProjectFilters {
+  if (filters.teamId === null || knownTeamIds === null || knownTeamIds.has(filters.teamId)) {
+    return filters;
+  }
+  return { ...filters, teamId: null };
+}
+
+export function matchesProjectFilters(project: Project, filters: ProjectFilters): boolean {
+  if (filters.status === 'active' ? project.status !== 'active' : project.status === 'active') {
+    return false;
+  }
+  if (filters.teamId && project.team_id !== filters.teamId) {
+    return false;
+  }
+  const query = filters.search.trim().toLowerCase();
+  if (!query) {
+    return true;
+  }
+  const repositories = Array.isArray(project.repositories) ? project.repositories : [];
+  const searchable = [
+    project.name ?? '',
+    project.description ?? '',
+    ...repositories.flatMap((repository) => [repository?.alias ?? '', repository?.repo_url ?? '']),
+  ];
+  return searchable.some((value) => String(value).toLowerCase().includes(query));
+}
+
 export interface ProjectsState {
   projects: Project[];
   teams: Team[];
@@ -111,10 +179,13 @@ export interface ProjectsState {
   submitting: boolean;
   isModalOpen: boolean;
   editingProject: Project | null;
-  statusFilter: 'active' | 'inactive';
+  /** Единственный источник — адрес страницы: фильтры переживают перезагрузку и делятся ссылкой. */
+  filters: ProjectFilters;
+  /** Команды получены (возможно, пустые после ошибки): чужой идентификатор в адресе больше не действует. */
+  teamsLoaded: boolean;
   canCreate: boolean;
   canAssignTeam: boolean;
-  setStatusFilter: (value: 'active' | 'inactive') => void;
+  setFilters: (next: ProjectFilters | ((prev: ProjectFilters) => ProjectFilters)) => void;
   openCreate: () => void;
   openEdit: (project: Project) => void;
   closeModal: () => void;
@@ -133,12 +204,33 @@ export function useProjects(): ProjectsState {
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
+  // true и после ошибки запроса: «команды известны» и «команды ещё не загружены» — разные состояния
+  const [teamsLoaded, setTeamsLoaded] = useState(false);
   const [scmProviders, setScmProviders] = useState<ScmProviderConfig[]>([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
-  const [statusFilter, setStatusFilter] = useState<'active' | 'inactive'>('active');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const knownTeamIds = useMemo(
+    () => (teamsLoaded ? new Set(teams.map((team) => team.id)) : null),
+    [teams, teamsLoaded],
+  );
+  const filters = useMemo(
+    () => resolveProjectFilters(parseProjectFilters(searchParams), knownTeamIds),
+    [searchParams, knownTeamIds],
+  );
+
+  const setFilters = useCallback<ProjectsState['setFilters']>((next) => {
+    setSearchParams(
+      (prev) => projectFilterParams(
+        typeof next === 'function'
+          ? next(resolveProjectFilters(parseProjectFilters(prev), knownTeamIds))
+          : next,
+      ),
+      { replace: true },
+    );
+  }, [setSearchParams, knownTeamIds]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -147,6 +239,7 @@ export function useProjects(): ProjectsState {
       setProjects(data);
       const teamsData = await listTeams().catch(() => [] as Team[]);
       setTeams(teamsData);
+      setTeamsLoaded(true);
       const providersData = await listScmProviderConfigs().catch(() => [] as ScmProviderConfig[]);
       setScmProviders(providersData);
     } catch (err) {
@@ -259,10 +352,11 @@ export function useProjects(): ProjectsState {
     submitting,
     isModalOpen,
     editingProject,
-    statusFilter,
+    filters,
+    teamsLoaded,
     canCreate,
     canAssignTeam,
-    setStatusFilter,
+    setFilters,
     openCreate,
     openEdit,
     closeModal,
@@ -273,16 +367,10 @@ export function useProjects(): ProjectsState {
   };
 }
 
-/** Отфильтрованный по статусу список (active/inactive). */
-export function useFilteredProjects(
-  projects: Project[],
-  statusFilter: 'active' | 'inactive',
-): Project[] {
+/** Список, суженный текущими фильтрами. */
+export function useFilteredProjects(projects: Project[], filters: ProjectFilters): Project[] {
   return useMemo(
-    () =>
-      projects.filter((project) =>
-        statusFilter === 'active' ? project.status === 'active' : project.status !== 'active',
-      ),
-    [projects, statusFilter],
+    () => projects.filter((project) => matchesProjectFilters(project, filters)),
+    [projects, filters],
   );
 }

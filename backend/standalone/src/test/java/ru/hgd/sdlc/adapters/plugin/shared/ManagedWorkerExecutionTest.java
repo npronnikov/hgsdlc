@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.Sandbox;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.support.AcpShellFixture;
@@ -51,6 +52,40 @@ import static org.mockito.Mockito.when;
 class ManagedWorkerExecutionTest {
     @TempDir
     Path temp;
+
+    @Test
+    void workerProvidesGitSshForCheckoutAndAgentOnlyWhenConfigured() throws Exception {
+        var root = temp.toRealPath();
+        var run = Files.createDirectory(root.resolve("run"));
+        var state = Files.createDirectory(root.resolve("state"));
+        var dir = Files.createDirectory(root.resolve("team's git"));
+        Files.createFile(dir.resolve("known_hosts"));
+        Files.setPosixFilePermissions(Files.createFile(dir.resolve("id_ed25519")),
+                java.nio.file.attribute.PosixFilePermissions.fromString("r--------"));
+        var ssh = WorkerGitSsh.load(dir.toString(), true, run);
+        var request = new ProcessExecutionRequest(UUID.randomUUID(), List.of("git", "fetch"), run,
+                Map.of("GIT_SSH_COMMAND", "original", "HOME", state.toString()), 10, null, null, true);
+        for (var config : java.util.Arrays.asList(null, ssh)) {
+            var groups = new WorkerRunProcesses(mock(WorkerWorkspaceLease.class), UUID.randomUUID(),
+                    new Identity("worker", UUID.randomUUID()), mock(ManagedProcessController.class),
+                    null, null, null, true, config);
+            for (var sandbox : List.of(Sandbox.project(run), Sandbox.agent(run, state, List.of(), true))) {
+                var prepared = groups.prepareSandbox(request.withSandbox(sandbox));
+                var child = new ProcessBuilder(request.command());
+                ChildProcessEnvironment.install(child, prepared.environment());
+                var command = child.environment().get("GIT_SSH_COMMAND");
+                if (config == null) {
+                    assertEquals("original", command);
+                } else {
+                    assertTrue(command.contains("team'\\''s git/id_ed25519'"));
+                    assertTrue(command.contains("UserKnownHostsFile=\"" + root + "/team'\\''s git/known_hosts\""));
+                    assertTrue(command.contains("StrictHostKeyChecking=yes"));
+                }
+                assertEquals(prepared.sandbox().state().toString(), child.environment().get("HOME"));
+                if (sandbox.state() == null) Files.delete(prepared.sandbox().state());
+            }
+        }
+    }
 
     @Test
     void standardShellAndGitCompleteOnlyAfterTheirExternalGroupsStop() throws Exception {

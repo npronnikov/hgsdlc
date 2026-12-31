@@ -8,16 +8,6 @@ import { useCodingAgentCheck, useCodingAgentModels } from '../hooks';
 import { defaultAgentLaunchCommand, getAgentConfiguration } from '../lib';
 import type { RuntimeSettingsData } from '../model';
 
-function configuration(data: RuntimeSettingsData) {
-  return getAgentConfiguration({
-    coding_agent: data.coding_agent,
-    agent_launch_command: data.agent_launch_command,
-    agent_login_shell_enabled: data.agent_login_shell_enabled,
-    agent_settings_json: data.agent_settings_json,
-    agent_settings_json_enabled: data.agent_settings_json_enabled ?? false,
-  });
-}
-
 export function useFirstRunAgent(
   runtime: RuntimeSettingsData,
   onConfigurationSaved: (runtime: RuntimeSettingsData) => void,
@@ -37,8 +27,8 @@ export function useFirstRunAgent(
 
   const agent = draft.coding_agent || 'qwen';
   const launchCommand = draft.agent_launch_command ?? defaultAgentLaunchCommand(agent);
-  const savedConfiguration = configuration(saved);
-  const dirty = configuration(draft)?.key !== savedConfiguration?.key;
+  const savedConfiguration = getAgentConfiguration(saved);
+  const dirty = getAgentConfiguration(draft)?.key !== savedConfiguration?.key;
   const key = savedConfiguration?.key ?? null;
   const models = useCodingAgentModels(!dirty && readModels ? savedConfiguration?.codingAgent ?? null : null, key);
   const check = useCodingAgentCheck(key, models.reload);
@@ -60,9 +50,6 @@ export function useFirstRunAgent(
       ...saved,
       coding_agent: codingAgent,
       agent_launch_command: defaultAgentLaunchCommand(codingAgent),
-      agent_settings_json: '',
-      agent_settings_json_enabled: false,
-      agent_settings_json_template: '',
     });
     try {
       const configured = await getAgentLaunchCommand(codingAgent);
@@ -130,7 +117,7 @@ export function useFirstRunAgent(
   }
 
   return {
-    agent, launchCommand, template: draft.agent_settings_json_template,
+    agent, launchCommand,
     loadingCommand, saving, model, modelReady, models, check, checkOpen, setCheckOpen, formError,
     checked: readModels && !dirty && check.status?.state === 'SUCCEEDED',
     selectAgent, changeCommand, saveAndCheck, setModel, saveModel,

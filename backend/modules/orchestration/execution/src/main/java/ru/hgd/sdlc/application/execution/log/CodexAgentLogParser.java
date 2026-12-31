@@ -18,23 +18,8 @@ public final class CodexAgentLogParser implements AgentLogParser {
     }
 
     @Override
-    public String parseChunk(String rawChunk) {
-        StringBuilder output = new StringBuilder();
-        int start = 0;
-        while (start < rawChunk.length()) {
-            int newline = rawChunk.indexOf('\n', start);
-            int end = newline >= 0 ? newline : rawChunk.length();
-            String line = rawChunk.substring(start, end);
-            appendLine(output, line);
-            if (newline < 0) {
-                break;
-            }
-            start = newline + 1;
-        }
-        return output.toString();
-    }
-
-    private void appendLine(StringBuilder output, String line) {
+    public void appendLine(Context context, String line) {
+        StringBuilder output = context.output;
         String trimmed = line == null ? "" : line.trim();
         if (trimmed.isEmpty()) {
             return;

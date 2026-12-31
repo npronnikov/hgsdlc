@@ -357,6 +357,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
       <NodeLogViewer
         runId={runId}
         nodeExecutionId={nodeExecution.node_execution_id}
+        attemptStatus={nodeExecution.status}
         monacoTheme={monacoTheme}
         visible={panelVisible}
         controlsContainer={logControlsContainer}

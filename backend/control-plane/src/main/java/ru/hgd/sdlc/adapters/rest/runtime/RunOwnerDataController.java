@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,6 +22,7 @@ import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.domain.auth.User;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
 
@@ -58,6 +60,23 @@ public class RunOwnerDataController {
         NodeLogSource logSource = "stderr".equalsIgnoreCase(source) ? NodeLogSource.STDERR : NodeLogSource.STDOUT;
         NodeLogResult result = queries.findNodeLog(runId, nodeExecutionId, offset, logSource, user, authorization);
         return new NodeLogResponse(result.content(), result.offset(), result.running());
+    }
+
+    @GetMapping(value = "/runs/{runId}/nodes/{nodeExecutionId}/log", params = "stream=true",
+            produces = "application/x-ndjson")
+    public void streamNodeLog(
+            @PathVariable UUID runId,
+            @PathVariable UUID nodeExecutionId,
+            @AuthenticationPrincipal User user,
+            @RequestParam(defaultValue = "0") long offset,
+            @RequestParam(name = "source", defaultValue = "stdout") String source,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            HttpServletResponse response
+    ) throws IOException {
+        NodeLogSource logSource = "stderr".equalsIgnoreCase(source) ? NodeLogSource.STDERR : NodeLogSource.STDOUT;
+        if (!queries.tryStreamNodeLog(runId, nodeExecutionId, offset, logSource, user, authorization, new NodeLogHttpOutput(response))) {
+            response.setStatus(HttpServletResponse.SC_NOT_IMPLEMENTED);
+        }
     }
 
     /** Последнее наблюдаемое состояние PR-группы для вкладки «Публикация». */

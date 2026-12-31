@@ -92,12 +92,15 @@ class WorkerAssistantRoleContextTest {
         when(processes.activities()).thenReturn(new RunActivityRegistry());
         var resources = new WorkerProcessConfiguration.WorkerProcessResources(workspace, lease, processes);
 
+        var profile = java.nio.file.Files.writeString(workspace.resolve("profile.yaml"),
+                "codex:\n  auth: {type: apiKeyFile, file: test-key}\n");
+        java.nio.file.Files.writeString(workspace.resolve("test-key"), java.util.UUID.randomUUID().toString());
         try (var context = RoleApplication.builder(WorkerApplication.class, ApplicationRole.WORKER)
                 .initializers(ctx -> ctx.addBeanFactoryPostProcessor(beans -> {
                     var definition = (AbstractBeanDefinition) beans.getBeanDefinition("workerProcessResources");
                     definition.setInstanceSupplier(() -> resources);
                 }))
-                .run("--server.address=127.0.0.1", "--server.port=0",
+                .run("--HGSDLC_AGENT_PROFILE_FILE=" + profile, "--server.address=127.0.0.1", "--server.port=0",
                         "--spring.datasource.url=jdbc:h2:mem:assistant_worker;MODE=PostgreSQL",
                         "--spring.datasource.username=sa", "--spring.jpa.hibernate.ddl-auto=validate",
                         "--spring.config.import=classpath:scm-defaults.properties",

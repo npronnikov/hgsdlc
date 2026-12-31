@@ -69,7 +69,6 @@ export function SettingsPage(): JSX.Element {
     scmProviderOptions,
     scmProviderConfigs,
     codingAgentValue,
-    agentSettingsDefaults,
     repairModalOpen,
     setRepairModalOpen,
     providerModalOpen,
@@ -88,7 +87,6 @@ export function SettingsPage(): JSX.Element {
     cancelDeleteProvider,
     confirmDeleteProvider,
     loadAgentCommandDefaults,
-    loadAgentSettingsDefaults,
     setFormInstance,
   } = settings;
 
@@ -195,10 +193,8 @@ export function SettingsPage(): JSX.Element {
                   codingAgentValue={codingAgentValue}
                   onCodingAgentChange={handleCodingAgentChange}
                   workerSelection={workerSelection}
-                  agentSettingsDefaults={agentSettingsDefaults}
                   monacoTheme={monacoTheme}
                   onLoadAgentCommandDefaults={loadAgentCommandDefaults}
-                  onLoadAgentSettingsDefaults={loadAgentSettingsDefaults}
                 />
               )}
 

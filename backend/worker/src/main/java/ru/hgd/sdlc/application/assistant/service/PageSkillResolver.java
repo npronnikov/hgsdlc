@@ -27,12 +27,8 @@ public class PageSkillResolver implements SkillMaterializerPort {
     private static final String SKILLS_PATTERN = "classpath*:assistant/skills/*.md";
     private static final int DESCRIPTION_MAX = 120;
 
-    /** Canonical ordered run-console stems; the single source for both uses below. */
     private static final List<String> RUN_CONSOLE_STEMS = List.of(
             "run", "run-status-triage", "run-node-error-codes", "run-publish-codes", "run-actions-and-symptoms", "flow-debug");
-
-    /** Derived from {@link #RUN_CONSOLE_STEMS} so the materialized set and the hint never drift. */
-    public static final Set<String> RUN_SKILL_STEMS = Set.copyOf(RUN_CONSOLE_STEMS);
 
     // Per-screen stems for the one-line hint; empty = no hint (names only, does not materialize).
     private static final Map<AssistantScreen, List<String>> STEMS_BY_SCREEN = Map.ofEntries(
@@ -90,23 +86,16 @@ public class PageSkillResolver implements SkillMaterializerPort {
     /** Write {@code <stem>/SKILL.md} per non-underscore skill; log-gated stems NOT included. */
     @Override
     public void materializeInto(Path skillsDir) {
-        materialize(skillsDir, null, false);
+        materialize(skillsDir, false);
     }
 
     /** Materialize only the {@linkplain #ADMIN_ONLY_STEMS log-gated stems} under {@code skillsDir}. */
     @Override
     public void materializeAdminSkillsInto(Path skillsDir) {
-        materialize(skillsDir, ADMIN_ONLY_STEMS, true);
+        materialize(skillsDir, true);
     }
 
-    /** Materialize only the {@linkplain #RUN_SKILL_STEMS run-tab stems} under {@code skillsDir}. */
-    @Override
-    public void materializeRunSkills(Path skillsDir) {
-        materialize(skillsDir, RUN_SKILL_STEMS, false);
-    }
-
-    // stems == null -> all non-underscore skills; else only matching stems.
-    private void materialize(Path skillsDir, Set<String> stems, boolean includeAdminOnly) {
+    private void materialize(Path skillsDir, boolean adminOnly) {
         Resource[] resources;
         try {
             resources = new PathMatchingResourcePatternResolver().getResources(SKILLS_PATTERN);
@@ -122,10 +111,7 @@ public class PageSkillResolver implements SkillMaterializerPort {
             if (stem.startsWith("_")) {
                 continue; // _global is guidance, not a materialized skill
             }
-            if (stems != null && !stems.contains(stem)) {
-                continue;
-            }
-            if (!includeAdminOnly && ADMIN_ONLY_STEMS.contains(stem)) {
+            if (ADMIN_ONLY_STEMS.contains(stem) != adminOnly) {
                 continue;
             }
             String body = load(stem);

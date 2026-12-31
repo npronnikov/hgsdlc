@@ -555,13 +555,13 @@ fun heapToMb(size: String): Long {
 }
 
 /**
- * Сколько контекстов Spring держит живыми один тестовый форк. Контекст этого приложения с кэшами согласования
- * AspectJ весит около 45 МБ. Кроме контекстов в куче живут базовые 100 МБ и отдельный тяжёлый тест: печать
- * «сверхбольшого» тела запроса в RuntimeControllerTest занимает до 450 МБ. Поэтому под кэш отводится 90% кучи
- * минус 550 МБ: при куче 1 ГБ — 8, 1,5 ГБ — 18, 2 ГБ — 29. Не меньше 2 и не больше 32 (столько хватает, чтобы
- * не выгружать ни один ключ полного прогона).
+ * Из 90% кучи вычитаем 100 МБ базовых данных и 450 МБ на большой запрос RuntimeControllerTest.
+ * При загрузке нового контекста Spring старые ещё живут в кэше. В полном standalone-прогоне с 1 ГБ
+ * на форк и восемью контекстами это приводило к OOM. Закладываем 75 МБ на контекст с запасом
+ * на инициализацию (4 контекста на 1 ГБ). Для остальных задач сохраняем оценку 45 МБ.
  */
-fun springContextCacheSize(heapMb: Long): Int = ((heapMb * 9 / 10 - 550) / 45).toInt().coerceIn(2, 32)
+fun springContextCacheSize(heapMb: Long, contextMb: Int): Int =
+    ((heapMb * 9 / 10 - 550) / contextMb).toInt().coerceIn(2, 32)
 
 /**
  * Число широких форков. Тесты не загружают ядра: около половины времени форк ждёт (загрузка контекстов
@@ -825,7 +825,8 @@ fun Test.configureBackendTest() {
     maxParallelForks = testForksOverride
         ?: if (wide) defaultTestForks(hostCores, hostMemoryMb, hostAvailableMemoryMb, heapToMb(testHeap)) else 1
     maxHeapSize = testHeap
-    val contextCache = springContextCacheSize(heapToMb(testHeap))
+    val contextMb = if (project.path == ":standalone" && name == "test") 75 else 45
+    val contextCache = springContextCacheSize(heapToMb(testHeap), contextMb)
     if (wide) {
         project.logger.lifecycle(
             "Test forks of {}: {} x {} (Spring context cache {}, RAM {} MB, available {} MB, cores {})",
@@ -843,7 +844,7 @@ fun Test.configureBackendTest() {
     )
     // glibc заводит до 8 арен malloc на ядре; на 90 потоках форка это ~0.6G RSS вне учёта JVM.
     environment("MALLOC_ARENA_MAX", "2")
-    // Кэш контекстов Spring держит наготове живые контексты — около 45 МБ каждый (кэши согласования AspectJ,
+    // Кэш контекстов Spring держит наготове живые контексты (кэши согласования AspectJ,
     // H2, Tomcat). При двух форках на прогон и кэше в 32 каждый форк доходит до предела кучи; OutOfMemoryError
     // в любом тесте тогда обрывает исполнение остальных классов форка («Could not complete execution for
     // Gradle Test Executor N»). Поэтому размер кэша считается от кучи форка. Вытесненный контекст загружается

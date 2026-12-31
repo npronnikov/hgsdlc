@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
+import ru.hgd.sdlc.adapters.plugin.agent.profile.AgentProfile;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -15,7 +16,11 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-record ClaudeRunProfile(ObjectMapper objectMapper, Path root) {
+record ClaudeRunProfile(ObjectMapper objectMapper, Path root, AgentProfile agents) {
+    ClaudeRunProfile(ObjectMapper objectMapper, Path root) {
+        this(objectMapper, root, null);
+    }
+
     private static final List<String> CREDENTIALS = List.of(
             "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN");
     private static final List<String> PROVIDERS = List.of(
@@ -23,6 +28,19 @@ record ClaudeRunProfile(ObjectMapper objectMapper, Path root) {
 
     Supplier<Map<String, Object>> configure(Map<String, String> worker, Map<String, String> env, Path profile)
             throws IOException {
+        if (agents != null && agents.usesProfile()) {
+            String key = agents.apiKey("claude");
+            clearOverrides(profile);
+            for (String file : List.of(".claude.json", ".credentials.json")) {
+                Files.deleteIfExists(profile.resolve(file));
+            }
+            env.put("CLAUDE_CONFIG_DIR", profile.toString());
+            env.put("CLAUDE_SECURESTORAGE_CONFIG_DIR", profile.toString());
+            env.put("ANTHROPIC_AUTH_TOKEN", "");
+            env.put("CLAUDE_CODE_OAUTH_TOKEN", "");
+            env.put("ANTHROPIC_API_KEY", key);
+            return () -> Map.of("claudeCode", Map.of("options", Map.of("settingSources", List.of("project"))));
+        }
         String original = worker.getOrDefault("CLAUDE_CONFIG_DIR", "");
         String secure = worker.getOrDefault("CLAUDE_SECURESTORAGE_CONFIG_DIR", original);
         Path home = Path.of(worker.getOrDefault("HOME", System.getProperty("user.home")));

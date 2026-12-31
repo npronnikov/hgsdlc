@@ -14,6 +14,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfir
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.Sandbox;
 
 import java.io.IOException;
 import java.net.StandardProtocolFamily;
@@ -64,6 +65,19 @@ class LinuxSubreaperProcessLauncherTest {
                 Files.deleteIfExists(controlRoot);
             }
         }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "HGSDLC_ENV_CANARY", matches = "synthetic-only")
+    void helperAndSelfCheckWithJvmCanary() throws Exception {
+        assertTrue("synthetic-only".equals(System.getenv("HGSDLC_ENV_CANARY")));
+        var request = prepare("exit");
+        var process = launcher.spawn(ticket, request);
+        assertTrue(process.waitFor(5, TimeUnit.SECONDS));
+        assertEquals(37, process.exitValue());
+        assertTrue(Files.exists(workspace.resolve("booted")));
+        assertTrue(Map.of("HGSDLC_SUPERVISOR_CHECK_DIRECTORY", workspace.toString()).equals(
+                LinuxSubreaperProcessLauncher.selfCheckCommand(workspace.resolve("helper"), workspace).environment()));
     }
 
     @Test
@@ -191,6 +205,46 @@ class LinuxSubreaperProcessLauncherTest {
     }
 
     @Test
+    void mandatoryPermissionsRejectUnclassifiedAndRedirectedPaths() throws Exception {
+        workspace = workspace.toRealPath();
+        var request = prepare("landlock");
+        assertThrows(IOException.class, () -> launcher.spawn(ticket, request));
+        var root = workspace.toRealPath();
+        var state = controlRoot.toRealPath().resolve("state");
+        Files.createDirectory(state);
+        var alias = Files.createSymbolicLink(root.resolve("redirect"), state);
+        var sandbox = Sandbox.agent(
+                root, alias, List.of(), false);
+        assertThrows(IOException.class, () -> launcher.spawn(ticket, request.withSandbox(sandbox)));
+        assertFalse(Files.exists(workspace.resolve("booted")));
+        Files.delete(state);
+    }
+
+    @Test
+    void sandboxFailureAfterStartedIsDistinctFromExit127() throws Exception {
+        workspace = workspace.toRealPath();
+        var request = prepare("landlock");
+        var state = Files.createDirectory(controlRoot.resolve("state")).toRealPath();
+        try {
+            var sandbox = Sandbox.agent(
+                    workspace.toRealPath(), state, List.of(), false);
+            var process = launcher.spawn(ticket, request.withSandbox(sandbox));
+            assertTrue(process.waitFor(5, TimeUnit.SECONDS));
+            assertThrows(LinuxSubreaperProcessLauncher.SandboxException.class, process::exitValue);
+            assertTrue(launcher.stopAndConfirm(ticket, WAIT).groupExited());
+        } finally {
+            Files.delete(state);
+        }
+    }
+
+    @Test
+    void incompatibleHelperCannotReceiveStart() throws Exception {
+        var request = prepare("legacy");
+        assertThrows(IOException.class, () -> launcher.spawn(ticket, request));
+        assertFalse(Files.exists(workspace.resolve("observed")));
+    }
+
+    @Test
     void anInvalidHandshakeNeverSendsStartAndDoesNotExfiltrateFrameContents() throws Exception {
         var request = prepare("wrong-identity");
         var failure = assertThrows(IOException.class, () -> launcher.spawn(ticket, request));
@@ -230,13 +284,76 @@ class LinuxSubreaperProcessLauncherTest {
     @Test
     @EnabledOnOs(OS.LINUX)
     @EnabledIfEnvironmentVariable(named = "HGSDLC_TEST_SUPERVISOR_BINARY", matches = ".+")
+    void projectCommandUsesTheEntireRunButCannotReadTheJvmOrAdjacentRuns() throws Exception {
+        workspace = workspace.toRealPath();
+        var run = Files.createDirectories(workspace.resolve("runs/first"));
+        var repo = Files.createDirectory(run.resolve("nested"));
+        var state = Files.createDirectory(workspace.resolve("state"));
+        var other = Files.createDirectories(workspace.resolve("runs/second"));
+        Files.writeString(other.resolve("credentials"), "test-only");
+        Files.writeString(run.resolve("credentials"), "test-only");
+        Files.createSymbolicLink(repo.resolve("outside"), other.resolve("credentials"));
+        var program = Files.writeString(repo.resolve(UUID.randomUUID().toString()), """
+                #!/bin/sh
+                set -eu
+                read -r message
+                test "$message" = ping
+                test -z "${HGSDLC_WORKER_GIT_SSH_DIR+x}"
+                test -r "$3/id_ed25519"
+                test "$(cat ../credentials)" = test-only
+                echo saved > ../result
+                if cat outside >/dev/null 2>&1; then exit 31; fi
+                if cat ../../second/credentials >/dev/null 2>&1; then exit 32; fi
+                if (echo changed > "$2/changed") 2>/dev/null; then exit 33; fi
+                if ( : < "$1" ) 2>/dev/null; then exit 34; fi
+                setsid /bin/sh -c 'echo $$ > child; exec sleep 60' &
+                while [ ! -s child ]; do sleep 0.02; done
+                echo pong
+                """);
+        Files.setPosixFilePermissions(program, PosixFilePermissions.fromString("rwx------"));
+        var envFile = Path.of("/proc", Long.toString(ProcessHandle.current().pid()), "environ");
+        // Compare open permission only. The test never reads the environment.
+        var baseline = new ProcessBuilder("/bin/sh", "-c", "( : < \"$1\" ) 2>/dev/null",
+                "check", envFile.toString()).start();
+        assertTrue(baseline.waitFor(5, TimeUnit.SECONDS));
+        System.out.println("JVM environ open permitted without Landlock = " + (baseline.exitValue() == 0));
+        var sshDir = Files.createDirectory(workspace.resolve("git keys"));
+        Files.createFile(sshDir.resolve("known_hosts"));
+        Files.createFile(sshDir.resolve("id_ed25519"), PosixFilePermissions.asFileAttribute(
+                PosixFilePermissions.fromString("r--------")));
+        var gitSsh = WorkerGitSsh.load(sshDir.toString(), true, run);
+        open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")), ignored -> {}, true, repo, gitSsh);
+        var command = List.of("/bin/bash", "-lc", "exec \"$@\"", "probe", program.toString(),
+                envFile.toString(), "/var/cache/hgsdlc/dependencies", sshDir.toString());
+        var request = new ProcessExecutionRequest(ticket.runId(), command, repo,
+                Map.of("HOME", state.toString(), WorkerGitSsh.ENV, other.toString()),
+                0, null, ticket.stderrPath(), false).withSandbox(
+                        new Sandbox(Sandbox.project(run).purpose(), run, state, List.of(), true));
+        Process process = launcher.spawn(ticket, request);
+        try (var input = process.getOutputStream()) {
+            input.write("ping\n".getBytes(StandardCharsets.UTF_8));
+        }
+        assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+        assertEquals(0, process.exitValue());
+        assertEquals("pong", new String(process.getInputStream().readAllBytes()).strip());
+        assertEquals("saved", Files.readString(run.resolve("result")).strip());
+        assertFalse(Files.exists(Path.of("/proc", Files.readString(repo.resolve("child")).strip())));
+        assertEquals(ExitEvidence.treeReaped(), launcher.stopAndConfirm(ticket, WAIT));
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    @EnabledIfEnvironmentVariable(named = "HGSDLC_TEST_SUPERVISOR_BINARY", matches = ".+")
     void confirmsDetachedWriterCleanupWithTheRealNativeBinary() throws Exception {
         open(Path.of(System.getenv("HGSDLC_TEST_SUPERVISOR_BINARY")));
         var command = List.of("/bin/sh", "-c",
-                "setsid /bin/sh -c 'echo $$ > writer; exec sleep 60' & "
+                "test -z \"${HGSDLC_ENV_CANARY+x}${HGSDLC_SUPERVISOR_NONCE+x}\" || exit 41; "
+                        + "test -z \"${HGSDLC_WORKER_GIT_SSH_DIR+x}\" || exit 43; "
+                        + "test -n \"$HGSDLC_PROCESS_LAUNCH_ID\" || exit 42; "
+                        + "setsid /bin/sh -c 'echo $$ > writer; exec sleep 60' & "
                         + "while [ ! -s writer ]; do sleep 0.02; done; printf native; exit 37");
         var request = new ProcessExecutionRequest(ticket.runId(), command, workspace,
-                Map.of(), 0, null, ticket.stderrPath(), false);
+                Map.of(WorkerGitSsh.ENV, "/tmp/untrusted"), 0, null, ticket.stderrPath(), false);
         Process process = launcher.spawn(ticket, request);
         assertTrue(process.waitFor(5, TimeUnit.SECONDS));
         assertEquals(37, process.exitValue());
@@ -280,7 +397,7 @@ class LinuxSubreaperProcessLauncherTest {
                          Files.getOwner(path), new ObjectMapper(), SupervisorControlChannel.after(WAIT))) {
                 when(helper.isAlive()).thenAnswer(invocation -> {
                     Channels.newOutputStream(peer).write("""
-                            {"v":1,"ticket":"ticket","nonce":"nonce","type":"EXIT_CONFIRMED","reason":"ROOT_EXITED","rootExit":{"kind":"exitCode","value":0},"allChildrenReaped":true}
+                            {"v":2,"ticket":"ticket","nonce":"nonce","type":"EXIT_CONFIRMED","reason":"ROOT_EXITED","rootExit":{"kind":"exitCode","value":0},"allChildrenReaped":true}
                             """.getBytes(StandardCharsets.UTF_8));
                     peer.shutdownOutput();
                     return false;
@@ -352,6 +469,8 @@ class LinuxSubreaperProcessLauncherTest {
                 #!/bin/sh
                 set -eu
                 test "$1" = self-check
+                test -z "${HGSDLC_SUPERVISOR_NONCE+x}${HGSDLC_PROCESS_LAUNCH_ID+x}"
+                test -z "${CODEX_API_KEY+x}${ANTHROPIC_API_KEY+x}"
                 touch "$HGSDLC_SUPERVISOR_CHECK_DIRECTORY/a" "$HGSDLC_SUPERVISOR_CHECK_DIRECTORY/b"
                 printf '%s' "$HGSDLC_SUPERVISOR_CHECK_DIRECTORY" > "${0%/*}/probe-directory"
                 """ + tail);
@@ -366,7 +485,7 @@ class LinuxSubreaperProcessLauncherTest {
         Files.writeString(script, "#!/bin/sh\nexec " + quote(java.toString()) + " -cp " + quote(base.toString())
                 + " " + SupervisorProtocolFixture.class.getName() + " \"$@\"\n");
         Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"));
-        open(script, quarantine);
+        open(script, quarantine, "landlock".equals(scenario));
         return new ProcessExecutionRequest(ticket.runId(), List.of("payload", "argument with spaces"), workspace,
                 Map.of("HGSDLC_TEST_SUPERVISOR_SCENARIO", scenario), 0, null, ticket.stderrPath(), false);
     }
@@ -376,14 +495,27 @@ class LinuxSubreaperProcessLauncherTest {
     }
 
     private void open(Path executable, Consumer<String> quarantine) throws Exception {
+        open(executable, quarantine, false);
+    }
+
+    private void open(Path executable, Consumer<String> quarantine, boolean landlock) throws Exception {
+        open(executable, quarantine, landlock, workspace);
+    }
+
+    private void open(Path executable, Consumer<String> quarantine, boolean landlock, Path cwd) throws Exception {
+        open(executable, quarantine, landlock, cwd, null);
+    }
+
+    private void open(Path executable, Consumer<String> quarantine, boolean landlock, Path cwd, WorkerGitSsh ssh)
+            throws Exception {
         var mapper = new ObjectMapper();
         ticket = new LaunchTicket(UUID.randomUUID(), "worker-test", UUID.randomUUID(), UUID.randomUUID(),
-                UUID.randomUUID(), workspace, null, workspace.resolve("stderr.txt"));
+                UUID.randomUUID(), cwd, null, workspace.resolve("stderr.txt"));
         var tickets = new LaunchTicketStore(workspace.resolve("tickets"), ticket.instanceId(), ticket.workerId(), mapper);
         tickets.persist(ticket);
         controlRoot = Files.createTempDirectory(Path.of("/tmp"), "hg-test-",
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-        launcher = LinuxSubreaperProcessLauncher.open(executable, controlRoot, tickets, mapper, quarantine);
+        launcher = LinuxSubreaperProcessLauncher.open(executable, controlRoot, tickets, mapper, quarantine, landlock, ssh);
     }
 
     private static String quote(String value) {
