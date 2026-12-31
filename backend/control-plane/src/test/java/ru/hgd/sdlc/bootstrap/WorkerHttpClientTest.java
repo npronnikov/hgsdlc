@@ -12,6 +12,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
+import ru.hgd.sdlc.application.auth.port.in.WorkerSessionQuery;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -67,6 +69,8 @@ class WorkerHttpClientTest {
         context.registerBean(RunWorkerQueueRepository.class, () -> queue);
         context.registerBean(WorkerRegistryRepository.class, () -> registry);
         context.registerBean(SettingsRepository.class, () -> mock(SettingsRepository.class));
+        context.registerBean(WorkerSessionQuery.class, () -> mock(WorkerSessionQuery.class));
+        context.registerBean(AuthorizationViews.class, () -> mock(AuthorizationViews.class));
         context.register(WorkerOwnerReadConfiguration.class);
         context.refresh();
         client = context.getBean(WorkerHttpClient.class);
