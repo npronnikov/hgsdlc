@@ -131,3 +131,41 @@ async def test_run_filters_and_subpages(mock_hg):
         (f"/api/external/v1/projects/{project}/runs", {**filters, "limit": "1"}),
         (f"/api/external/v1/runs/{run}", cursors),
     ]
+
+
+async def test_events_cursor_order_after_restart(mock_hg):
+    calls = []
+    project = str(uuid4())
+    run = str(uuid4())
+    identifiers = [str(uuid4()), str(uuid4())]
+
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/projects"):
+            return httpx.Response(200, json={"data": {"items": [], "next_cursor": None}})
+        calls.append((path, dict(request.url.params)))
+        if path.endswith("/runs"):
+            return httpx.Response(200, json={"data": {"items": [{"run_id": run}], "next_cursor": None}})
+        index = 1 if request.url.params.get("cursor") else 0
+        data = {"items": [{"event_id": identifiers[index]}], "next_cursor": None if index else "next"}
+        return httpx.Response(200, json={"data": data})
+
+    mock_hg(handler)
+    async with create_connected_server_and_client_session(build_server()) as session:
+        first = await session.call_tool("list_run_events", {"run_id": run, "limit": 1})
+        assert not first.isError
+        assert first.structuredContent["items"][0]["event_id"] == identifiers[0]
+    async with create_connected_server_and_client_session(build_server()) as session:
+        visible = await session.call_tool("list_runs", {"project_id": project, "created_by": "me"})
+        assert not visible.isError
+        selected = visible.structuredContent["items"][0]["run_id"]
+        second = await session.call_tool("list_run_events", {
+            "run_id": selected, "limit": 1, "cursor": first.structuredContent["next_cursor"],
+        })
+        assert not second.isError
+        assert second.structuredContent == {"items": [{"event_id": identifiers[1]}], "next_cursor": None}
+    assert calls == [
+        (f"/api/external/v1/runs/{run}/events", {"limit": "1"}),
+        (f"/api/external/v1/projects/{project}/runs", {"created_by": "me", "limit": "25"}),
+        (f"/api/external/v1/runs/{run}/events", {"limit": "1", "cursor": "next"}),
+    ]

@@ -39,4 +39,11 @@ public class ExternalRunReadController {
             @RequestParam(name = "artifacts_cursor", required = false) String artifactsCursor) {
         return queries.read(access.actor(principal), runId, attemptsCursor, artifactsCursor);
     }
+
+    @GetMapping("/runs/{runId}/events")
+    public ExternalPage<ExternalRunQueryService.RunEvent> events(@AuthenticationPrincipal ApiKeyPrincipal principal,
+            @PathVariable UUID runId, @RequestParam(defaultValue = "25") int limit,
+            @RequestParam(required = false) String cursor) {
+        return queries.events(access.actor(principal), runId, limit, cursor);
+    }
 }

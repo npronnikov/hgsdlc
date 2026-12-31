@@ -315,6 +315,43 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /runs/{run_id}/events:
+    get:
+      operationId: list_run_events
+      x-key-types: [USER]
+      summary: Read the run audit with authorized actor metadata
+      description: Requires run and audit access. The first page fixes the upper event bound.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Event page ordered by timestamp and event ID
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items, next_cursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/RunEvent'
+                      next_cursor:
+                        $ref: '#/components/schemas/NextCursor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 components:
   securitySchemes:
     ApiKey:
@@ -566,6 +603,33 @@ components:
         version_no: {type: integer}
         size_bytes: {type: [integer, 'null'], format: int64}
         created_at: {type: string, format: date-time}
+    RunEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - event_id
+        - occurred_at
+        - event_type
+        - node_execution_id
+        - status
+        - error_code
+        - actor_type
+        - actor_id
+        - api_key_id
+        - api_key_name
+      properties:
+        event_id: {type: string, format: uuid}
+        occurred_at: {type: string, format: date-time}
+        event_type: {type: string}
+        node_execution_id: {type: [string, 'null'], format: uuid}
+        status: {type: [string, 'null']}
+        error_code: {type: [string, 'null']}
+        actor_type: {type: string, enum: [HUMAN, SYSTEM, AGENT]}
+        actor_id: {type: [string, 'null']}
+        api_key_id: {type: [string, 'null'], format: uuid}
+        api_key_name:
+          type: [string, 'null']
+          description: Historical name shown only when visible to the requesting user.
     ApiError:
       type: object
       required: [status, error]

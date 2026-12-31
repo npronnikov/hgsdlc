@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.AuditView;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
 import ru.hgd.sdlc.application.execution.result.RunListFilter;
@@ -129,7 +130,7 @@ public class ExternalRunQueryService {
         }
     }
 
-    private String encode(Position position) {
+    private String encode(Object position) {
         try {
             return Base64.getUrlEncoder().withoutPadding().encodeToString(mapper.writeValueAsBytes(position));
         } catch (IOException invalid) {
@@ -198,4 +199,81 @@ public class ExternalRunQueryService {
         return ExternalPage.of(mapper, actor, "artifacts", runId.toString(), DETAIL_LIMIT, cursor, rows,
                 row -> row.artifactVersionId().toString());
     }
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record RunEvent(UUID eventId, Instant occurredAt, String eventType, UUID nodeExecutionId, String status,
+                           String errorCode, String actorType, String actorId, UUID apiKeyId, String apiKeyName) {}
+
+    private record EventPosition(UUID keyId, UUID runId, long ceiling, Instant time, UUID id) {}
+
+    public ExternalPage<RunEvent> events(ExternalActor actor, UUID runId, int limit, String cursor) {
+        actor.requireUser();
+        access.requireRun(actor, runId);
+        if (limit < 1 || limit > 100) {
+            throw new ValidationException("limit must be between 1 and 100");
+        }
+        EventPosition position = cursor == null ? null : eventPosition(cursor, actor, runId);
+        var events = runtime.findAuditViews(runId);
+        long ceiling = position == null ? events.stream().mapToLong(AuditView::sequenceNo).max().orElse(0)
+                : position.ceiling();
+        var rows = events.stream()
+                .filter(row -> runId.equals(row.runId()) && row.sequenceNo() <= ceiling)
+                .filter(row -> position == null || row.eventTime().isBefore(position.time())
+                        || row.eventTime().equals(position.time()) && row.id().compareTo(position.id()) < 0)
+                .sorted(Comparator.comparing(AuditView::eventTime).thenComparing(AuditView::id).reversed())
+                .limit(limit + 1L).toList();
+        if (rows.size() <= limit) {
+            return new ExternalPage<>(rows.stream().map(this::event).toList(), null);
+        }
+        var last = rows.get(limit - 1);
+        var next = new EventPosition(actor.keyId(), runId, ceiling, last.eventTime(), last.id());
+        return new ExternalPage<>(rows.subList(0, limit).stream().map(this::event).toList(), encode(next));
+    }
+
+    private EventPosition eventPosition(String cursor, ExternalActor actor, UUID runId) {
+        if (cursor.length() > 1024) throw new ValidationException("Invalid cursor");
+        try {
+            var position = mapper.readValue(Base64.getUrlDecoder().decode(cursor), EventPosition.class);
+            if (position == null || !actor.keyId().equals(position.keyId()) || !runId.equals(position.runId())
+                    || position.time() == null || position.id() == null || position.ceiling() < 0
+                    || !encode(position).equals(cursor)) {
+                throw new ValidationException("Invalid cursor");
+            }
+            return position;
+        } catch (IOException | IllegalArgumentException invalid) {
+            throw new ValidationException("Invalid cursor");
+        }
+    }
+
+    private RunEvent event(AuditView event) {
+        com.fasterxml.jackson.databind.JsonNode payload = null;
+        if (event.payloadJson() != null) {
+            try {
+                payload = mapper.readTree(event.payloadJson());
+            } catch (IOException ignored) {
+                // Older malformed events still expose their typed envelope.
+            }
+        }
+        String status = code(payload, "status");
+        String errorCode = code(payload, "error_code");
+        String keyName = null;
+        UUID keyId = null;
+        if (payload != null && payload.hasNonNull("api_key_id") && payload.path("api_key_name").isTextual()) {
+            try {
+                keyId = UUID.fromString(payload.get("api_key_id").asText());
+                keyName = payload.get("api_key_name").textValue();
+            } catch (IllegalArgumentException ignored) {
+                // Historical events without valid attribution do not establish an API identity.
+            }
+        }
+        return new RunEvent(event.id(), event.eventTime(), event.eventType(), event.nodeExecutionId(), status,
+                errorCode, event.actorType().name(), event.actorId(), keyId, keyName);
+    }
+
+    private static String code(com.fasterxml.jackson.databind.JsonNode payload, String field) {
+        String value = payload == null ? null : payload.path(field).textValue();
+        return value != null && value.matches("[a-zA-Z][A-Za-z0-9_]{0,95}") ? value : null;
+    }
+
 }

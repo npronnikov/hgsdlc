@@ -153,3 +153,14 @@ def register(server: FastMCP, client: HgClient) -> None:
             f"/runs/{run_id}", attempts_cursor=attempts_cursor, artifacts_cursor=artifacts_cursor,
         )
         return RunSnapshot.model_validate(card).model_dump(mode="json")
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def list_run_events(
+        run_id: UUID, limit: PageSize = 25, cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """Read authorized audit events for a run_id from list_runs, including actor references.
+
+        Follow next_cursor to continue within the initial event snapshot. Event codes are
+        evidence of recorded changes. Use get_run for the current state.
+        """
+        return await client.get_json(f"/runs/{run_id}/events", limit=limit, cursor=cursor)
