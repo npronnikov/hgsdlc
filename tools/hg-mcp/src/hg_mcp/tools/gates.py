@@ -6,7 +6,7 @@ from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from hg_mcp.client import HgClient
 from hg_mcp.errors import HgError
@@ -145,3 +145,70 @@ def register(server: FastMCP, client: HgClient) -> None:
         return await client.send_command(f"/gates/{gate_id}/answer-clarification", {
             "expected_gate_version": expected_gate_version, "answers": answers,
         })
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
+    async def approve(
+        gate_id: UUID,
+        expected_gate_version: Version,
+        reviewed_artifact_version_ids: list[UUID],
+        comment: str | None = None,
+    ) -> dict[str, Any]:
+        """Approve the exact reviewed files. This can advance the run and trigger publication.
+
+        Use the gate ID and version from get_gate with the version IDs you reviewed in
+        approval.artifacts. If a role vote is required, use submit_review_decision instead.
+        On conflict refresh get_gate and repeat the review before choosing an action.
+        After HTTP 202 check get_gate and get_run. Do not retry a write as a new call.
+        """
+        body = {
+            "expected_gate_version": expected_gate_version,
+            "reviewed_artifact_version_ids": [str(item) for item in reviewed_artifact_version_ids],
+        }
+        if comment is not None:
+            body["comment"] = comment
+        return await client.send_command(f"/gates/{gate_id}/approve", body)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
+    async def request_rework(
+        gate_id: UUID,
+        expected_gate_version: Version,
+        instruction: str,
+        keep_changes: StrictBool,
+        session_policy: Literal["new_session", "resume_previous_session"] | None = None,
+        comment: str | None = None,
+        reviewed_artifact_version_ids: list[UUID] | None = None,
+        review_comments_included: StrictBool | None = None,
+        expected_discussion_version: str | None = None,
+        manual_instruction: str | None = None,
+        selected_message_ids: list[UUID] | None = None,
+        selected_review_slot_ids: list[UUID] | None = None,
+    ) -> dict[str, Any]:
+        """Request changes at a gate. Setting keep_changes=false can discard work.
+
+        Use the gate version, permitted session policy and reviewed file IDs from get_gate.
+        Enter a nonempty instruction. To include a discussion, use its version and IDs
+        from list_review_comments. A new call can duplicate a request or restart a step.
+        After HTTP 202 check get_gate and get_run. Review new versions before acting.
+        """
+        if not instruction.strip():
+            raise HgError("INVALID_ARGUMENT", "Укажите непустое задание на доработку.")
+        body = {
+            "expected_gate_version": expected_gate_version,
+            "instruction": instruction,
+            "keep_changes": keep_changes,
+            "session_policy": session_policy,
+            "comment": comment,
+            "review_comments_included": review_comments_included,
+            "expected_discussion_version": expected_discussion_version,
+            "manual_instruction": manual_instruction,
+        }
+        for field, selected in (
+            ("reviewed_artifact_version_ids", reviewed_artifact_version_ids),
+            ("selected_message_ids", selected_message_ids),
+            ("selected_review_slot_ids", selected_review_slot_ids),
+        ):
+            if selected is not None:
+                body[field] = [str(item) for item in selected]
+        return await client.send_command(
+            f"/gates/{gate_id}/request-rework", {key: value for key, value in body.items() if value is not None},
+        )

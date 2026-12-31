@@ -40,6 +40,24 @@ public class ExternalGateCommandController {
         return accepted(commands.submitInput(actor, gateId, request, receipt));
     }
 
+    @PostMapping("/approve")
+    @Idempotent(scope = "gates.external.approve")
+    public ResponseEntity<Accepted> approve(@PathVariable UUID gateId, @RequestBody ApproveRequest request,
+            @AuthenticationPrincipal ApiKeyPrincipal principal) {
+        var actor = access.actor(principal);
+        var receipt = IdempotencyAspect.delegatedRequest(AcceptedGateReply.class);
+        return accepted(commands.approve(actor, gateId, request, receipt));
+    }
+
+    @PostMapping("/request-rework")
+    @Idempotent(scope = "gates.external.request_rework")
+    public ResponseEntity<Accepted> requestRework(@PathVariable UUID gateId, @RequestBody ReworkRequest request,
+            @AuthenticationPrincipal ApiKeyPrincipal principal) {
+        var actor = access.actor(principal);
+        var receipt = IdempotencyAspect.delegatedRequest(AcceptedGateReply.class);
+        return accepted(commands.requestRework(actor, gateId, request, receipt));
+    }
+
     @PostMapping("/answer-clarification")
     @Idempotent(scope = "gates.external.answer_clarification")
     public ResponseEntity<Decision> answerClarification(@PathVariable UUID gateId, @RequestBody AnswerRequest request,
@@ -63,6 +81,15 @@ public class ExternalGateCommandController {
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record Accepted(UUID gateId, UUID runId, boolean accepted) {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record ApproveRequest(Long expectedGateVersion, String comment, List<UUID> reviewedArtifactVersionIds) implements StrictRequest {}
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record ReworkRequest(Long expectedGateVersion, String comment, String instruction, Boolean keepChanges,
+            String sessionPolicy, List<UUID> reviewedArtifactVersionIds, Boolean reviewCommentsIncluded,
+            String expectedDiscussionVersion, String manualInstruction, List<UUID> selectedMessageIds,
+            List<UUID> selectedReviewSlotIds) implements StrictRequest {}
 
     interface StrictRequest {
         @JsonAnySetter

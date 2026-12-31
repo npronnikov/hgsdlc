@@ -706,6 +706,70 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /gates/{gate_id}/approve:
+    post:
+      operationId: approve
+      x-key-types: [USER]
+      summary: Approve the exact reviewed artifact versions
+      description: |
+        Requires the current approver for a HUMAN_APPROVAL gate. Use the reviewed IDs
+        from get_gate.approval.artifacts. If a reviewed version changed, HG rejects
+        the stale set with ARTIFACT_VERSION_MISMATCH. A role vote goes through
+        submit_review_decision. An approval may resume execution and publish work.
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveRequest'
+      responses:
+        '202':
+          $ref: '#/components/responses/GateAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /gates/{gate_id}/request-rework:
+    post:
+      operationId: request_rework
+      x-key-types: [USER]
+      summary: Return a gate for changes
+      description: |
+        Check get_gate for permissions and versions before acting. Setting keep_changes
+        to false can discard work. Use list_review_comments for the discussion version
+        and selected messages or review slots when incorporating review feedback.
+        A 409 requires the client to refresh get_gate and reconsider the decision.
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReworkRequest'
+      responses:
+        '202':
+          $ref: '#/components/responses/GateAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 components:
   securitySchemes:
     ApiKey:
@@ -1348,6 +1412,54 @@ components:
           type: object
           description: Exact answer IDs and values as defined by the visible clarification form
           additionalProperties: true
+    ArtifactVersionIds:
+      type: array
+      description: Exact visible versions inspected by the caller
+      items: {type: string, format: uuid}
+    ApproveRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_gate_version, reviewed_artifact_version_ids]
+      properties:
+        expected_gate_version: {type: integer, format: int64, minimum: 0}
+        reviewed_artifact_version_ids:
+          $ref: '#/components/schemas/ArtifactVersionIds'
+        comment: {type: string}
+    ReworkRequest:
+      allOf:
+        - $ref: '#/components/schemas/ReworkOptions'
+        - type: object
+          required: [expected_gate_version]
+          properties:
+            expected_gate_version: {type: integer, format: int64, minimum: 0}
+            comment: {type: string}
+      unevaluatedProperties: false
+    ReworkOptions:
+      type: object
+      required: [instruction, keep_changes]
+      properties:
+        instruction:
+          type: string
+          pattern: '\S'
+        keep_changes:
+          type: boolean
+          description: A false value can discard work.
+        session_policy:
+          type: string
+          enum: [new_session, resume_previous_session]
+        reviewed_artifact_version_ids:
+          $ref: '#/components/schemas/ArtifactVersionIds'
+        review_comments_included: {type: boolean}
+        expected_discussion_version:
+          type: string
+          description: Exact discussion_version from list_review_comments
+        manual_instruction: {type: string}
+        selected_message_ids:
+          type: array
+          items: {type: string, format: uuid}
+        selected_review_slot_ids:
+          type: array
+          items: {type: string, format: uuid}
     ApiError:
       type: object
       required: [status, error]

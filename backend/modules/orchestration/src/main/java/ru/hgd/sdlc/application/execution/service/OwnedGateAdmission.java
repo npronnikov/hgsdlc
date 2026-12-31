@@ -38,6 +38,7 @@ import ru.hgd.sdlc.application.execution.support.GateInputArtifactValidation;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.ReworkCheckpointReader;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
+import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
@@ -64,14 +65,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /** Accepts decisions against the stored Gate snapshot without contacting the owner or its workspace. */
 @RequiredArgsConstructor
 public class OwnedGateAdmission implements GateCommandUseCase {
 
     private final OperationGateway gateway;
+    private final GateArtifactSelection gateArtifacts;
     private final RunWakeUseCase wakeup;
     private final GateReviewOutcomeTxService reviewOutcomes;
     private final IdempotencyService idempotency;
@@ -129,6 +133,17 @@ public class OwnedGateAdmission implements GateCommandUseCase {
                 () -> lockGate(gateId), locked -> acceptApprovalLocked(locked, command, user, ActorType.HUMAN));
     }
 
+    @Override
+    public OperationGateway.Response<AcceptedGateReply> acceptExternalApproval(UUID gateId, ApproveGateCommand command,
+            OperationGateway.Request<AcceptedGateReply> request, User user) {
+        gatePolicy.validateApproveCommand(command);
+        return gateway.acceptAndWake(request, () -> requireCurrentAssignee(gateId, user),
+                () -> lockGate(gateId), locked -> {
+                    verifySelection(locked, command.expectedGateVersion(), command.reviewedArtifactVersionIds());
+                    return acceptApprovalLocked(locked, command, user, ActorType.HUMAN);
+                });
+    }
+
     /** The caller supplies its current access check and locks its resource before the Run and Gate. */
     public OperationGateway.Response<AcceptedGateReply> acceptSystemApproval(UUID gateId, UUID expectedRunId,
             ApproveGateCommand command, User user, OperationGateway.Request<AcceptedGateReply> request,
@@ -153,10 +168,41 @@ public class OwnedGateAdmission implements GateCommandUseCase {
         }
         String scope = "gate_rework:" + gateId + ":" + user.getId();
         var request = gateRequest(requestKey(key), scope, gateId, "rework", command, AcceptedGateReply.class);
-        return gateway.acceptAndWake(request, () -> {
-            if (kind == GateKind.HUMAN_INPUT) requireCurrentInputAccess(gateId, user);
-            else requireCurrentAssignee(gateId, user);
-        }, () -> lockGate(gateId), locked -> acceptReworkLocked(locked, command, user));
+        return gateway.acceptAndWake(request, () -> requireReworkAccess(gateId, kind, user),
+                () -> lockGate(gateId), locked -> acceptReworkLocked(locked, command, user));
+    }
+
+    @Override
+    public OperationGateway.Response<AcceptedGateReply> acceptExternalRework(UUID gateId, GateKind kind, ReworkGateCommand command,
+            OperationGateway.Request<AcceptedGateReply> request, User user) {
+        gatePolicy.validateReworkCommand(command);
+        if (kind != GateKind.HUMAN_APPROVAL && kind != GateKind.HUMAN_INPUT) {
+            throw new ValidationException("Gate does not support rework");
+        }
+        return gateway.acceptAndWake(request, () -> requireReworkAccess(gateId, kind, user),
+                () -> lockGate(gateId), locked -> {
+                    verifySelection(locked, command.expectedGateVersion(), command.reviewedArtifactVersionIds());
+                    return acceptReworkLocked(locked, command, user);
+                });
+    }
+
+    private void requireReworkAccess(UUID gateId, GateKind kind, User user) {
+        if (kind == GateKind.HUMAN_INPUT) requireCurrentInputAccess(gateId, user);
+        else requireCurrentAssignee(gateId, user);
+    }
+
+    /** Only for new external decisions, after receipt lookup and under the Run and Gate locks. */
+    private void verifySelection(LockedGate locked, long version, List<UUID> supplied) {
+        var gate = locked.gate();
+        if (gate.getResourceVersion() != version || gate.getClosedAt() != null || locked.run().getQueuedGateId() != null) {
+            throw new ArtifactDownload.Failure(ArtifactDownload.Reason.GATE_VERSION_CONFLICT);
+        }
+        if (supplied == null) return;
+        var ids = gateArtifacts.visible(gate.getRunId(), gate.getId(), version).stream()
+                .map(ArtifactDownload.VisibleArtifact::artifactVersionId).collect(Collectors.toSet());
+        if (!ids.equals(Set.copyOf(supplied))) {
+            throw new ArtifactDownload.Failure(ArtifactDownload.Reason.ARTIFACT_VERSION_MISMATCH);
+        }
     }
 
     <T> T acceptDiscussionMessage(UUID gateId, String operation, UUID requestId, User user, Object command,

@@ -448,3 +448,106 @@ async def test_clarification_lost_response_has_one_key_and_no_new_decision(mock_
         assert "get_gate" in failure.structuredContent["message"] and "get_run" in failure.structuredContent["message"]
         assert "private-answer" not in failure.model_dump_json()
     assert len(writes) == 2 and writes[0] == writes[1]
+
+
+@pytest.mark.parametrize(("command", "route", "arguments"), [
+    ("approve", "approve", {
+        "reviewed_artifact_version_ids": [str(uuid4()), str(uuid4())], "comment": "Reviewed both",
+    }),
+    ("request_rework", "request-rework", {"instruction": "Attach a report", "keep_changes": False}),
+    ("request_rework", "request-rework", {
+        "instruction": "Update validation", "keep_changes": False, "session_policy": "new_session",
+        "reviewed_artifact_version_ids": [str(uuid4())], "comment": "See review",
+        "review_comments_included": True, "expected_discussion_version": "v7", "manual_instruction": "Recheck",
+        "selected_message_ids": [str(uuid4())], "selected_review_slot_ids": [str(uuid4())],
+    }),
+])
+async def test_gate_command_preserves_selected_versions_and_false(mock_hg, command, route, arguments):
+    args = {"gate_id": str(uuid4()), "expected_gate_version": 7, **arguments}
+    receipt = {"run_id": str(uuid4()), "gate_id": args["gate_id"], "accepted": True}
+    writes = []
+
+    def handler(http):
+        writes.append(http)
+        return httpx.Response(202, json={"data": receipt})
+
+    async with connected(handler, mock_hg) as session:
+        tools = {item.name: item for item in (await session.list_tools()).tools}
+        assert command in tools and not tools[command].annotations.readOnlyHint
+        result = await session.call_tool(command, args)
+        assert not result.isError and result.structuredContent["accepted"] is True
+        assert "get_gate" in result.structuredContent["message"] and "get_run" in result.structuredContent["message"]
+        assert result.structuredContent["run_id"] == receipt["run_id"]
+    assert len(writes) == 1 and writes[0].method == "POST"
+    assert writes[0].url.path == f"/api/external/v1/gates/{args['gate_id']}/{route}"
+    assert UUID(writes[0].headers["Idempotency-Key"]).version == 4
+    command_body = json.loads(writes[0].content)
+    assert command_body == {"expected_gate_version": 7, **arguments}
+    if command == "request_rework":
+        assert command_body["keep_changes"] is False
+
+
+@pytest.mark.parametrize("command", ["approve", "request_rework"])
+@pytest.mark.parametrize("code", ["ARTIFACT_VERSION_MISMATCH", "GATE_VERSION_CONFLICT"])
+async def test_gate_version_conflict_includes_stable_code_and_no_replay(mock_hg, command, code):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(409, json={"error": {
+            "code": code, "message": "internal-secret",
+        }})
+
+    args = {
+        "gate_id": str(uuid4()), "expected_gate_version": 4,
+        "reviewed_artifact_version_ids": [str(uuid4())],
+    }
+    if command == "request_rework":
+        args.update(instruction="Update report", keep_changes=False)
+    async with connected(handler, mock_hg) as session:
+        result = await session.call_tool(command, args)
+        assert result.isError and result.structuredContent["code"] == code
+        assert not result.structuredContent["retryable"]
+        assert "get_gate" in result.structuredContent["message"]
+        assert "internal-secret" not in result.model_dump_json()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("command", ["approve", "request_rework"])
+async def test_gate_decision_network_loss(mock_hg, command):
+    calls = []
+
+    def handler(request):
+        calls.append((request.content, request.headers["Idempotency-Key"]))
+        raise httpx.ReadTimeout("private-data")
+
+    args = {
+        "gate_id": str(uuid4()), "expected_gate_version": 4,
+        "reviewed_artifact_version_ids": [str(uuid4())],
+    }
+    if command == "request_rework":
+        args.update(instruction="private-data", keep_changes=False)
+    async with connected(handler, mock_hg) as session:
+        result = await session.call_tool(command, args)
+        assert result.isError and result.structuredContent["code"] == "OUTCOME_UNKNOWN"
+        assert not result.structuredContent["retryable"]
+        assert "private-data" not in result.model_dump_json()
+    assert len(calls) == 2 and calls[0] == calls[1]
+
+
+async def test_approval_and_rework_invalid_arguments_no_http(mock_hg):
+    calls = []
+    mock_hg(lambda request: calls.append(request))
+    server = build_server()
+    base = {"gate_id": str(uuid4()), "expected_gate_version": 4}
+    for arguments in ({}, {"reviewed_artifact_version_ids": ["latest"]},
+                      {"reviewed_artifact_version_ids": [], "actor": "admin"}):
+        assert (await server.call_tool("approve", {**base, **arguments})).isError
+    rework = {**base, "instruction": "update", "keep_changes": True}
+    for extra in (
+        {"instruction": ""}, {"instruction": " \t"}, {"keep_changes": 0}, {"session_policy": "auto"},
+        {"selected_message_ids": ["bad-id"]}, {"requested_by": "owner"},
+    ):
+        result = await server.call_tool("request_rework", {**rework, **extra})
+        assert result.isError and result.structuredContent["code"] == "INVALID_ARGUMENT"
+    assert not calls

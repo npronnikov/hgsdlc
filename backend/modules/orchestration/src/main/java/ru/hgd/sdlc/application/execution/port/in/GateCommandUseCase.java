@@ -20,6 +20,12 @@ public interface GateCommandUseCase {
 
     OperationGateway.Response<AcceptedGateReply> acceptApproval(UUID gateId, ApproveGateCommand command, String key, User user);
 
+    OperationGateway.Response<AcceptedGateReply> acceptExternalApproval(UUID gateId, ApproveGateCommand command,
+            OperationGateway.Request<AcceptedGateReply> request, User user);
+
     OperationGateway.Response<AcceptedGateReply> acceptRework(UUID gateId, GateKind kind, ReworkGateCommand command,
             String key, User user);
+
+    OperationGateway.Response<AcceptedGateReply> acceptExternalRework(UUID gateId, GateKind kind, ReworkGateCommand command,
+            OperationGateway.Request<AcceptedGateReply> request, User user);
 }

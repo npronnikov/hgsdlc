@@ -5,9 +5,12 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
 import java.util.UUID;
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
+import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
+import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase;
@@ -27,6 +30,42 @@ public class ExternalGateCommands {
         this.gateway = gateway;
         this.gates = gates;
         this.admission = admission;
+    }
+
+    public OperationGateway.Response<AcceptedGateReply> approve(ExternalActor actor, UUID gateId,
+            ExternalGateCommandController.ApproveRequest request, OperationGateway.Request<AcceptedGateReply> receipt) {
+        var user = actor.requireUser();
+        gates.requireGateView(actor, gateId);
+        if (admission.requireDecisionAccess(gateId, user) != GateKind.HUMAN_APPROVAL) {
+            throw new ValidationException("Expected a human_approval gate");
+        }
+        var reviewed = request.reviewedArtifactVersionIds();
+        if (reviewed == null) throw new ValidationException("reviewed_artifact_version_ids is required");
+        validateReviewed(reviewed);
+        var command = new ApproveGateCommand(request.expectedGateVersion(), request.comment(), reviewed);
+        return admission.acceptExternalApproval(gateId, command, receipt, user);
+    }
+
+    public OperationGateway.Response<AcceptedGateReply> requestRework(ExternalActor actor, UUID gateId,
+            ExternalGateCommandController.ReworkRequest request, OperationGateway.Request<AcceptedGateReply> receipt) {
+        var user = actor.requireUser();
+        gates.requireGateView(actor, gateId);
+        var kind = admission.requireDecisionAccess(gateId, user);
+        if (request.instruction() == null || request.instruction().isBlank() || request.keepChanges() == null) {
+            throw new ValidationException("Rework instruction and keep_changes are required");
+        }
+        if (request.reviewedArtifactVersionIds() != null) validateReviewed(request.reviewedArtifactVersionIds());
+        var command = new ReworkGateCommand(request.expectedGateVersion(), request.comment(), request.instruction(),
+                request.keepChanges(), request.sessionPolicy(), request.reviewedArtifactVersionIds(),
+                request.reviewCommentsIncluded(), request.expectedDiscussionVersion(), request.manualInstruction(),
+                request.selectedMessageIds(), request.selectedReviewSlotIds());
+        return admission.acceptExternalRework(gateId, kind, command, receipt, user);
+    }
+
+    private void validateReviewed(List<UUID> versions) {
+        if (versions.contains(null) || new HashSet<>(versions).size() != versions.size()) {
+            throw new ValidationException("reviewed_artifact_version_ids must contain distinct UUIDs");
+        }
     }
 
     public OperationGateway.Response<AcceptedGateReply> submitInput(ExternalActor actor, UUID gateId,
