@@ -19,8 +19,7 @@ from hg_mcp.server import build_server
 @asynccontextmanager
 async def hg_session(key: str):
     params = StdioServerParameters(
-        command=sys.executable,
-        args=["-m", "hg_mcp.server"],
+        command=str(Path(sys.executable).with_name("hg-mcp")),
         env={"HG_BASE_URL": "http://127.0.0.1:1", "HG_API_KEY": key},
     )
     async with stdio_client(params) as (reader, writer):
@@ -33,6 +32,7 @@ async def test_offline_listing():
     async with hg_session("fixture-key") as session:
         response = await session.list_tools()
         assert "list_projects" in {item.name for item in response.tools}
+        assert len({item.name for item in response.tools}) == len(response.tools) == 23
         assert "fixture-key" not in response.model_dump_json()
 
 
@@ -92,7 +92,7 @@ def test_stdout_contains_only_protocol_messages():
     ]
     payload = "".join(json.dumps({"jsonrpc": "2.0", **msg}) + "\n" for msg in messages)
     process = subprocess.run(
-        [sys.executable, "-m", "hg_mcp.server"], input=payload, text=True,
+        [str(Path(sys.executable).with_name("hg-mcp"))], input=payload, text=True,
         capture_output=True, timeout=20, check=True, env={},
     )
     replies = [json.loads(line) for line in process.stdout.splitlines()]

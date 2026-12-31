@@ -13,11 +13,12 @@ from hg_mcp.errors import HgError
 from hg_mcp.tools.catalog import PageSize
 
 Version = Annotated[int, Field(ge=0, strict=True)]
+NonBlank = Annotated[str, Field(pattern=r"\S")]
 
 
 class ReworkOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    instruction: str
+    instruction: NonBlank
     keep_changes: StrictBool
     session_policy: Literal["new_session", "resume_previous_session"] | None = None
     reviewed_artifact_version_ids: list[UUID] | None = None
@@ -185,7 +186,7 @@ def register(server: FastMCP, client: HgClient) -> None:
     async def request_rework(
         gate_id: UUID,
         expected_gate_version: Version,
-        instruction: str,
+        instruction: NonBlank,
         keep_changes: StrictBool,
         session_policy: Literal["new_session", "resume_previous_session"] | None = None,
         comment: str | None = None,

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from hg_mcp.client import HgClient
 from hg_mcp.errors import HgError
 from hg_mcp.tools.catalog import PageSize
-from hg_mcp.tools.gates import ReworkOptions, Version, check_workspace_path
+from hg_mcp.tools.gates import NonBlank, ReworkOptions, Version, check_workspace_path
 
 Verdict = Literal["APPROVE", "REWORK"]
 ReviewerRole = Literal["PRODUCT_OWNER", "DEV", "QA", "SA", "TEAM_MEMBER"]
@@ -78,7 +78,7 @@ def register(server: FastMCP, client: HgClient) -> None:
     async def add_review_comment(
         gate_id: UUID,
         expected_slot_version: Version,
-        body: str,
+        body: NonBlank,
         reviewer_role: ReviewerRole | None = None,
         repository_alias: str | None = None,
         file_path: str | None = None,

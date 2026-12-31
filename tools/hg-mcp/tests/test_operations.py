@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
@@ -192,3 +193,31 @@ def test_transport_replay_does_not_change_operation():
     invocation = uuid4()
     assert command_payload(invocation, PAYLOAD) == command_payload(invocation, dict(reversed(list(PAYLOAD.items()))))
     assert command_payload(invocation, PAYLOAD) != command_payload(uuid4(), PAYLOAD)
+
+
+@pytest.mark.parametrize("operation", [
+    "start_run", "submit_input", "answer_clarification", "approve", "request_rework",
+    "start_review", "add_review_comment", "submit_review_decision",
+])
+async def test_system_is_rejected_before_first_command(operation, mock_hg):
+    calls = []
+
+    def handler(http):
+        calls.append(http)
+        return httpx.Response(403)
+
+    descriptors = json.loads(Path(__file__).with_name("test_tools_snapshot.json").read_text(encoding="utf-8"))
+    schema = next(tool["inputSchema"] for tool in descriptors if tool["name"] == operation)
+    args = {
+        "project_id": str(uuid4()), "flow_canonical_name": "demo", "feature_request": "Test",
+        "expected_gate_version": 1, "gate_id": str(uuid4()), "instruction": "Test",
+        "artifacts": [{"artifact_key": "spec", "path": "spec.md", "scope": "run", "text": "Hi"}],
+        "answers": {"confirm": False}, "reviewed_artifact_version_ids": [],
+        "keep_changes": False, "expected_slot_version": 0, "body": "Check",
+        "expected_cycle_version": 0, "verdict": "APPROVE",
+    }
+    mock_hg(handler)
+    async with create_connected_server_and_client_session(build_server()) as session:
+        refusal = await session.call_tool(operation, {field: args[field] for field in schema["required"]})
+        assert refusal.isError and refusal.structuredContent["code"] == "USER_KEY_REQUIRED"
+    assert [(req.method, req.url.path) for req in calls] == [("GET", "/api/external/v1/projects")]
