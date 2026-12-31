@@ -440,7 +440,7 @@ class JournalCaptureGapsIntegrationTest {
         assertThat(unknownEvent.getAuthMethod()).isEqualTo("api_key");
         assertThat(unknownEvent.getHttpPath()).isEqualTo(launch);
 
-        // отозванный ключ: отказ называет ключ идентификатором, а не его значением
+        // Отказ до аутентификации не подтверждает личность предъявителя.
         mockMvc.perform(post("/api/settings/api-keys/" + keyId + "/revoke").header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk());
         awaitAction("settings.api_keys.revoke");
@@ -448,8 +448,9 @@ class JournalCaptureGapsIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isUnauthorized());
         UserActivityEventEntity revoked = awaitKeyRejection("api_key_revoked");
-        assertThat(revoked.getEntityId()).isEqualTo(keyId);
-        assertThat(revoked.getUserId()).isEqualTo("admin");
+        assertThat(revoked.getEntityId()).isNull();
+        assertThat(revoked.getEntityTitleSnapshot()).isNull();
+        assertThat(revoked.getUserId()).isEqualTo("anonymous");
         assertThat(revoked.getStatusCode()).isEqualTo(401);
 
         for (UserActivityEventEntity event : eventsOf(UserActivityType.API_KEY_USED)) {

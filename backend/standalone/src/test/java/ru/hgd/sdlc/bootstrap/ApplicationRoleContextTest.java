@@ -8,6 +8,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.dao.TransientDataAccessResourceException;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
+import ru.hgd.sdlc.application.auth.port.in.WorkerSessionQuery;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -45,6 +47,8 @@ class ApplicationRoleContextTest {
                 .withBean(WorkerRegistryRepository.class, () -> registry)
                 .withBean(RunWorkerQueueRepository.class, () -> queue)
                 .withBean(SettingsRepository.class, () -> mock(SettingsRepository.class))
+                .withBean(WorkerSessionQuery.class, () -> mock(WorkerSessionQuery.class))
+                .withBean(AuthorizationViews.class, () -> mock(AuthorizationViews.class))
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .run(context -> {
                     assertThat(context.getBeansOfType(RunWorkerAdapter.class).values())
@@ -84,6 +88,8 @@ class ApplicationRoleContextTest {
                 .withBean(WorkerRegistryRepository.class, () -> registry)
                 .withBean(RunWorkerQueueRepository.class, () -> mock(RunWorkerQueueRepository.class))
                 .withBean(SettingsRepository.class, () -> settings)
+                .withBean(WorkerSessionQuery.class, () -> mock(WorkerSessionQuery.class))
+                .withBean(AuthorizationViews.class, () -> mock(AuthorizationViews.class))
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .run(context -> {
                     verifyNoInteractions(registry);

@@ -83,7 +83,7 @@ class OidcEnabledSecurityTest {
     @Test
     void apiKeyRequestPassesWhenOidcEnabled() throws Exception {
         given(apiKeyQueryUseCase.checkApiKey(anyString())).willReturn(ApiKeyAuthentication.authenticated(apiKey()));
-        mockMvc.perform(get("/api/external/v1/echo").header("Authorization", "ApiKey hgd_test"))
+        mockMvc.perform(get("/api/external/v1/runs/00000000-0000-0000-0000-000000000001").header("Authorization", "ApiKey hgd_test"))
                 .andExpect(status().isOk())
                 .andExpect(content().string("echo"));
     }
@@ -92,7 +92,7 @@ class OidcEnabledSecurityTest {
     void invalidApiKeyStillRejectedWhenOidcEnabled() throws Exception {
         given(apiKeyQueryUseCase.checkApiKey(anyString()))
                 .willReturn(ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.UNKNOWN));
-        mockMvc.perform(get("/api/external/v1/echo").header("Authorization", "ApiKey hgd_bad"))
+        mockMvc.perform(get("/api/external/v1/runs/00000000-0000-0000-0000-000000000001").header("Authorization", "ApiKey hgd_bad"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -199,7 +199,7 @@ class OidcEnabledSecurityTest {
                 return "protected";
             }
 
-            @GetMapping("/api/external/v1/echo")
+            @GetMapping("/api/external/v1/runs/00000000-0000-0000-0000-000000000001")
             String externalEcho() {
                 return "echo";
             }

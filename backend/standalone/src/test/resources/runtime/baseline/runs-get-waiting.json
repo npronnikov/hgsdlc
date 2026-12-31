@@ -21,6 +21,12 @@
       "opened_at" : "<instant>",
       "payload" : {
         "assignee_role" : "TEAM_MEMBER",
+        "downloadable_artifacts" : [ {
+          "artifact_version_id" : "<uuid>",
+          "filename" : "summary.md",
+          "node_execution_id" : "<uuid>",
+          "size_bytes" : "<size>"
+        } ],
         "git_changes" : [ {
           "added" : 1,
           "is_binary" : false,

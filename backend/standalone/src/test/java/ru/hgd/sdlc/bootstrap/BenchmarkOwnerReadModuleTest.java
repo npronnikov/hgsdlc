@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import ru.hgd.sdlc.application.auth.port.in.WorkerSessionQuery;
+import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerBenchmarkJudgeLogController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerBenchmarkSourceController;
@@ -87,6 +89,8 @@ class BenchmarkOwnerReadModuleTest {
                 .withPropertyValues("hgsdlc.application.role=api", "hgsdlc.scheduler.enabled=true")
                 .withBean(BenchmarkJudgeLogLookup.class, () -> mock(BenchmarkJudgeLogLookup.class))
                 .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
+                .withBean(WorkerSessionQuery.class, () -> mock(WorkerSessionQuery.class))
+                .withBean(AuthorizationViews.class, () -> mock(AuthorizationViews.class))
                 .withBean(RunWorkerQueueRepository.class, () -> mock(RunWorkerQueueRepository.class))
                 .withBean(WorkerSettingQueries.class, () -> mock(WorkerSettingQueries.class))
                 .withBean(ObjectMapper.class, ObjectMapper::new)

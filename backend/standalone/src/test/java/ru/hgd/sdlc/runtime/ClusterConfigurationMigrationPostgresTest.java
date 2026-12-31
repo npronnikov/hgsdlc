@@ -483,7 +483,17 @@ class ClusterConfigurationMigrationPostgresTest {
         assertClusterSchema(jdbc, "41");
         assertEmpty(jdbc, CLEARED.stream()
                 .map(table -> "server_metric_samples".equals(table) ? "worker_metric_samples" : table).toList());
-        assertThat(keptDefinitions(jdbc)).isEqualTo(expectedPreserved);
+        // Legacy secrets are retired by the API key migration, preserving their project links and history.
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM api_keys
+                WHERE key_type IS NOT NULL OR actor_user_id IS NOT NULL OR revoked_at IS NULL
+                """, Integer.class)).isZero();
+        var upgradedDefinitions = keptDefinitions(jdbc);
+        upgradedDefinitions.put("api_keys", jdbc.queryForList("""
+                SELECT ((to_jsonb(t) - ARRAY['key_type','actor_user_id']) || '{"revoked_at":null}'::jsonb)::text
+                FROM api_keys t ORDER BY 1
+                """, String.class));
+        assertThat(upgradedDefinitions).isEqualTo(expectedPreserved);
         assertRuntimeReferencesReset(jdbc);
         assertThat(snapshot(jdbc, CHANGELOG).get("databasechangelog")).containsAll(oldHistory.get("databasechangelog"));
         assertUnlocked(jdbc);
