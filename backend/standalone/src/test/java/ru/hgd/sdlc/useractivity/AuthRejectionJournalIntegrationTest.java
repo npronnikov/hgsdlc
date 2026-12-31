@@ -10,6 +10,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -29,6 +31,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -67,6 +70,8 @@ class AuthRejectionJournalIntegrationTest {
     private ObjectMapper objectMapper;
     @Autowired
     private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private ru.hgd.sdlc.application.project.port.out.ProjectRepository projectRepository;
     @Autowired
     private UserActivityRepository activityRepository;
     @Autowired
@@ -387,6 +392,14 @@ class AuthRejectionJournalIntegrationTest {
         return username;
     }
 
+    private String keyProject() {
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.now();
+        projectRepository.save(Project.builder().id(id).name("API key " + id)
+                .teamId(Project.DEFAULT_TEAM_ID).status(ProjectStatus.ACTIVE).createdAt(now).updatedAt(now).build());
+        return id.toString();
+    }
+
     private String createApiKey(String name) throws Exception {
         String adminToken = login("admin", "admin");
         MvcResult result = mockMvc.perform(post("/api/settings/api-keys")
@@ -395,7 +408,8 @@ class AuthRejectionJournalIntegrationTest {
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "name", name,
                                 "expires_at", Instant.now().plusSeconds(3600).toString(),
-                                "allowed_project_ids", List.of("11111111-1111-1111-1111-111111111111")))))
+                                "key_type", "SYSTEM",
+                                "allowed_project_ids", List.of(keyProject())))))
                 .andExpect(status().isCreated()).andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
                 .path("data").path("api_key").asText();

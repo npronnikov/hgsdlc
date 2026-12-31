@@ -172,7 +172,8 @@ class OidcEnabledSecurityTest {
 
     private static ApiKeyEntity apiKey() {
         return new ApiKeyEntity(UUID.randomUUID(), "test-key", "hgd_test", "hash",
-                Instant.now().plusSeconds(3600), Instant.now(), "admin", Set.of());
+                Instant.now().plusSeconds(3600), Instant.now(), "admin", Set.of(java.util.UUID.randomUUID().toString()),
+                ru.hgd.sdlc.domain.auth.ApiKeyActor.system());
     }
 
     private static User sessionUser() {

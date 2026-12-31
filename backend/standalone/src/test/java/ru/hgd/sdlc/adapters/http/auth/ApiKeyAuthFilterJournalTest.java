@@ -393,7 +393,8 @@ class ApiKeyAuthFilterJournalTest {
 
     private static ApiKeyEntity key(UUID id, Instant revokedAt) {
         ApiKeyEntity key = new ApiKeyEntity(id, "ci-launcher", "hgsk_ab12", "hash",
-                Instant.now().plusSeconds(3600), Instant.now(), "admin", Set.of());
+                Instant.now().plusSeconds(3600), Instant.now(), "admin", Set.of(java.util.UUID.randomUUID().toString()),
+                ru.hgd.sdlc.domain.auth.ApiKeyActor.system());
         if (revokedAt != null) {
             key.revoke(revokedAt);
         }

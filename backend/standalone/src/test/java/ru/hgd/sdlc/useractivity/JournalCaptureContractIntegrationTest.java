@@ -316,11 +316,12 @@ class JournalCaptureContractIntegrationTest {
     @Test
     void apiKeyProjectListsAreJournaledWithTheRequestedIdsAndEachRevokeIsItsOwnEvent() throws Exception {
         String admin = adminToken();
-        String first = UUID.randomUUID().toString();
-        String second = UUID.randomUUID().toString();
+        String first = project(DEFAULT_TEAM_ID).getId().toString();
+        String second = project(DEFAULT_TEAM_ID).getId().toString();
         JsonNode key = data(mockMvc.perform(json(post("/api/settings/api-keys"), admin)
                         .content(objectMapper.writeValueAsString(Map.of("name", "contract-" + UUID.randomUUID().toString().substring(0, 6),
                                 "expires_at", Instant.now().plusSeconds(3600).toString(),
+                                "key_type", "SYSTEM",
                                 "allowed_project_ids", List.of(first)))))
                 .andExpect(status().isCreated()).andReturn()).path("key");
         String keyId = key.path("id").asText();

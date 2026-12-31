@@ -337,6 +337,7 @@ class AnalyticsControllerTest extends RuntimeIntegrationTestBase {
         String body = objectMapper.writeValueAsString(java.util.Map.of(
                 "name", "analytics-boundary-test",
                 "expires_at", Instant.now().plusSeconds(86400).toString(),
+                "key_type", "SYSTEM",
                 "allowed_project_ids", java.util.Set.of(allowedProject.getId().toString())
         ));
         var response = mockMvc.perform(post("/api/settings/api-keys")

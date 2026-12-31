@@ -2,6 +2,7 @@ package ru.hgd.sdlc.adapters.persistence.auth;
 
 import jakarta.persistence.*;
 import lombok.NoArgsConstructor;
+import ru.hgd.sdlc.domain.auth.ApiKeyActor;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 
 import java.time.Instant;
@@ -40,6 +41,13 @@ public class ApiKeyPersistenceEntity {
     @Column(name = "created_by", nullable = false)
     private String createdBy;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "key_type", length = 16, updatable = false)
+    private ApiKeyActor.Type keyType;
+
+    @Column(name = "actor_user_id", updatable = false)
+    private UUID actorUserId;
+
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "api_key_allowed_projects", joinColumns = @JoinColumn(name = "api_key_id"))
     @Column(name = "project_id")
@@ -48,6 +56,8 @@ public class ApiKeyPersistenceEntity {
     static ApiKeyPersistenceEntity fromDomain(ApiKeyEntity key) {
         ApiKeyPersistenceEntity entity = new ApiKeyPersistenceEntity();
         entity.id = key.getId();
+        entity.keyType = key.getKeyType();
+        entity.actorUserId = key.getActorUserId();
         entity.name = key.getName();
         entity.keyPrefix = key.getKeyPrefix();
         entity.keyHash = key.getKeyHash();
@@ -61,8 +71,9 @@ public class ApiKeyPersistenceEntity {
     }
 
     public ApiKeyEntity toDomain() {
-        var key = new ApiKeyEntity(id, name, keyPrefix, keyHash, expiresAt, createdAt, createdBy, allowedProjectIds);
-        key.revoke(revokedAt);
+        var actor = keyType == null && revokedAt != null ? null : new ApiKeyActor(keyType, actorUserId);
+        var key = new ApiKeyEntity(id, name, keyPrefix, keyHash, expiresAt, createdAt, createdBy,
+                allowedProjectIds, actor, revokedAt);
         key.markUsed(lastUsedAt);
         return key;
     }

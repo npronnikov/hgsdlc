@@ -630,6 +630,7 @@ class JournalMaskingIntegrationTest {
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "name", name,
                                 "expires_at", Instant.now().plusSeconds(3600).toString(),
+                                "key_type", "SYSTEM",
                                 "allowed_project_ids", List.of(projectId.toString())))))
                 .andExpect(status().isCreated()).andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8))

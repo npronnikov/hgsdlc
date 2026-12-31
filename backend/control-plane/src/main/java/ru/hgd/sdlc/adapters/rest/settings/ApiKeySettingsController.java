@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.adapters.rest.settings;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import ru.hgd.sdlc.domain.auth.ApiKeyActor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -66,12 +68,10 @@ public class ApiKeySettingsController {
         if (request.expiresAt() == null) {
             throw new ValidationException("expires_at is required");
         }
-        if (request.allowedProjectIds() == null || request.allowedProjectIds().isEmpty()) {
-            throw new ValidationException("allowed_project_ids must contain at least one project id");
-        }
         String actor = user == null ? "system" : user.getUsername();
         ApiKeyCommandUseCase.CreateApiKeyResult result = apiKeyCommandUseCase.createApiKey(
-                request.name(), request.expiresAt(), request.allowedProjectIds(), actor
+                request.name(), request.expiresAt(), validateProjects(request.allowedProjectIds()), actor,
+                new ApiKeyActor(request.keyType(), request.actorUserId())
         );
         Map<String, AllowedProjectResponse> projectsById = resolveAllowedProjects(List.of(result.key()));
         return new ApiKeyCreateResponse(ApiKeyResponse.from(result.key(), projectsById), result.plaintext());
@@ -88,7 +88,7 @@ public class ApiKeySettingsController {
         if (request == null || request.allowedProjectIds() == null || request.allowedProjectIds().isEmpty()) {
             throw new ValidationException("allowed_project_ids must contain at least one project id");
         }
-        ApiKeyEntity updated = apiKeyCommandUseCase.updateApiKeyProjects(id, request.allowedProjectIds());
+        ApiKeyEntity updated = apiKeyCommandUseCase.updateApiKeyProjects(id, validateProjects(request.allowedProjectIds()));
         Map<String, AllowedProjectResponse> projectsById = resolveAllowedProjects(List.of(updated));
         return ApiKeyResponse.from(updated, projectsById);
     }
@@ -99,6 +99,23 @@ public class ApiKeySettingsController {
         ApiKeyEntity revoked = apiKeyCommandUseCase.revokeApiKey(id);
         Map<String, AllowedProjectResponse> projectsById = resolveAllowedProjects(List.of(revoked));
         return ApiKeyResponse.from(revoked, projectsById);
+    }
+
+    private Set<String> validateProjects(List<String> requested) {
+        if (requested == null || requested.isEmpty()) {
+            throw new ValidationException("allowed_project_ids must contain at least one project id");
+        }
+        Set<UUID> ids = new java.util.LinkedHashSet<>();
+        for (String value : requested) {
+            UUID id = parseProjectId(value);
+            if (id == null || !id.toString().equalsIgnoreCase(value) || !ids.add(id)) {
+                throw new ValidationException("Expected a unique project UUID");
+            }
+        }
+        if (projectRepository.findAllById(ids).size() != ids.size()) {
+            throw new ValidationException("Unknown project");
+        }
+        return ids.stream().map(UUID::toString).collect(java.util.stream.Collectors.toSet());
     }
 
     private Map<String, AllowedProjectResponse> resolveAllowedProjects(List<ApiKeyEntity> keys) {
@@ -124,14 +141,26 @@ public class ApiKeySettingsController {
     }
 
     public record ApiKeyCreateRequest(
+            @JsonProperty("key_type") ApiKeyActor.Type keyType,
+            @JsonProperty("actor_user_id") UUID actorUserId,
             @JsonProperty("name") String name,
             @JsonProperty("expires_at") Instant expiresAt,
-            @JsonProperty("allowed_project_ids") Set<String> allowedProjectIds
-    ) {}
+            @JsonProperty("allowed_project_ids") List<String> allowedProjectIds
+    ) {
+        @JsonAnySetter
+        public void rejectUnknown(String field, Object value) {
+            throw new ValidationException("Unexpected API key field");
+        }
+    }
 
     public record ApiKeyProjectsRequest(
-            @JsonProperty("allowed_project_ids") Set<String> allowedProjectIds
-    ) {}
+            @JsonProperty("allowed_project_ids") List<String> allowedProjectIds
+    ) {
+        @JsonAnySetter
+        public void rejectUnknown(String field, Object value) {
+            throw new ValidationException("Unexpected API key field");
+        }
+    }
 
     public record ApiKeyCreateResponse(
             @JsonProperty("key") ApiKeyResponse key,
@@ -139,6 +168,8 @@ public class ApiKeySettingsController {
     ) {}
 
     public record ApiKeyResponse(
+            @JsonProperty("key_type") ApiKeyActor.Type keyType,
+            @JsonProperty("actor_user_id") UUID actorUserId,
             @JsonProperty("id") UUID id,
             @JsonProperty("name") String name,
             @JsonProperty("key_prefix") String keyPrefix,
@@ -152,6 +183,8 @@ public class ApiKeySettingsController {
     ) {
         static ApiKeyResponse from(ApiKeyEntity key, Map<String, AllowedProjectResponse> projectsById) {
             return new ApiKeyResponse(
+                    key.getKeyType(),
+                    key.getActorUserId(),
                     key.getId(),
                     key.getName(),
                     key.getKeyPrefix(),

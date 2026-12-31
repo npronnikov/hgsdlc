@@ -83,7 +83,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class UserActivityJournalIntegrationTest {
 
     private static final String DEFAULT_TEAM_ID = "00000000-0000-0000-0000-000000000001";
-    private static final String PROJECT_ID = "11111111-1111-1111-1111-111111111111";
     private static final long AWAIT_TIMEOUT_SECONDS = 6;
     private static final String LOGIN_BODY = "{\"username\":\"%s\",\"password\":\"%s\"}";
 
@@ -331,7 +330,8 @@ class UserActivityJournalIntegrationTest {
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "name", keyName,
                                 "expires_at", Instant.now().plusSeconds(3600).toString(),
-                                "allowed_project_ids", List.of(PROJECT_ID)))))
+                                "key_type", "SYSTEM",
+                                "allowed_project_ids", List.of(keyProject())))))
                 .andExpect(status().isCreated()).andReturn();
         String plaintext = objectMapper.readTree(result.getResponse().getContentAsString())
                 .path("data").path("api_key").asText();
@@ -1231,7 +1231,8 @@ class UserActivityJournalIntegrationTest {
                                 "name", keyName,
                                 // срок в прошлом: проверка отклоняет запрос
                                 "expires_at", Instant.now().minusSeconds(3600).toString(),
-                                "allowed_project_ids", List.of(PROJECT_ID)))))
+                                "key_type", "SYSTEM",
+                                "allowed_project_ids", List.of(keyProject())))))
                 .andExpect(status().isBadRequest());
 
         awaitEvent(UserActivityType.ADMIN_SETTINGS_CHANGED, "settings.api_keys.create", 1);
@@ -1450,6 +1451,14 @@ class UserActivityJournalIntegrationTest {
                 .andExpect(status().isOk());
     }
 
+    private String keyProject() {
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.now();
+        projectRepository.save(Project.builder().id(id).name("API key " + id)
+                .teamId(Project.DEFAULT_TEAM_ID).status(ProjectStatus.ACTIVE).createdAt(now).updatedAt(now).build());
+        return id.toString();
+    }
+
     private String createApiKey(String name) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/settings/api-keys")
                         .header("Authorization", "Bearer " + adminToken())
@@ -1457,7 +1466,8 @@ class UserActivityJournalIntegrationTest {
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "name", name,
                                 "expires_at", Instant.now().plusSeconds(3600).toString(),
-                                "allowed_project_ids", List.of(PROJECT_ID)))))
+                                "key_type", "SYSTEM",
+                                "allowed_project_ids", List.of(keyProject())))))
                 .andExpect(status().isCreated()).andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("api_key").asText();
     }

@@ -1122,7 +1122,7 @@ class ApiModuleContextTest {
                 .contains("Unsupported coding_agent");
 
         var created = http.postForEntity(base + "/api/settings/api-keys", new HttpEntity<>("""
-                {"name":"Role HTTP key","expires_at":"2099-12-31T10:00:00Z","allowed_project_ids":["%s"]}
+                {"key_type":"SYSTEM","name":"Role HTTP key","expires_at":"2099-12-31T10:00:00Z","allowed_project_ids":["%s"]}
                 """.formatted(projectId), admin), String.class);
         assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         var key = mapper.readTree(created.getBody()).path("data");

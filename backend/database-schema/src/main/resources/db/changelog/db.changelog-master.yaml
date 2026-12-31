@@ -61,3 +61,5 @@ databaseChangeLog:
       file: db/changelog/166-visual-gate-review-sources.sql
   - include:
       file: db/changelog/167-gate-review-comment-deletion.sql
+  - include:
+      file: db/changelog/168-external-key-actors.sql

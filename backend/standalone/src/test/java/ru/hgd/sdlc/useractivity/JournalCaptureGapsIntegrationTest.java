@@ -350,7 +350,7 @@ class JournalCaptureGapsIntegrationTest {
     void scmProviderAndApiKeyEventsNameTheObjectByItsIdAndKeepTheRequestFacts() throws Exception {
         String admin = login("admin");
         String providerName = "GitHub Enterprise " + UUID.randomUUID();
-        String projectId = UUID.randomUUID().toString();
+        String projectId = project(DEFAULT_TEAM_ID).getId().toString();
         Map<String, Object> provider = new LinkedHashMap<>();
         provider.put("name", providerName);
         provider.put("scm_provider", "github");
@@ -389,6 +389,7 @@ class JournalCaptureGapsIntegrationTest {
         MvcResult key = mockMvc.perform(post("/api/settings/api-keys").header("Authorization", "Bearer " + admin)
                         .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
                                 "name", keyName, "expires_at", Instant.now().plusSeconds(3600).toString(),
+                                "key_type", "SYSTEM",
                                 "allowed_project_ids", List.of(projectId)))))
                 .andExpect(status().isCreated()).andReturn();
         String keyId = objectMapper.readTree(key.getResponse().getContentAsString())
@@ -415,7 +416,8 @@ class JournalCaptureGapsIntegrationTest {
         MvcResult created = mockMvc.perform(post("/api/settings/api-keys").header("Authorization", "Bearer " + admin)
                         .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
                                 "name", keyName, "expires_at", Instant.now().plusSeconds(3600).toString(),
-                                "allowed_project_ids", List.of(UUID.randomUUID().toString())))))
+                                "key_type", "SYSTEM",
+                                "allowed_project_ids", List.of(project(DEFAULT_TEAM_ID).getId().toString())))))
                 .andExpect(status().isCreated()).andReturn();
         JsonNode data = objectMapper.readTree(created.getResponse().getContentAsString()).path("data");
         String plaintext = data.path("api_key").asText();

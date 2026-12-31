@@ -10,6 +10,7 @@ import java.util.UUID;
 public interface ApiKeyRepository {
     ApiKeyEntity save(ApiKeyEntity entity);
     Optional<ApiKeyEntity> findById(UUID id);
+    Optional<ApiKeyEntity> findForUpdate(UUID id);
     Optional<ApiKeyEntity> findByKeyPrefix(String keyPrefix);
     List<ApiKeyEntity> findAll();
 

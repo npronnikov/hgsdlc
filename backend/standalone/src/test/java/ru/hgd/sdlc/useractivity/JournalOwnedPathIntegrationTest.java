@@ -775,6 +775,7 @@ class JournalOwnedPathIntegrationTest extends RuntimeIntegrationTestBase {
         MvcResult result = mockMvc.perform(post("/api/settings/api-keys").header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
                                 "name", "journal-" + UUID.randomUUID(), "expires_at", Instant.now().plus(Duration.ofDays(1)).toString(),
+                                "key_type", "SYSTEM",
                                 "allowed_project_ids", List.of(projectId.toString())))))
                 .andExpect(status().isCreated()).andReturn();
         JsonNode data = data(result);

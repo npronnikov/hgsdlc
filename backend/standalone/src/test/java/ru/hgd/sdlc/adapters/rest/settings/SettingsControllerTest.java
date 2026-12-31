@@ -797,6 +797,7 @@ class SettingsControllerTest {
         String createKeyPayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Key for " + projectName,
                 "expires_at", Instant.now().plusSeconds(3600).toString(),
+                "key_type", "SYSTEM",
                 "allowed_project_ids", Set.of(projectId.toString())
         ));
 
@@ -825,6 +826,7 @@ class SettingsControllerTest {
         String createKeyPayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Editable key " + Instant.now().toEpochMilli(),
                 "expires_at", Instant.now().plusSeconds(3600).toString(),
+                "key_type", "SYSTEM",
                 "allowed_project_ids", Set.of(projectA.toString())
         ));
         String created = mockMvc.perform(post("/api/settings/api-keys")

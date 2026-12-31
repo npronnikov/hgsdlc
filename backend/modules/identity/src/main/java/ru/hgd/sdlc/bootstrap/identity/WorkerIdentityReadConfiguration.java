@@ -7,6 +7,7 @@ import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import ru.hgd.sdlc.application.auth.IdentityCommandRoleCondition;
 import ru.hgd.sdlc.application.auth.WorkerIdentityQueries;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
@@ -17,8 +18,8 @@ import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 public class WorkerIdentityReadConfiguration {
     @Bean
     WorkerIdentityQueries workerIdentityQueries(AuthSessionRepository sessions, ApiKeyRepository apiKeys,
-                                               PasswordEncoder passwordEncoder) {
-        return new WorkerIdentityQueries(sessions, apiKeys, passwordEncoder);
+                                               PasswordEncoder passwordEncoder, UserIdentityQueries users) {
+        return new WorkerIdentityQueries(sessions, apiKeys, passwordEncoder, users);
     }
 
     static final class ReadOnlyWorker implements Condition {

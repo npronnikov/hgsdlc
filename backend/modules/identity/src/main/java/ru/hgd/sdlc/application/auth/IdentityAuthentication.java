@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.auth;
 
+import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyAuthentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
@@ -36,9 +37,9 @@ final class IdentityAuthentication {
         return session;
     }
 
-    static Optional<ApiKeyEntity> authenticateApiKey(ApiKeyRepository repository, PasswordEncoder passwordEncoder,
+    static Optional<ApiKeyEntity> authenticateApiKey(ApiKeyRepository repository, PasswordEncoder passwordEncoder, UserIdentityQueries users,
                                                      String rawToken) {
-        return accepted(checkApiKey(repository, passwordEncoder, rawToken));
+        return accepted(checkApiKey(repository, passwordEncoder, users, rawToken));
     }
 
     /** Ключ из итога проверки — только если проверка прошла; у отказа он приложен, чтобы назвать отозванный ключ. */
@@ -47,7 +48,7 @@ final class IdentityAuthentication {
     }
 
     /** Проверка ключа с причиной отказа: подбор отличается от отозванного ключа. */
-    static ApiKeyAuthentication checkApiKey(ApiKeyRepository repository, PasswordEncoder passwordEncoder,
+    static ApiKeyAuthentication checkApiKey(ApiKeyRepository repository, PasswordEncoder passwordEncoder, UserIdentityQueries users,
                                             String rawToken) {
         if (rawToken == null || !rawToken.startsWith(TOKEN_PREFIX)) {
             return ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.MALFORMED);
@@ -67,6 +68,9 @@ final class IdentityAuthentication {
         }
         if (!passwordEncoder.matches(rawToken, entity.getKeyHash())) {
             return ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.MISMATCH, entity);
+        }
+        if (entity.getActorUserId() != null && users.findById(entity.getActorUserId()).filter(User::isEnabled).isEmpty()) {
+            return ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.INACTIVE, entity);
         }
         return ApiKeyAuthentication.authenticated(entity);
     }

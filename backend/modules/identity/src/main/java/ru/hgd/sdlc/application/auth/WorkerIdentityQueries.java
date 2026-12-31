@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.auth;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
+import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
@@ -17,12 +18,14 @@ public class WorkerIdentityQueries implements AuthQueryUseCase, ApiKeyQueryUseCa
     private final AuthSessionRepository sessionRepository;
     private final ApiKeyRepository apiKeyRepository;
     private final PasswordEncoder passwordEncoder;
+    private final UserIdentityQueries users;
 
     public WorkerIdentityQueries(AuthSessionRepository sessionRepository, ApiKeyRepository apiKeyRepository,
-                                 PasswordEncoder passwordEncoder) {
+                                 PasswordEncoder passwordEncoder, UserIdentityQueries users) {
         this.sessionRepository = sessionRepository;
         this.apiKeyRepository = apiKeyRepository;
         this.passwordEncoder = passwordEncoder;
+        this.users = users;
     }
 
     @Override
@@ -39,7 +42,7 @@ public class WorkerIdentityQueries implements AuthQueryUseCase, ApiKeyQueryUseCa
 
     @Override
     public Optional<ApiKeyEntity> authenticateApiKey(String rawToken) {
-        return IdentityAuthentication.authenticateApiKey(apiKeyRepository, passwordEncoder, rawToken);
+        return IdentityAuthentication.authenticateApiKey(apiKeyRepository, passwordEncoder, users, rawToken);
     }
 
 }

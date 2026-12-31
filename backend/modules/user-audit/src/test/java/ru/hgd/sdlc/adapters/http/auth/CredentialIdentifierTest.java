@@ -53,7 +53,8 @@ class CredentialIdentifierTest {
     @Test
     void apiKeyEstablishedByTheFiltersNamesItsCreator() {
         ApiKeyEntity key = new ApiKeyEntity(SESSION, "ci", "hgd_ab12", "hash",
-                Instant.now().plusSeconds(3600), Instant.now(), "admin", Set.of());
+                Instant.now().plusSeconds(3600), Instant.now(), "admin", Set.of(java.util.UUID.randomUUID().toString()),
+                ru.hgd.sdlc.domain.auth.ApiKeyActor.system());
         MockHttpServletRequest request = request("ApiKey " + KEY);
         AuthenticationTrace.mark(request, AuthenticationTrace.API_KEY, SESSION);
         SecurityContextHolder.getContext().setAuthentication(

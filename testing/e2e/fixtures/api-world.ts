@@ -756,10 +756,20 @@ export class World {
     return (await unwrap(res)) as ProjectSummary;
   }
 
-  async createApiKey({ name, projectIds }: { name: string; projectIds: string[] }): Promise<ApiKeyCreate> {
+  async createApiKey({ name, projectIds, actorUserId }: {
+    name: string;
+    projectIds: string[];
+    actorUserId?: string;
+  }): Promise<ApiKeyCreate> {
     const res = await this.request.post('/api/settings/api-keys', {
       headers: this.authHeaders(),
-      data: { name, expires_at: '2099-01-01T00:00:00Z', allowed_project_ids: projectIds },
+      data: {
+        name,
+        expires_at: '2099-01-01T00:00:00Z',
+        allowed_project_ids: projectIds,
+        key_type: actorUserId ? 'USER' : 'SYSTEM',
+        actor_user_id: actorUserId,
+      },
     });
     if (!res.ok()) throw new Error(`createApiKey failed: HTTP ${res.status()} ${await res.text()}`);
     return (await unwrap(res)) as ApiKeyCreate;

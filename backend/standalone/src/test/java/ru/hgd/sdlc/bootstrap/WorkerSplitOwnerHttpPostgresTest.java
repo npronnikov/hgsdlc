@@ -308,7 +308,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(worker.context().getBeansOfType(ApiKeyCommandUseCase.class)).isEmpty();
             assertThat(worker.context().getBeansOfType(ExternalAdapterConfigService.class)).isEmpty();
             var apiKey = apiKeyCommands.createApiKey("Worker auth test", Instant.now().plusSeconds(120),
-                    Set.of(project.getId().toString()), "admin");
+                    Set.of(project.getId().toString()), "admin", ru.hgd.sdlc.domain.auth.ApiKeyActor.system());
             assertThat(worker.context().getBean(ApiKeyQueryUseCase.class).authenticateApiKey(apiKey.plaintext()))
                     .isPresent();
             assertThat(jdbcTemplate.queryForMap("SELECT last_used_at FROM api_keys WHERE id=?", apiKey.key().getId())

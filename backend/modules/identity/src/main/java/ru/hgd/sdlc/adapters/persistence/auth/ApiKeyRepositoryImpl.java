@@ -23,6 +23,11 @@ public class ApiKeyRepositoryImpl implements ApiKeyRepository {
     }
 
     @Override
+    public Optional<ApiKeyEntity> findForUpdate(UUID id) {
+        return jpa.findForUpdate(id).map(ApiKeyPersistenceEntity::toDomain);
+    }
+
+    @Override
     public Optional<ApiKeyEntity> findById(UUID id) {
         return jpa.findById(id).map(ApiKeyPersistenceEntity::toDomain);
     }

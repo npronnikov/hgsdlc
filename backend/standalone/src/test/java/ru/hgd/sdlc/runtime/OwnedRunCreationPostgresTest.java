@@ -574,7 +574,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     void externalLaunchCreatesOwnedRunAndRechecksKeyScopeBeforeReplay() throws Exception {
         var worker = registerWorker("worker-1", "compatible", settingsRevision());
         var apiKey = apiKeys.createApiKey("C3 test", Instant.now().plus(Duration.ofHours(1)),
-                Set.of(projectId.toString()), "test");
+                Set.of(projectId.toString()), "test", ru.hgd.sdlc.domain.auth.ApiKeyActor.system());
         byte[] body = objectMapper.writeValueAsBytes(Map.of("project_id", projectId, "flow_canonical_name", flow,
                 "feature_request", "start from external API", "publish_mode", "local"));
         var request = post("/api/external/v1/runs/launch")

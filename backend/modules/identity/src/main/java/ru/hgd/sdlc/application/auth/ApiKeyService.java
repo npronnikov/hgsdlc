@@ -10,6 +10,9 @@ import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyAuthentication;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
+import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.auth.ApiKeyActor;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -29,16 +32,20 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
 
     private final ApiKeyRepository repository;
     private final PasswordEncoder passwordEncoder;
+    private final UserIdentityQueries users;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public ApiKeyService(ApiKeyRepository repository, PasswordEncoder passwordEncoder) {
+    public ApiKeyService(ApiKeyRepository repository, PasswordEncoder passwordEncoder,
+                         UserIdentityQueries users) {
+        this.users = users;
         this.repository = repository;
         this.passwordEncoder = passwordEncoder;
     }
 
     @Override
     @Transactional
-    public CreateApiKeyResult createApiKey(String name, Instant expiresAt, Set<String> allowedProjectIds, String createdBy) {
+    public CreateApiKeyResult createApiKey(String name, Instant expiresAt, Set<String> allowedProjectIds,
+                                           String createdBy, ApiKeyActor actor) {
         if (name == null || name.isBlank()) {
             throw new ValidationException("API key name is required");
         }
@@ -49,6 +56,10 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
             throw new ValidationException("expires_at must be a future timestamp");
         }
 
+        if (actor == null || (actor.keyType() == ApiKeyActor.Type.USER
+                && users.findById(actor.actorUserId()).filter(User::isEnabled).isEmpty())) {
+            throw new ValidationException("An active key actor is required");
+        }
         byte[] randomBytes = new byte[32];
         secureRandom.nextBytes(randomBytes);
         String hexSecret = HexFormat.of().formatHex(randomBytes);
@@ -64,7 +75,7 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
                 expiresAt,
                 Instant.now(),
                 createdBy,
-                allowedProjectIds
+                allowedProjectIds, actor
         );
         repository.save(entity);
         // имя ключа вводит пользователь, в нём бывает секрет: в журнал приложения оно не пишется
@@ -75,7 +86,7 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
     @Override
     @Transactional
     public ApiKeyEntity revokeApiKey(UUID id) {
-        ApiKeyEntity entity = repository.findById(id)
+        ApiKeyEntity entity = repository.findForUpdate(id)
                 .orElseThrow(() -> new NotFoundException("API key not found: " + id));
         entity.revoke(Instant.now());
         repository.save(entity);
@@ -102,7 +113,7 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
                 throw new ValidationException("allowed_project_ids must contain UUIDs: " + projectId);
             }
         }
-        ApiKeyEntity entity = repository.findById(id)
+        ApiKeyEntity entity = repository.findForUpdate(id)
                 .orElseThrow(() -> new NotFoundException("API key not found: " + id));
         if (!entity.isActive(Instant.now())) {
             throw new ValidationException("API key is revoked or expired: " + id);
@@ -123,7 +134,7 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
 
     @Override
     public ApiKeyAuthentication checkApiKey(String rawToken) {
-        ApiKeyAuthentication result = IdentityAuthentication.checkApiKey(repository, passwordEncoder, rawToken);
+        ApiKeyAuthentication result = IdentityAuthentication.checkApiKey(repository, passwordEncoder, users, rawToken);
         if (result.authenticated()) {
             repository.touchLastUsed(result.key().getId(), Instant.now());
         }
