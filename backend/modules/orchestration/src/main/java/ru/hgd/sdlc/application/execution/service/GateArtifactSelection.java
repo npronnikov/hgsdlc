@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.ArtifactDownload.Failure;
 import ru.hgd.sdlc.application.execution.result.ArtifactDownload.Reason;
+import ru.hgd.sdlc.application.execution.result.ArtifactDownload.VisibleArtifact;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -43,9 +44,6 @@ public class GateArtifactSelection {
         this.json = json;
     }
 
-    /** Only this projection may be returned on a gate card. */
-    public record VisibleArtifact(UUID artifactVersionId, UUID nodeExecutionId, String filename, Long sizeBytes) {}
-
     /** Copy mutable row fields before filesystem I/O. Only use this record for internal comparisons. */
     public record Selection(UUID runId, UUID projectId, UUID gateId, long gateVersion, UUID gateExecutionId,
                             UUID artifactVersionId, UUID producerExecutionId, int producerAttempt,
@@ -60,7 +58,7 @@ public class GateArtifactSelection {
         for (var artifact : versions.findByRunIdOrderByCreatedAtDesc(runId)) {
             var selected = select(opening, artifact);
             if (selected != null && !republished(opening, artifact) && hasMetadata(selected)) {
-                visible.add(new VisibleArtifact(artifact.getId(), artifact.getNodeExecutionId(), selected.filename(), selected.size()));
+                visible.add(new VisibleArtifact(artifact.getId(), artifact.getNodeExecutionId(), artifact.getArtifactKey(), selected.filename(), selected.size()));
             }
         }
         return List.copyOf(visible);

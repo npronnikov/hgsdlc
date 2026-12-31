@@ -150,8 +150,7 @@ class WorkerOwnerFailureSnapshotRoutingTest {
             var api = mvc(new FailureSnapshotController(snapshots, read, apiAuthorization),
                     new RuntimeController(read, mapper, apiAuthorization,
                             new RoutedRunFailureSnapshotAvailability(snapshotClient),
-                            mock(ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService.class),
-                            mock(ru.hgd.sdlc.application.execution.service.GateArtifactSelection.class)));
+                            mock(ru.hgd.sdlc.application.execution.port.in.RunOwnerDataQueryUseCase.class)));
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
 
             api.perform(get(PUBLIC_RUN, runId).header("Authorization", AUTHORIZATION)).andExpect(status().isOk())

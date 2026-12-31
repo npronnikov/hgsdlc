@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
 import ru.hgd.sdlc.application.execution.port.out.RunPrObservationReader;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
 import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
+import ru.hgd.sdlc.application.execution.result.ArtifactDownload.VisibleArtifact;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
@@ -128,6 +129,14 @@ public class RunOwnerDataQueryService implements RunOwnerDataQueryUseCase {
     @Override
     public UUID requireDownloadRun(UUID gateId, User user) {
         return requireGateView(gateId, user).getRunId();
+    }
+
+    @Override
+    public List<VisibleArtifact> visibleGateArtifacts(UUID runId, UUID gateId, long gateVersion, User user) {
+        if (!runId.equals(requireDownloadRun(gateId, user))) {
+            throw new NotFoundException("Gate not found");
+        }
+        return selections.visible(runId, gateId, gateVersion);
     }
 
     @Override

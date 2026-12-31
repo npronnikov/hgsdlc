@@ -1,6 +1,9 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import ru.hgd.sdlc.application.auth.port.in.WorkerSessionQuery;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerOwnerReadProof;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,6 +25,13 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
 public class WorkerWakeHttpConfiguration {
     private static final String LOOPBACK = "127.0.0.1";
+
+    @Bean
+    public WorkerOwnerReadProof workerOwnerReadProof(Environment environment, WorkerSessionQuery sessions,
+                                                      AuthorizationViews access) {
+        return new WorkerOwnerReadProof(environment.getProperty("runtime.external-gate.secret-store-encryption-key"),
+                sessions, access);
+    }
 
     @Bean
     RouterFunction<ServerResponse> workerWakeRoute(OwnedRunDispatcher dispatcher, AuthorizationViews authorization,

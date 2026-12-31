@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.io.IOException;
 import java.time.Instant;
-import ru.hgd.sdlc.application.execution.service.GateArtifactSelection;
 import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import java.util.Base64;
@@ -21,7 +20,7 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
 import ru.hgd.sdlc.application.execution.result.RunListFilter;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
-import ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService;
+import ru.hgd.sdlc.application.execution.port.in.RunOwnerDataQueryUseCase;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateRunViews;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
@@ -33,15 +32,12 @@ public class ExternalRunQueryService {
     private final ExternalApiAccess access;
     private final AuthorizationService authorization;
     private final RuntimeReadViews runtime;
-    private final RunOwnerDataQueryService owner;
+    private final RunOwnerDataQueryUseCase owner;
     private final ExternalGateRunViews checks;
     private final ObjectMapper mapper;
-    private final GateArtifactSelection gateFiles;
 
     public ExternalRunQueryService(ExternalApiAccess access, AuthorizationService authorization, RuntimeReadViews runtime,
-                                   RunOwnerDataQueryService owner, ExternalGateRunViews checks, ObjectMapper mapper,
-                                   GateArtifactSelection gateFiles) {
-        this.gateFiles = gateFiles;
+                                   RunOwnerDataQueryUseCase owner, ExternalGateRunViews checks, ObjectMapper mapper) {
         this.access = access;
         this.authorization = authorization;
         this.runtime = runtime;
@@ -183,11 +179,10 @@ public class ExternalRunQueryService {
         var gate = runtime.findCurrentGateView(runId).orElse(null);
         if (gate == null || !runId.equals(gate.runId())) return null;
         try {
-            var visible = owner.requireGateView(gate.id(), actor.requireUser());
-            if (!runId.equals(visible.getRunId()) || visible.getResourceVersion() != gate.resourceVersion()) return null;
+            var available = owner.visibleGateArtifacts(runId, gate.id(), gate.resourceVersion(), actor.requireUser());
             Approval approval = null;
             if (gate.gateKind() == GateKind.HUMAN_APPROVAL) {
-                var files = gateFiles.visible(runId, gate.id(), gate.resourceVersion()).stream()
+                var files = available.stream()
                         .map(file -> new GateFile(file.artifactVersionId(), file.filename(), file.sizeBytes())).toList();
                 approval = new Approval(files);
             }

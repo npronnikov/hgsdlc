@@ -2,13 +2,6 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.EOFException;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.core.annotation.Order;
-import ru.hgd.sdlc.adapters.http.ApiError;
-import ru.hgd.sdlc.adapters.rest.external.ExternalRunDataController;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -17,16 +10,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
 
-@Order(0)
-@RestControllerAdvice(assignableTypes = {RunOwnerDataController.class, ExternalRunDataController.class})
 public final class ArtifactDownloadResponse {
-    @ExceptionHandler(ArtifactDownload.Failure.class)
-    public ResponseEntity<ApiError> unavailable(ArtifactDownload.Failure failure) {
-        var status = failure.reason() == ArtifactDownload.Reason.CONTENT_UNAVAILABLE
-                ? HttpStatus.NOT_FOUND : HttpStatus.CONFLICT;
-        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON)
-                .body(ApiError.of(failure.reason().name(), "Artifact download unavailable"));
-    }
+    private ArtifactDownloadResponse() {}
 
     public static void write(UUID version, ArtifactDownload file, HttpServletResponse response) throws IOException {
         try (file) {

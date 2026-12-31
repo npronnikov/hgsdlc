@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.result;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Objects;
+import java.util.UUID;
 
 public record ArtifactDownload(String filename, long size, InputStream stream) implements AutoCloseable {
     public ArtifactDownload {
@@ -15,6 +16,9 @@ public record ArtifactDownload(String filename, long size, InputStream stream) i
     public void close() throws IOException {
         stream.close();
     }
+
+    /** Only this projection may be returned on a gate card. */
+    public record VisibleArtifact(UUID artifactVersionId, UUID nodeExecutionId, String artifactKey, String filename, Long sizeBytes) {}
 
     public enum Reason {
         GATE_VERSION_CONFLICT,

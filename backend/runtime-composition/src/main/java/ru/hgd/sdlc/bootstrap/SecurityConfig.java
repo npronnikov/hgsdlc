@@ -35,7 +35,6 @@ import ru.hgd.sdlc.application.auth.port.in.WorkerSessionQuery;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerOwnerReadFilter;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerOwnerReadProof;
 import ru.hgd.sdlc.application.authz.IdentityAuthorization;
-import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.domain.auth.User;
 
 @Configuration("securityConfig")
@@ -59,15 +58,6 @@ public class SecurityConfig {
         // записывает такой носитель отвергнутым
         return new TokenAuthFilter(authQueryUseCase.getObject(), events.getIfAvailable(),
                 providerLogin.getIfAvailable() != null);
-    }
-
-    @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "hgsdlc.application.role",
-            havingValue = "worker")
-    public WorkerOwnerReadProof workerOwnerReadProof(Environment environment, WorkerSessionQuery sessions,
-                                                      AuthorizationViews access) {
-        return new WorkerOwnerReadProof(environment.getProperty("runtime.external-gate.secret-store-encryption-key"),
-                sessions, access);
     }
 
     @Bean

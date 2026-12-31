@@ -14,8 +14,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
-import ru.hgd.sdlc.application.execution.service.GateArtifactSelection;
-import ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService;
+import ru.hgd.sdlc.application.execution.port.in.RunOwnerDataQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -44,14 +43,12 @@ public class RuntimeController {
     private final RuntimeReadMapper mapper;
     private final AuthorizationService authorizationService;
     private final RunFailureSnapshotAvailability snapshots;
-    private final RunOwnerDataQueryService owner;
-    private final GateArtifactSelection files;
+    private final RunOwnerDataQueryUseCase owner;
 
     public RuntimeController(RuntimeReadViews executionQueryUseCase, ObjectMapper objectMapper,
             AuthorizationService authorizationService, RunFailureSnapshotAvailability snapshots,
-            RunOwnerDataQueryService owner, GateArtifactSelection files) {
+            RunOwnerDataQueryUseCase owner) {
         this.owner = owner;
-        this.files = files;
         this.executionQueryUseCase = executionQueryUseCase;
         this.mapper = new RuntimeReadMapper(objectMapper);
         this.authorizationService = authorizationService;
@@ -68,9 +65,7 @@ public class RuntimeController {
         // RuntimeReadMapper builds a detached JSON map for this response.
         payload.remove("downloadable_artifacts");
         try {
-            var visible = owner.requireGateView(gate.id(), user);
-            if (!runId.equals(visible.getRunId()) || visible.getResourceVersion() != gate.resourceVersion()) return;
-            var downloads = files.visible(runId, gate.id(), gate.resourceVersion()).stream().map(file ->
+            var downloads = owner.visibleGateArtifacts(runId, gate.id(), gate.resourceVersion(), user).stream().map(file ->
                     new DownloadableArtifact(file.artifactVersionId(), file.nodeExecutionId(),
                             file.filename(), file.sizeBytes())).toList();
             ((Map<String, Object>) payload).put("downloadable_artifacts", downloads);

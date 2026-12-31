@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -39,6 +40,14 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(ArtifactDownload.Failure.class)
+    public ResponseEntity<ApiError> unavailable(ArtifactDownload.Failure failure) {
+        var status = failure.reason() == ArtifactDownload.Reason.CONTENT_UNAVAILABLE
+                ? HttpStatus.NOT_FOUND : HttpStatus.CONFLICT;
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON)
+                .body(ApiError.of(failure.reason().name(), "Artifact download unavailable"));
+    }
 
     @ExceptionHandler(RunModelException.class)
     public ResponseEntity<ApiError> handleRunModel(RunModelException ex) {

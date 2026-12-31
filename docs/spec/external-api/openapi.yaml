@@ -478,6 +478,77 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /gates/inbox:
+    get:
+      operationId: list_gate_inbox
+      x-key-types: [USER]
+      summary: Find visible gate assignments
+      description: HG checks project scope and assignments before pagination.
+      parameters:
+        - name: project_id
+          in: query
+          description: Limit results to one project in scope.
+          schema: {type: string, format: uuid}
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Visible gate assignments
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items, next_cursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/GateSummary'
+                      next_cursor:
+                        $ref: '#/components/schemas/NextCursor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /gates/{gate_id}:
+    get:
+      operationId: get_gate
+      x-key-types: [USER]
+      summary: Read one specific gate opening, including its current permissions and visible files
+      description: |
+        Use the selected opening's ID even if the run has returned to the same node.
+        Closed gates expose the outcome with empty actions and no downloadable files.
+        Refresh this card after a version conflict. After 202 check get_gate and get_run
+        to confirm a transition before taking any new action.
+      parameters:
+        - $ref: '#/components/parameters/GateId'
+      responses:
+        '200':
+          description: Role-filtered state for user input, clarification or approval
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GateCard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 components:
   securitySchemes:
     ApiKey:
@@ -783,6 +854,165 @@ components:
         api_key_name:
           type: [string, 'null']
           description: Historical name shown only when visible to the requesting user.
+    GateSummary:
+      type: object
+      required: [gate_id, run_id, project_id, gate_kind, gate_version, state, node_id, node_execution_id, assigned_role, opened_at]
+      properties:
+        gate_id: {type: string, format: uuid}
+        run_id: {type: string, format: uuid}
+        project_id: {type: string, format: uuid}
+        gate_kind: {type: string, enum: [HUMAN_INPUT, HUMAN_APPROVAL, AI_CLARIFICATION]}
+        gate_version: {type: integer, format: int64, minimum: 0}
+        state:
+          type: string
+          enum:
+            - AWAITING_INPUT
+            - SUBMITTED
+            - AWAITING_DECISION
+            - AWAITING_ASSIGNEE_DECISION
+            - REVIEW_IN_PROGRESS
+            - AWAITING_FINAL_ASSIGNEE_DECISION
+            - TAKEOVER_IN_PROGRESS
+            - APPROVED
+            - REWORK_REQUESTED
+            - FAILED_VALIDATION
+            - CANCELLED
+        node_id: {type: string}
+        node_execution_id: {type: string, format: uuid}
+        assigned_role: {type: [string, 'null']}
+        opened_at: {type: string, format: date-time}
+    GateCard:
+      allOf:
+        - $ref: '#/components/schemas/GateSummary'
+        - type: object
+          required: [allowed_actions, closed_at, outcome, artifacts, input, clarification, approval]
+          properties:
+            allowed_actions:
+              type: array
+              items: {type: string}
+              description: Available actions at read time. An empty list means no action is offered.
+            closed_at:
+              type: [string, 'null']
+              format: date-time
+            outcome:
+              type: [string, 'null']
+            artifacts:
+              type: array
+              items:
+                $ref: '#/components/schemas/VisibleFile'
+            input:
+              oneOf:
+                - type: 'null'
+                - $ref: '#/components/schemas/InputDetails'
+            clarification:
+              oneOf:
+                - type: 'null'
+                - $ref: '#/components/schemas/ClarificationDetails'
+            approval:
+              oneOf:
+                - type: 'null'
+                - $ref: '#/components/schemas/ApprovalDetails'
+      unevaluatedProperties: false
+    VisibleFile:
+      type: object
+      additionalProperties: false
+      required: [artifact_key, artifact_version_id, node_execution_id, filename, size_bytes]
+      properties:
+        artifact_key: {type: string}
+        artifact_version_id: {type: string, format: uuid}
+        node_execution_id: {type: [string, 'null'], format: uuid}
+        filename: {type: string}
+        size_bytes: {type: [integer, 'null'], format: int64, minimum: 0}
+    InputDetails:
+      type: object
+      additionalProperties: false
+      required: [phase, contracts, permissions]
+      properties:
+        phase: {type: string}
+        contracts:
+          type: array
+          items:
+            type: object
+            required: [artifact_key, path, scope, required]
+            properties:
+              artifact_key: {type: string}
+              path: {type: string}
+              scope: {type: string}
+              required: {type: boolean}
+        permissions:
+          $ref: '#/components/schemas/InputPermissions'
+    ClarificationDetails:
+      type: object
+      additionalProperties: false
+      required: [turn_no, form_version, original_form, filled_form, can_answer]
+      properties:
+        turn_no: {type: integer}
+        form_version: {type: integer}
+        original_form: {type: object}
+        filled_form: {type: [object, 'null']}
+        can_answer: {type: boolean}
+    ApprovalDetails:
+      type: object
+      additionalProperties: false
+      required: [phase, artifacts, discussion_version, review, permissions, final_decision]
+      properties:
+        phase: {type: string}
+        artifacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/VisibleFile'
+        discussion_version: {type: string}
+        review:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/GateReview'
+        permissions:
+          $ref: '#/components/schemas/ApprovalPermissions'
+        final_decision:
+          type: [object, 'null']
+          required: [verdict, decided_at]
+          properties:
+            verdict: {type: string, enum: [APPROVE, REWORK]}
+            decided_at: {type: string, format: date-time}
+    InputPermissions:
+      type: object
+      additionalProperties: false
+      required: [can_view_code, can_submit, can_rework, can_comment]
+      properties:
+        can_view_code: {type: boolean}
+        can_submit: {type: boolean}
+        can_rework: {type: boolean}
+        can_comment: {type: boolean}
+    ApprovalPermissions:
+      type: object
+      additionalProperties: false
+      required: [can_approve, can_rework, can_start_review, can_comment, can_review_decide, reviewer_role, reviewer_slot_version]
+      properties:
+        can_approve: {type: boolean}
+        can_rework: {type: boolean}
+        can_start_review: {type: boolean}
+        can_comment: {type: boolean}
+        can_review_decide: {type: boolean}
+        reviewer_role: {type: [string, 'null']}
+        reviewer_slot_version: {type: [integer, 'null'], format: int64}
+    GateReview:
+      type: object
+      additionalProperties: false
+      required: [cycle_version, status, initial_verdict, slots]
+      properties:
+        cycle_version: {type: integer, format: int64}
+        status: {type: string}
+        initial_verdict: {type: [string, 'null']}
+        slots:
+          type: array
+          items:
+            type: object
+            required: [slot_id, reviewer_role, slot_version, status]
+            properties:
+              slot_id: {type: string, format: uuid}
+              reviewer_role: {type: string}
+              slot_version: {type: integer, format: int64}
+              status: {type: string}
     ApiError:
       type: object
       required: [status, error]

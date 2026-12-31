@@ -90,8 +90,8 @@ class ArtifactDownloadHttpTest extends RuntimeIntegrationTestBase {
 
     @Test
     void consoleUsesTheArtifactIdsFromTheCurrentVisibleGate() throws Exception {
-        var visible = new ru.hgd.sdlc.application.execution.service.GateArtifactSelection.VisibleArtifact(
-                artifact, gate.getNodeExecutionId(), "summary.md", 17L);
+        var visible = new ru.hgd.sdlc.application.execution.result.ArtifactDownload.VisibleArtifact(
+                artifact, gate.getNodeExecutionId(), "report", "summary.md", 17L);
         org.mockito.Mockito.doReturn(java.util.List.of(visible)).when(selections).visible(
                 gate.getRunId(), gate.getId(), gate.getResourceVersion());
         var result = mockMvc.perform(get("/api/runs/{id}", gate.getRunId())

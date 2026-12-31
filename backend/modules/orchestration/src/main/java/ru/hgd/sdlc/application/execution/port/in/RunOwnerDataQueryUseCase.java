@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.port.in;
 
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
 import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
+import ru.hgd.sdlc.application.execution.result.ArtifactDownload.VisibleArtifact;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
@@ -22,6 +23,8 @@ public interface RunOwnerDataQueryUseCase {
     List<RunPrStateView> findRunPrStates(UUID runId, User user, String authorization);
 
     UUID requireDownloadRun(UUID gateId, User user);
+
+    List<VisibleArtifact> visibleGateArtifacts(UUID runId, UUID gateId, long gateVersion, User user);
 
     /** The caller owns the returned stream, including when a downstream response is cancelled. */
     ArtifactDownload openArtifactDownload(UUID runId, UUID gateId, UUID artifactVersionId, long expectedGateVersion,
