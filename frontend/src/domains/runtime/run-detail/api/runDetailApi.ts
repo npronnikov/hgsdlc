@@ -185,6 +185,85 @@ export { fetchPrStates } from '@domains/runtime/lib';
 
 // ───────── GET: node artifacts list + content ─────────
 
+export interface GateArtifactRequest {
+  gateId: string;
+  artifactVersionId: string;
+  gateVersion: number;
+  filename: string;
+  sizeBytes: number;
+}
+
+const BLOB_LIMIT_BYTES = 64 * 1024 * 1024;
+
+type SnapshotPicker = (options: { suggestedName: string }) => Promise<FileSystemFileHandle>;
+
+/** Use a user-initiated file picker when possible. A fallback download never buffers more than 64 MiB. */
+export async function downloadGateArtifact(
+  file: GateArtifactRequest,
+  signal: AbortSignal,
+): Promise<void> {
+  const { gateId, artifactVersionId, gateVersion, filename, sizeBytes } = file;
+  const picker = (window as Window & { showSaveFilePicker?: SnapshotPicker }).showSaveFilePicker;
+  if (!picker && sizeBytes > BLOB_LIMIT_BYTES) throw new RangeError('Artifact too large');
+  const handle = picker ? await picker.call(window, { suggestedName: filename }) : null;
+  signal.throwIfAborted();
+
+  const path = `/gates/${encodeURIComponent(gateId)}/artifacts/${encodeURIComponent(artifactVersionId)}/download`
+    + `?expected_gate_version=${gateVersion}`;
+  const response = await apiRequestBlobResponse(path, { signal, cache: 'no-store' });
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Artifact stream unavailable');
+
+  let output: FileSystemWritableFileStream | undefined;
+  const chunks: BlobPart[] = [];
+  let received = 0;
+  try {
+    const length = response.headers.get('content-length');
+    if (response.status !== 200 || !response.headers.get('content-type')?.startsWith('application/octet-stream')
+        || length === null || Number(length) !== sizeBytes) {
+      throw new Error('Invalid artifact response');
+    }
+    output = await handle?.createWritable();
+    while (true) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > sizeBytes) throw new Error('Invalid artifact length');
+      if (output) {
+        await output.write(value);
+      } else {
+        if (received > BLOB_LIMIT_BYTES) throw new RangeError('Artifact too large');
+        chunks.push(new Uint8Array(value));
+      }
+    }
+    signal.throwIfAborted();
+    if (received !== sizeBytes) throw new Error('Incomplete artifact');
+    if (output) {
+      await output.close();
+      return;
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    await output?.abort().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+
+  const url = URL.createObjectURL(new Blob(chunks, { type: 'application/octet-stream' }));
+  const link = document.createElement('a');
+  try {
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+}
+
 export function fetchNodeArtifacts(runId: string): Promise<NodeArtifact[]> {
   return apiRequest<NodeArtifact[]>(`/runs/${runId}/artifacts`);
 }

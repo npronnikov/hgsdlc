@@ -218,7 +218,7 @@ class ExternalRunReadTest extends RuntimeIntegrationTestBase {
         var files = mock(GateArtifactSelection.class);
         var selected = UUID.randomUUID();
         when(files.visible(runId, gateId, 7L)).thenReturn(java.util.List.of(
-                new GateArtifactSelection.VisibleArtifact(selected, "draft.md", 17L)));
+                new GateArtifactSelection.VisibleArtifact(selected, execution, "draft.md", 17L)));
         var queries = new ExternalRunQueryService(access, mock(AuthorizationService.class), reader,
                 owner, mock(ExternalGateRunViews.class), objectMapper, files);
         var result = objectMapper.valueToTree(queries.read(actor, runId, null, null));

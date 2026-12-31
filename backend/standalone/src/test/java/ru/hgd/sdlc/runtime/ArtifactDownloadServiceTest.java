@@ -118,7 +118,7 @@ class ArtifactDownloadServiceTest {
     void preservesOriginalBytesAndNeverReopensTheSource(byte[] bytes) throws Exception {
         publish(bytes);
         var files = card.visible(runId, gateId, 7);
-        assertThat(files).containsExactly(new GateArtifactSelection.VisibleArtifact(artifactId, "тест 1.bin", (long) bytes.length));
+        assertThat(files).containsExactly(new GateArtifactSelection.VisibleArtifact(artifactId, artifact.getNodeExecutionId(), "тест 1.bin", (long) bytes.length));
         try (var download = open()) {
             assertThat(download.filename()).isEqualTo("тест 1.bin");
             assertThat(download.size()).isEqualTo(bytes.length);

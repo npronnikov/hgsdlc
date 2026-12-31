@@ -17,7 +17,7 @@
  */
 
 import { memo, useCallback, useState, type CSSProperties, type ReactNode } from 'react';
-import { Descriptions, Space, Spin, Table, Tabs, Tag, Typography } from 'antd';
+import { Button, Descriptions, Space, Spin, Table, Tabs, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { GateClarificationHistory } from '@domains/runtime/gate';
 import type { TFunction } from 'i18next';
@@ -150,6 +150,8 @@ function NodeDetailPanelImpl({
     runId,
     isAiNode,
     isArtifactsTabEligibleNode,
+    currentGate: panelVisible ? run?.current_gate : null,
+    onRunUpdated,
     promptVisible: panelVisible && (visibleTab === 'prompt' || visibleTab === 'info'),
   });
 
@@ -492,6 +494,28 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
     <div className="node-detail-tab-fill">
       <div className="node-detail-artifacts-layout">
         <div className="node-detail-artifacts-list">
+          {(detail.canDownloadArtifact || detail.artifactDownloadError) && (
+            <Space wrap size={8} style={{ flexShrink: 0 }}>
+              {detail.canDownloadArtifact && (
+                <Button
+                  data-testid="run-artifact-download"
+                  size="small"
+                  loading={detail.artifactDownloadBusy}
+                  onClick={() => void detail.downloadSelectedArtifact()}
+                >
+                  {t('runDetail.downloadArtifact')}
+                </Button>
+              )}
+              {detail.artifactDownloadBusy && (
+                <Button size="small" onClick={detail.cancelArtifactDownload}>
+                  {t('common.cancel')}
+                </Button>
+              )}
+              {detail.artifactDownloadError && (
+                <Text role="alert" type="danger">{detail.artifactDownloadError}</Text>
+              )}
+            </Space>
+          )}
           {detail.artifactsLoading ? (
             <div className="node-detail-tab-fill node-detail-tab-centered">
               <Spin />

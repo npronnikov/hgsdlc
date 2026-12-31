@@ -14,6 +14,8 @@ import { useTranslation } from 'react-i18next';
 import { useRunSectionRefresh } from '@shared/lib/useRunSectionRefresh';
 import {
   fetchAiExecutionDetails,
+  downloadGateArtifact,
+  type GateArtifactRequest,
   fetchArtifactContent,
   fetchNodeArtifacts,
   loadSkillContent,
@@ -28,6 +30,7 @@ import {
   type NodeExecutionLike,
   type NodeModelLike,
   type ProducedArtifactRow,
+  type RunLike,
 } from '../model';
 
 export interface UseNodeDetailArgs {
@@ -37,6 +40,12 @@ export interface UseNodeDetailArgs {
   isAiNode: boolean;
   isArtifactsTabEligibleNode: boolean;
   promptVisible?: boolean;
+  currentGate?: RunLike['current_gate'] & {
+    status?: string;
+    resource_version?: string | number;
+    closed_at?: string | null;
+  } | null;
+  onRunUpdated?: () => void | Promise<void>;
 }
 
 export interface UseNodeDetailResult {
@@ -60,6 +69,11 @@ export interface UseNodeDetailResult {
   selectedArtifactContent: string;
   artifactContentLoading: boolean;
   artifactContentError: string;
+  canDownloadArtifact: boolean;
+  artifactDownloadBusy: boolean;
+  artifactDownloadError: string;
+  downloadSelectedArtifact: () => Promise<void>;
+  cancelArtifactDownload: () => void;
   // Execution context rows:
   executionContextRows: ExecutionContextRow[];
 }
@@ -73,6 +87,98 @@ interface ArtifactLoad<T> {
 
 const EMPTY_ARTIFACTS: NodeArtifact[] = [];
 
+const OPEN_GATE_STATES = new Set([
+  'awaiting_input', 'awaiting_assignee_decision', 'review_in_progress', 'awaiting_final_assignee_decision',
+  'takeover_in_progress', 'failed_validation',
+]);
+
+function downloadableFile(
+  gate: UseNodeDetailArgs['currentGate'],
+  producerId: string | undefined,
+  versionId: unknown,
+): GateArtifactRequest | null {
+  if (!gate?.gate_id || !producerId || !versionId || gate.closed_at || !gate.status
+      || !OPEN_GATE_STATES.has(gate.status.toLowerCase())) return null;
+  const version = Number(gate.resource_version);
+  if (!Number.isSafeInteger(version) || version < 0 || gate.resource_version == null) return null;
+  const entries: unknown = gate.payload?.downloadable_artifacts;
+  if (!Array.isArray(entries)) return null;
+  const file = entries.find((item) => item?.artifact_version_id === versionId && item.node_execution_id === producerId);
+  if (!file || !Number.isSafeInteger(file.size_bytes) || file.size_bytes < 0 || typeof file.filename !== 'string') return null;
+  return {
+    gateId: gate.gate_id,
+    gateVersion: version,
+    artifactVersionId: file.artifact_version_id,
+    filename: file.filename,
+    sizeBytes: file.size_bytes,
+  };
+}
+
+function useArtifactDownload(
+  file: GateArtifactRequest | null,
+  context: string | null,
+  onRunUpdated: UseNodeDetailArgs['onRunUpdated'],
+) {
+  const { t } = useTranslation();
+  const active = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [reselect, setReselect] = useState(false);
+  const { gateId, gateVersion, artifactVersionId } = file ?? {};
+
+  useLayoutEffect(() => {
+    setBusy(false);
+    setError('');
+    return () => {
+      active.current?.abort();
+      active.current = null;
+    };
+  }, [context, gateId, gateVersion, artifactVersionId]);
+
+  const downloadSelectedArtifact = async (): Promise<void> => {
+    if (!file || active.current || reselect) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setError('');
+    try {
+      await downloadGateArtifact(file, controller.signal);
+    } catch (failure) {
+      if (controller.signal.aborted || (failure instanceof DOMException && failure.name === 'AbortError')) return;
+      const status = (failure as { status?: number } | null)?.status;
+      if (status === 409) {
+        setReselect(true);
+        setError(t('runDetail.downloadStale'));
+        try {
+          await onRunUpdated?.();
+        } catch {
+          // A failed refresh must not re-enable a stale selection.
+        }
+      } else if (status === 403) {
+        setError(t('runDetail.downloadDenied'));
+      } else if (status === 404) {
+        setError(t('runDetail.downloadUnavailable'));
+      } else {
+        setError(t(failure instanceof RangeError ? 'runDetail.downloadLimit' : 'runDetail.downloadFailed'));
+      }
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setBusy(false);
+      }
+    }
+  };
+
+  return {
+    canDownloadArtifact: Boolean(file) && !reselect,
+    artifactDownloadBusy: busy,
+    artifactDownloadError: error || (reselect ? t('runDetail.downloadStale') : ''),
+    confirmArtifactSelection: useCallback(() => setReselect(false), []),
+    downloadSelectedArtifact,
+    cancelArtifactDownload: () => active.current?.abort(),
+  };
+}
+
 export function useNodeDetail({
   nodeModel,
   nodeExecution,
@@ -80,6 +186,8 @@ export function useNodeDetail({
   isAiNode,
   isArtifactsTabEligibleNode,
   promptVisible = true,
+  currentGate,
+  onRunUpdated,
 }: UseNodeDetailArgs): UseNodeDetailResult {
   const { t } = useTranslation();
   // AI execution details state.
@@ -280,6 +388,12 @@ export function useNodeDetail({
   );
   const artifactVersionId = selectedProducedArtifactRow?.artifact?.artifact_version_id;
   const artifactVersionNo = selectedProducedArtifactRow?.artifact?.version_no;
+  const file = downloadableFile(currentGate, nodeExecution?.node_execution_id, artifactVersionId);
+  const { confirmArtifactSelection, ...download } = useArtifactDownload(file, artifactContext, onRunUpdated);
+  const chooseArtifact = useCallback((key: string) => {
+    confirmArtifactSelection();
+    setSelectedProducedArtifactKey(key);
+  }, [confirmArtifactSelection, setSelectedProducedArtifactKey]);
   // Backend updates a version in place: its ID can stay the same while version_no changes.
   const contentKey = artifactContext && artifactVersionId
     ? JSON.stringify([artifactContext, artifactVersionId, artifactVersionNo])
@@ -332,7 +446,8 @@ export function useNodeDetail({
     artifactsError,
     producedArtifactRows,
     selectedProducedArtifactKey,
-    setSelectedProducedArtifactKey,
+    setSelectedProducedArtifactKey: chooseArtifact,
+    ...download,
     selectedProducedArtifactRow,
     selectedArtifactContent,
     artifactContentLoading,

@@ -44,7 +44,7 @@ public class GateArtifactSelection {
     }
 
     /** Only this projection may be returned on a gate card. */
-    public record VisibleArtifact(UUID artifactVersionId, String filename, Long sizeBytes) {}
+    public record VisibleArtifact(UUID artifactVersionId, UUID nodeExecutionId, String filename, Long sizeBytes) {}
 
     /** Copy mutable row fields before filesystem I/O. Only use this record for internal comparisons. */
     public record Selection(UUID runId, UUID projectId, UUID gateId, long gateVersion, UUID gateExecutionId,
@@ -60,7 +60,7 @@ public class GateArtifactSelection {
         for (var artifact : versions.findByRunIdOrderByCreatedAtDesc(runId)) {
             var selected = select(opening, artifact);
             if (selected != null && !republished(opening, artifact) && hasMetadata(selected)) {
-                visible.add(new VisibleArtifact(artifact.getId(), selected.filename(), selected.size()));
+                visible.add(new VisibleArtifact(artifact.getId(), artifact.getNodeExecutionId(), selected.filename(), selected.size()));
             }
         }
         return List.copyOf(visible);

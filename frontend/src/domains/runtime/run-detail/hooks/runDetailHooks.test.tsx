@@ -2,21 +2,22 @@
 
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchAiExecutionDetails, fetchArtifactContent, fetchNodeArtifacts } from '../api';
+import { downloadGateArtifact, fetchAiExecutionDetails, fetchArtifactContent, fetchNodeArtifacts } from '../api';
 import type { NodeArtifact } from '../model';
 import { useNodeDetail, type UseNodeDetailArgs } from './useNodeDetail';
-import { apiRequest } from '@shared/index';
+import { apiRequest, apiRequestBlobResponse } from '@shared/index';
 import { useRunPolling } from './useRunPolling';
 
 vi.mock('../api', () => ({
   fetchAiExecutionDetails: vi.fn(),
   fetchArtifactContent: vi.fn(),
+  downloadGateArtifact: vi.fn(),
   fetchNodeArtifacts: vi.fn(),
   loadSkillContent: vi.fn(),
 }));
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
-  return { ...actual, apiRequest: vi.fn() };
+  return { ...actual, apiRequest: vi.fn(), apiRequestBlobResponse: vi.fn() };
 });
 
 describe('useNodeDetail.test', () => {
@@ -119,6 +120,75 @@ describe('useNodeDetail prompt', () => {
   });
 });
 
+describe('binary gate download', () => {
+  const request = { gateId: 'gate-a', gateVersion: 4, artifactVersionId: 'file-b', filename: 'report.bin', sizeBytes: 3 };
+  const binary = (bytes: number[], length = bytes.length) => new Response(Uint8Array.from(bytes), {
+    headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(length) },
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  it('uses the authorized log transport, preserves bytes and revokes the Blob URL', async () => {
+    const { downloadGateArtifact: download } = await vi.importActual<typeof import('../api/runDetailApi')>('../api/runDetailApi');
+    const signal = new AbortController().signal;
+    vi.stubGlobal('showSaveFilePicker', undefined);
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const create = vi.fn((_value: Blob | MediaSource) => 'blob:fixture');
+    const revoke = vi.fn();
+    vi.stubGlobal('URL', class extends URL {
+      static override createObjectURL = create;
+      static override revokeObjectURL = revoke;
+    });
+    vi.mocked(apiRequestBlobResponse).mockResolvedValue(binary([0, 13, 255]));
+    await download(request, signal);
+    expect(apiRequestBlobResponse).toHaveBeenCalledWith(
+      '/gates/gate-a/artifacts/file-b/download?expected_gate_version=4', { signal, cache: 'no-store' },
+    );
+    expect(clicked).toHaveBeenCalledOnce();
+    expect((clicked.mock.instances[0] as unknown as HTMLAnchorElement).download).toBe('report.bin');
+    const blob = vi.mocked(create).mock.calls[0]?.[0];
+    const reader = new FileReader();
+    const result = new Promise<ArrayBuffer>((resolve) => {
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.readAsArrayBuffer(blob as Blob);
+    });
+    expect(new Uint8Array(await result)).toEqual(Uint8Array.of(0, 13, 255));
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:fixture'));
+  });
+
+  it('rejects fallback over 64 MiB before the network and truncated bytes before the browser click', async () => {
+    const { downloadGateArtifact: download } = await vi.importActual<typeof import('../api/runDetailApi')>('../api/runDetailApi');
+    const signal = new AbortController().signal;
+    vi.stubGlobal('showSaveFilePicker', undefined);
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    await expect(download({ ...request, sizeBytes: 64 * 1024 * 1024 + 1 }, signal)).rejects.toBeInstanceOf(RangeError);
+    expect(apiRequestBlobResponse).not.toHaveBeenCalled();
+    vi.mocked(apiRequestBlobResponse).mockResolvedValue(binary([0, 1], 3));
+    await expect(download(request, signal)).rejects.toThrow();
+    expect(clicked).not.toHaveBeenCalled();
+  });
+
+  it('uses the file handle for chunked output and discards a partial transfer', async () => {
+    const { downloadGateArtifact: download } = await vi.importActual<typeof import('../api/runDetailApi')>('../api/runDetailApi');
+    const signal = new AbortController().signal;
+    const target = { write: vi.fn<(chunk: Uint8Array) => void>(), close: vi.fn(), abort: vi.fn(async () => undefined) };
+    const picker = vi.fn(async () => ({ createWritable: async () => target }));
+    vi.stubGlobal('showSaveFilePicker', picker);
+    vi.mocked(apiRequestBlobResponse).mockResolvedValueOnce(binary([0, 13, 255])).mockResolvedValueOnce(binary([0, 1], 3));
+    await download(request, signal);
+    expect(picker).toHaveBeenCalledWith({ suggestedName: 'report.bin' });
+    expect(Array.from(target.write.mock.calls[0]![0])).toEqual([0, 13, 255]);
+    expect(target.close).toHaveBeenCalledOnce();
+    await expect(download(request, signal)).rejects.toThrow();
+    expect(target.abort).toHaveBeenCalledOnce();
+    expect(target.close).toHaveBeenCalledOnce();
+  });
+});
+
 describe('useNodeDetail artifacts', () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -128,6 +198,90 @@ describe('useNodeDetail artifacts', () => {
   });
 
   afterEach(cleanup);
+
+  function activeGate() {
+    return {
+      gate_id: 'g1', resource_version: 12, status: 'awaiting_input', node_execution_id: 'input-attempt',
+      payload: {
+        downloadable_artifacts: [
+          { artifact_version_id: 'artifact-1', node_execution_id: 'execution-1', filename: 'report.bin', size_bytes: 512001 },
+        ],
+      },
+    };
+  }
+
+  it('uses the open gate version and exact selected producer on click even when preview refuses the file', async () => {
+    vi.mocked(fetchArtifactContent).mockRejectedValue(new Error('Preview too large'));
+    vi.mocked(fetchNodeArtifacts).mockResolvedValue([artifact()]);
+    const pending = deferred<void>();
+    vi.mocked(downloadGateArtifact).mockReturnValueOnce(pending.promise);
+    const args = { ...execution(props(), 'succeeded'), currentGate: activeGate() };
+    const { result, rerender, unmount } = renderHook(useNodeDetail, { initialProps: args });
+    await waitFor(() => expect(result.current.artifactContentError).toBe('Preview too large'));
+    expect(result.current.canDownloadArtifact).toBe(true);
+    act(() => {
+      void result.current.downloadSelectedArtifact();
+      void result.current.downloadSelectedArtifact();
+    });
+    expect(downloadGateArtifact).toHaveBeenCalledTimes(1);
+    expect(downloadGateArtifact).toHaveBeenCalledWith({
+      gateId: 'g1', gateVersion: 12, artifactVersionId: 'artifact-1', filename: 'report.bin', sizeBytes: 512001,
+    }, expect.any(AbortSignal));
+    const signal = vi.mocked(downloadGateArtifact).mock.calls[0]![1];
+    rerender({ ...args, currentGate: { ...activeGate(), status: 'approved' } });
+    expect(result.current.canDownloadArtifact).toBe(false);
+    expect(signal.aborted).toBe(true);
+    await act(async () => { pending.resolve(); });
+    rerender({ ...args, nodeExecution: execution(props(), 'succeeded', 'historical-attempt').nodeExecution });
+    expect(result.current.canDownloadArtifact).toBe(false);
+    unmount();
+  });
+
+  it('refreshes on a version conflict and requires an explicit new selection', async () => {
+    vi.mocked(fetchNodeArtifacts).mockResolvedValue([artifact()]);
+    vi.mocked(downloadGateArtifact).mockRejectedValueOnce({ status: 409, code: 'GATE_VERSION_CONFLICT' });
+    const onRunUpdated = vi.fn();
+    const args = { ...execution(props(), 'succeeded'), currentGate: activeGate(), onRunUpdated };
+    const { result, rerender } = renderHook(useNodeDetail, { initialProps: args });
+    await waitFor(() => expect(result.current.canDownloadArtifact).toBe(true));
+    await act(async () => result.current.downloadSelectedArtifact());
+    expect(onRunUpdated).toHaveBeenCalledOnce();
+    expect(result.current.artifactDownloadBusy).toBe(false);
+    expect(result.current.canDownloadArtifact).toBe(false);
+    expect(result.current.artifactDownloadError).toMatch(/select.*again/i);
+    rerender({ ...args, currentGate: { ...activeGate(), resource_version: 13 } });
+    expect(result.current.canDownloadArtifact).toBe(false);
+    act(() => result.current.setSelectedProducedArtifactKey(result.current.producedArtifactRows[0]!.key));
+    expect(result.current.canDownloadArtifact).toBe(true);
+  });
+
+  it.each([403, 404, 502])('hides the raw response and releases download after HTTP %s', async (status) => {
+    vi.mocked(fetchNodeArtifacts).mockResolvedValue([artifact()]);
+    vi.mocked(downloadGateArtifact).mockRejectedValue({ status, message: 'private-path' });
+    const { result } = renderHook(useNodeDetail, {
+      initialProps: { ...execution(props(), 'succeeded'), currentGate: activeGate() },
+    });
+    await waitFor(() => expect(result.current.canDownloadArtifact).toBe(true));
+    await act(async () => result.current.downloadSelectedArtifact());
+    expect(result.current.artifactDownloadBusy).toBe(false);
+    expect(result.current.artifactDownloadError).not.toContain('private-path');
+    expect(result.current.artifactDownloadError).not.toBe('');
+  });
+
+  it('aborts the authorized request on unmount', async () => {
+    vi.mocked(fetchNodeArtifacts).mockResolvedValue([artifact()]);
+    const pending = deferred<void>();
+    vi.mocked(downloadGateArtifact).mockReturnValueOnce(pending.promise);
+    const { result, unmount } = renderHook(useNodeDetail, {
+      initialProps: { ...execution(props(), 'succeeded'), currentGate: activeGate() },
+    });
+    await waitFor(() => expect(result.current.canDownloadArtifact).toBe(true));
+    act(() => { void result.current.downloadSelectedArtifact(); });
+    const signal = vi.mocked(downloadGateArtifact).mock.calls[0]![1];
+    unmount();
+    expect(signal.aborted).toBe(true);
+    pending.resolve();
+  });
 
   it.each(['ai', 'command', 'human_input'])('loads artifacts when the selected %s node completes', async (kind) => {
     const args = props(kind);

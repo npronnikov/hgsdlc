@@ -10,6 +10,8 @@ export {
   createFailureSnapshot,
   recoverRun,
   fetchPrStates,
+  downloadGateArtifact,
+  type GateArtifactRequest,
   fetchNodeArtifacts,
   fetchArtifactContent,
   fetchAuditEvents,

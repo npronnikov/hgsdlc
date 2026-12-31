@@ -1,10 +1,16 @@
 import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { RunConsolePage } from '../pages/RunConsolePage';
 import { World } from '../fixtures/api-world';
 import { ArtifactsPage } from '../pages/ArtifactsPage';
 import { GateInputPage } from '../pages/GateInputPage';
 import { TESTIDS } from '../../../frontend/src/shared/testids/testids';
 
 test('run-artifacts: артефакт опросника сохранён на ране, его контент читается и виден на странице Artifacts', async ({ page, request }) => {
+  // Exercise the bounded Blob fallback without opening a native system file picker.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true });
+  });
   const world = new World(request);
   const artifacts = new ArtifactsPage(page);
   const gateInput = new GateInputPage(page);
@@ -32,6 +38,38 @@ test('run-artifacts: артефакт опросника сохранён на �
     await expect(page.getByText('Change summary', { exact: true })).toBeVisible();
     await expect(page.getByTestId(TESTIDS.humanInput.input('summary'))).toHaveValue('');
     return { gateId, initialVersion: questionnaire!.version_no!, sourceId, sourceContent, checkoutContent };
+  });
+
+  const previousDownloadPath = await test.step('Скачивание из открытого гейта сохраняет точные байты производителя', async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const opening = (await world.getRun()).current_gate!;
+    await new RunConsolePage(page).openAtGate(world.runId!);
+    await page.locator('.run-console-debug-exec-item').filter({ hasText: 'command-seed-changes' }).click();
+    const info = page.getByTestId('run-panel-bottom');
+    await info.getByRole('tab', { name: /^(Artifacts|Артефакты)$/ }).click();
+    await info.getByRole('row').filter({ hasText: 'input/questionnaire.json' }).click();
+    const button = info.getByTestId('run-artifact-download');
+    await expect(button).toBeVisible();
+    await page.setViewportSize({ width: 900, height: 900 });
+    // At 900 px the Run Console stacks the graph and panels in a vertical scroller.
+    await button.scrollIntoViewIfNeeded();
+    await expect(button).toBeInViewport();
+    await button.focus();
+    await expect(button).toBeFocused();
+    const path = `/api/gates/${gateId}/artifacts/${sourceId}/download?expected_gate_version=${opening.resource_version}`;
+    const requestStarted = page.waitForRequest((req) => new URL(req.url()).pathname === path.split('?')[0]);
+    const downloadStarted = page.waitForEvent('download');
+    await button.press('Enter');
+    const [download, transfer] = await Promise.all([downloadStarted, requestStarted]);
+    expect(transfer.method()).toBe('GET');
+    expect(new URL(transfer.url()).search).toBe(new URL(path, page.url()).search);
+    expect(download.suggestedFilename()).toBe('questionnaire.json');
+    expect(await download.failure()).toBeNull();
+    const saved = await download.path();
+    if (!saved) throw new Error('No local download');
+    expect(await readFile(saved)).toEqual(Buffer.from(sourceContent, 'utf8'));
+    await download.delete();
+    return path;
   });
 
   await test.step('Когда: пустой обязательный файл отклонён Worker', async () => {
@@ -68,6 +106,10 @@ test('run-artifacts: артефакт опросника сохранён на �
     await gateInput.fillForm({ summary: SUMMARY, risk: 'low', areas: ['backend', 'docs'], reviewer: 'admin' });
     await gateInput.submit();
     await world.waitForGate('human_approval');
+    const stale = await request.get(previousDownloadPath, { headers: world.authHeaders() });
+    expect(stale.status()).toBe(409);
+    expect(stale.headers()['content-disposition']).toBeUndefined();
+    expect((await stale.json()).error.code).toBe('GATE_VERSION_CONFLICT');
   });
 
   let versionId: string | undefined;

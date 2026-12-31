@@ -85,6 +85,25 @@ class ArtifactDownloadHttpTest extends RuntimeIntegrationTestBase {
 
     private final UUID artifact = UUID.randomUUID();
 
+    @org.springframework.boot.test.mock.mockito.SpyBean
+    private ru.hgd.sdlc.application.execution.service.GateArtifactSelection selections;
+
+    @Test
+    void consoleUsesTheArtifactIdsFromTheCurrentVisibleGate() throws Exception {
+        var visible = new ru.hgd.sdlc.application.execution.service.GateArtifactSelection.VisibleArtifact(
+                artifact, gate.getNodeExecutionId(), "summary.md", 17L);
+        org.mockito.Mockito.doReturn(java.util.List.of(visible)).when(selections).visible(
+                gate.getRunId(), gate.getId(), gate.getResourceVersion());
+        var result = mockMvc.perform(get("/api/runs/{id}", gate.getRunId())
+                        .header("Authorization", "Bearer " + session))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var card = objectMapper.readTree(result.getContentAsByteArray()).at("/data/current_gate");
+        assertThat(card.path("resource_version").longValue()).isEqualTo(gate.getResourceVersion());
+        var file = card.at("/payload/downloadable_artifacts/0");
+        assertThat(file.path("artifact_version_id").textValue()).isEqualTo(artifact.toString());
+        assertThat(file.path("filename").textValue()).isEqualTo("summary.md");
+    }
+
     @Test
     void failureBeforeHeadersStaysAJsonError() throws Exception {
         for (var reason : ArtifactDownload.Reason.values()) {

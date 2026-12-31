@@ -144,12 +144,14 @@ class WorkerOwnerFailureSnapshotRoutingTest {
             var repositories = List.of(RunRepositoryEntity.builder().alias("main")
                     .repoUrl("https://example.test/repo.git").build());
             var read = mock(ExecutionRunReadUseCase.class);
-            when(read.findRunView(runId)).thenReturn(RuntimeViewMapper.run(run));
+            when(read.findRunDetailView(runId)).thenReturn(RuntimeViewMapper.run(run));
             when(read.findCurrentGateView(runId)).thenReturn(Optional.empty());
             when(read.findRepositoryViews(runId)).thenReturn(repositories.stream().map(RuntimeViewMapper::repository).toList());
             var api = mvc(new FailureSnapshotController(snapshots, read, apiAuthorization),
                     new RuntimeController(read, mapper, apiAuthorization,
-                            new RoutedRunFailureSnapshotAvailability(snapshotClient)));
+                            new RoutedRunFailureSnapshotAvailability(snapshotClient),
+                            mock(ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService.class),
+                            mock(ru.hgd.sdlc.application.execution.service.GateArtifactSelection.class)));
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
 
             api.perform(get(PUBLIC_RUN, runId).header("Authorization", AUTHORIZATION)).andExpect(status().isOk())

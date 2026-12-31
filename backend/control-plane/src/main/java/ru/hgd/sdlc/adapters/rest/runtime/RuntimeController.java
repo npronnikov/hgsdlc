@@ -14,6 +14,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
+import ru.hgd.sdlc.application.execution.service.GateArtifactSelection;
+import ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService;
+import ru.hgd.sdlc.application.execution.result.ArtifactDownload;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.application.execution.port.in.RunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.AuditPageView;
 import ru.hgd.sdlc.application.execution.result.RunListCounts;
@@ -39,13 +44,41 @@ public class RuntimeController {
     private final RuntimeReadMapper mapper;
     private final AuthorizationService authorizationService;
     private final RunFailureSnapshotAvailability snapshots;
+    private final RunOwnerDataQueryService owner;
+    private final GateArtifactSelection files;
 
     public RuntimeController(RuntimeReadViews executionQueryUseCase, ObjectMapper objectMapper,
-            AuthorizationService authorizationService, RunFailureSnapshotAvailability snapshots) {
+            AuthorizationService authorizationService, RunFailureSnapshotAvailability snapshots,
+            RunOwnerDataQueryService owner, GateArtifactSelection files) {
+        this.owner = owner;
+        this.files = files;
         this.executionQueryUseCase = executionQueryUseCase;
         this.mapper = new RuntimeReadMapper(objectMapper);
         this.authorizationService = authorizationService;
         this.snapshots = snapshots;
+    }
+
+    private record DownloadableArtifact(@JsonProperty("artifact_version_id") UUID versionId,
+                                        @JsonProperty("node_execution_id") UUID producerId,
+                                        String filename, @JsonProperty("size_bytes") Long sizeBytes) {}
+
+    /** Only the freshly projected gate card can describe downloadable files. */
+    @SuppressWarnings("unchecked")
+    private void addVisibleFiles(UUID runId, GateView gate, User user, Map<?, ?> payload) {
+        // RuntimeReadMapper builds a detached JSON map for this response.
+        payload.remove("downloadable_artifacts");
+        try {
+            var visible = owner.requireGateView(gate.id(), user);
+            if (!runId.equals(visible.getRunId()) || visible.getResourceVersion() != gate.resourceVersion()) return;
+            var downloads = files.visible(runId, gate.id(), gate.resourceVersion()).stream().map(file ->
+                    new DownloadableArtifact(file.artifactVersionId(), file.nodeExecutionId(),
+                            file.filename(), file.sizeBytes())).toList();
+            ((Map<String, Object>) payload).put("downloadable_artifacts", downloads);
+        } catch (ForbiddenException | NotFoundException hidden) {
+            // Gate permissions can change between the Run query and the projection.
+        } catch (ArtifactDownload.Failure failure) {
+            if (failure.reason() != ArtifactDownload.Reason.GATE_VERSION_CONFLICT) throw failure;
+        }
     }
 
     @GetMapping("/runs/{runId}")
@@ -56,7 +89,7 @@ public class RuntimeController {
         GateView currentGate = executionQueryUseCase.findCurrentGateView(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.projectId());
         List<RepositoryView> repositories = executionQueryUseCase.findRepositoryViews(runId);
-        return mapper.toRunResponseWithFlowSnapshot(
+        var response = mapper.toRunResponseWithFlowSnapshot(
                 run,
                 currentGate,
                 team.teamId(),
@@ -67,6 +100,11 @@ public class RuntimeController {
                 snapshots.failureSnapshotAvailabilityForResponse(run, repositories, authorization, true),
                 executionQueryUseCase.findRunWorkerId(runId).orElse(null)
         );
+        if (currentGate != null && currentGate.closedAt() == null
+                && response.currentGate().payload() instanceof Map<?, ?> payload) {
+            addVisibleFiles(runId, currentGate, user, payload);
+        }
+        return response;
     }
 
     @GetMapping("/runs/{runId}/launch-params")

@@ -1637,6 +1637,48 @@ describe('HumanGatePanel — rework requests (behavior to preserve)', () => {
 });
 
 describe('NodeDetailPanel.copy.test', () => {
+describe('NodeDetailPanel gate artifact download', () => {
+  it('keeps the active download next to a file whose preview failed, and hides it on another attempt or a closed gate', async () => {
+    const artifact = {
+      node_id: 'build', artifact_version_id: 'version', version_no: 2, artifact_key: 'result',
+      path: 'report.bin', scope: 'run', size_bytes: 512001,
+    };
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1/artifacts') return [artifact];
+      if (path === '/runs/run-1/artifacts/version/content') throw new Error('Preview size limit');
+      return [];
+    });
+    const card = {
+      status: 'awaiting_assignee_decision', gate_id: 'review', resource_version: 3,
+      payload: {
+        downloadable_artifacts: [{
+          artifact_version_id: 'version', node_execution_id: 'build-2', filename: 'report.bin', size_bytes: 512001,
+        }],
+      },
+    };
+    const view = (attempt: string, gate: typeof card | null) => (
+      <NodeDetailPanel
+        runId="run-1"
+        run={{ current_gate: gate, status: 'waiting_gate' }}
+        nodeExecution={{ node_execution_id: attempt, node_id: 'build', status: 'succeeded' }}
+        nodeModel={{ id: 'build', data: { nodeKind: 'command', producedArtifacts: [{ path: 'report.bin', scope: 'run' }] } }}
+        activeTabKey="artifacts"
+      />
+    );
+    const panel = render(view('build-2', card));
+    expect(await screen.findByText('Preview size limit')).toBeInTheDocument();
+    const button = screen.getByTestId('run-artifact-download');
+    expect(button).toHaveAccessibleName('Download');
+    expect(button).toBeEnabled();
+    button.focus();
+    expect(button).toHaveFocus();
+    panel.rerender(view('build-1', card));
+    expect(screen.queryByTestId('run-artifact-download')).not.toBeInTheDocument();
+    panel.rerender(view('build-2', null));
+    expect(screen.queryByTestId('run-artifact-download')).not.toBeInTheDocument();
+  });
+});
+
 describe('NodeDetailPanel user request copy', () => {
   // NB: document.body.innerHTML='' убран — гонка с antd notification-порталом
   // (rc-notification Wrapper) давала NotFoundError под нагрузкой; глобальный
