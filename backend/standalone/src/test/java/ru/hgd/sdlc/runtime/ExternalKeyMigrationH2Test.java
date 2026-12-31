@@ -73,6 +73,20 @@ abstract class ExternalKeyMigrationContract extends ExternalMigrationFixture {
             migrate(ds, MASTER, resources);
             assertThat(jdbc.queryForObject("select count(*) from api_keys where revoked_at is null", Integer.class))
                     .isEqualTo(2);
+
+            // Rehearse the key fence before a project-only binary can be started again.
+            jdbc.update("update api_keys set expires_at='2001-01-01' where key_type='USER'");
+            assertThat(jdbc.update("update api_keys set revoked_at=now() where revoked_at is null")).isEqualTo(2);
+            assertThatThrownBy(() -> jdbc.update("""
+                    insert into api_keys(id,name,key_prefix,key_hash,expires_at,created_at,created_by)
+                    values (?, 'fixture','rollback','fixture','2099-01-01',now(),'issuer')
+                    """, UUID.randomUUID())).isInstanceOf(DataAccessException.class);
+            migrate(ds, MASTER, resources);
+            assertThat(jdbc.queryForObject("select count(*) from api_keys where revoked_at is null", Integer.class))
+                    .isZero();
+            assertThat(jdbc.queryForObject("select count(*) from api_keys", Integer.class)).isEqualTo(5);
+            assertThat(jdbc.queryForList(links)).isEqualTo(before);
+            assertThat(jdbc.queryForObject(date, java.sql.Timestamp.class)).isEqualTo(prior);
         }
     }
 
