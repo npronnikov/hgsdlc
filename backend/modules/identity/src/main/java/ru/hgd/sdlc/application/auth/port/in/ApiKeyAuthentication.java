@@ -5,7 +5,7 @@ import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 /**
  * Итог проверки предъявленного ключа API: либо действующий ключ, либо причина отказа.
  */
-public record ApiKeyAuthentication(ApiKeyEntity key, Rejection rejection) {
+public record ApiKeyAuthentication(ApiKeyEntity key, Rejection rejection, String actorLogin) {
 
     /** Приставка, с которой начинается каждый выданный ключ. */
     public static final String TOKEN_PREFIX = "hgd_";
@@ -26,15 +26,19 @@ public record ApiKeyAuthentication(ApiKeyEntity key, Rejection rejection) {
     }
 
     public static ApiKeyAuthentication authenticated(ApiKeyEntity key) {
-        return new ApiKeyAuthentication(java.util.Objects.requireNonNull(key, "key"), null);
+        return authenticated(key, null);
+    }
+
+    public static ApiKeyAuthentication authenticated(ApiKeyEntity key, String actorLogin) {
+        return new ApiKeyAuthentication(java.util.Objects.requireNonNull(key, "key"), null, actorLogin);
     }
 
     public static ApiKeyAuthentication rejected(Rejection rejection) {
-        return new ApiKeyAuthentication(null, rejection);
+        return new ApiKeyAuthentication(null, rejection, null);
     }
 
     public static ApiKeyAuthentication rejected(Rejection rejection, ApiKeyEntity key) {
-        return new ApiKeyAuthentication(key, rejection);
+        return new ApiKeyAuthentication(key, rejection, null);
     }
 
     /** Ключ приложен к отказу тоже (чтобы назвать отозванный ключ) — успех определяется только причиной. */

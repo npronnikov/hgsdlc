@@ -19,6 +19,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.DispatcherServlet;
 import ru.hgd.sdlc.adapters.http.auth.AuthenticationTrace;
+import ru.hgd.sdlc.adapters.http.auth.CredentialIdentifier;
 import ru.hgd.sdlc.adapters.http.auth.CredentialFingerprint;
 import ru.hgd.sdlc.adapters.http.useractivity.AccessDeniedRecorder;
 import ru.hgd.sdlc.adapters.http.useractivity.ActivityErrorCodes;
@@ -305,6 +306,9 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
                 .result(result(failure, status))
                 .errorCode(ActivityErrorCodes.of(failure, status))
                 .context(contextAdapter.of(request, status));
+        if (!actor.keyFacts().isEmpty()) {
+            ActivityRequestDetails.add(request, actor.keyFacts());
+        }
         switch (route.kind()) {
             case MUTATION -> {
                 mutations.event(request, route.action(), method, pattern, status, accountManagement,
@@ -555,6 +559,11 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
         UUID projectId = ActivityRequestFacts.uuid(UserActivityRoutes.projectId(variables));
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("view_kind", viewKind);
+        details.putAll(actor.keyFacts());
+        if (!actor.keyFacts().isEmpty()) {
+            var revision = ActivityRequestFacts.uuid(variables.get("artifactVersionId"));
+            if (revision != null) details.put("artifact_version_id", revision.toString());
+        }
         if (!RESOURCE_VIEW_KIND.equals(viewKind)) {
             details.put("section", section);
         }
@@ -605,7 +614,10 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
                 return new Actor(user.getUsername(), user.getDisplayName(), null);
             }
             if (authentication.getPrincipal() instanceof ApiKeyPrincipal apiKey) {
-                return new Actor(apiKey.apiKey().getCreatedBy(), null, "api_key:" + apiKey.apiKey().getName());
+                var credential = CredentialIdentifier.apiKey(apiKey);
+                Map<String, Object> facts = new LinkedHashMap<>();
+                credential.addFacts(facts);
+                return new Actor(credential.userId(), null, credential.onBehalfOf(), facts);
             }
         }
         return null;
@@ -647,6 +659,9 @@ public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
         return pattern == null ? null : pattern.toString();
     }
 
-    private record Actor(String userId, String displayName, String onBehalfOf) {
+    private record Actor(String userId, String displayName, String onBehalfOf, Map<String, Object> keyFacts) {
+        Actor(String userId, String displayName, String onBehalfOf) {
+            this(userId, displayName, onBehalfOf, Map.of());
+        }
     }
 }

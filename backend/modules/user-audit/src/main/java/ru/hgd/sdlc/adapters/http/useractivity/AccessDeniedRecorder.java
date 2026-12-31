@@ -152,6 +152,9 @@ public class AccessDeniedRecorder implements AccessDeniedJournal {
             details.put("resource", request.getRequestURI());
             if (who != null) {
                 details.put(IDENTIFIED_AFTER_REJECTION, true);
+                if (who.apiKey() != null) {
+                    who.apiKey().addFacts(details);
+                }
             }
             ActivityRequestContext context = contextOf(request, statusCode, who);
             UserActivityRecord record = UserActivityRecord.builder()
@@ -287,12 +290,15 @@ public class AccessDeniedRecorder implements AccessDeniedJournal {
             String userId = null;
             String displayName = null;
             String onBehalfOf = null;
+            Map<String, Object> details = new LinkedHashMap<>();
             if (authentication != null && authentication.getPrincipal() instanceof User user) {
                 userId = user.getUsername();
                 displayName = user.getDisplayName();
             } else if (authentication != null && authentication.getPrincipal() instanceof ApiKeyPrincipal apiKey) {
-                userId = apiKey.apiKey().getCreatedBy();
-                onBehalfOf = "api_key:" + apiKey.apiKey().getName();
+                var key = CredentialIdentifier.apiKey(apiKey);
+                userId = key.userId();
+                onBehalfOf = key.onBehalfOf();
+                key.addFacts(details);
             }
             if (userId == null) {
                 return;
@@ -325,7 +331,6 @@ public class AccessDeniedRecorder implements AccessDeniedJournal {
             }
             // у запуска и гейта в пути проекта нет, а отказ к проекту относится
             UUID eventProjectId = projectId;
-            Map<String, Object> details = new LinkedHashMap<>();
             details.put("resource", pattern != null ? pattern : request.getRequestURI());
             // ключ пишется всегда: пустого значения читателю толковать не приходится
             details.put(REQUIRED_ROLE, requiredRole != null ? requiredRole : REQUIRED_ROLE_NOT_NAMED);

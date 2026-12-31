@@ -69,9 +69,12 @@ final class IdentityAuthentication {
         if (!passwordEncoder.matches(rawToken, entity.getKeyHash())) {
             return ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.MISMATCH, entity);
         }
-        if (entity.getActorUserId() != null && users.findById(entity.getActorUserId()).filter(User::isEnabled).isEmpty()) {
-            return ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.INACTIVE, entity);
+        if (entity.getActorUserId() == null) {
+            return ApiKeyAuthentication.authenticated(entity);
         }
-        return ApiKeyAuthentication.authenticated(entity);
+        // Keep the login as it was when the credential was checked, even if a later action changes it.
+        var actor = users.findById(entity.getActorUserId()).filter(User::isEnabled);
+        return actor.map(user -> ApiKeyAuthentication.authenticated(entity, user.getUsername()))
+                .orElseGet(() -> ApiKeyAuthentication.rejected(ApiKeyAuthentication.Rejection.INACTIVE, entity));
     }
 }

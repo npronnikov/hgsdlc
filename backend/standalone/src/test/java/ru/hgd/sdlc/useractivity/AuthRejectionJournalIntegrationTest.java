@@ -174,7 +174,7 @@ class AuthRejectionJournalIntegrationTest {
         callWithApiKey(plaintext, OFFICE);
 
         UserActivityEventEntity used = awaitEvent(UserActivityType.API_KEY_USED, "api_key.authenticated", 1);
-        assertThat(used.getUserId()).isEqualTo("admin");
+        assertThat(used.getUserId()).isEqualTo("system");
         assertThat(used.getAuthMethod()).isEqualTo("api_key");
         // код ответа — настоящий, тот же, что получил клиент
         assertThat(used.getStatusCode()).isEqualTo(firstStatus);

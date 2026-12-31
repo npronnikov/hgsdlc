@@ -17,7 +17,10 @@ public final class CredentialIdentifier {
 
     /** Вход, который нёс запрос: актёр, его сессия и способ входа — как у события, записанного после аутентификации. */
     public record Identified(String userId, String displayName, String sessionId, String authMethod,
-                             String onBehalfOf) {
+                             String onBehalfOf, AuthenticationEvents.ApiKey apiKey) {
+        public Identified(String userId, String displayName, String sessionId, String authMethod, String onBehalfOf) {
+            this(userId, displayName, sessionId, authMethod, onBehalfOf, null);
+        }
     }
 
     /** Вход запроса, установленный его фильтрами аутентификации; empty — актёра у запроса нет. */
@@ -37,10 +40,18 @@ public final class CredentialIdentifier {
             return Optional.of(new Identified(user.getUsername(), user.getDisplayName(), sessionId, method, null));
         }
         if (authentication.getPrincipal() instanceof ApiKeyPrincipal apiKey && apiKey.apiKey() != null) {
-            // у ключа нет ни сессии, ни отображаемого имени владельца: событие называет его создателя и сам ключ
-            return Optional.of(new Identified(apiKey.apiKey().getCreatedBy(), null, sessionId,
-                    AuthenticationTrace.API_KEY, "api_key:" + apiKey.apiKey().getName()));
+            var key = apiKey(apiKey);
+            return Optional.of(new Identified(key.userId(), null, sessionId,
+                    AuthenticationTrace.API_KEY, key.onBehalfOf(), key));
         }
         return Optional.empty();
+    }
+
+    /** Only the principal established by the key filter can supply an authenticated actor. */
+    public static AuthenticationEvents.ApiKey apiKey(ApiKeyPrincipal principal) {
+        var key = principal.apiKey();
+        return new AuthenticationEvents.ApiKey(key.getId(), key.getName(), key.getCreatedBy(),
+                key.getRevokedAt() != null, principal.keyType() == null ? null : principal.keyType().name(),
+                principal.actorUserId(), principal.actorLogin());
     }
 }

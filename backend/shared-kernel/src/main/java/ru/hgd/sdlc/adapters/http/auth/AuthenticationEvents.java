@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.http.auth;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.oauth2.jwt.Jwt;
 
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -22,7 +23,24 @@ public interface AuthenticationEvents {
     String API_KEY = "api_key";
 
     /** Ключ API, которым аутентифицирован запрос. */
-    record ApiKey(UUID id, String name, String createdBy, boolean revoked) {
+    record ApiKey(UUID id, String name, String createdBy, boolean revoked, String keyType,
+                  UUID actorUserId, String actorLogin) {
+        public String userId() {
+            return "SYSTEM".equals(keyType) ? "system" : actorLogin;
+        }
+
+        public String onBehalfOf() {
+            return "api_key:" + name;
+        }
+
+        public void addFacts(Map<String, Object> details) {
+            details.put("key_id", id.toString());
+            details.put("key_type", keyType);
+            details.put("issued_by", createdBy);
+            if (actorUserId != null) {
+                details.put("actor_user_id", actorUserId.toString());
+            }
+        }
     }
 
     /**

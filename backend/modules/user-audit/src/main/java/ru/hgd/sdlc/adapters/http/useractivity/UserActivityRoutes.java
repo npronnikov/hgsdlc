@@ -141,7 +141,7 @@ public final class UserActivityRoutes {
             "runs/{}/file", "runs/{}/file/raw", "runs/{}/diff", "runs/{}/changes", "runs/{}/tree",
             "runs/{}/artifacts", "runs/{}/artifacts/{}/content", "runs/{}/audit/{}", "runs/{}/audit/query", "runs/{}/events",
             "gates/{}/artifacts/{}/download", "gates/{}/changes", "gates/{}/diff", "gates/{}/chat", "gates/{}/clarification",
-            "runtime/gates/{}/review", "runtime/gates/{}/review-comments",
+            "runtime/gates/{}/review", "runtime/gates/{}/review-comments", "gates/{}/review-comments",
             "assistant/conversations/{}/messages", "benchmark/runs/{}/cases/{}/evaluations/{}/log",
             "benchmark/runs/{}/report", "benchmark/baskets/{}",
             "flows/{}", "flows/{}/versions/{}", "skills/{}", "skills/{}/versions/{}", "skills/{}/versions/{}/files",
@@ -207,15 +207,26 @@ public final class UserActivityRoutes {
         }
     }
 
+    private static final String EXTERNAL_V1 = "/api/external/v1/";
+
+    // External reads of a log or a form are deliberate content requests. The UI polls these paths continuously.
+    private static final Set<String> EXTERNAL_CONTENT = Set.of("runs/{}/nodes/{}/log", "gates/{}");
+    private static final Set<String> EXTERNAL_REVIEW = Set.of(
+            "gates/{}/start-review", "gates/{}/review-comments", "gates/{}/review-decision");
+
+    private static boolean externalContent(String pattern) {
+        return pattern != null && pattern.startsWith(EXTERNAL_V1) && EXTERNAL_CONTENT.contains(shape(pattern));
+    }
+
     /** Просмотр: GET или HEAD по маршруту из {@link #VIEW_ROUTES}. */
     public static boolean isView(String method, String pattern) {
         return pattern != null && ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))
-                && VIEW_ROUTES.contains(shape(pattern));
+                && (VIEW_ROUTES.contains(shape(pattern)) || externalContent(pattern));
     }
 
     /** Почему чтение по этому маршруту журнал не пишет; null — маршрут не классифицирован (новый). */
     public static String viewExclusion(String pattern) {
-        return pattern == null || !pattern.startsWith("/api/") ? null : NOT_VIEWS.get(shape(pattern));
+        return pattern == null || !pattern.startsWith("/api/") || externalContent(pattern) ? null : NOT_VIEWS.get(shape(pattern));
     }
 
     /** Формы чтения вне списка просмотров — с их причиной. */
@@ -265,6 +276,7 @@ public final class UserActivityRoutes {
             Map.entry("gates/{}/clarification", "clarification"),
             Map.entry("runtime/gates/{}/review", "review"),
             Map.entry("runtime/gates/{}/review-comments", "review-comments"),
+            Map.entry("gates/{}/review-comments", "review-comments"),
             Map.entry("assistant/conversations/{}/messages", "messages"),
             Map.entry("skills/{}/versions/{}/files", "files"),
             Map.entry("skills/{}/versions/{}/files/content", "file"),
@@ -273,7 +285,7 @@ public final class UserActivityRoutes {
 
     /** Что именно открыли: журнал, лог, файл или переписка ({@code log}) либо запись и её содержимое ({@code resource}). */
     public static String viewKind(String pattern) {
-        return LOG_VIEWS.containsKey(shape(pattern)) ? "log" : "resource";
+        return LOG_VIEWS.containsKey(shape(pattern)) || externalContent(pattern) ? "log" : "resource";
     }
 
     /** Раздел настроек платформы — первый буквальный сегмент после {@code settings}: {@code …/mcp-servers/{id}} → {@code mcp-servers}. */
@@ -468,6 +480,9 @@ public final class UserActivityRoutes {
                 && isVariable(segments.get(segments.size() - 2));
         String base = String.join(".", names);
         String shape = shape(pattern);
+        if (pattern.startsWith(EXTERNAL_V1) && EXTERNAL_REVIEW.contains(shape)) {
+            return "runtime." + base;
+        }
         // команда рабочему узлу сама названа последним сегментом: …/workers/drain, а не …/drain.create
         if (WORKER_OPERATIONS.contains(shape)) {
             return base;
@@ -624,6 +639,10 @@ public final class UserActivityRoutes {
      * проекта и есть идентификатор сущности.
      */
     public static String entityId(String pattern, Map<String, String> uriVariables) {
+        if (pattern != null && pattern.startsWith(EXTERNAL_V1) && uriVariables != null
+                && shape(pattern).equals("gates/{}/artifacts/{}/download")) {
+            return uriVariables.get("gateId");
+        }
         String nested = entityId(uriVariables);
         return nested != null ? nested : "project".equals(entityType(pattern)) ? projectId(uriVariables) : null;
     }

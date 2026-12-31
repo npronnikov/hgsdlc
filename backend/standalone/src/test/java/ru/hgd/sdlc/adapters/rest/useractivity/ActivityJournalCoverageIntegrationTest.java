@@ -17,6 +17,13 @@ import ru.hgd.sdlc.adapters.rest.useractivity.UserActivityHttpInterceptor;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.LoaderOptions;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.io.IOException;
+import java.util.Map;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -55,6 +62,48 @@ class ActivityJournalCoverageIntegrationTest {
 
     @Autowired
     private ApplicationContext context;
+
+    @Test
+    void allExternalOpenApiOperationsHaveExplicitActivityPolicyAndAMvcHandler() throws IOException {
+        var spec = Path.of("../docs/spec/external-api/openapi.yaml");
+        try (var input = Files.newInputStream(spec)) {
+            Map<String, Object> document = new Yaml(new SafeConstructor(new LoaderOptions())).load(input);
+            var expected = new TreeSet<String>();
+            var paths = (Map<?, ?>) document.get("paths");
+            String prefix = (String) ((Map<?, ?>) ((List<?>) document.get("servers")).getFirst()).get("url");
+            assertThat(prefix).isEqualTo("/api/external/v1");
+            paths.forEach((path, operations) -> ((Map<?, ?>) operations).forEach((method, definition) -> {
+                if (definition instanceof Map<?, ?> operation && operation.containsKey("operationId")) {
+                    expected.add(method.toString().toUpperCase(java.util.Locale.ROOT) + " "
+                            + UserActivityRoutes.shape(prefix + path));
+                }
+            }));
+            assertThat(expected).hasSize(23);
+            var registered = new TreeSet<String>();
+            var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
+            mappings.getHandlerMethods().forEach((info, handler) -> {
+                var patterns = info.getPathPatternsCondition() != null
+                        ? info.getPathPatternsCondition().getPatternValues() : info.getDirectPaths();
+                for (String path : patterns) {
+                    if (!path.startsWith(prefix + "/")) continue;
+                    assertThat(info.getMethodsCondition().getMethods()).as(path).isNotEmpty();
+                    for (var method : info.getMethodsCondition().getMethods()) {
+                        var key = method.name() + " " + UserActivityRoutes.shape(path);
+                        assertThat(registered.add(key)).as(key).isTrue();
+                        var route = UserActivityRoutes.decide(method.name(), path);
+                        assertThat(route.journaled() || route.exclusion() != null).as(key).isTrue();
+                        if (route.journaled()) {
+                            assertThat(UserActivityHttpInterceptor.journals(handler.getBeanType())).as(key).isTrue();
+                            assertThat(route.action()).as(key).isNotBlank();
+                        } else {
+                            assertThat(method).as(key).isEqualTo(RequestMethod.GET);
+                        }
+                    }
+                }
+            });
+            assertThat(registered).containsExactlyElementsOf(expected);
+        }
+    }
 
     @Test
     void everyJournaledRouteBelongsToAControllerOfTheJournal() {

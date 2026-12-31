@@ -63,7 +63,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             if (check.authenticated()) {
                 ApiKeyEntity key = check.key();
                 var auth = new UsernamePasswordAuthenticationToken(
-                        new ApiKeyPrincipal(key),
+                        new ApiKeyPrincipal(key, check.actorLogin()),
                         null,
                         permits(request, key) ? List.of(new SimpleGrantedAuthority("ROLE_API_KEY")) : List.of()
                 );
@@ -74,8 +74,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                 }
             } else if (events != null) {
                 // способ входа, который предъявили, виден и у отказа
-                events.recognized(request, AuthenticationEvents.API_KEY,
-                        check.key() == null ? null : check.key().getId());
+                events.recognized(request, AuthenticationEvents.API_KEY, null);
             }
         } else if (header != null && header.startsWith(BEARER_SCHEME)) {
             // ключ в чужой схеме фильтр не проверяет и сессией он не является — но слушателю виден
@@ -94,9 +93,9 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             }
             if (check != null && !check.authenticated()) {
                 // причина отказа уходит именем своей константы: перечисление знает только identity
-                events.apiKeyRejected(request, status, rawToken, eventsKey(check.key()), check.rejection().name());
+                events.apiKeyRejected(request, status, rawToken, eventsKey(check), check.rejection().name());
             } else if (check != null) {
-                events.apiKeyAuthenticated(request, status, eventsKey(check.key()));
+                events.apiKeyAuthenticated(request, status, eventsKey(check));
             }
             if (keyInBearerScheme != null) {
                 events.apiKeyInBearerScheme(request, status, keyInBearerScheme);
@@ -105,8 +104,10 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     }
 
     /** Факты ключа для слушателя; null — ключ неизвестен. */
-    private static ApiKey eventsKey(ApiKeyEntity key) {
-        return key == null ? null
-                : new ApiKey(key.getId(), key.getName(), key.getCreatedBy(), key.getRevokedAt() != null);
+    private static ApiKey eventsKey(ApiKeyAuthentication check) {
+        var key = check.key();
+        if (key == null) return null;
+        return new ApiKey(key.getId(), key.getName(), key.getCreatedBy(), key.getRevokedAt() != null,
+                key.getKeyType() == null ? null : key.getKeyType().name(), key.getActorUserId(), check.actorLogin());
     }
 }

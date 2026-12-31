@@ -51,7 +51,7 @@ class CredentialIdentifierTest {
     }
 
     @Test
-    void apiKeyEstablishedByTheFiltersNamesItsCreator() {
+    void systemApiKeyNeverNamesItsIssuerAsTheActor() {
         ApiKeyEntity key = new ApiKeyEntity(SESSION, "ci", "hgd_ab12", "hash",
                 Instant.now().plusSeconds(3600), Instant.now(), "admin", Set.of(java.util.UUID.randomUUID().toString()),
                 ru.hgd.sdlc.domain.auth.ApiKeyActor.system());
@@ -63,7 +63,7 @@ class CredentialIdentifierTest {
         Optional<CredentialIdentifier.Identified> identified = identifier.identify(request);
 
         assertThat(identified).isPresent();
-        assertThat(identified.get().userId()).isEqualTo("admin");
+        assertThat(identified.get().userId()).isEqualTo("system");
         assertThat(identified.get().displayName()).isNull();
         assertThat(identified.get().sessionId()).isEqualTo(SESSION.toString());
         assertThat(identified.get().authMethod()).isEqualTo("api_key");

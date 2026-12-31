@@ -158,18 +158,19 @@ public final class AuthJournal implements AuthenticationEvents {
             ActivityRequestContext context = contextAdapter.of(request, status);
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("path", path);
+            key.addFacts(details);
             // форма маршрута — метод и путь без идентификаторов: чтение и изменение одного ресурса — разные операции
             String route = request.getMethod() + ' ' + CredentialFingerprint.routeShape(path);
             offer("api-key-used|" + key.id() + '|' + context.ip() + '|' + CredentialFingerprint.agent(context.userAgent())
-                    + '|' + route,
+                    + '|' + route + '|' + status,
                     UserActivityRecord.builder()
                             .type(UserActivityType.API_KEY_USED)
                             .action(AuthActivity.API_KEY_AUTHENTICATED)
-                            .userId(key.createdBy())
+                            .userId(key.userId())
                             .entityType("api_key")
                             .entityId(key.id().toString())
                             .entityTitle(key.name())
-                            .onBehalfOf("api_key:" + key.name())
+                            .onBehalfOf(key.onBehalfOf())
                             .details(details)
                             .context(context)
                             .build());
@@ -213,10 +214,9 @@ public final class AuthJournal implements AuthenticationEvents {
                     UserActivityRecord.builder()
                             .type(UserActivityType.API_KEY_USED)
                             .action(AuthActivity.API_KEY_AUTHENTICATION_FAILED)
-                            .userId(key == null ? UserActivityRecord.ANONYMOUS : key.createdBy())
+                            .userId(UserActivityRecord.ANONYMOUS)
+                            .displayName(UserActivityRecord.ANONYMOUS)
                             .entityType("api_key")
-                            .entityId(key == null ? null : key.id().toString())
-                            .entityTitle(key == null ? null : key.name())
                             .result(ActivityResult.FAILURE)
                             .errorCode(errorCode)
                             .details(details)

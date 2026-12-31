@@ -12,6 +12,70 @@ class UserActivityRoutesTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
+            "POST|runs/launch|runs.launch.create",
+            "POST|gates/{gateId}/submit-input|gates.submit_input",
+            "POST|gates/{gateId}/answer-clarification|gates.answer_clarification",
+            "POST|gates/{gateId}/approve|gates.approve",
+            "POST|gates/{gateId}/request-rework|gates.request_rework",
+            "POST|gates/{gateId}/start-review|runtime.gates.start_review",
+            "POST|gates/{gateId}/review-decision|runtime.gates.review_decision",
+            "POST|gates/{gateId}/review-comments|runtime.gates.review_comments",
+            "GET|gates/{gateId}/review-comments|runtime.gates.review_comments",
+            "GET|gates/{gateId}/changes|gates.changes",
+            "GET|gates/{gateId}/diff|gates.diff",
+            "GET|gates/{gateId}/artifacts/{artifactVersionId}/download|gates.artifacts.download",
+            "GET|gates/{gateId}|gates.get",
+            "GET|runs/{runId}/events|runs.events",
+            "GET|runs/{runId}/nodes/{nodeExecutionId}/log|runs.nodes.log"
+    })
+    void externalViewsAndCommandsReuseTheProductAction(String method, String suffix, String action) {
+        var route = "/api/external/v1/" + suffix;
+        var decision = UserActivityRoutes.decide(method, route);
+        assertThat(decision.action()).isEqualTo(action);
+        assertThat(decision.journaled()).isTrue();
+        assertThat(decision.exclusion()).isNull();
+        assertThat(decision.view()).isEqualTo(method.equals("GET"));
+        if (decision.view()) {
+            assertThat(UserActivityRoutes.isView("HEAD", route)).isTrue();
+            assertThat(UserActivityRoutes.viewExclusion(route)).isNull();
+        } else {
+            assertThat(decision.kind()).isEqualTo(UserActivityRoutes.Kind.MUTATION);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "projects|" + UserActivityRoutes.NOT_VIEW_LIST,
+            "flows|" + UserActivityRoutes.NOT_VIEW_LIST,
+            "skills|" + UserActivityRoutes.NOT_VIEW_LIST,
+            "subagents|" + UserActivityRoutes.NOT_VIEW_LIST,
+            "rules|" + UserActivityRoutes.NOT_VIEW_LIST,
+            "projects/{projectId}/runs|" + UserActivityRoutes.NOT_VIEW_LIST,
+            "gates/inbox|" + UserActivityRoutes.NOT_VIEW_LIST,
+            "runs/{runId}|" + UserActivityRoutes.NOT_VIEW_POLLED
+    })
+    void externalListingsAndPolledStatusHaveExclusions(String suffix, String reason) {
+        var route = "/api/external/v1/" + suffix;
+        var decision = UserActivityRoutes.decide("GET", route);
+        assertThat(decision.exclusion()).isEqualTo(reason);
+        assertThat(decision.journaled()).isFalse();
+        assertThat(decision.action()).isNull();
+    }
+
+    @Test
+    void externalContentReadsPreserveUiPollingPolicyAndSelectGateAsArtifactParent() {
+        for (String pattern : java.util.List.of("gates/{gateId}", "runs/{runId}/nodes/{nodeExecutionId}/log")) {
+            assertThat(UserActivityRoutes.decide("GET", "/api/" + pattern).view()).isFalse();
+            assertThat(UserActivityRoutes.viewKind("/api/external/v1/" + pattern)).isEqualTo("log");
+        }
+        var artifact = "/api/external/v1/gates/{gateId}/artifacts/{artifactVersionId}/download";
+        assertThat(UserActivityRoutes.entityType(artifact)).isEqualTo("gate");
+        assertThat(UserActivityRoutes.entityId(artifact, Map.of("gateId", "g", "artifactVersionId", "a"))).isEqualTo("g");
+    }
+
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
             "POST|/api/auth/login|AUTH_LOGIN",
             "POST|/api/auth/logout|AUTH_LOGOUT",
             "GET|/api/auth/login|SKIP",

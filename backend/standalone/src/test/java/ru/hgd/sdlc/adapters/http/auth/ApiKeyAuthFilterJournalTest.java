@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityRecord;
 import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
+import ru.hgd.sdlc.domain.auth.ApiKeyActor;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.useractivity.ActivityResult;
 import ru.hgd.sdlc.domain.useractivity.UserActivityType;
@@ -111,7 +112,7 @@ class ApiKeyAuthFilterJournalTest {
     }
 
     @Test
-    void revokedAndExpiredKeysAreNamedInTheirRejections() throws Exception {
+    void revokedAndExpiredKeysReportOnlyTheReason() throws Exception {
         when(keys.checkApiKey("hgsk_revoked"))
                 .thenReturn(ApiKeyAuthentication.rejected(Rejection.INACTIVE, key(KEY, Instant.now())));
         when(keys.checkApiKey("hgsk_expired"))
@@ -123,9 +124,10 @@ class ApiKeyAuthFilterJournalTest {
         List<UserActivityRecord> events = recorded(2);
         UserActivityRecord revoked = events.getFirst();
         assertThat(revoked.getErrorCode()).isEqualTo("api_key_revoked");
-        assertThat(revoked.getEntityId()).isEqualTo(KEY.toString());
-        assertThat(revoked.getEntityTitle()).isEqualTo("ci-launcher");
-        assertThat(revoked.getUserId()).isEqualTo("admin");
+        assertThat(revoked.getEntityId()).isNull();
+        assertThat(revoked.getEntityTitle()).isNull();
+        assertThat(revoked.getUserId()).isEqualTo(UserActivityRecord.ANONYMOUS);
+        assertThat(revoked.getContext().sessionId()).isNull();
         assertThat(revoked.getErrorMessage()).isNull();
         assertThat(events.get(1).getErrorCode()).isEqualTo("api_key_expired");
     }
@@ -139,7 +141,11 @@ class ApiKeyAuthFilterJournalTest {
 
         UserActivityRecord event = recorded();
         assertThat(event.getErrorCode()).isEqualTo("api_key_mismatch");
-        assertThat(event.getEntityTitle()).isEqualTo("ci-launcher");
+        assertThat(event.getUserId()).isEqualTo(UserActivityRecord.ANONYMOUS);
+        assertThat(event.getEntityId()).isNull();
+        assertThat(event.getEntityTitle()).isNull();
+        assertThat(event.getContext().sessionId()).isNull();
+        assertThat(event.getDetails()).doesNotContainKeys("key_id", "issued_by", "actor_user_id", "key_type");
         // отпечаток предъявленной строки стоит и у известного ключа
         assertThat(event.getDetails()).containsEntry("key_fingerprint", CredentialFingerprint.key("hgsk_forged"));
     }
@@ -166,12 +172,51 @@ class ApiKeyAuthFilterJournalTest {
     }
 
     @Test
+    void linkedAccountRemainsTheActorEvenWhenTheOperationReturnsForbidden() throws Exception {
+        var user = UUID.randomUUID();
+        var key = new ApiKeyEntity(KEY, "review-agent", "hgsk_ab12", "hash", Instant.now().plusSeconds(3600),
+                Instant.now(), "issuer", Set.of(UUID.randomUUID().toString()),
+                new ApiKeyActor(ApiKeyActor.Type.USER, user));
+        when(keys.checkApiKey("hgsk_valid")).thenReturn(ApiKeyAuthentication.authenticated(key, "reviewer"));
+
+        run("ApiKey hgsk_valid", 403);
+
+        var event = recorded();
+        assertThat(event.getUserId()).isEqualTo("reviewer");
+        assertThat(event.getEntityId()).isEqualTo(KEY.toString());
+        assertThat(event.getOnBehalfOf()).isEqualTo("api_key:review-agent");
+        assertThat(event.getContext().statusCode()).isEqualTo(403);
+        assertThat(event.getDetails()).containsEntry("key_type", "USER")
+                .containsEntry("actor_user_id", user.toString()).containsEntry("issued_by", "issuer");
+    }
+
+    @Test
+    void aRevokedUntypedCredentialIsStillAnAnonymousAttempt() throws Exception {
+        var retired = new ApiKeyEntity(KEY, "legacy", "hgsk_ab12", "hash", Instant.now().plusSeconds(90),
+                Instant.now(), "issuer", Set.of(), null, Instant.now());
+        when(keys.checkApiKey("hgsk_retired")).thenReturn(ApiKeyAuthentication.rejected(Rejection.INACTIVE, retired));
+
+        run("ApiKey hgsk_retired", 401);
+
+        var failure = recorded();
+        assertThat(failure.getUserId()).isEqualTo(UserActivityRecord.ANONYMOUS);
+        assertThat(failure.getOnBehalfOf()).isNull();
+        assertThat(failure.getEntityId()).isNull();
+        assertThat(failure.getContext().sessionId()).isNull();
+        assertThat(failure.getDetails()).doesNotContainKeys("key_id", "issued_by", "key_type", "actor_user_id");
+    }
+
+    @Test
     void acceptedKeyIsJournaledAsAuthenticatedWithTheResponseStatus() throws Exception {
         when(keys.checkApiKey("hgsk_valid")).thenReturn(ApiKeyAuthentication.authenticated(key(KEY, null)));
 
         assertThat(run("ApiKey hgsk_valid", 201)).isEqualTo(201);
 
         UserActivityRecord event = recorded();
+        assertThat(event.getUserId()).isEqualTo("system");
+        assertThat(event.getDetails()).containsEntry("key_id", KEY.toString()).containsEntry("key_type", "SYSTEM")
+                .containsEntry("issued_by", "admin").doesNotContainKey("actor_user_id");
+        assertThat(event.getOnBehalfOf()).isEqualTo("api_key:ci-launcher");
         assertThat(event.getAction()).isEqualTo("api_key.authenticated");
         assertThat(event.getResult()).isEqualTo(ActivityResult.SUCCESS);
         // код ответа — настоящий: событие ушло в журнал после обработки запроса
@@ -394,7 +439,7 @@ class ApiKeyAuthFilterJournalTest {
     private static ApiKeyEntity key(UUID id, Instant revokedAt) {
         ApiKeyEntity key = new ApiKeyEntity(id, "ci-launcher", "hgsk_ab12", "hash",
                 Instant.now().plusSeconds(3600), Instant.now(), "admin", Set.of(java.util.UUID.randomUUID().toString()),
-                ru.hgd.sdlc.domain.auth.ApiKeyActor.system());
+                ApiKeyActor.system());
         if (revokedAt != null) {
             key.revoke(revokedAt);
         }

@@ -1085,6 +1085,8 @@ class UserActivityHttpInterceptorTest {
     @Test
     void apiKeyPrincipalIsRecordedOnBehalfOfTheKey() throws Exception {
         ApiKeyEntity key = mock(ApiKeyEntity.class);
+        when(key.getId()).thenReturn(UUID.randomUUID());
+        when(key.getKeyType()).thenReturn(ru.hgd.sdlc.domain.auth.ApiKeyActor.Type.SYSTEM);
         when(key.getCreatedBy()).thenReturn("ci-owner");
         when(key.getName()).thenReturn("gitlab-ci");
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
@@ -1093,7 +1095,9 @@ class UserActivityHttpInterceptorTest {
         complete("POST", "/api/external/v1/projects/{projectId}/runs", Map.of("projectId", RUN_ID), 201, null);
 
         UserActivityRecord event = lastRecorded(1);
-        assertThat(event.getUserId()).isEqualTo("ci-owner");
+        assertThat(event.getUserId()).isEqualTo("system");
+        assertThat(event.getDetails()).containsEntry("key_type", "SYSTEM")
+                .containsEntry("key_id", key.getId().toString()).containsEntry("issued_by", "ci-owner");
         assertThat(event.getOnBehalfOf()).isEqualTo("api_key:gitlab-ci");
         assertThat(event.getAction()).isEqualTo("projects.runs");
     }

@@ -356,7 +356,7 @@ class UserActivityJournalIntegrationTest {
         Thread.sleep(400);
         assertThat(eventsOf(UserActivityType.API_KEY_USED)).hasSize(1);
         JsonNode event = data(list(auditorToken(), Map.of("types", "API_KEY_USED"))).get("items").get(0);
-        assertThat(event.get("user_id").asText()).isEqualTo("admin");
+        assertThat(event.get("user_id").asText()).isEqualTo("system");
         assertThat(event.get("on_behalf_of").asText()).isEqualTo("api_key:ci-window");
         // у запроса по ключу нет сессии входа: в её роли — идентификатор самого ключа
         assertThat(event.get("auth_method").asText()).isEqualTo("api_key");

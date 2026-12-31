@@ -181,7 +181,7 @@ class ExternalGateInputTest extends RuntimeIntegrationTestBase {
         submit(key, operation, body, 202);
     }
 
-    private static final String FLOW = """
+    static final String FLOW = """
                 id: external-input
                 version: "1.0"
                 canonical_name: external-input@1.0
