@@ -87,6 +87,7 @@ async def content():
     yield bytes([0, 13])
     yield bytes([10, 255])
 
+
 async def test_exact_bytes_and_no_overwrite(tmp_path):
     a = await save_chunks(tmp_path, "../../report.bin", content(), 4, 1024)
     b = await save_chunks(tmp_path, "../../report.bin", content(), 4, 1024)
@@ -94,6 +95,7 @@ async def test_exact_bytes_and_no_overwrite(tmp_path):
     assert a.is_relative_to(tmp_path) and b.is_relative_to(tmp_path)
     assert a.read_bytes() == b.read_bytes() == bytes([0, 13, 10, 255])
     assert not list(tmp_path.rglob(".part"))
+
 
 @pytest.mark.parametrize("size,maximum,reason", [
     (5, 10, "INCOMPLETE_DOWNLOAD"),
@@ -198,3 +200,42 @@ async def test_local_configuration_and_required_fields(mock_hg, monkeypatch):
     result = await server.call_tool("get_artifact", {**args, "mode": "download"})
     assert result.isError and result.structuredContent["code"] == "DOWNLOAD_DIR_REQUIRED"
     assert calls == []
+
+
+async def test_no_retry_after_first_streamed_bytes(tmp_path, monkeypatch, mock_hg):
+    monkeypatch.setenv("HG_DOWNLOAD_DIR", str(tmp_path))
+    opened = []
+
+    def handler(request):
+        if request.url.path.endswith("/projects"):
+            return httpx.Response(200, json={"data": {"items": []}})
+        stream = Chunks([b"secret-fragment", httpx.ReadTimeout("secret-reason")])
+        opened.append(stream)
+        return httpx.Response(200, stream=stream)
+
+    mock_hg(handler)
+    result = await build_server().call_tool("get_artifact", {**artifact_args(), "mode": "download"})
+    assert result.isError and result.structuredContent["code"] == "INCOMPLETE_DOWNLOAD"
+    assert "secret-" not in result.model_dump_json()
+    assert len(opened) == 1 and opened[0].closed
+    assert not list(tmp_path.iterdir())
+
+
+async def test_publish_empty_and_binary_without_content_length(tmp_path, monkeypatch, mock_hg):
+    monkeypatch.setenv("HG_DOWNLOAD_DIR", str(tmp_path))
+    chunks = iter([[], [bytes([0, 13]), bytes([10, 255])]])
+
+    def handler(request):
+        if request.url.path.endswith("/projects"):
+            return httpx.Response(200, json={"data": {"items": []}})
+        return httpx.Response(200, stream=Chunks(next(chunks)))
+
+    mock_hg(handler)
+    server = build_server()
+    params = {**artifact_args(), "mode": "download"}
+    for expected in [b"", bytes([0, 13, 10, 255])]:
+        result = await server.call_tool("get_artifact", params)
+        assert not result.isError
+        assert result.structuredContent["byte_count"] == len(expected)
+        assert Path(result.structuredContent["path"]).read_bytes() == expected
+    assert len(list(tmp_path.iterdir())) == 2

@@ -128,7 +128,8 @@ class HgClient:
                             continue
                         if not response.is_success:
                             raise await stream_error(response)
-                        if response.status_code != 200 or response.headers.get("Content-Encoding", "identity") != "identity":
+                        encoding = response.headers.get("Content-Encoding", "identity")
+                        if response.status_code != 200 or encoding.lower() != "identity":
                             raise HgError("INCOMPLETE_DOWNLOAD", "Ожидается полный поток исходных байтов.")
                         opened = True
                         yield response

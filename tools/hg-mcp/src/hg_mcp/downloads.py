@@ -14,13 +14,18 @@ DEFAULT_MAX_BYTES = 256 * 1024 * 1024
 
 def destination() -> tuple[Path, int]:
     directory = os.getenv("HG_DOWNLOAD_DIR")
-    if not directory or not Path(directory).is_dir():
+    if not directory:
         raise HgError("DOWNLOAD_DIR_REQUIRED", "Настройте существующий каталог HG_DOWNLOAD_DIR.")
     try:
         maximum = int(os.getenv("HG_MAX_DOWNLOAD_BYTES", str(DEFAULT_MAX_BYTES)))
         if maximum < 0:
             raise ValueError
-        return Path(directory).resolve(strict=True), maximum
+        root = Path(directory).resolve(strict=True)
+        if not root.is_dir():
+            raise NotADirectoryError
+        return root, maximum
+    except (NotADirectoryError, FileNotFoundError):
+        raise HgError("DOWNLOAD_DIR_REQUIRED", "Укажите существующий каталог HG_DOWNLOAD_DIR.") from None
     except ValueError:
         raise HgError("SIZE_LIMIT", "Проверьте HG_MAX_DOWNLOAD_BYTES.") from None
     except (OSError, RuntimeError):
