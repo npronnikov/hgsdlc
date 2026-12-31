@@ -245,7 +245,7 @@ public class AuthorizationService implements RunAccess {
         }
         return new RunListFilter(
                 requireTeamId(user), filter.projectId(), filter.createdBy(), filter.statuses(),
-                filter.searchText(), filter.debugMode());
+                filter.searchText(), filter.debugMode(), filter.beforeCreatedAt(), filter.beforeId());
     }
 
     public List<RunEntity> listAccessibleRunsByProject(UUID projectId, User user, int limit) {

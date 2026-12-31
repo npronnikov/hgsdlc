@@ -92,3 +92,42 @@ async def test_first_launch_requires_verified_user(mock_hg, status, code):
         result = await session.call_tool("start_run", launch_request())
         assert result.isError and result.structuredContent["code"] == code
     assert methods == ["GET"] * (3 if status == 503 else 1)
+
+
+async def test_run_filters_and_subpages(mock_hg):
+    calls = []
+    project = str(uuid4())
+    run = str(uuid4())
+    data = {"items": [{"run_id": run}], "next_cursor": None}
+    snapshot = {
+        "run_id": run, "project_id": project, "resource_version": 1, "current_node_id": "build",
+        "status": "RUNNING", "current_gate": None,
+        "attempts": [{"node_id": "build", "node_execution_id": str(uuid4()), "attempt_no": n,
+                      "status": "RUNNING", "current_line": n == 2, "started_at": None, "finished_at": None}
+                     for n in (1, 2)],
+        "next_attempts_cursor": None, "next_artifacts_cursor": None, "external_gates": [], "error": None,
+        "artifacts": [], "snapshot_changed": False,
+    }
+
+    def handler(request):
+        if request.url.path.endswith("/projects"):
+            return httpx.Response(200, json={"data": {"items": [], "next_cursor": None}})
+        calls.append((request.url.path, dict(request.url.params)))
+        result = data if request.url.path.endswith("/runs") else snapshot
+        return httpx.Response(200, json={"data": result if result is data else {**result, "env": "private"}})
+
+    mock_hg(handler)
+    filters = {"created_by": "me", "status": "RUNNING", "search": "build", "cursor": "page", "limit": 1}
+    cursors = {"attempts_cursor": "older", "artifacts_cursor": "files"}
+    async with create_connected_server_and_client_session(build_server()) as session:
+        result = await session.call_tool("list_runs", {"project_id": project, **filters})
+        assert not result.isError and result.structuredContent == data
+        result = await session.call_tool("get_run", {"run_id": run, **cursors})
+        assert not result.isError and result.structuredContent == snapshot
+        invalid = await session.call_tool("list_runs", {"project_id": project, "created_by": "admin"})
+        assert invalid.isError
+        assert (await session.call_tool("get_run", {"run_id": "../projects"})).isError
+    assert calls == [
+        (f"/api/external/v1/projects/{project}/runs", {**filters, "limit": "1"}),
+        (f"/api/external/v1/runs/{run}", cursors),
+    ]

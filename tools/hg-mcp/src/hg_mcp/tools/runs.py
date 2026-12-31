@@ -6,11 +6,66 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, StrictBool
 
 from hg_mcp.client import HgClient
+from hg_mcp.tools.catalog import PageSize
 
 
 class OutboundHook(BaseModel):
     model_config = ConfigDict(extra="forbid")
     hook_id: UUID
+
+
+class CurrentGate(BaseModel):
+    gate_id: UUID
+    gate_version: int
+    kind: str
+    state: str
+    node_execution_id: UUID
+
+
+class Attempt(BaseModel):
+    node_id: str
+    node_execution_id: UUID
+    attempt_no: int
+    status: str
+    current_line: bool
+    started_at: str | None
+    finished_at: str | None
+
+
+class RunArtifact(BaseModel):
+    artifact_version_id: UUID
+    node_execution_id: UUID | None
+    node_id: str
+    artifact_key: str
+    version_no: int
+    size_bytes: int | None
+    created_at: str
+
+
+class ExternalCheck(BaseModel):
+    id: UUID
+    node_id: str
+    status: str
+
+
+class RunError(BaseModel):
+    code: str
+
+
+class RunSnapshot(BaseModel):
+    run_id: UUID
+    project_id: UUID
+    status: str
+    resource_version: int
+    current_node_id: str | None
+    current_gate: CurrentGate | None
+    attempts: list[Attempt]
+    artifacts: list[RunArtifact]
+    next_attempts_cursor: str | None
+    next_artifacts_cursor: str | None
+    external_gates: list[ExternalCheck]
+    error: RunError | None
+    snapshot_changed: bool
 
 
 def register(server: FastMCP, client: HgClient) -> None:
@@ -62,3 +117,39 @@ def register(server: FastMCP, client: HgClient) -> None:
             "external_gate_bindings": external_gate_bindings,
         }
         return await client.send_command("/runs/launch", {k: v for k, v in body.items() if v is not None})
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def list_runs(
+        project_id: UUID,
+        status: str | None = None,
+        created_by: Literal["me"] | None = None,
+        search: str | None = None,
+        limit: PageSize = 25,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """Find runs for a project from list_projects. Use created_by=me for the current login.
+
+        Reuse filters with next_cursor. After a lost start_run response inspect candidates
+        with get_run. An empty page or a matching request does not prove the launch outcome.
+        """
+        return await client.get_json(
+            f"/projects/{project_id}/runs", status=status, created_by=created_by,
+            search=search, limit=limit, cursor=cursor,
+        )
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def get_run(
+        run_id: UUID,
+        attempts_cursor: str | None = None,
+        artifacts_cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """Inspect status, attempts, artifacts and current gate for a run from list_runs.
+
+        Page attempts and artifacts independently with their next cursors. Refresh the
+        snapshot when snapshot_changed is true. After HTTP 202 check get_gate and get_run
+        before acting. A pending command may still be in the queue.
+        """
+        card = await client.get_json(
+            f"/runs/{run_id}", attempts_cursor=attempts_cursor, artifacts_cursor=artifacts_cursor,
+        )
+        return RunSnapshot.model_validate(card).model_dump(mode="json")

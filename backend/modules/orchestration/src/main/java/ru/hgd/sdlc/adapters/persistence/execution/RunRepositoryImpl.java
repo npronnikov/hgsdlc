@@ -341,6 +341,12 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         if (filter.projectId() != null) {
             predicates.add(cb.equal(root.get("projectId"), filter.projectId()));
         }
+        if (filter.beforeCreatedAt() != null) {
+            var createdAt = root.<Instant>get("createdAt");
+            predicates.add(cb.or(cb.lessThan(createdAt, filter.beforeCreatedAt()),
+                    cb.and(cb.equal(createdAt, filter.beforeCreatedAt()),
+                            cb.lessThan(root.<UUID>get("id"), filter.beforeId()))));
+        }
         if (filter.createdBy() != null) {
             predicates.add(cb.equal(root.get("createdBy"), filter.createdBy()));
         }

@@ -14,6 +14,8 @@ import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.domain.auth.ApiKeyActor;
+import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,6 +28,34 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ContextConfiguration(initializers = StandaloneTestEnvironment.class)
 class ExternalProjectsTest extends RuntimeIntegrationTestBase {
     @Autowired ApiKeyCommandUseCase keys;
+
+    @Test
+    void sameKeyTracksRoleAndTeamOfActorInsteadOfIssuer() throws Exception {
+        loginFresh("admin", "admin");
+        var team = createTeam("external-" + UUID.randomUUID());
+        var other = createTeam("other-" + UUID.randomUUID());
+        var visible = createProject("https://example.invalid/visible.git", team.getId());
+        var foreign = createProject("https://example.invalid/foreign.git", other.getId());
+        var member = createTeamUser("key-" + UUID.randomUUID(), "fixture", TeamRole.TEAM_MEMBER, team.getId());
+        var key = keys.createApiKey("team", Instant.now().plusSeconds(600),
+                Set.of(visible.getId().toString(), foreign.getId().toString()), "admin",
+                new ApiKeyActor(ApiKeyActor.Type.USER, member.getId()));
+        var first = page(key.plaintext(), null, 200);
+        assertThat(first.at("/items/0/id").asText()).isEqualTo(visible.getId().toString());
+        assertThat(first.at("/items/0/allowed_actions").toString()).contains("start_run");
+        assertThat(first.path("next_cursor").isNull()).isTrue();
+        member.setTeamRole(TeamRole.PRODUCT_OWNER);
+        member.setRole(Role.PRODUCT_OWNER);
+        member.setRoles(Set.of(Role.PRODUCT_OWNER));
+        userRepository.save(member);
+        assertThat(page(key.plaintext(), null, 200).at("/items/0/allowed_actions").toString())
+                .contains("list_runs").doesNotContain("start_run");
+        member.setTeamId(other.getId());
+        userRepository.save(member);
+        var moved = page(key.plaintext(), null, 200);
+        assertThat(moved.at("/items/0/id").asText()).isEqualTo(foreign.getId().toString());
+        assertThat(moved.path("next_cursor").isNull()).isTrue();
+    }
 
     private JsonNode page(String key, String cursor, int expected) throws Exception {
         var request = get("/api/external/v1/projects").header("Authorization", "ApiKey " + key).param("limit", "1");

@@ -225,6 +225,96 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/runs:
+    get:
+      operationId: list_runs
+      x-key-types: [USER]
+      summary: Find authorized runs in newest-first order
+      description: |
+        Results are ordered by created_at and run_id descending. The me filter
+        compares the actor's current login with historical creator names.
+        It is not an authorization check.
+      parameters:
+        - name: project_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: status
+          in: query
+          schema: {type: string}
+        - name: created_by
+          in: query
+          schema: {type: string, enum: [me]}
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Key-scoped run page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items, next_cursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/RunSummary'
+                      next_cursor:
+                        $ref: '#/components/schemas/NextCursor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /runs/{run_id}:
+    get:
+      operationId: get_run
+      x-key-types: [USER, SYSTEM]
+      summary: Inspect a run by ID
+      description: |
+        USER can page attempts and artifacts independently. SYSTEM can read status
+        for a run in scope regardless of creator. Query parameters cannot expand
+        that projection.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - name: attempts_cursor
+          in: query
+          description: USER only
+          schema: {type: string}
+        - name: artifacts_cursor
+          in: query
+          description: USER only
+          schema: {type: string}
+      responses:
+        '200':
+          description: Run snapshot for USER or exact run_id and status for SYSTEM
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    oneOf:
+                      - $ref: '#/components/schemas/RunSnapshot'
+                      - $ref: '#/components/schemas/SystemRunStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 components:
   securitySchemes:
     ApiKey:
@@ -233,6 +323,11 @@ components:
       name: Authorization
       description: 'Header format: Authorization: ApiKey <secret>'
   parameters:
+    RunId:
+      name: run_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -363,6 +458,114 @@ components:
         resource_version: {type: integer, format: int64}
         warnings: {type: [array, 'null'], items: {}}
         model_resolution: {type: [object, 'null']}
+    RunSummary:
+      type: object
+      additionalProperties: false
+      required: [run_id, status, created_at, flow_canonical_name]
+      properties:
+        run_id: {type: string, format: uuid}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+        flow_canonical_name: {type: string}
+    SystemRunStatus:
+      type: object
+      additionalProperties: false
+      required: [run_id, status]
+      properties:
+        run_id: {type: string, format: uuid}
+        status: {type: string}
+    RunSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        - run_id
+        - project_id
+        - status
+        - resource_version
+        - current_node_id
+        - current_gate
+        - attempts
+        - artifacts
+        - next_attempts_cursor
+        - next_artifacts_cursor
+        - external_gates
+        - error
+        - snapshot_changed
+      properties:
+        run_id: {type: string, format: uuid}
+        project_id: {type: string, format: uuid}
+        status: {type: string}
+        resource_version: {type: integer, format: int64}
+        current_node_id: {type: [string, 'null']}
+        current_gate:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/CurrentGate'
+        attempts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attempt'
+        artifacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunArtifact'
+        next_attempts_cursor:
+          $ref: '#/components/schemas/NextCursor'
+        next_artifacts_cursor:
+          $ref: '#/components/schemas/NextCursor'
+        external_gates:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, node_id, status]
+            properties:
+              id: {type: string, format: uuid}
+              node_id: {type: string}
+              status: {type: string}
+        error:
+          type: [object, 'null']
+          required: [code]
+          additionalProperties: false
+          properties:
+            code: {type: string}
+        snapshot_changed:
+          type: boolean
+          description: The run changed even after a second read. Refresh before deciding.
+    CurrentGate:
+      type: object
+      additionalProperties: false
+      required: [gate_id, gate_version, kind, state, node_execution_id]
+      properties:
+        gate_id: {type: string, format: uuid}
+        gate_version: {type: integer, format: int64}
+        kind: {type: string}
+        state: {type: string}
+        node_execution_id: {type: string, format: uuid}
+    Attempt:
+      type: object
+      additionalProperties: false
+      required: [node_id, node_execution_id, attempt_no, status, current_line, started_at, finished_at]
+      properties:
+        node_id: {type: string}
+        node_execution_id: {type: string, format: uuid}
+        attempt_no: {type: integer}
+        status: {type: string}
+        current_line: {type: boolean}
+        started_at: {type: [string, 'null'], format: date-time}
+        finished_at: {type: [string, 'null'], format: date-time}
+    RunArtifact:
+      type: object
+      additionalProperties: false
+      required: [artifact_version_id, node_execution_id, node_id, artifact_key, version_no, size_bytes, created_at]
+      properties:
+        artifact_version_id: {type: string, format: uuid}
+        node_execution_id: {type: [string, 'null'], format: uuid}
+        node_id: {type: string}
+        artifact_key: {type: string}
+        version_no: {type: integer}
+        size_bytes: {type: [integer, 'null'], format: int64}
+        created_at: {type: string, format: date-time}
     ApiError:
       type: object
       required: [status, error]
