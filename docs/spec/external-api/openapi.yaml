@@ -151,6 +151,41 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /rules:
+    get:
+      operationId: list_rules
+      x-key-types: [USER]
+      summary: List provider rule templates in the shared catalog
+      description: Requires at least one visible project. A project_id parameter is invalid.
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Global templates, without project-specific instructions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items, next_cursor]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/RuleTemplate'
+                      next_cursor:
+                        $ref: '#/components/schemas/NextCursor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 components:
   securitySchemes:
     ApiKey:
@@ -186,6 +221,23 @@ components:
     Forbidden:
       description: The key type or actor does not allow this action
   schemas:
+    RuleTemplate:
+      type: object
+      additionalProperties: false
+      required: [provider, target_file, description, kind, version]
+      properties:
+        provider:
+          type: string
+          enum: [claude, codex, qwen, gigacode]
+        target_file:
+          type: string
+        description:
+          type: string
+        kind:
+          type: string
+          const: template
+        version:
+          type: 'null'
     NextCursor:
       type: [string, 'null']
       description: Opaque cursor. Null marks the last page.

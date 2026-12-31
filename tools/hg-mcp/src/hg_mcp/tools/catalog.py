@@ -51,3 +51,14 @@ def register(server: FastMCP, client: HgClient) -> None:
         Pass next_cursor with the same search to continue browsing.
         """
         return await client.get_json("/subagents", search=search, limit=limit, cursor=cursor)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def list_rules(
+        search: str | None = None, limit: PageSize = 25, cursor: str | None = None
+    ) -> dict[str, Any]:
+        """Find global rule templates (kind=template) by provider and target file.
+
+        Templates have no version and contain no project-specific rules. Pass next_cursor
+        with the same search to continue browsing.
+        """
+        return await client.get_json("/rules", search=search, limit=limit, cursor=cursor)

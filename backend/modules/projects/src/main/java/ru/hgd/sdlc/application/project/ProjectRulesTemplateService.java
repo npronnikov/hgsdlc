@@ -11,6 +11,10 @@ import java.nio.charset.StandardCharsets;
 @Service
 public class ProjectRulesTemplateService {
 
+    public java.util.List<ProjectRulesTemplate> listTemplates() {
+        return AgentRulesFile.providers().stream().sorted().map(this::loadTemplate).toList();
+    }
+
     public ProjectRulesTemplate loadTemplate(String provider) {
         String targetFile = AgentRulesFile.forAgent(provider);
         String fileName = provider.toLowerCase(java.util.Locale.ROOT).replace('_', '-') + ".md";

@@ -161,7 +161,7 @@ public final class UserActivityRoutes {
     private static Map<String, String> notViews() {
         Map<String, String> excluded = new LinkedHashMap<>();
         exclude(excluded, NOT_VIEW_LIST,
-                "projects", "flows", "flows/query", "skills", "skills/query", "skills/tags", "skills/pending-publication",
+                "projects", "rules", "flows", "flows/query", "skills", "skills/query", "skills/tags", "skills/pending-publication",
                 "subagents", "subagents/query", "subagents/tags", "subagents/pending-publication", "skill-templates/{}",
                 "flows/{}/versions", "skills/{}/versions", "subagents/{}/versions",
                 "runs", "runs/count", "runs/creators", "runs/debug", "runs/external-gate-preflight",

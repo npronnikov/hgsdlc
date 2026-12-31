@@ -42,6 +42,13 @@ public class ExternalCatalogController {
         return catalog.subagents(authorized(principal, parameters), search, limit, cursor);
     }
 
+    @GetMapping("/rules")
+    public ExternalPage<ExternalCatalogQuery.Rule> rules(@AuthenticationPrincipal ApiKeyPrincipal principal,
+            @RequestParam(required = false) String search, @RequestParam(defaultValue = "25") int limit,
+            @RequestParam(required = false) String cursor, @RequestParam Map<String, String> parameters) {
+        return catalog.rules(authorized(principal, parameters), search, limit, cursor);
+    }
+
     private ExternalActor authorized(ApiKeyPrincipal principal, Map<String, String> parameters) {
         var actor = access.actor(principal);
         catalog.requireCatalogAccess(actor);

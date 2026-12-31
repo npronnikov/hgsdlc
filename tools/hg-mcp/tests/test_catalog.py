@@ -72,3 +72,39 @@ async def test_global_catalog(tool, path, name_field, mock_hg):
             ("GET", "/api/external/v1/projects", {"limit": "1"}),
             ("GET", "/api/external/v1" + path, {**params, "limit": "1"}),
         ]
+
+
+async def test_rules_are_global_templates_for_two_clients(mock_hg, monkeypatch):
+    calls = []
+    template = {
+        "provider": "codex",
+        "target_file": "AGENTS.md",
+        "kind": "template",
+        "description": "Coding rules",
+        "version": None,
+    }
+    data = {"items": [template], "next_cursor": None}
+
+    def handler(request):
+        calls.append((request.url.path, dict(request.url.params)))
+        if request.url.path.endswith("/projects"):
+            return httpx.Response(200, json={"data": {"items": [{"id": "test"}], "next_cursor": None}})
+        return httpx.Response(200, json={"data": data})
+
+    mock_hg(handler)
+    for key in ("first-test-key", "second-test-key"):
+        monkeypatch.setenv("HG_API_KEY", key)
+        async with create_connected_server_and_client_session(build_server()) as session:
+            tools = {entry.name: entry for entry in (await session.list_tools()).tools}
+            assert "list_rules" in tools
+            rules = tools["list_rules"]
+            assert "kind=template" in rules.description
+            assert set(rules.inputSchema["properties"]) == {"search", "limit", "cursor"}
+            assert rules.annotations.readOnlyHint
+            result = await session.call_tool("list_rules", {"search": "codex"})
+            assert not result.isError
+            assert result.structuredContent == data
+    assert calls == [
+        ("/api/external/v1/projects", {"limit": "1"}),
+        ("/api/external/v1/rules", {"search": "codex", "limit": "25"}),
+    ] * 2

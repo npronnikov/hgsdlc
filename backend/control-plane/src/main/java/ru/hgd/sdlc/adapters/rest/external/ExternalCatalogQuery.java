@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.external;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.WorkflowRestMapper;
@@ -7,12 +8,14 @@ import ru.hgd.sdlc.application.catalog.skill.port.in.SkillQueryUseCase;
 import ru.hgd.sdlc.application.catalog.subagent.port.in.SubagentQueryUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.FlowReadService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
+import ru.hgd.sdlc.application.project.ProjectRulesTemplateService;
 import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
@@ -28,17 +31,19 @@ public class ExternalCatalogQuery {
     private final WorkflowRestMapper workflow;
     private final SkillQueryUseCase skills;
     private final SubagentQueryUseCase subagents;
+    private final ProjectRulesTemplateService rules;
     private final ObjectMapper mapper;
 
     public ExternalCatalogQuery(ExternalProjectQuery projects, FlowReadService flows, FlowYamlParser parser,
                                 WorkflowRestMapper workflow, SkillQueryUseCase skills, SubagentQueryUseCase subagents,
-                                ObjectMapper mapper) {
+                                ProjectRulesTemplateService rules, ObjectMapper mapper) {
         this.projects = projects;
         this.flows = flows;
         this.parser = parser;
         this.workflow = workflow;
         this.skills = skills;
         this.subagents = subagents;
+        this.rules = rules;
         this.mapper = mapper;
     }
 
@@ -47,6 +52,19 @@ public class ExternalCatalogQuery {
 
     public record Component(@JsonProperty("canonical_name") String canonicalName, String title, String description,
                             String version, String status, List<String> tags) {}
+
+    public record Rule(String provider, @JsonProperty("target_file") String targetFile, String kind,
+                       String description, @JsonInclude(JsonInclude.Include.ALWAYS) String version) {}
+
+    ExternalPage<Rule> rules(ExternalActor actor, String search, int limit, String cursor) {
+        String filter = normalize(search);
+        var templates = rules.listTemplates().stream()
+                .map(template -> new Rule(template.provider(), template.targetFile(), "template",
+                        "Project rules template for " + template.provider() + " (" + template.targetFile() + ")", null))
+                .filter(row -> normalize(row.description()).contains(filter))
+                .toList();
+        return ExternalPage.of(mapper, actor, "rules", filter, limit, cursor, templates, Rule::provider);
+    }
 
     void requireCatalogAccess(ExternalActor actor) {
         if (projects.visibleProjects(actor).isEmpty()) {
@@ -61,9 +79,9 @@ public class ExternalCatalogQuery {
                         && row.getPublicationStatus() == PublicationStatus.PUBLISHED
                         && (row.getLifecycleStatus() == null || row.getLifecycleStatus() == FlowLifecycleStatus.ACTIVE))
                 .filter(row -> matches(filter, row.getCanonicalName(), row.getTitle(), row.getDescription(), row.getTags()))
-                .sorted(Comparator.comparing(ru.hgd.sdlc.domain.catalog.workflow.FlowVersion::getCanonicalName))
+                .sorted(Comparator.comparing(FlowVersion::getCanonicalName))
                 .toList();
-        var page = ExternalPage.of(mapper, actor, "flows", filter, limit, cursor, rows, row -> row.getCanonicalName());
+        var page = ExternalPage.of(mapper, actor, "flows", filter, limit, cursor, rows, FlowVersion::getCanonicalName);
         var items = page.items().stream().map(row -> {
             var summary = workflow.toFlowSummaryResponse(row, parser);
             return new Flow(row.getCanonicalName(), row.getTitle(), row.getDescription(), row.getVersion(),
