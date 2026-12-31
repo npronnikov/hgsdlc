@@ -15,6 +15,8 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
+import ru.hgd.sdlc.application.execution.result.RuntimeViews.RunView;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -56,6 +58,7 @@ public class RunReadQueryService implements ExecutionRunReadUseCase {
     private final RunAccess authorizationService;
     private final RuntimeRetryProperties runtimeRetryProperties;
     private final RunLaunchParamsService runLaunchParamsService;
+    private final JsonPayloads jsonPayloads;
 
     @Override
     @Transactional(readOnly = true)
@@ -72,6 +75,27 @@ public class RunReadQueryService implements ExecutionRunReadUseCase {
     @Override
     public List<String> retryableNodeErrorCodes() {
         return runtimeRetryProperties.getRetryableNodeErrorCodes();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RunView findRunDetailView(UUID runId) {
+        RunEntity run = getRunEntity(runId);
+        if (run.getApiKeyId() == null) {
+            return RuntimeViewMapper.run(run);
+        }
+        // Снимок запуска переживает смену логина и отзыв ключа. Для списка остаётся обычное created_by.
+        String creator = auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, "run_created")
+                .map(event -> {
+                    var payload = jsonPayloads.parseMap(event.getPayloadJson());
+                    if (!run.getApiKeyId().toString().equals(payload.get("api_key_id"))
+                            || !(payload.get("api_key_name") instanceof String name) || name.isBlank()) {
+                        return run.getCreatedBy();
+                    }
+                    return event.getActorType() == ActorType.SYSTEM
+                            ? "Система · " + name : run.getCreatedBy() + " через " + name;
+                }).orElse(run.getCreatedBy());
+        return RuntimeViewMapper.run(run, creator);
     }
 
     @Override

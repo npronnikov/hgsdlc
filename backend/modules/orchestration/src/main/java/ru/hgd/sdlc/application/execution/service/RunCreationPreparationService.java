@@ -113,6 +113,11 @@ public class RunCreationPreparationService implements RunCreationPreparation {
         startupAdmission.requireReady();
         createRunValidator.validateCreateRunCommand(command);
         RunLaunchSource launchSource = createRunValidator.resolveLaunchSource(command.launchSource());
+        var apiKey = command.apiKey();
+        if (apiKey != null && (launchSource != RunLaunchSource.EXTERNAL_API
+                || !java.util.Objects.equals(apiKey.actorUserId(), user == null ? null : user.getId()))) {
+            throw new ValidationException("API key does not match the launch actor");
+        }
         var project = user == null
                 ? projectRepository.findById(command.projectId())
                     .orElseThrow(() -> new NotFoundException("Project not found: " + command.projectId()))
@@ -121,7 +126,13 @@ public class RunCreationPreparationService implements RunCreationPreparation {
                     case RUN_CONSOLE, FLOW_DEBUGGER -> projectAccess.requireLaunchFromRunConsole(
                             command.projectId(), user
                     );
-                    case SCHEDULE, EXTERNAL_API, BENCHMARK -> throw new ValidationException(
+                    case EXTERNAL_API -> {
+                        if (apiKey == null) {
+                            throw new ValidationException("External user launch requires an API key");
+                        }
+                        yield projectAccess.requireLaunchFromRunConsole(command.projectId(), user);
+                    }
+                    case SCHEDULE, BENCHMARK -> throw new ValidationException(
                             "Automated launch source requires a system context: " + launchSource.apiValue()
                     );
                 };
@@ -378,6 +389,7 @@ public class RunCreationPreparationService implements RunCreationPreparation {
                     environmentJson,
                     launchParamsJson,
                     createdBy,
+                    apiKey,
                     createdAt,
                     gateMode,
                     debugMode,

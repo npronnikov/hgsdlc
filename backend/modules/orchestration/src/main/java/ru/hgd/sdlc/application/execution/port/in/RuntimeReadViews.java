@@ -15,6 +15,7 @@ import java.util.UUID;
 /** Detached public runtime read contract. The owner retains all managed persistence state. */
 public interface RuntimeReadViews extends RunContextReadViews {
     RunView findRunView(UUID runId);
+    RunView findRunDetailView(UUID runId);
     List<RunView> findDebugRunViews(String canonicalName, int limit, User user);
     Map<UUID, GateView> findCurrentGateViews(Collection<UUID> runIds);
     Map<UUID, List<RepositoryView>> findRepositoryViewsByRunIds(Collection<UUID> runIds);

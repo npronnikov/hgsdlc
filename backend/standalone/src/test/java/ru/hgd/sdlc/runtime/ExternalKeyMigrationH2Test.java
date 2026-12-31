@@ -33,22 +33,12 @@ class ExternalKeyMigrationH2Test extends ExternalKeyMigrationContract {
     }
 }
 
-abstract class ExternalKeyMigrationContract {
-    private static final String MASTER = "db/changelog/db.changelog-master.yaml";
-    @TempDir Path temp;
-
-    abstract DriverManagerDataSource database();
-
+abstract class ExternalKeyMigrationContract extends ExternalMigrationFixture {
     @Test
     void upgradeRevokesOnlyLegacyKeysAndRetainsLinksAndDatesAcrossRestart() throws Exception {
         var ds = database();
         var jdbc = new JdbcTemplate(ds);
-        try (var input = getClass().getClassLoader().getResourceAsStream(MASTER)) {
-            String master = new String(input.readAllBytes(), StandardCharsets.UTF_8);
-            int index = master.indexOf("  - include:\n      file: db/changelog/168-external-key-actors.sql");
-            assertThat(index).isPositive();
-            Files.writeString(temp.resolve("prior.yaml"), master.substring(0, index));
-        }
+        before("168-external-key-actors.sql");
         try (var resources = new CompositeResourceAccessor(new DirectoryResourceAccessor(temp), new ClassLoaderResourceAccessor())) {
             migrate(ds, "prior.yaml", resources);
             for (int i = 0; i < 3; i++) {
@@ -86,7 +76,24 @@ abstract class ExternalKeyMigrationContract {
         }
     }
 
-    private void migrate(DriverManagerDataSource ds, String changelog, ResourceAccessor resources) throws Exception {
+}
+
+abstract class ExternalMigrationFixture {
+    static final String MASTER = "db/changelog/db.changelog-master.yaml";
+    @TempDir Path temp;
+
+    abstract DriverManagerDataSource database();
+
+    void before(String migration) throws Exception {
+        try (var input = getClass().getClassLoader().getResourceAsStream(MASTER)) {
+            String master = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            int index = master.indexOf("  - include:\n      file: db/changelog/" + migration);
+            assertThat(index).isPositive();
+            Files.writeString(temp.resolve("prior.yaml"), master.substring(0, index));
+        }
+    }
+
+    void migrate(DriverManagerDataSource ds, String changelog, ResourceAccessor resources) throws Exception {
         try (var connection = ds.getConnection()) {
             var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
             Scope.child(Map.of(Scope.Attr.database.name(), database, Scope.Attr.resourceAccessor.name(), resources), () -> {

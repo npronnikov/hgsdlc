@@ -8,7 +8,7 @@ from mcp.types import CallToolResult, TextContent
 
 from hg_mcp.client import HgClient
 from hg_mcp.errors import HgError
-from hg_mcp.tools import catalog
+from hg_mcp.tools import catalog, runs
 
 
 def result(data: dict, *, error: bool = False) -> CallToolResult:
@@ -39,6 +39,7 @@ def build_server(*, transport: httpx.AsyncBaseTransport | None = None) -> FastMC
     server = HgServer("HG SDLC", log_level="WARNING")
     client = HgClient(transport=transport)
     catalog.register(server, client)
+    runs.register(server, client)
     return server
 
 

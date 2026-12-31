@@ -52,7 +52,7 @@ public class RuntimeController {
     public RunResponse getRun(@PathVariable UUID runId, @AuthenticationPrincipal User user,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         authorizationService.requireRunViewSnapshot(runId, user);
-        RunView run = executionQueryUseCase.findRunView(runId);
+        RunView run = executionQueryUseCase.findRunDetailView(runId);
         GateView currentGate = executionQueryUseCase.findCurrentGateView(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.projectId());
         List<RepositoryView> repositories = executionQueryUseCase.findRepositoryViews(runId);

@@ -46,7 +46,7 @@ public class ExternalRuntimeController {
     @PostMapping("/runs/launch")
     @Idempotent(scope = "runs.external.launch")
     @ResponseStatus(HttpStatus.CREATED)
-    public RunCreationController.RunCreateResponse launchRun(
+    public Object launchRun(
             @RequestBody ExternalLaunchRequest request,
             @AuthenticationPrincipal ApiKeyPrincipal principal
     ) {
@@ -62,10 +62,19 @@ public class ExternalRuntimeController {
         }
         var actor = access.actor(principal);
         Runnable requireAccess = () -> access.requireLaunch(actor, request.projectId());
+        java.util.function.Supplier<CreateRunCommand> command = () -> prepareCommand(request)
+                .withApiKey(actor.keyId(), actor.keyName(), actor.createdBy(), principal.actorUserId());
+        if (actor.system()) {
+            var receipt = IdempotencyAspect.delegatedRequest(SystemLaunch.class);
+            return ownedCreation.createWithViewReceipt(receipt, request.projectId(), null, requireAccess,
+                    command, run -> new SystemLaunch(run.id()));
+        }
         var receipt = IdempotencyAspect.delegatedRequest(RunCreationController.RunCreateResponse.class);
-        return ownedCreation.createWithViewReceipt(receipt, request.projectId(), null, requireAccess,
-                () -> prepareCommand(request), mapper::toRunCreateResponse);
+        return ownedCreation.createWithViewReceipt(receipt, request.projectId(), actor.requireUser(), requireAccess,
+                command, mapper::toRunCreateResponse);
     }
+
+    public record SystemLaunch(@JsonProperty("run_id") UUID runId) {}
 
     private CreateRunCommand prepareCommand(ExternalLaunchRequest request) {
         Project project = projectRepository.findById(request.projectId())

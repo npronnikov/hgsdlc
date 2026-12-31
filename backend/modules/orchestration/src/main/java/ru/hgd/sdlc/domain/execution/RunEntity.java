@@ -161,6 +161,9 @@ public class RunEntity {
     @Column(name = "created_by", nullable = false, updatable = false, length = 128)
     private String createdBy;
 
+    @Column(name = "api_key_id", updatable = false)
+    private UUID apiKeyId;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

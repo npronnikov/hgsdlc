@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import ru.hgd.sdlc.domain.auth.ApiKeyActor;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,8 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Autowired
     private CodingAgentModelCatalogPort modelCatalog;
 
+    @Autowired private ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase keys;
+
     private String token;
     private Project project;
 
@@ -92,8 +95,16 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andReturn();
 
         JsonNode json = objectMapper.readTree(result.getResponse().getContentAsString());
+        Assertions.assertEquals(1, json.path("data").size());
         UUID runId = UUID.fromString(json.path("data").path("run_id").asText());
         var run = runRepository.findById(runId).orElseThrow();
+        Assertions.assertEquals("system", run.getCreatedBy());
+        var keyId = jdbcTemplate.queryForObject("SELECT api_key_id FROM runs WHERE id = ?", UUID.class, runId);
+        Assertions.assertNotNull(keyId);
+        var created = jdbcTemplate.queryForMap(
+                "SELECT actor_id, actor_type FROM audit_events WHERE run_id = ? AND event_type = 'run_created'", runId);
+        Assertions.assertEquals(keyId.toString(), created.get("actor_id").toString());
+        Assertions.assertEquals("SYSTEM", created.get("actor_type").toString());
         Assertions.assertTrue(run.getEnvironmentJson() != null && run.getEnvironmentJson().contains("ticket"));
         Assertions.assertEquals("external_api", run.getLaunchSource().apiValue());
         Assertions.assertEquals("worker_solo", jdbcTemplate.queryForObject(
@@ -308,6 +319,49 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isForbidden());
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/settings/api-keys")
                 .header("Authorization", auth)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void userLaunchAttributesTheRunToTheChosenAccount() throws Exception {
+        var user = userRepository.findByUsername("admin").orElseThrow();
+        var key = keys.createApiKey("review-key", Instant.now().plusSeconds(120),
+                java.util.Set.of(project.getId().toString()), "issuer",
+                new ApiKeyActor(ApiKeyActor.Type.USER, user.getId()));
+        var flow = createPublishedFlow("user-projection", aiEnvFlowYaml("user-projection"), "ai-step");
+        var body = objectMapper.writeValueAsString(Map.of("project_id", project.getId(),
+                "flow_canonical_name", flow.getCanonicalName(), "feature_request", "Inspect attribution",
+                "env", Map.of("ticket", "ABC-1", "team", "core")));
+        UUID launched = null;
+        UUID operation = UUID.randomUUID();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var response = mockMvc.perform(post("/api/external/v1/runs/launch")
+                            .header("Authorization", "ApiKey " + key.plaintext())
+                            .header("Idempotency-Key", operation.toString())
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data.flow_canonical_name").value(flow.getCanonicalName()))
+                    .andReturn();
+            var data = objectMapper.readTree(response.getResponse().getContentAsByteArray()).path("data");
+            var runId = UUID.fromString(data.path("run_id").asText());
+            if (launched != null) Assertions.assertEquals(launched, runId);
+            launched = runId;
+            Assertions.assertEquals(user.getUsername(), runRepository.findById(runId).orElseThrow().getCreatedBy());
+            Assertions.assertEquals(key.key().getId(), jdbcTemplate.queryForObject(
+                    "SELECT api_key_id FROM runs WHERE id = ?", UUID.class, runId));
+            var event = jdbcTemplate.queryForMap(
+                    "SELECT actor_id, actor_type, payload_json FROM audit_events WHERE run_id = ? AND event_type = 'run_created'", runId);
+            Assertions.assertEquals(user.getId().toString(), event.get("actor_id").toString());
+            Assertions.assertEquals("HUMAN", event.get("actor_type").toString());
+            var payload = objectMapper.readTree(event.get("payload_json").toString());
+            Assertions.assertEquals("review-key", payload.path("api_key_name").asText());
+            Assertions.assertEquals("issuer", payload.path("api_key_created_by").asText());
+            Assertions.assertEquals(key.key().getId().toString(), payload.path("api_key_id").asText());
+        }
+        keys.revokeApiKey(key.key().getId());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/runs/" + launched)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.created_by").value(user.getUsername() + " через review-key"));
     }
 
     private String createApiKeyForProject(UUID projectId) throws Exception {

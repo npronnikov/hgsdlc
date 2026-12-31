@@ -580,16 +580,21 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var request = post("/api/external/v1/runs/launch")
                 .header("Authorization", "ApiKey " + apiKey.plaintext())
                 .header("Idempotency-Key", key).contentType("application/json").content(body);
-        var accepted = createdData(mockMvc.perform(request));
+        var accepted = systemLaunchData(mockMvc.perform(request));
         var run = UUID.fromString(accepted.path("run_id").asText());
+        assertEquals(apiKey.key().getId(), jdbcTemplate.queryForObject(
+                "SELECT api_key_id FROM runs WHERE id = ?", UUID.class, run));
         assertEquals(worker.workerId(), jdbcTemplate.queryForObject("SELECT worker_id FROM runs WHERE id = ?",
                 String.class, run));
         assertEquals("external_api", runRepository.findById(run).orElseThrow().getLaunchSource().apiValue());
-        assertEquals(201, receiptStatus());
-        assertNull(receiptActor());
+        String scopedKey = apiKey.key().getId() + "/" + key;
+        assertEquals(201, jdbcTemplate.queryForObject(
+                "SELECT response_status FROM idempotency_keys WHERE idempotency_key = ?", Integer.class, scopedKey));
+        assertNull(jdbcTemplate.queryForObject(
+                "SELECT actor_user_id FROM idempotency_keys WHERE idempotency_key = ?", UUID.class, scopedKey));
 
         assertTrue(registry.beginDrain(worker));
-        assertEquals(accepted, createdData(mockMvc.perform(request)));
+        assertEquals(accepted, systemLaunchData(mockMvc.perform(request)));
 
         apiKeys.updateApiKeyProjects(apiKey.key().getId(), Set.of(UUID.randomUUID().toString()));
         mockMvc.perform(request).andExpect(status().isForbidden());
@@ -5075,6 +5080,14 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 "-c", "user.email=runtime-test@example.com", "commit-tree", tree, "-m", "Unrelated upstream revision");
         runFixtureCommand(remote, "git", "update-ref", "refs/heads/main", replacement);
         assertEquals(replacement, runFixtureCommand(remote, "git", "rev-parse", "refs/heads/main"));
+    }
+
+    private JsonNode systemLaunchData(ResultActions response) throws Exception {
+        var result = response.andExpect(status().isCreated()).andReturn();
+        var data = objectMapper.readTree(result.getResponse().getContentAsByteArray()).path("data");
+        assertEquals(1, data.size());
+        assertTrue(data.path("run_id").isTextual());
+        return data;
     }
 
     private JsonNode createdData(ResultActions response) throws Exception {

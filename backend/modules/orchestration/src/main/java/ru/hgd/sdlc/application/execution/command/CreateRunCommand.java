@@ -30,8 +30,45 @@ public record CreateRunCommand(
         List<UserFilePayload> userFiles,
         Map<String, String> externalGateBindings,
         Long expectedDraftResourceVersion,
-        RunModelCatalogConfirmation modelCatalogConfirmation
+        RunModelCatalogConfirmation modelCatalogConfirmation,
+        ApiKeyOrigin apiKey
 ) {
+    /** Только снимок атрибуции из аутентифицированного запроса. Для SYSTEM actorUserId отсутствует. */
+    public record ApiKeyOrigin(UUID keyId, String keyName, String createdBy, UUID actorUserId) {
+        public ApiKeyOrigin {
+            java.util.Objects.requireNonNull(keyId);
+            java.util.Objects.requireNonNull(keyName);
+            java.util.Objects.requireNonNull(createdBy);
+        }
+    }
+
+    public CreateRunCommand withApiKey(UUID keyId, String keyName, String createdBy, UUID actorUserId) {
+        return new CreateRunCommand(projectId, targetBranch, flowCanonicalName, featureRequest, launchSource, aiSessionMode,
+                publishMode, gateMode, workBranch, env, outboundHooks, debugMode, scheduleId, scheduledFor,
+                repositoryAliases, repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides,
+                runModel, confirmModelReplacements, confirmedModelReplacements, userFiles,
+                externalGateBindings, expectedDraftResourceVersion, modelCatalogConfirmation,
+                new ApiKeyOrigin(keyId, keyName, createdBy, actorUserId));
+    }
+
+    public CreateRunCommand(
+            UUID projectId, String targetBranch, String flowCanonicalName, String featureRequest,
+            String launchSource, String aiSessionMode, String publishMode, String gateMode,
+            String workBranch, Map<String, Object> env, List<RunOutboundHookEntry> outboundHooks,
+            Boolean debugMode, UUID scheduleId, Instant scheduledFor, List<String> repositoryAliases,
+            Map<String, String> repositoryAliasMapping, String flowRepositoryAlias,
+            Map<String, String> repositoryBranchOverrides, String runModel,
+            Boolean confirmModelReplacements, List<RunModelReplacementEntry> confirmedModelReplacements,
+            List<UserFilePayload> userFiles, Map<String, String> externalGateBindings, Long expectedDraftResourceVersion,
+            RunModelCatalogConfirmation modelCatalogConfirmation
+    ) {
+        this(projectId, targetBranch, flowCanonicalName, featureRequest, launchSource, aiSessionMode,
+                publishMode, gateMode, workBranch, env, outboundHooks, debugMode, scheduleId, scheduledFor,
+                repositoryAliases, repositoryAliasMapping, flowRepositoryAlias, repositoryBranchOverrides,
+                runModel, confirmModelReplacements, confirmedModelReplacements, userFiles,
+                externalGateBindings, expectedDraftResourceVersion, modelCatalogConfirmation, null);
+    }
+
 
     public CreateRunCommand(
             UUID projectId, String targetBranch, String flowCanonicalName, String featureRequest,

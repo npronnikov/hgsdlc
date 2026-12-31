@@ -24,7 +24,10 @@ public final class RuntimeViewMapper {
     private RuntimeViewMapper() {}
 
     public static RunView run(RunEntity entity) {
-        if (entity == null) return null;
+        return entity == null ? null : run(entity, entity.getCreatedBy());
+    }
+
+    static RunView run(RunEntity entity, String creator) {
         return new RunView(
                 entity.getId(), entity.getProjectId(), entity.getTargetBranch(),
                 entity.getFlowCanonicalName(), entity.getFlowSnapshotJson(), entity.getModelResolutionJson(),
@@ -36,7 +39,7 @@ public final class RuntimeViewMapper {
                 entity.getQueuedGateId(), entity.getCurrentNodeId(), entity.getFeatureRequest(),
                 entity.getContextFileManifestJson(), entity.getWorkspaceRoot(), entity.getErrorCode(),
                 entity.getErrorMessage(), entity.getTokenUsageJson(), entity.isDebugMode(),
-                entity.getGateMode(), entity.getCreatedBy(), entity.getCreatedAt(), entity.getStartedAt(),
+                entity.getGateMode(), creator, entity.getCreatedAt(), entity.getStartedAt(),
                 entity.getFinishedAt(), entity.getClearedAt(), entity.getResourceVersion());
     }
 

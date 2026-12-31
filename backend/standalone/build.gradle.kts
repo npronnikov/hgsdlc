@@ -110,6 +110,7 @@ evaluationDependsOn(":worker")
 
 val postgresMigrationTests = listOf(
     "ExternalKeyMigrationPostgresTest",
+    "ExternalRunActorMigrationPostgresTest",
     "ExternalAdapterProjectMigrationPostgresTest",
     "AiClarificationMigrationPostgresTest",
     "RunExecutionColumnCleanupPostgresTest",

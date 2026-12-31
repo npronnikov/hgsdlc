@@ -43,14 +43,14 @@ public class OwnedRunCreationRepositoryImpl implements OwnedRunCreationRepositor
                     launch_source, benchmark_protected, ai_session_mode, run_session_id, publish_mode,
                     work_branch, publish_status, status, current_node_id, feature_request, environment_json,
                     launch_params_json, context_file_manifest_json, workspace_root, schedule_id,
-                    scheduled_for, created_by, created_at, gate_mode, debug_mode
+                    scheduled_for, created_by, api_key_id, created_at, gate_mode, debug_mode
                 ) VALUES (
                     :id, :projectId, :workerId, :targetBranch, :flowName, :flowSnapshot, :catalogSnapshot,
                     :debugBaseline, :modelResolution, :checkpointMode, :mcpSnapshot,
                     :launchSource, :benchmarkProtected, :sessionMode, :sessionId, :publishMode,
                     :workBranch, :publishStatus, :status, :nodeId, :featureRequest, :environment,
                     :launchParams, :contextManifest, :workspaceRoot, :scheduleId,
-                    :scheduledFor, :createdBy, :createdAt, :gateMode, :debugMode
+                    :scheduledFor, :createdBy, :apiKeyId, :createdAt, :gateMode, :debugMode
                 )
                 """, new MapSqlParameterSource()
                 .addValue("id", run.getId())
@@ -82,6 +82,7 @@ public class OwnedRunCreationRepositoryImpl implements OwnedRunCreationRepositor
                 .addValue("scheduledFor", scheduledFor(run.getScheduledFor()),
                         dialect == RuntimePersistenceDialect.H2 ? Types.TIMESTAMP_WITH_TIMEZONE : Types.TIMESTAMP)
                 .addValue("createdBy", run.getCreatedBy())
+                .addValue("apiKeyId", run.getApiKeyId())
                 .addValue("createdAt", Timestamp.from(run.getCreatedAt()))
                 .addValue("gateMode", run.getGateMode().name())
                 .addValue("debugMode", run.isDebugMode()));

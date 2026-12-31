@@ -186,6 +186,45 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /runs/launch:
+    post:
+      operationId: start_run
+      x-key-types: [USER, SYSTEM]
+      summary: Start a flow in an authorized project
+      description: |
+        USER must have current launch rights. SYSTEM needs the project in key scope.
+        Each intentional launch uses a new Idempotency-Key. If a response is lost,
+        retry only under the same key and payload during receipt retention.
+        MCP requires project_id, flow_canonical_name and feature_request.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LaunchRequest'
+      responses:
+        '201':
+          description: The original Run creation response for USER or just run_id for SYSTEM
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    oneOf:
+                      - $ref: '#/components/schemas/UserLaunch'
+                      - $ref: '#/components/schemas/SystemLaunch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
 components:
   securitySchemes:
     ApiKey:
@@ -257,6 +296,73 @@ components:
           schema:
             $ref: '#/components/schemas/ApiError'
   schemas:
+    LaunchRequest:
+      type: object
+      additionalProperties: false
+      required: [project_id, flow_canonical_name, feature_request]
+      properties:
+        project_id: {type: string, format: uuid}
+        flow_canonical_name: {type: string}
+        feature_request: {type: string}
+        publish_mode:
+          type: string
+          enum: [branch, direct_push, pr, local]
+          default: branch
+        gate_mode:
+          type: string
+          enum: [skip_all_gates, require_all_gates, require_po_gates_only]
+          default: require_all_gates
+        ai_session_mode:
+          type: string
+          enum: [shared_run_session, isolated_attempt_sessions]
+          default: isolated_attempt_sessions
+        work_branch: {type: string}
+        env:
+          type: object
+          description: Only approved launch parameters are permitted.
+          maxProperties: 100
+        outbound_hooks:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [hook_id]
+            properties:
+              hook_id: {type: string, format: uuid}
+        debug_mode: {type: boolean}
+        repository_aliases:
+          type: array
+          items: {type: string}
+        repository_alias_mapping:
+          type: object
+          additionalProperties: {type: string}
+        flow_repository_alias: {type: string}
+        repository_branch_overrides:
+          type: object
+          additionalProperties: {type: string}
+        run_model: {type: string}
+        external_gate_bindings:
+          type: object
+          additionalProperties: {type: string}
+    SystemLaunch:
+      type: object
+      additionalProperties: false
+      required: [run_id]
+      properties:
+        run_id: {type: string, format: uuid}
+    UserLaunch:
+      type: object
+      additionalProperties: false
+      required: [run_id, status, flow_canonical_name, ai_session_mode, run_session_id, resource_version, warnings, model_resolution]
+      properties:
+        run_id: {type: string, format: uuid}
+        status: {type: string}
+        flow_canonical_name: {type: string}
+        ai_session_mode: {type: [string, 'null']}
+        run_session_id: {type: [string, 'null']}
+        resource_version: {type: integer, format: int64}
+        warnings: {type: [array, 'null'], items: {}}
+        model_resolution: {type: [object, 'null']}
     ApiError:
       type: object
       required: [status, error]
