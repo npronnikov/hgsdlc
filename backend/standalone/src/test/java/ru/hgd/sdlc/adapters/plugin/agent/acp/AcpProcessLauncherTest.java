@@ -275,16 +275,24 @@ class AcpProcessLauncherTest {
         Path storage = Files.createDirectories(root.resolve(".codex-home"));
         Files.writeString(storage.resolve("config.toml"), "[features]\nmulti_agent = true\nmodel = \"stale\"\n");
         Files.writeString(tempDir.resolve("key"), "fixture");
-        Path yaml = Files.writeString(tempDir.resolve("profile.yaml"), "codex: {auth: {type: apiKeyFile, file: key}}");
+        Path yaml = Files.writeString(tempDir.resolve("profile.yaml"), """
+                codex:
+                  auth: {type: apiKeyFile, file: key}
+                  settings: {mcp_optional_startup_grace_ms: 5000}
+                """);
         var profile = AgentProfileLoader.load(yaml.toString(), "profile", true);
+        var settings = profile.settings("codex").toString();
+        Files.writeString(Files.createDirectory(root.resolve(".codex")).resolve("settings.json"), settings);
         var cli = fixtureCli("""
                 [[ ! "$CODEX_HOME" -ef .codex-home ]] || exit 1
                 cat "$CODEX_HOME/config.toml" > observed-config
+                printf '%s' "$CODEX_CONFIG" > observed-settings
                 """);
         var launcher = peerWithCommands(Map.of("codex", cli.toString()), Map.of(), profile);
         var process = launcher.startRun("codex", root, UUID.randomUUID(), null);
         try {
             Assertions.assertEquals("[features]\nmulti_agent = true\n", Files.readString(root.resolve("observed-config")));
+            Assertions.assertEquals(settings, Files.readString(root.resolve("observed-settings")));
         } finally {
             launcher.stop(process);
         }
@@ -434,12 +442,40 @@ class AcpProcessLauncherTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"qwen", "gigacode"})
-    void runMakesTheAgentWaitForMcpServers(String agent) throws Exception {
-        Path root = tempDir.resolve("run");
-        var launcher = peer(agent, "printf '%s' \"$QWEN_CODE_LEGACY_MCP_BLOCKING\" > value", Map.of());
-        launcher.stop(launcher.startRun(agent, root, UUID.randomUUID(), null));
-        Assertions.assertEquals("1", Files.readString(root.resolve("value")));
+    @CsvSource({"local,qwen", "profile,qwen", "local,codex", "profile,codex",
+            "local,gigacode", "profile,gigacode", "local,claude", "profile,claude"})
+    void onlyRunProcessesReceiveAgentSpecificMcpDefaults(String mode, String agent) throws Exception {
+        Files.writeString(tempDir.resolve("key"), "fixture");
+        Files.writeString(tempDir.resolve("provider.json"), """
+                {"security":{"auth":{"selectedType":"openai","apiKey":"fixture"}}}
+                """);
+        var yaml = Files.writeString(tempDir.resolve("profile.yaml"), """
+                qwen: {auth: {type: settingsFile, file: provider.json}}
+                gigacode: {auth: {type: settingsFile, file: provider.json}}
+                codex: {auth: {type: apiKeyFile, file: key}}
+                claude: {auth: {type: apiKeyFile, file: key}}
+                """);
+        boolean usesProfile = mode.equals("profile");
+        var profile = AgentProfileLoader.load(usesProfile ? yaml.toString() : null, mode, usesProfile);
+        var cli = fixtureCli("""
+                [[ -z "$QWEN_UNRELATED" ]] || exit 1
+                printf '%s\\n' "$QWEN_CODE_LEGACY_MCP_BLOCKING" "$CODEX_CONFIG" > observed
+                """);
+        var launcher = peerWithCommands(Map.of(agent, cli.toString()),
+                Map.of("QWEN_CODE_LEGACY_MCP_BLOCKING", "inherited", "QWEN_UNRELATED", "inherited"), profile);
+        var run = tempDir.resolve("run");
+        var assistant = tempDir.resolve("assistant");
+        var judge = tempDir.resolve("judge");
+        launcher.stop(launcher.startRun(agent, run, UUID.randomUUID(), null));
+        launcher.stop(launcher.startTransient(agent, assistant, UUID.randomUUID(), Map.of(), Duration.ofSeconds(5)));
+        launcher.stop(launcher.startJudge(agent, judge, UUID.randomUUID(), null, List.of(run)));
+
+        Assertions.assertEquals(List.of(agent.equals("qwen") ? "1" : "",
+                agent.equals("codex") ? "{\"mcp_optional_startup_grace_ms\":0}" : ""),
+                Files.readAllLines(run.resolve("observed")));
+        var defaults = List.of("", agent.equals("codex") ? "{}" : "");
+        Assertions.assertEquals(defaults, Files.readAllLines(assistant.resolve("observed")));
+        Assertions.assertEquals(defaults, Files.readAllLines(judge.resolve("observed")));
     }
 
     @Test

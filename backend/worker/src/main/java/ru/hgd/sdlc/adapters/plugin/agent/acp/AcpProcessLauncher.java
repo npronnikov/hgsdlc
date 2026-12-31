@@ -215,6 +215,8 @@ public class AcpProcessLauncher {
         try {
             boolean landlock = workerProcesses != null && workerProcesses.landlock();
             launch.prepare(builder, command, diagnostic, landlock);
+            // Profile preparation filters QWEN_* overrides. Apply Run defaults to the final CLI environment.
+            if (run) configureRunMcpStartup(agent, builder.environment());
             var permissions = landlock ? Sandbox.agent(root, launch.home().toRealPath(), inputs, run) : Sandbox.service();
             prepared = true;
             var process = spawn(builder, root, id, permissions);
@@ -299,14 +301,9 @@ public class AcpProcessLauncher {
             case "codex" -> {
                 if (!profile.usesProfile()) linkRunCodexAuth(sourceCodexHome(worker), root, storage.resolve("auth.json"));
                 env.put("CODEX_HOME", storage.toString());
-                env.put("CODEX_CONFIG", waitForCodexMcp(codexConfigEnvironment(root).get("CODEX_CONFIG")));
+                env.putAll(codexConfigEnvironment(root));
             }
-            case "qwen", "gigacode" -> {
-                configureQwenStorage(worker, env, agent, storage);
-                // By default Qwen answers session/new before MCP servers connect, and the first prompt goes out
-                // without their tools. Qwen 0.20.1 does not announce them later in the session either.
-                env.put("QWEN_CODE_LEGACY_MCP_BLOCKING", "1");
-            }
+            case "qwen", "gigacode" -> configureQwenStorage(worker, env, agent, storage);
             case "claude" -> {
                 return new ClaudeRunProfile(objectMapper, root, profile).configure(worker, env, storage);
             }
@@ -335,12 +332,18 @@ public class AcpProcessLauncher {
         env.put("gigacode".equals(agent) ? "GIGACODE_RUNTIME_DIR" : "QWEN_RUNTIME_DIR", storage.toString());
     }
 
-    /** By default Codex waits one second for all MCP servers and sends the first prompt without the slower ones. */
-    private String waitForCodexMcp(String config) throws IOException {
-        ObjectNode settings = (ObjectNode) objectMapper.readTree(config);
-        // Zero makes Codex wait for the startup timeout of each server.
-        if (!settings.has("mcp_optional_startup_grace_ms")) settings.put("mcp_optional_startup_grace_ms", 0);
-        return settings.toString();
+    // One Run process can serve multiple sessions, even when only a later node uses MCP.
+    private void configureRunMcpStartup(String agent, Map<String, String> env) throws IOException {
+        if ("qwen".equals(agent)) {
+            env.put("QWEN_CODE_LEGACY_MCP_BLOCKING", "1");
+        } else if ("codex".equals(agent)) {
+            ObjectNode config = objectMapper.readValue(env.get("CODEX_CONFIG"), ObjectNode.class);
+            // Zero lets each MCP server use its own startup timeout.
+            if (!config.has("mcp_optional_startup_grace_ms")) {
+                config.put("mcp_optional_startup_grace_ms", 0);
+                env.put("CODEX_CONFIG", config.toString());
+            }
+        }
     }
 
     private Map<String, String> codexConfigEnvironment(Path root) throws IOException {

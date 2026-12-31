@@ -158,34 +158,44 @@ own working directory, it uses `/usr/bin/env -C` to change the directory for
 that child only. Unsupported connection options fail the attempt before the
 prompt. A node requiring HTTP needs an agent that advertises HTTP MCP support.
 
-Qwen and GigaCode Run processes start with `QWEN_CODE_LEGACY_MCP_BLOCKING=1`.
-Without it Qwen returns from `session/new` while servers are still connecting,
-and the first prompt reaches the model without their tools. Qwen 0.20.1 builds
-the tool list with the session, so a delay before `session/prompt` does not
-help. With the variable `session/new` and `session/load` wait until every server
-has connected, failed or reached the agent's own limit: 30 seconds for STDIO and
-5 seconds for HTTP in Qwen 0.20.1. The session then continues without the missing
-servers and Qwen names them in its stderr. This was checked with Qwen 0.20.1 and
-0.31.1. Check the variable separately for each GigaCode build.
+The worker applies MCP startup defaults only to Run processes, after the
+`local` or `profile` environment is prepared. These defaults apply even if
+the first node has no MCP servers, since a later node can reuse the process.
+Assistant, model discovery, diagnostics and Final Judge keep their own settings.
 
-Codex Run processes get `mcp_optional_startup_grace_ms: 0` in `CODEX_CONFIG`
-unless the Runtime settings define this key. By default Codex waits one second
-for all servers together and sends the first prompt without the slower ones;
-their tools appear only in the next prompt of the session. Zero makes Codex wait
-for the startup timeout of each server. A server that never answered delayed the
-first prompt by 60 seconds for STDIO and 30 seconds for HTTP in Codex CLI
-0.180.0, and the other servers stayed available. This was checked with codex-acp
-2.6.0 and 2.18.0.
+- Qwen receives `QWEN_CODE_LEGACY_MCP_BLOCKING=1`. During `session/new` and
+  `session/load` it waits for MCP discovery so the model can see the tools in
+  the first request.
+- Codex receives `mcp_optional_startup_grace_ms: 0` in `CODEX_CONFIG` unless
+  Runtime settings already specify a value. Zero lets each server use its
+  startup timeout. A positive value sets a shared grace period in milliseconds.
+- GigaCode calls `waitForMcpReady()` and refreshes the tool list before the
+  first model request. It needs no Qwen flag.
+- Claude's SDK waits for the servers passed in `options.mcpServers`.
 
-Claude needs no setting. It holds the first prompt until servers connect or its
-own limit of about 30 seconds passes, and tells the model which servers are
-missing. This was checked with claude-agent-acp 0.107.0 and 0.120.1.
+An agent may continue without a failed or timed-out server only if the
+platform still has time left. Waiting for MCP does not extend
+`runtime.ai_timeout_seconds` or the remaining active attempt budget.
+For example, a 15-second MCP startup can cause `session/new` to fail with
+`ACP_TIMEOUT` at 10 seconds. If session resume permits a retry and the
+attempt still has time, the worker can send another `session/new` with the
+same server list while the original request is still finishing. Once the
+worker has a session ID, it retries with `session/load`.
 
 A process can host separate sessions with different server lists. Adjacent
 nodes sharing one session must use the same list because a live agent may
 retain its original servers on `session/load`. Agent profiles can contribute
 additional servers independently of the Run. Use a worker profile without
 global MCP servers to keep those tools out of the session.
+
+To check MCP startup with a real Qwen CLI, run the following from `backend/`
+with Node.js and Qwen installed. The test uses a local model endpoint and
+delayed STDIO servers. It checks the first model request on new and restored
+sessions, process reuse and the platform timeout during MCP startup.
+
+```sh
+QWEN_TEST_CLI="$(command -v qwen)" ./gradlew :standalone:test --tests '*.AcpQwenMcpStartupTest' --rerun
+```
 
 ## AI completion (ACP v1)
 

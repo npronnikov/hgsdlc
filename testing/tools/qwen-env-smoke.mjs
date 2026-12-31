@@ -27,13 +27,22 @@ server.on('request', async (req, res) => {
     res.writeHead(403).end()
     return
   }
-  const {model} = JSON.parse(body)
+  const {model, messages, tools = []} = JSON.parse(body)
   if (!['claude-test-a','claude-test-b'].includes(model)) {
     res.writeHead(400).end()
     return
   }
   calls.push(model)
-  if (fixture) appendFileSync('observed',model+'\n')
+  if (fixture) {
+    appendFileSync('observed',model+'\n')
+    const content = messages.at(-1)?.content
+    // Ignore title and suggestion requests. On resume Qwen can refresh the
+    // deferred tool names in a system reminder earlier in the conversation.
+    if (Array.isArray(content) && content.some(part => part.text === 'MCP startup probe')) {
+      const names = JSON.stringify([tools, messages]).match(/slow_[a-z]+/g) ?? []
+      appendFileSync('tools.jsonl',JSON.stringify([...new Set(names)])+'\n')
+    }
+  }
   res.writeHead(200, {'content-type':'text/event-stream'})
   const usage = {input_tokens:10, output_tokens:1}
   function event(type, fields = {}) {
