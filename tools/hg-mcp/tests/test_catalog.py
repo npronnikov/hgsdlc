@@ -22,15 +22,28 @@ async def test_list_projects(mock_hg):
         result = await session.call_tool("list_projects", params)
         assert not result.isError
         assert result.structuredContent == data
-        assert calls == [("GET", "/api/external/v1/projects", {**params, "limit": "1"})]
+        assert calls == [
+            ("GET", "/api/external/v1/projects", {**params, "limit": "1", "include_repo_urls": "false"})
+        ]
 
         result = await session.call_tool("list_projects", {})
         assert result.structuredContent == data
-        assert calls[-1] == ("GET", "/api/external/v1/projects", {"limit": "25"})
+        assert calls[-1] == ("GET", "/api/external/v1/projects", {"limit": "25", "include_repo_urls": "false"})
+
+        data["items"] = [{
+            "repositories": [
+                {"alias": "api", "default_branch": "main", "repo_url": "https://git.local/a.git"},
+                {"alias": "web", "default_branch": None},
+            ]
+        }]
+        result = await session.call_tool("list_projects", {"include_repo_urls": True})
+        assert not result.isError
+        assert result.structuredContent == data
+        assert calls[-1] == ("GET", "/api/external/v1/projects", {"limit": "25", "include_repo_urls": "true"})
 
         for limit in (0, 101):
             assert (await session.call_tool("list_projects", {"limit": limit})).isError
-        assert len(calls) == 2
+        assert len(calls) == 3
 
 @pytest.mark.parametrize(("tool", "path", "name_field"), [
     ("list_flows", "/flows", "flow_canonical_name"),

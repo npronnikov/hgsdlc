@@ -12,14 +12,20 @@ PageSize = Annotated[int, Field(ge=1, le=100)]
 def register(server: FastMCP, client: HgClient) -> None:
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def list_projects(
-        search: str | None = None, limit: PageSize = 25, cursor: str | None = None
+        search: str | None = None,
+        limit: PageSize = 25,
+        cursor: str | None = None,
+        include_repo_urls: bool = False,
     ) -> dict[str, Any]:
         """Find visible project IDs, repository aliases and suggested actions.
 
-        For another page pass next_cursor with the same search. HG checks permissions
-        again when you act on a project.
+        Set include_repo_urls=true to request an optional repo_url for each repository.
+        Pass next_cursor with the same search and include_repo_urls for the next page.
+        HG rechecks permissions on each page and when you act on a project.
         """
-        return await client.get_json("/projects", search=search, limit=limit, cursor=cursor)
+        return await client.get_json(
+            "/projects", search=search, limit=limit, cursor=cursor, include_repo_urls=include_repo_urls
+        )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def list_flows(

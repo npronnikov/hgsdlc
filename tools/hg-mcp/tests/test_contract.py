@@ -299,6 +299,7 @@ def arguments_for(tool, *, full):
         "repository_aliases": [], "repository_alias_mapping": {}, "flow_repository_alias": "main",
         "repository_branch_overrides": {"main": "release/1"}, "external_gate_bindings": {},
         "search": "текст #проверка +", "cursor": "retry+page/#", "status": "RUNNING",
+        "include_repo_urls": True,
         "offset": 0, "source": "stderr", "path": "main/docs/Отчёт + #.md", "review_head_sha": "b" * 40,
         "artifacts": [{"artifact_key": "spec", "path": "spec.md", "scope": "run", "text": "Я\n"}],
         "answers": {"retry": False, "delay": 0}, "initial_verdict": "REWORK",
@@ -360,7 +361,7 @@ async def test_minimum_and_full_call(name, full, mock_hg, monkeypatch, tmp_path,
             key = param["name"]
             value = args.get(key, tool.inputSchema["properties"][key].get("default"))
             if value is not None:
-                query[key] = str(value)
+                query[key] = str(value).lower() if isinstance(value, bool) else str(value)
                 validate_wire(spec, param["schema"], value)
     sent = []
     statuses = [int(code) for code in operation["responses"] if code.startswith("2")]

@@ -56,6 +56,31 @@ env_vars = ["HG_BASE_URL", "HG_API_KEY", "HG_DOWNLOAD_DIR"]
 
 В каждом клиенте выполните `tools/list` при выключенном HG. Затем подключитесь с ключом USER и вызовите `list_projects`. Выберите два разных `id` из доступных проектов и найдите один `flow_canonical_name` через `list_flows`. У `list_flows`, `list_skills`, `list_subagents` и `list_rules` общий каталог. Для запуска укажите выбранный `project_id` и то же каноническое имя Flow. В `list_rules` возвращаются шаблоны для провайдеров с `kind=template` и `version=null`.
 
+### Адреса репозиториев
+
+По умолчанию `list_projects` возвращает проекты без адресов репозиториев. Чтобы получить адреса для клонирования, вызовите `list_projects(include_repo_urls=true)`. В этом примере репозиторий `api` доступен по HTTPS, а `web` — по SSH.
+
+```json
+{
+  "items": [
+    {
+      "id": "20000000-0000-4000-8000-000000000001",
+      "name": "Магазин",
+      "repositories": [
+        {"alias": "api", "default_branch": "main", "repo_url": "https://git.example.org/shop/api.git"},
+        {"alias": "web", "default_branch": "main", "repo_url": "git@git.example.org:shop/web.git"}
+      ],
+      "allowed_actions": ["list_runs", "list_gate_inbox", "start_run"]
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+Для клонирования нужен отдельный доступ к Git. HG может пропустить `repo_url` у отдельных репозиториев, а старые версии HG — у всех. Для запуска Flow укажите `id` проекта как `project_id` и выбирайте репозитории по `alias`.
+
+Для следующей страницы передайте `next_cursor` как `cursor` и сохраните значения `search` и `include_repo_urls`. HG проверяет права на каждой странице.
+
 ## Файлы текущего гейта
 
 Вызовите `get_gate` или откройте `current_gate` в `get_run`. Передайте `get_artifact` три значения из одной актуальной карточки.

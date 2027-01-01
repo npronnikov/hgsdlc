@@ -618,7 +618,7 @@
     "annotations": {
       "readOnlyHint": true
     },
-    "description": "Find visible project IDs, repository aliases and suggested actions.\n\n        For another page pass next_cursor with the same search. HG checks permissions\n        again when you act on a project.\n        ",
+    "description": "Find visible project IDs, repository aliases and suggested actions.\n\n        Set include_repo_urls=true to request an optional repo_url for each repository.\n        Pass next_cursor with the same search and include_repo_urls for the next page.\n        HG rechecks permissions on each page and when you act on a project.\n        ",
     "inputSchema": {
       "properties": {
         "cursor": {
@@ -632,6 +632,11 @@
           ],
           "default": null,
           "title": "Cursor"
+        },
+        "include_repo_urls": {
+          "default": false,
+          "title": "Include Repo Urls",
+          "type": "boolean"
         },
         "limit": {
           "default": 25,
