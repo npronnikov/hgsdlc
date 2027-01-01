@@ -32,6 +32,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.access.AccessDeniedException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
@@ -472,9 +473,13 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
         var lease = WorkerWorkspaceLease.acquire(root, volume, name);
         ConfigurableApplicationContext worker = null;
         try {
-            var tickets = new LaunchTicketStore(lease.launchDirectory(), volume, name, new ObjectMapper());
+            var mapper = new ObjectMapper();
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), volume, name, mapper);
+            var platform = OS.MAC.isCurrentOs() ? new MacOsProcessGroups(tickets)
+                    : LinuxSubreaperProcessLauncher.open(StandaloneTestEnvironment.standaloneSupervisor(root),
+                            root.resolve("control"), tickets, mapper);
             var processes = new WorkerRunProcesses(lease, volume, identity,
-                    new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
+                    new ManagedProcessController(tickets, platform));
             var resources = new WorkerProcessConfiguration.WorkerProcessResources(root, lease, processes);
             int port;
             try (var socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {

@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -14,6 +15,7 @@ import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -78,7 +80,9 @@ class ExternalKeySettingsTest extends RuntimeIntegrationTestBase {
     @Test
     void explicitActorAndOneTimeSecret() throws Exception {
         for (String type : List.of("SYSTEM", "USER")) {
-            var result = data(request(post(KEYS), input(type)), 201);
+            var input = input(type);
+            input.put("expires_at", Instant.ofEpochSecond(Instant.now().getEpochSecond() + 120, 123_456_789).toString());
+            var result = data(request(post(KEYS), input), 201);
             var key = result.path("key");
             assertThat(key.path("key_type").asText()).isEqualTo(type);
             assertThat(key.path("created_by").asText()).isEqualTo("admin");
@@ -87,7 +91,10 @@ class ExternalKeySettingsTest extends RuntimeIntegrationTestBase {
             assertThat(secret).isNotBlank();
             var list = data(get(KEYS).header("Authorization", "Bearer " + admin), 200);
             assertThat(list.toString()).doesNotContain(secret, "key_hash");
-            assertThat(list).anyMatch(item -> item.equals(key));
+            ObjectNode stored = key.deepCopy();
+            stored.put("created_at", storedTimestamp(key.path("created_at")));
+            stored.put("expires_at", storedTimestamp(key.path("expires_at")));
+            assertThat(list).contains(stored);
             String path = KEYS + "/" + key.get("id").asText();
             UUID replacement = createProject("https://example.invalid/another.git").getId();
             var body = Map.of("allowed_project_ids", List.of(replacement));
@@ -95,10 +102,15 @@ class ExternalKeySettingsTest extends RuntimeIntegrationTestBase {
             assertThat(changed.path("allowed_project_ids").get(0).asText()).isEqualTo(replacement.toString());
             var revoked = data(request(post(path + "/revoke"), Map.of()), 200);
             assertThat(revoked.path("revoked_at").isTextual()).isTrue();
-            assertThat(data(request(post(path + "/revoke"), Map.of()), 200).get("revoked_at"))
-                    .isEqualTo(revoked.get("revoked_at"));
+            assertThat(data(request(post(path + "/revoke"), Map.of()), 200).path("revoked_at").asText())
+                    .isEqualTo(storedTimestamp(revoked.get("revoked_at")));
             mockMvc.perform(request(put(path + "/projects"), body)).andExpect(status().isBadRequest());
         }
+    }
+
+    // The creation and first revocation responses precede the database round trip to TIMESTAMP(6).
+    private static String storedTimestamp(JsonNode value) {
+        return Instant.parse(value.asText()).plusNanos(500).truncatedTo(ChronoUnit.MICROS).toString();
     }
 
     @Test
