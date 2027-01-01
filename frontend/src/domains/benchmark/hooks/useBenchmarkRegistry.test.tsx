@@ -4,7 +4,7 @@ import { getBenchmarkRegistry } from '../api/benchmarkApi';
 import type { BenchmarkRegistry } from '../model/benchmarkTypes';
 import { useBenchmarkRegistry } from './useBenchmarkRegistry';
 
-vi.mock('@domains/assistant', () => ({ setBenchmarkLiveState: vi.fn() }));
+vi.mock('@domains/assistant', () => ({ setBenchmarkLiveState: vi.fn(), useAssistantDraftSave: () => vi.fn() }));
 vi.mock('../api/benchmarkApi', () => ({ getBenchmarkRegistry: vi.fn() }));
 
 function registry(active: boolean): BenchmarkRegistry {

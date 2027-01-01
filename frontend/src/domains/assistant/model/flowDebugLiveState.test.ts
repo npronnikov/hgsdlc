@@ -35,9 +35,9 @@ describe('debug assistant live context', () => {
     expect(buildFlowDebugChanges(page)).toEqual([]);
   });
 
-  it('marks incomplete YAML instead of presenting its head as a full document', () => {
+  it('preserves long YAML', () => {
     publish();
     setFlowDebugDraftState({ canonicalName: 'flow@1.2', yaml: 'x'.repeat(20_000) });
-    expect(buildFlowDebugChanges(page)[0]?.currentYaml).toBe('x'.repeat(16_000) + '…[truncated]');
+    expect(buildFlowDebugChanges(page)[0]?.currentYaml).toBe('x'.repeat(20_000));
   });
 });

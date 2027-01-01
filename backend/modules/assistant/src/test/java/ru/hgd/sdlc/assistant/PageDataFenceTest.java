@@ -11,14 +11,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Isolated contract tests for {@link PageDataFence} — the pure fence/cap/dedup
- * component extracted from the former god-class. Pins the four invariants the
- * refactor was specifically meant to make testable: head-cap with a truncation
- * marker, warm-session dedup skip without budget consume, the budget-poison
- * rule (overflow does NOT record the logical hash so the block is re-attempted
- * next turn), and total-budget stop.
- */
 class PageDataFenceTest {
 
     /** Minimal in-memory ContextDedup: records hashes, skips seen ones. */
@@ -37,18 +29,18 @@ class PageDataFenceTest {
     }
 
     @Test
-    void headCapsLargeBodyWithTruncationMarkerInsideFence() {
+    void includesWholeLargeBodyInsideFence() {
         StringBuilder blocks = new StringBuilder();
         PageDataFence.Budget budget = new PageDataFence.Budget(PageDataFence.TOTAL_PAGE_DATA_BUDGET);
-        String big = "x".repeat(PageDataFence.PER_BLOCK_CEILING + 500);
+        String big = "я".repeat(100_000);
 
         PageDataFence.appendBlock(blocks, "FLOW", "1", big, budget, null);
 
         String out = blocks.toString();
         assertTrue(out.contains("<page_data source=\"FLOW\" id=\"1\">"), "open tag present");
         assertTrue(out.contains("</page_data>"), "close tag present");
-        assertTrue(out.contains("…[truncated]"), "truncation marker inside fence");
-        assertTrue(out.length() < big.length(), "capped body must be smaller than the original");
+        assertTrue(out.contains(big));
+        assertFalse(out.contains("…[truncated]"));
     }
 
     @Test

@@ -54,22 +54,19 @@ import static org.mockito.Mockito.when;
 @Timeout(15)
 class WorkerOwnerRouteRecoveryHttpTest {
     private static final String AUTH = "Bearer worker-owner-fixture";
-    private static final GateAskCommand ASK = new GateAskCommand("Explain", null, null, null);
+    private static final GateAskCommand ASK = new GateAskCommand("Explain", null, null, null, "gate-question");
     private static final String OWNER_NOT_FOUND = """
             {"status":"error","error":{"code":"not_found","message":"Missing from the owned Run"}}
             """;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
-    void gateResponseTimeoutUsesDedicatedOrExplicitSessionBudget() {
+    void gateResponseTimeoutUsesThePersonalAssistantBudgetAndCapsHandshakeTime() {
         var settings = mock(GateConversationTimeoutSettings.class);
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(180);
-        when(settings.getAiTimeoutSeconds()).thenReturn(600);
-        assertThat(WorkerGateConversationClient.responseHeaderTimeout(settings, null)).isEqualTo(Duration.ofSeconds(630));
-        assertThat(WorkerGateConversationClient.responseHeaderTimeout(settings, "  ")).isEqualTo(Duration.ofSeconds(630));
-        assertThat(WorkerGateConversationClient.responseHeaderTimeout(settings, "session")).isEqualTo(Duration.ofSeconds(2070));
+        assertThat(WorkerGateConversationClient.responseHeaderTimeout(settings)).isEqualTo(Duration.ofSeconds(630));
         when(settings.getAssistantTurnTimeoutSeconds()).thenReturn(600);
-        assertThat(WorkerGateConversationClient.responseHeaderTimeout(settings, null)).isEqualTo(Duration.ofSeconds(1170));
+        assertThat(WorkerGateConversationClient.responseHeaderTimeout(settings)).isEqualTo(Duration.ofSeconds(1170));
     }
 
     @Test
@@ -374,7 +371,7 @@ class WorkerOwnerRouteRecoveryHttpTest {
         ApiReplica replica(Duration responseHeaderTimeout) {
             var routes = new WorkerRouteDirectory(store);
             return new ApiReplica(new WorkerHttpClient(queue, routes, JSON),
-                    new WorkerGateConversationClient(queue, routes, JSON, sessionId -> responseHeaderTimeout));
+                    new WorkerGateConversationClient(queue, routes, JSON, () -> responseHeaderTimeout));
         }
     }
 

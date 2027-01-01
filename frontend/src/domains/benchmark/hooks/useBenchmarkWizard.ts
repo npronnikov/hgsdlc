@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { setBenchmarkLiveState } from '@domains/assistant';
+import { setBenchmarkLiveState, useAssistantDraftSave } from '@domains/assistant';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { listProjects, type Project } from '@domains/project/projects';
@@ -53,6 +53,7 @@ function refs(value: string[] | string | undefined): string[] {
 export function useBenchmarkWizard() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const bindDraft = useAssistantDraftSave();
   const [searchParams] = useSearchParams();
   const benchmarkId = searchParams.get('benchmarkId');
   const [step, setStep] = useState(0);
@@ -300,6 +301,7 @@ export function useBenchmarkWizard() {
         ? await updateBenchmark(draft.benchmarkId, draft.benchmarkVersion, payload)
         : await createBenchmark(payload);
       update({ benchmarkId: saved.id, benchmarkVersion: saved.resourceVersion });
+      if (!draft.benchmarkId) await bindDraft(saved.id);
       if (launch) {
         const run = await launchBenchmark(saved.id, saved.resourceVersion, basket.resourceVersion);
         navigate(`/benchmark/runs/${run.id}`);

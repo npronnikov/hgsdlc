@@ -1,61 +1,57 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
-import ru.hgd.sdlc.application.execution.RunWork;
-import ru.hgd.sdlc.application.execution.acp.AcpNodeContext;
-import ru.hgd.sdlc.application.execution.command.GateAskCommand;
-import ru.hgd.sdlc.application.execution.port.in.GateConversationActions;
-import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DispatchableRun;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DispatchableRun.Stage;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DueRun;
-import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.beans.BeanUtils;
-import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
-import java.util.ArrayDeque;
-
-import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.BeanUtils;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
-import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.rest.runtime.GateConversationController;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.acp.AcpNodeContext;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
-import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
+import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.mcp.AcpMcpServer;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
+import ru.hgd.sdlc.application.execution.port.in.GateConversationActions;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunStepAction.Outcome;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DispatchableRun.Stage;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DispatchableRun;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DueRun;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.service.WorkerRunProcessStateService;
+import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
-import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.settings.port.out.GateAskSettings;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -64,16 +60,13 @@ import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -180,9 +173,7 @@ class GateAskProcessOwnershipTest {
         var store = mock(GateChatStore.class);
         when(store.resolveOwnedConversation(eq(worker), same(run), eq(historicalGate), eq(actor.getId()), any()))
                 .thenAnswer(call -> { call.getArgument(4, Runnable.class).run(); return historicalGateId; });
-        gateAsk = new GateAskService(gates, executions, runs, store, users,
-                processes, adapter, mock(WorkspacePort.class), mock(GateAskSettings.class), mapper,
-                workspacePaths, template, template);
+
         var registration = mock(WorkerRegistrationSession.class);
         when(registration.identity()).thenReturn(worker);
         when(registration.acceptsWork()).thenReturn(true);
@@ -207,11 +198,9 @@ class GateAskProcessOwnershipTest {
             run.setStatus(RunStatus.COMPLETED);
             return Outcome.ADVANCED;
         }, fence -> fail("unexpected stop"), activities, null, () -> null, scanner::add, () -> 1);
-        var beans = new StaticListableBeanFactory(Map.of("registration", registration, "activities", activities,
-                "dispatcher", dispatcher));
-        gateAsk.configureGateBinding(registration, authorization, reviews);
-        gateAsk.configureRunWorkspaceAdmission(activities,
-                beans.getBeanProvider(OwnedRunDispatcher.class));
+        gateAsk = new GateAskService(gates, executions, runs, store, users,
+                mock(ru.hgd.sdlc.application.execution.port.out.GateConversationAcp.class),
+                registration, authorization, reviews, mock(GateAskSettings.class), mapper, template, template);
     }
 
     private RunWork fence() {
@@ -225,7 +214,7 @@ class GateAskProcessOwnershipTest {
     }
 
     @Test
-    void historicalGateEndpointsConflictWhileMcpContinuationOwnsProcess() throws Exception {
+    void gateEndpointsRejectNodeSessionWhileMcpContinuationOwnsProcess() throws Exception {
         setUp(true);
         doReturn(stubProcess(continuation, attempt.getAgentSessionId())).when(launcher)
                 .startRun(eq("claude"), eq(workspace), eq(run.getId()), nullable(Path.class));
@@ -233,7 +222,7 @@ class GateAskProcessOwnershipTest {
         org.mockito.Mockito.doCallRealMethod().when(authorization).requireGateRespondSnapshot(eq(historicalGateId), nullable(User.class));
         when(authorization.requireGateRespond(eq(historicalGateId), nullable(User.class)))
                 .thenReturn(GateInstanceEntity.builder().id(historicalGateId).runId(run.getId()).build());
-        var controller = new GateConversationController(currentLocalConversation(), gateId -> List.of(),
+        var controller = new GateConversationController(currentLocalConversation(), mock(GateChatStore.class),
                 mock(ExecutionGateReviewUseCase.class), authorization, mapper);
         var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
@@ -242,15 +231,12 @@ class GateAskProcessOwnershipTest {
                 .thenAnswer(call -> {
                     assertEquals(AcpProcessStatus.ACTIVE, run.getAcpProcessStatus());
                     mvc.perform(get(gatePath + "/chat/models").param("session_id", OLD_SESSION))
-                            .andExpect(status().isConflict());
+                            .andExpect(status().isBadRequest());
                     mvc.perform(post(gatePath + "/ask").contentType(MediaType.APPLICATION_JSON).content(ASK_BODY))
-                            .andExpect(status().isConflict());
-                    var stream = mvc.perform(post(gatePath + "/ask/stream").accept("application/x-ndjson")
+                            .andExpect(status().isBadRequest());
+                    mvc.perform(post(gatePath + "/ask/stream").accept("application/x-ndjson", MediaType.APPLICATION_JSON_VALUE)
                                     .contentType(MediaType.APPLICATION_JSON).content(ASK_BODY))
-                            .andExpect(request().asyncStarted()).andExpect(content().string("")).andReturn();
-                    mvc.perform(asyncDispatch(stream)).andExpect(status().isConflict())
-                            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                            .andExpect(jsonPath("$.error.code").value("conflict"));
+                            .andExpect(status().isBadRequest());
                     assertEquals(AcpProcessStatus.ACTIVE, run.getAcpProcessStatus());
                     return new AcpClientSideConnection.PromptTurnResult("end_turn", "done");
                 });
@@ -269,46 +255,24 @@ class GateAskProcessOwnershipTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void clarificationStaysQueuedUntilChatReleasesProcessThenSendsReplyOnce(boolean disconnect) {
-        setUp(!disconnect);
-        when(chat.hasFailed()).thenReturn(disconnect);
-        when(chat.prompt(eq(OLD_SESSION), anyString(), eq(AcpTurnPolicy.ASK_AGENT), any(), any())).thenAnswer(call -> {
-            assertContinuationRemainsQueued();
-            call.<AcpTurnListener>getArgument(3).onMessage("partial reply");
-            return new AcpClientSideConnection.PromptTurnResult("end_turn", "answer");
-        });
-        doAnswer(call -> {
-            assertContinuationRemainsQueued();
-            return null;
-        }).when(chat).cancel(OLD_SESSION);
+    void closedGateCannotTakeOwnershipOfQueuedClarification(boolean withMcp) {
+        setUp(withMcp);
+        doReturn(stubProcess(continuation, attempt.getAgentSessionId())).when(launcher)
+                .startRun(eq("claude"), eq(workspace), eq(run.getId()), nullable(Path.class));
         when(continuation.prompt(eq(attempt.getAgentSessionId()), eq(REPLY), eq(AcpTurnPolicy.AI_NODE), any(), any()))
                 .thenReturn(new AcpClientSideConnection.PromptTurnResult("end_turn", "done"));
 
-        gateAsk.streamAsk(run.getId(), historicalGateId, new GateAskCommand("Why?", null, null, OLD_SESSION), null, actor, event -> {
-            if (disconnect) {
-                throw new UncheckedIOException(new IOException("Broken pipe"));
-            }
-        });
-
-        verify(chat, times(disconnect ? 1 : 0)).cancel(OLD_SESSION);
-        verify(launcher, times(disconnect ? 1 : 0)).stop(any());
+        assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class, () -> gateAsk.streamAsk(run.getId(),
+                historicalGateId, new GateAskCommand("Why?", null, null, null, null), null, actor, event -> {}));
+        verifyNoInteractions(chat);
+        assertEquals(clarificationGateId, run.getQueuedGateId());
         dispatchQueuedContinuation();
         assertEquals(RunStatus.COMPLETED, run.getStatus());
         assertNull(run.getQueuedGateId());
         assertTrue(queue.findDispatchable(worker, run.getId()).isEmpty());
         dispatcher.wake(run.getId());
         drainDispatch();
-        verify(launcher).stop(any());
         verify(continuation).prompt(eq(attempt.getAgentSessionId()), eq(REPLY), eq(AcpTurnPolicy.AI_NODE), any(), any());
-    }
-
-    private void assertContinuationRemainsQueued() {
-        dispatchQueuedContinuation();
-        assertEquals(RunStatus.QUEUED, run.getStatus());
-        assertEquals(clarificationGateId, run.getQueuedGateId());
-        verify(gates, never()).findByIdForUpdate(clarificationGateId);
-        assertEquals(NodeExecutionStatus.WAITING_GATE, attempt.getStatus());
-        verifyNoInteractions(continuation);
     }
 
     private void dispatchQueuedContinuation() {

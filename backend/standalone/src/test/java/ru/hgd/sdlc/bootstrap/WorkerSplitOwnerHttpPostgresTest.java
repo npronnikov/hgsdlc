@@ -222,6 +222,11 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         String password = UUID.randomUUID().toString().replace("-", "") + "0123456789abcdef";
         provisionWorkerRole(password);
         var restricted = new JdbcTemplate(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "hgsdlc_worker", password));
+        for (String table : List.of("assistant_agent_sessions", "assistant_context_turns")) {
+            assertThat(restricted.update("INSERT INTO " + table + " SELECT * FROM " + table + " WHERE false")).isZero();
+            assertThat(restricted.update("UPDATE " + table + " SET status=status WHERE false")).isZero();
+            assertDenied(restricted, "DELETE FROM " + table + " WHERE false");
+        }
         for (String forbidden : List.of(
                 "UPDATE run_workers SET schedule_leader=true WHERE false",
                 "UPDATE run_schedules SET next_fire_at=CURRENT_TIMESTAMP WHERE false",

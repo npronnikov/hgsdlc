@@ -23,7 +23,6 @@ import java.util.UUID;
 /** Read-only debugger context. Availability is computed by the same query as the UI. */
 @RequiredArgsConstructor
 public class FlowDebugPageContextResolver implements PageContextResolver {
-    private static final int YAML_CAP = 8 * 1024;
     private static final int ATTEMPT_CAP = 20;
     private final AuthorizationViews authorization;
     private final FlowQueryUseCase flows;
@@ -97,14 +96,14 @@ public class FlowDebugPageContextResolver implements PageContextResolver {
             saved.put("resourceVersion", draft.getResourceVersion());
             saved.put("status", draft.getStatus());
             saved.put("publicationStatus", draft.getPublicationStatus());
-            saved.put("flowYaml", AssistantContextRender.redactCapped(draft.getFlowYaml(), YAML_CAP));
+            saved.put("flowYaml", SecretRedactor.redact(draft.getFlowYaml()));
             blocks.add(block("FLOW_DEBUG_DRAFT", draft.getCanonicalName(), saved));
             if (live != null && live.currentYaml() != null
                     && draft.getCanonicalName().equals(live.flowCanonicalName())) {
                 Map<String, Object> unsaved = new LinkedHashMap<>();
                 unsaved.put("canonicalName", draft.getCanonicalName());
                 unsaved.put("draftDirty", live.draftDirty());
-                unsaved.put("currentYaml", AssistantContextRender.capHead(SecretRedactor.redact(live.currentYaml()), YAML_CAP));
+                unsaved.put("currentYaml", SecretRedactor.redact(live.currentYaml()));
                 blocks.add(block("FLOW_DEBUG_UNSAVED", draft.getCanonicalName(), unsaved));
             }
         }

@@ -6,20 +6,13 @@ import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantPromptLanguage;
-import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
 public class PromptAssembler {
-
-    /** Per-message cap on re-fed history content (bounds one pathological message). */
-    private static final int HISTORY_PER_MESSAGE_MAX_CHARS = 4 * 1024;
-    /** Total cap on the re-fed history block (bounds the only unbounded cold-prompt input). */
-    private static final int HISTORY_TOTAL_MAX_CHARS = 32 * 1024;
 
     // Avoids a literal "<page_data>" token in the prose so it cannot be mistaken for a real data fence.
     private static final String DATA_RULE_LINE =
@@ -29,15 +22,14 @@ public class PromptAssembler {
 
     // Same runtime.prompt_language source as AgentPromptBuilder/GateAskService: the reply language must not follow the mostly-EN data/code above.
     private static final String REPLY_LANGUAGE_LINE_RU =
-            "Always write your answer to the user in Russian, regardless of the languages of the data, code, or history above.";
+            "Always write your answer to the user in Russian, regardless of the languages of the data or code above.";
     private static final String REPLY_LANGUAGE_LINE_EN =
-            "Always write your answer to the user in English, regardless of the languages of the data, code, or history above.";
+            "Always write your answer to the user in English, regardless of the languages of the data or code above.";
 
     private final SkillMaterializerPort skillMaterializer;
     private final AssistantPromptLanguage settingsService;
 
     public String assemble(
-            List<AssistantChatMessageEntity> history,
             ChatContext context,
             WorkingContext workingContext,
             StringBuilder blocks,
@@ -65,8 +57,6 @@ public class PromptAssembler {
             out.append(blocks).append('\n');
         }
 
-        appendHistory(out, history);
-
         List<String> skillStems = skillMaterializer.stemsForScreen(screen, includeAdminOnly);
         if (!skillStems.isEmpty()) {
             out.append("Relevant skills for THIS screen (").append(screen.name()).append("): ")
@@ -86,37 +76,6 @@ public class PromptAssembler {
                 ? SecretRedactor.redact(context.message()) : "";
         out.append("User request: ").append(userMessage).append('\n');
         return out.toString();
-    }
-
-    // Keeps recent history, drops oldest with a marker; the only unbounded cold-prompt input so the cap bounds it.
-    private void appendHistory(StringBuilder out, List<AssistantChatMessageEntity> history) {
-        if (history == null || history.isEmpty()) {
-            return;
-        }
-        List<String> rendered = new ArrayList<>(history.size());
-        int total = 0;
-        for (AssistantChatMessageEntity msg : history) {
-            String roleLabel = "user".equals(msg.getRole()) ? "User" : "Agent";
-            // Redact BEFORE capping: a secret straddling the cap boundary must be fully replaced first.
-            String content = msg.getContent() == null
-                    ? "" : AssistantContextRender.capHead(SecretRedactor.redact(msg.getContent()), HISTORY_PER_MESSAGE_MAX_CHARS);
-            String line = roleLabel + ": " + content + "\n\n";
-            rendered.add(line);
-            total += line.length();
-        }
-        int start = 0;
-        while (total > HISTORY_TOTAL_MAX_CHARS && start < rendered.size()) {
-            total -= rendered.get(start).length();
-            start++;
-        }
-        out.append("## CONVERSATION SO FAR\n");
-        if (start > 0) {
-            out.append("…[older messages truncated]\n\n");
-        }
-        for (int i = start; i < rendered.size(); i++) {
-            out.append(rendered.get(i));
-        }
-        out.append('\n');
     }
 
     /** Already-authorized Run/Gate/Project summary supplied by the Worker read composition. */

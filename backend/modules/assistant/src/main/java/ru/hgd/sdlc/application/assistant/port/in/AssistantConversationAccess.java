@@ -21,6 +21,9 @@ public interface AssistantConversationAccess {
 
     record OwnerAddress(OwnerIdentity identity, URI endpoint) {}
 
+    OwnerAddress previewOwner(ChatContext context, User user);
+    void requirePreviewOwner(ChatContext context, User user, OwnerIdentity addressed);
+
     OwnerAddress bind(UUID id, User user, ChatContext context);
 
     Optional<OwnerAddress> ownerForModels(UUID id, User user);

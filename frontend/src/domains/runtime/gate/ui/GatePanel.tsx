@@ -4,6 +4,7 @@ import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { v4 as uuidv4 } from 'uuid';
 import { HeaderBreadcrumbChipsPortal } from '@app/shell';
+import { useClosedAssistantGate } from '@domains/assistant';
 import { StatusTag } from '@shared/index';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import type { FileSelectionContext, InlineCodeThread, DesignReviewFocus, DesignReviewInteraction } from '@domains/runtime/code';
@@ -147,6 +148,7 @@ export function GatePanel({
   const [showDiscussionHistory, setShowDiscussionHistory] = useState(false);
   const [showHistoricalDiff, setShowHistoricalDiff] = useState(false);
   const closed = g.discussionClosed || (isInput ? !!g.inputPermissions && !['AWAITING_INPUT', 'FAILED_VALIDATION'].includes(g.inputPermissions.phase.toUpperCase()) : isReviewClosed(g.review.state?.phase));
+  useClosedAssistantGate(active && closed ? gateId : null);
   const discussionHistoryOpen = showDiscussionHistory || (closed && !showHistoricalDiff);
   const toggleDiscussionHistory = () => {
     if (discussionHistoryOpen) setShowHistoricalDiff(true);

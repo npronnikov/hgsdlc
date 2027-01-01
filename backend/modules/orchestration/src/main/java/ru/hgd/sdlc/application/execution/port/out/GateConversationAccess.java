@@ -12,19 +12,21 @@ import java.util.UUID;
 
 /** Conversation operations coordinated with the execution owner's Gate admission transaction. */
 public interface GateConversationAccess {
-    boolean active(UUID conversationId);
+    Optional<UUID> findCurrent(UUID gateId, UUID userId);
 
-    UUID create(UUID ownerUserId, String title, Instant now);
+    UUID create(UUID ownerUserId, UUID gateId, String title, Instant now);
 
     void bind(UUID conversationId, String workerId, UUID runId);
 
-    void append(UUID conversationId, String role, String content);
+    Optional<String> acceptQuestion(UUID id, UUID userId, String question, String key);
+    void recordAnswer(UUID id, String answer, String key, boolean error);
+    void deleteByRunIds(Collection<UUID> runs);
 
     List<GateChatMessageView> messages(UUID conversationId);
 
     void delete(Collection<UUID> conversations);
 
-    Optional<UUID> findBoundConversationId(UUID gateId, UUID runId, String workerId);
+    Optional<UUID> findBoundConversationId(UUID gateId, UUID runId, String workerId, UUID userId);
 
-    Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds);
+    Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds, UUID userId);
 }

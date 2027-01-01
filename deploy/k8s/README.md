@@ -229,6 +229,8 @@ kubectl --context "$ctx" -n "$ns" rollout status statefulset/hgsdlc-worker --tim
 
 Для выпуска с миграциями 161–164 сохраните действующий ключ Secret Store. После обновления Control Plane повторно примените `provision-worker-postgres.sh` до запуска Worker: скрипт выдаёт право чтения `secret_store_entries` и обновления полей паузы webhook-доставок. Повторно введите SCM, MCP и webhook credentials и проверьте работу интеграций. [Порядок обновления](../../docs/user-guide/operations/upgrading.md#переход-на-единый-secret-store-интеграций)
 
+Для выпуска с миграциями 168–169 повторно примените `provision-worker-postgres.sh` после обновления Control Plane и до запуска Worker. Скрипт выдаёт Worker права на хранение сессий ассистента и снимков запросов. [Переход на личные чаты](../../docs/user-guide/operations/upgrading.md#личные-чаты-ассистента)
+
 ## Кэш зависимостей сборок
 
 Кэш каждой реплики находится в `/tmp/workspace/.build-cache/<pod-name>/` на PVC `workspace`. Init-контейнер `workspace-identity` создаёт каталоги на томе, а контейнер worker передаёт их пути инструментам сборки.

@@ -15,17 +15,16 @@ final class WorkerGateConversationRequest {
 
     record Ask(@JsonProperty("worker_id") String workerId, @JsonProperty("incarnation_id") UUID incarnationId,
             String question, @JsonProperty("selected_diff") String selectedDiff, String model,
-            @JsonProperty("session_id") String sessionId) {
+            @JsonProperty("conversation_id") UUID conversationId, @JsonProperty("idempotency_key") String key) {
         Ask(Identity destination, GateAskCommand command) {
             this(destination.workerId(), destination.incarnationId(), command.question(), command.selectedDiff(),
-                    command.model(), command.sessionId());
+                    command.model(), command.conversationId(), command.idempotencyKey());
         }
     }
 
-    record Models(@JsonProperty("worker_id") String workerId, @JsonProperty("incarnation_id") UUID incarnationId,
-            @JsonProperty("session_id") String sessionId) {
-        Models(Identity destination, String sessionId) {
-            this(destination.workerId(), destination.incarnationId(), sessionId);
+    record Models(@JsonProperty("worker_id") String workerId, @JsonProperty("incarnation_id") UUID incarnationId) {
+        Models(Identity destination) {
+            this(destination.workerId(), destination.incarnationId());
         }
     }
 }

@@ -13,8 +13,6 @@ import java.util.UUID;
 public interface AssistantChatMessageJpaRepository extends JpaRepository<AssistantChatMessagePersistenceEntity, UUID> {
     List<AssistantChatMessagePersistenceEntity> findByConversationIdOrderByCreatedAtAsc(UUID conversationId);
 
-    List<AssistantChatMessagePersistenceEntity> findTop20ByConversationIdOrderByCreatedAtDesc(UUID conversationId);
-
     @Query("select a.content from AssistantChatMessageEntity a "
             + "where a.conversationId = :cid and a.role = 'agent' "
             + "and (a.errorFlag is null or a.errorFlag = false) "

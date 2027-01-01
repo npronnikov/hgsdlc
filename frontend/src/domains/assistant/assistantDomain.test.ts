@@ -1,7 +1,7 @@
 // Слитный сьют: 6 исходных файлов (рецепт merge-suites v2 + канонический мок-харнесс).
 
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
-import { buildChatContext, createConversation, fetchAssistantChatModels, fetchCurrentGateId, fetchRunGates, listConversations } from './api/assistantApi';
+import { buildChatContext, createConversation, fetchAssistantChatModels, askGate, fetchGateChat, deleteConversation, previewContext, listConversations, streamAssistantMessage } from './api/assistantApi';
 import { setFlowEditorLiveState, resetFlowEditorLiveState, buildFlowEditorChanges } from './model/flowEditorLiveState';
 import { prependOlderMessages, type ChatMessage, type ConversationSummary } from './model/messages';
 import { AssistantScreen, deriveAssistantScreen, deriveContextKey, derivePageContext, ROUTE_SCREEN_MAP } from './model/pageContext';
@@ -70,13 +70,12 @@ describe('listConversations contextKey filter', () => {
     );
   });
 
-  it('no options -> bare path, no query', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse([]));
+  it('rejects empty keys without a request', async () => {
+    const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-
-    await listConversations();
-
-    expect(fetchMock).toHaveBeenCalledWith('./api/assistant/conversations', expect.anything());
+    await expect(listConversations({ contextKey: '' })).rejects.toThrow();
+    await expect(createConversation('')).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('withKind keeps context_key and defaults a missing kind to ASSISTANT', async () => {
@@ -120,85 +119,36 @@ describe('createConversation', () => {
     expect(row).toEqual(createdRow);
   });
 
-  it('omits the body entirely without a key (legacy POST)', async () => {
-    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ ...createdRow, context_key: null }));
+  it('retains the HTTP status when the proxy rejects a large ordinary or Gate question', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('Too large', { status: 413 })));
+    const question = 'я'.repeat(41000);
+    const context = buildChatContext(question, derivePageContext('/projects', ''));
+    const { signal } = new AbortController();
+    await expect(streamAssistantMessage('c1', context, signal, vi.fn())).rejects.toMatchObject({ status: 413 });
+    await expect(askGate('g', { question }, signal)).rejects.toMatchObject({ status: 413 });
+  });
+
+  it('uses the personal Gate ID for reset and send, never a node session ID', async () => {
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ answer: 'yes' }));
+    fetchMock.mockResolvedValueOnce(new Response('[]', { headers: {
+      'X-Conversation-Id': 'c1', 'X-Chat-Read-Only': 'true',
+    } }));
     vi.stubGlobal('fetch', fetchMock);
-
-    await createConversation();
-
-    const [, init] = fetchMock.mock.calls[0]!;
-    expect(init?.method).toBe('POST');
-    // apiRequest's toBody maps "no body" to null — nothing is serialized.
-    expect(init?.body).toBeNull();
+    expect(await fetchGateChat('g1', new AbortController().signal)).toMatchObject({
+      id: 'c1', readOnly: true, messages: [],
+    });
+    const signal = new AbortController().signal;
+    await askGate('g1', { question: 'why', conversation_id: 'c1' }, signal);
+    const [, init] = fetchMock.mock.calls[1]!;
+    expect(JSON.parse(String(init?.body))).toEqual({ question: 'why', conversation_id: 'c1' });
+    await deleteConversation('c1', 'g1', signal);
+    expect(fetchMock.mock.calls[2]).toEqual(['./api/gates/g1/chat/c1',
+      expect.objectContaining({ method: 'DELETE', headers: expect.objectContaining({ 'Idempotency-Key': expect.any(String) }) })]);
+    await previewContext(buildChatContext('why', derivePageContext('/human-gate', '?gateId=g1')), 'g1', signal, '+new');
+    expect(fetchMock.mock.calls[3]).toEqual(['./api/gates/g1/chat/preview',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ question: 'why', selected_diff: '+new' }) })]);
   });
 });
-
-describe('fetchRunGates', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    localStorage.clear();
-  });
-
-  it('targets the run gates route and types chat_* fields', async () => {
-    const gates = [
-      {
-        gate_id: 'g-1', run_id: 'r-1', node_id: 'approve-1', gate_kind: 'human_approval',
-        status: 'OPENED', chat_conversation_id: 'c-9', chat_title: 'Approve changes',
-        opened_at: 't1',
-      },
-      {
-        gate_id: 'g-2', run_id: 'r-1', node_id: 'input-1', gate_kind: 'human_input',
-        status: 'CLOSED', chat_conversation_id: null, chat_title: null,
-      },
-    ];
-    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => jsonResponse(gates));
-    vi.stubGlobal('fetch', fetchMock);
-
-    const rows = await fetchRunGates('r-1');
-
-    expect(fetchMock).toHaveBeenCalledWith('./api/runs/r-1/gates', expect.anything());
-    expect(rows).toEqual(gates);
-    expect(rows[0]!.chat_conversation_id).toBe('c-9');
-    expect(rows[1]!.chat_title).toBeNull();
-  });
-
-  it('non-array payload degrades to an empty list', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(null));
-    vi.stubGlobal('fetch', fetchMock);
-
-    expect(await fetchRunGates('r-1')).toEqual([]);
-  });
-});
-
-describe('fetchCurrentGateId', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    localStorage.clear();
-  });
-
-  it('propagates errors: a failed poll tick must not read as "gate closed"', async () => {
-    const fetchMock = vi.fn(async () => new Response('boom', { status: 500 }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    await expect(fetchCurrentGateId('r-1')).rejects.toThrow();
-  });
-
-  it('returns the gate_id; a confirmed no-gate response resolves to null', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ gate_id: 'g-9' }));
-    vi.stubGlobal('fetch', fetchMock);
-    await expect(fetchCurrentGateId('r-1')).resolves.toBe('g-9');
-    expect(fetchMock).toHaveBeenCalledWith('./api/runs/r-1/gates/current', expect.anything());
-
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(null)));
-    await expect(fetchCurrentGateId('r-1')).resolves.toBeNull();
-  });
-
-  it('excludes AI clarifications from current gate chat', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ gate_id: 'g-9', gate_kind: 'ai_clarification' })));
-    await expect(fetchCurrentGateId('r-1')).resolves.toBeNull();
-  });
-});
-
 
 describe('autonomy chat context', () => {
   it('sends selected project and period to the context resolver', () => {
@@ -258,7 +208,7 @@ describe('buildFlowEditorChanges (pure store reader)', () => {
     expect(buildFlowEditorChanges()).toEqual([]);
   });
 
-  it('head-caps an oversized live yaml', () => {
+  it('preserves the complete live YAML', () => {
     const huge = 'x'.repeat(20_000);
     setFlowEditorLiveState({
       flowId: 'f-1',
@@ -269,10 +219,15 @@ describe('buildFlowEditorChanges (pure store reader)', () => {
     const changes = buildFlowEditorChanges();
     expect(changes.length).toBe(1);
     const yaml = changes[0]!.currentYaml!;
-    // Cap is 16_000 + truncation marker suffix.
-    expect(yaml.length).toBeLessThan(huge.length);
-    expect(yaml.startsWith('x'.repeat(16_000))).toBe(true);
-    expect(yaml.endsWith('…[truncated]')).toBe(true);
+    expect(yaml).toBe(huge);
+  });
+
+  it('does not send the previous editor draft to a different flow during navigation', () => {
+    setFlowEditorLiveState({
+      flowId: 'old', currentYaml: 'id: old', selectedNodeId: null, validationErrors: [],
+    });
+    expect(buildFlowEditorChanges(derivePageContext('/flows/new-id', ''))).toEqual([]);
+    expect(buildFlowEditorChanges(derivePageContext('/flows/old', ''))).toHaveLength(1);
   });
 
   it('publishes an unsaved brand-new flow (no flowId but has yaml)', () => {
@@ -540,7 +495,7 @@ describe('derivePageContext (pure)', () => {
 
 describe('deriveContextKey (pure)', () => {
   const keyOf = (pathname: string, search = ''): string | null =>
-    deriveContextKey(derivePageContext(pathname, search));
+    deriveContextKey(derivePageContext(pathname, search), 'draftId');
 
   it('GATE beats RUN (?runId + ?gateId)', () => {
     expect(keyOf('/human-gate', '?runId=r-1&gateId=g-1')).toBe('gate:g-1');
@@ -566,8 +521,8 @@ describe('deriveContextKey (pure)', () => {
     expect(keyOf('/flows/f-1')).toBe('flow-editor:f-1');
   });
 
-  it('/flows/create -> screen key (create mode, no entity)', () => {
-    expect(keyOf('/flows/create')).toBe('screen:FLOW_EDITOR');
+  it('/flows/create -> draft key (create mode, no entity)', () => {
+    expect(keyOf('/flows/create')).toBe('draft:FLOW_EDITOR:draftId');
   });
 
   it('/flow-debug?flowId -> flow-debug key', () => {
@@ -582,8 +537,8 @@ describe('deriveContextKey (pure)', () => {
     expect(keyOf('/skills/s-1')).toBe('skill-editor:s-1');
   });
 
-  it('/skills/create -> screen key (create mode, no entity)', () => {
-    expect(keyOf('/skills/create')).toBe('screen:SKILL_EDITOR');
+  it('/skills/create -> draft key (create mode, no entity)', () => {
+    expect(keyOf('/skills/create')).toBe('draft:SKILL_EDITOR:draftId');
   });
 
   it('/subagents/:id -> subagent-editor key', () => {
@@ -606,12 +561,12 @@ describe('deriveContextKey (pure)', () => {
     expect(keyOf('/overview')).toBe('screen:OVERVIEW');
   });
 
-  it('unknown screen -> null (general chat)', () => {
+  it('unknown screen -> null', () => {
     expect(keyOf('/nope')).toBeNull();
   });
 
-  it('runId on an unknown screen still binds the run (entity beats screen fallback)', () => {
-    expect(keyOf('/nope', '?runId=r-9')).toBe('run:r-9');
+  it('an unknown screen never exposes another chat', () => {
+    expect(keyOf('/nope', '?runId=r-9')).toBeNull();
   });
 });
 

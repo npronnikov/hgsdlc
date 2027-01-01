@@ -89,7 +89,7 @@ class AssistantCleanupProducerPostgresTest {
     }
 
     @Test
-    void expiryEnqueuesAuthAndRetentionSeparatelyAndSkipsUnplacedChats() {
+    void retentionPurgesBothKindsAndKeepsRecentChatsAfterLogout() {
         var now = Instant.now();
         var auth = conversation(owner, "ASSISTANT", UUID.randomUUID(), now);
         var retention = conversation(owner, "ASSISTANT", null, now.minus(2, ChronoUnit.DAYS));
@@ -99,18 +99,19 @@ class AssistantCleanupProducerPostgresTest {
         chats.sweepExpiredConversations();
         chats.sweepExpiredConversations();
 
-        assertThat(deleted(auth)).isTrue();
-        assertThat(pending(auth)).containsExactly(expectedPath(auth));
-        assertThat(deleted(retention)).isTrue();
+        assertThat(exists(auth)).isTrue();
+        assertThat(deleted(auth)).isFalse();
+        assertThat(pending(auth)).isEmpty();
+        assertThat(exists(retention)).isFalse();
         assertThat(pending(retention)).containsExactly(expectedPath(retention));
-        assertThat(deleted(oldGate)).isFalse();
-        assertThat(pending(oldGate)).isEmpty();
-        assertThat(deleted(unplaced)).isTrue();
+        assertThat(exists(oldGate)).isFalse();
+        assertThat(pending(oldGate)).containsExactly(expectedPath(oldGate));
+        assertThat(exists(unplaced)).isFalse();
         assertThat(pending(unplaced)).isEmpty();
     }
 
     @Test
-    void updatedRetentionIsReadOnNextSweepWithoutDisablingAuthExpiry() {
+    void updatedRetentionIsReadOnNextSweepIndependentlyOfLogin() {
         assertThat(settings.getAssistantChatRetentionDays()).isEqualTo(1);
         var now = Instant.now();
         var auth = conversation(owner, "ASSISTANT", UUID.randomUUID(), now);
@@ -118,12 +119,13 @@ class AssistantCleanupProducerPostgresTest {
         try {
             settings.updateAssistantChatRetentionDays(0, "test");
             chats.sweepExpiredConversations();
-            assertThat(deleted(auth)).isTrue();
+            assertThat(exists(auth)).isTrue();
+            assertThat(deleted(auth)).isFalse();
             assertThat(deleted(retention)).isFalse();
 
             settings.updateAssistantChatRetentionDays(1, "test");
             chats.sweepExpiredConversations();
-            assertThat(deleted(retention)).isTrue();
+            assertThat(exists(retention)).isFalse();
         } finally {
             settings.updateAssistantChatRetentionDays(1, "test");
         }
@@ -153,10 +155,15 @@ class AssistantCleanupProducerPostgresTest {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO assistant_conversations (id, owner_user_id, conversation_kind, auth_session_id,
-                    created_at, updated_at, worker_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, id, user, kind, session, Timestamp.from(updated), Timestamp.from(updated), workerId);
+                    created_at, updated_at, worker_id, context_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, id, user, kind, session, Timestamp.from(updated), Timestamp.from(updated), workerId,
+                (kind.equals("ASSISTANT") ? "flow-editor:" : "gate:") + id);
         return id;
+    }
+
+    private boolean exists(UUID id) {
+        return !jdbc.queryForList("SELECT id FROM assistant_conversations WHERE id = ?", UUID.class, id).isEmpty();
     }
 
     private boolean deleted(UUID id) {

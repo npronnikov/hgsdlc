@@ -14,6 +14,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantTurns;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantContexts;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnInput;
 import ru.hgd.sdlc.domain.auth.User;
@@ -29,6 +30,15 @@ public class WorkerAssistantConversationController {
     private final AssistantConversationAccess ownership;
     private final AssistantTurns turns;
     private final AssistantAcpPort acp;
+    private final AssistantContexts contexts;
+
+    @PostMapping(value = WorkerAssistantConversationRequest.PREVIEW, consumes = MediaType.APPLICATION_JSON_VALUE)
+    AssistantContexts.Preview preview(@RequestBody WorkerAssistantConversationRequest request,
+                                      @AuthenticationPrincipal User user) {
+        requireActor(user);
+        ownership.requirePreviewOwner(request.context(), user, request.identity());
+        return contexts.preview(request.context(), user);
+    }
 
     @PostMapping(value = PATH + "chat", consumes = MediaType.APPLICATION_JSON_VALUE)
     AssistantTurns.Reply chat(@PathVariable UUID id, @RequestBody WorkerAssistantConversationRequest request,

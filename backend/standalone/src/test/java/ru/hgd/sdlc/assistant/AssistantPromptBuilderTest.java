@@ -22,7 +22,6 @@ import ru.hgd.sdlc.application.execution.port.in.RunAttemptContextViews;
 import ru.hgd.sdlc.application.execution.service.RuntimeViewMapper;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -102,7 +101,7 @@ class AssistantPromptBuilderTest {
                 .thenThrow(new ForbiddenException("not allowed"));
 
         ForbiddenException ex = assertThrows(ForbiddenException.class,
-                () -> builder.build(List.of(), context, user));
+                () -> builder.build(context, user));
 
         // The denial must surface unchanged.
         assertTrue(ex.getMessage().contains("not allowed"));
@@ -156,7 +155,7 @@ class AssistantPromptBuilderTest {
                 new ChatContext.UiContext(AssistantScreen.RUN_CONSOLE, "/runs/" + runId, "view", null),
                 List.of(new ChatContext.EntityId("RUN", runId.toString())));
 
-        String composed = builder.build(List.of(), context, user);
+        String composed = builder.build(context, user);
 
         // run + project + flow + node appear.
         assertTrue(composed.contains("MyProject"), "project name must appear: " + composed);
@@ -185,7 +184,7 @@ class AssistantPromptBuilderTest {
                         new ChatContext.EntityId("GATE", UUID.randomUUID().toString()),
                         new ChatContext.EntityId("SKILL", "skill-7")));
 
-        String composed = assertDoesNotThrow(() -> builder.build(List.of(), context, user));
+        String composed = assertDoesNotThrow(() -> builder.build(context, user));
 
         verify(authorizationService, never()).requireRunViewSnapshot(any(), any());
         verify(projectAccess, never()).requireProjectView(any(), any());
@@ -204,15 +203,13 @@ class AssistantPromptBuilderTest {
                 new ChatContext.UiContext(AssistantScreen.SKILLS, "/skills", "view", null),
                 List.of());
 
-        String composed = builder.build(List.of(), context, user());
+        String composed = builder.build(context, user());
 
         assertTrue(composed.contains("in Russian"), composed);
     }
 
-    // -------------------- per-block ceiling: truncate inside the fence --------------------
-
     @Test
-    void overLargeBlockIsTruncatedInsideFenceWithClosingTag() {
+    void largeStructuredBlockSurvivesWithBalancedFences() {
         UUID runId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
         User user = user();
@@ -244,16 +241,11 @@ class AssistantPromptBuilderTest {
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(fat, null, false)));
 
         ChatContext context = runContext(runId);
-        String composed = builder.build(List.of(), context, user);
+        String composed = builder.build(context, user);
 
-        // Over-large structured body is HEAD-capped (keeps a valid prefix), not
-        // dropped wholesale: the truncation marker sits inside the fence.
-        assertTrue(composed.contains("…[truncated]"), composed);
-        // the head of the structured audit content is preserved.
-        assertTrue(composed.contains("\"events\""), composed);
-        // the tail is cut: not all 25 events survive the head-cap.
-        assertTrue(countOccurrences(composed, "NODE_LOG") < 25, composed);
-        // closing tag present after truncation -> fences still balanced.
+        assertFalse(composed.contains("…[truncated]"));
+        assertTrue(composed.contains("\"events\""));
+        assertEquals(10, countOccurrences(composed, "x".repeat(3000)));
         assertWellFormedFences(composed);
     }
 
@@ -286,7 +278,7 @@ class AssistantPromptBuilderTest {
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
 
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
 
         // Run-Info tab fields appear.
         assertTrue(composed.contains("run/abc"), "workBranch must appear: " + composed);
@@ -333,7 +325,7 @@ class AssistantPromptBuilderTest {
         when(attemptViews.findLatestAttemptView(any(), any()))
                 .thenReturn(Optional.empty());
 
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
 
         assertTrue(composed.contains("GATE_OPENED"), composed);
         assertTrue(composed.contains(nodeExecId.toString()), "nodeExecutionId must appear: " + composed);
@@ -373,14 +365,14 @@ class AssistantPromptBuilderTest {
 
         // First build on a warm session: RUN + PROJECT + AUDIT emitted
         // (no GATE: findCurrentGate empty; no NODE_LOG: currentNodeId null).
-        String composed1 = builder.build(List.of(), context, user, dedup);
+        String composed1 = builder.build(context, user, dedup);
         int count1 = countOccurrences(composed1, "<page_data");
         assertEquals(3, count1, "first build emits RUN/PROJECT/AUDIT: " + composed1);
         assertWellFormedFences(composed1);
 
         // Second build, SAME run + SAME dedup view -> every block already seen
         // -> all skipped (warm-session re-injection suppressed, no budget used).
-        String composed2 = builder.build(List.of(), context, user, dedup);
+        String composed2 = builder.build(context, user, dedup);
         int count2 = countOccurrences(composed2, "<page_data");
         assertEquals(0, count2, "unchanged blocks must be skipped on warm session: " + composed2);
 
@@ -388,7 +380,7 @@ class AssistantPromptBuilderTest {
         // RUN re-emits. PROJECT and AUDIT bodies are unchanged -> still seen
         // -> skipped. So only the changed RUN block re-injects.
         run.setStatus(RunStatus.WAITING_GATE);
-        String composed3 = builder.build(List.of(), context, user, dedup);
+        String composed3 = builder.build(context, user, dedup);
         int count3 = countOccurrences(composed3, "<page_data");
         assertEquals(1, count3, "only the changed RUN block re-emits: " + composed3);
         assertTrue(composed3.contains("WAITING_GATE"), "re-emitted RUN carries new status: " + composed3);
@@ -422,19 +414,19 @@ class AssistantPromptBuilderTest {
         SimpleDedup dedup = new SimpleDedup();
 
         // Cold turn: RUN/PROJECT/AUDIT all freshly inlined, nothing deduped.
-        AssistantPromptBuilder.BuildResult first = builder.buildWithCounts(List.of(), context, user, dedup);
+        AssistantPromptBuilder.BuildResult first = builder.buildWithCounts(context, user, dedup);
         assertEquals(3, first.inlinedBlocks(), "cold turn inlines RUN/PROJECT/AUDIT: " + first);
         assertEquals(0, first.dedupedBlocks(), "cold turn dedupes nothing: " + first);
 
         // Warm turn: same run row -> the run-fetch freshness gate skips the heavy chain; the
         // cheap head blocks (RUN/PROJECT) are still attempted and deduped, none inlined.
-        AssistantPromptBuilder.BuildResult second = builder.buildWithCounts(List.of(), context, user, dedup);
+        AssistantPromptBuilder.BuildResult second = builder.buildWithCounts(context, user, dedup);
         assertEquals(0, second.inlinedBlocks(), "warm turn inlines nothing: " + second);
         assertEquals(2, second.dedupedBlocks(), "warm turn dedupes the attempted RUN/PROJECT blocks: " + second);
 
         // Mutate the run -> RUN body changes and re-inlines; PROJECT/AUDIT stay deduped.
         run.setStatus(RunStatus.WAITING_GATE);
-        AssistantPromptBuilder.BuildResult third = builder.buildWithCounts(List.of(), context, user, dedup);
+        AssistantPromptBuilder.BuildResult third = builder.buildWithCounts(context, user, dedup);
         assertEquals(1, third.inlinedBlocks(), "only the changed RUN block re-inlines: " + third);
         assertEquals(2, third.dedupedBlocks(), "PROJECT/AUDIT stay deduped: " + third);
     }
@@ -454,20 +446,20 @@ class AssistantPromptBuilderTest {
 
         // First build on a warm session: guidance emitted and recorded.
         SimpleDedup dedup = new SimpleDedup();
-        String composed1 = builder.build(List.of(), context, user, dedup);
+        String composed1 = builder.build(context, user, dedup);
         assertTrue(composed1.contains("## ASSISTANT GUIDANCE FOR THIS PAGE"), composed1);
         assertTrue(composed1.contains("PAGE-SKILL-MARKER"), composed1);
         // Guidance is OUTSIDE the page_data fence: it must not add a data block.
         assertEquals(0, countOccurrences(composed1, "<page_data"), composed1);
 
         // Second build, SAME dedup view -> skill body hash already seen -> SKIPPED.
-        String composed2 = builder.build(List.of(), context, user, dedup);
+        String composed2 = builder.build(context, user, dedup);
         assertFalse(composed2.contains("PAGE-SKILL-MARKER"),
                 "warm session must skip unchanged skill guidance: " + composed2);
         assertFalse(composed2.contains("## ASSISTANT GUIDANCE FOR THIS PAGE"), composed2);
 
         // Null dedup (cold / no-dedup path) -> always re-emitted.
-        String composed3 = builder.build(List.of(), context, user);
+        String composed3 = builder.build(context, user);
         assertTrue(composed3.contains("PAGE-SKILL-MARKER"),
                 "null dedup must always emit the skill: " + composed3);
         assertTrue(composed3.contains("## ASSISTANT GUIDANCE FOR THIS PAGE"), composed3);
@@ -486,7 +478,7 @@ class AssistantPromptBuilderTest {
                 .thenReturn(List.of(new AssistantPageContextService.ContextBlock(
                         "LAUNCH_COMPOSER", "launch", "{\"marker\":\"LAUNCH_BODY\"}")));
 
-        String composed = builder.build(List.of(), context, user);
+        String composed = builder.build(context, user);
 
         assertTrue(composed.contains("LAUNCH_COMPOSER"), "service block source must appear: " + composed);
         assertTrue(composed.contains("LAUNCH_BODY"), "service block body must be fenced in: " + composed);
@@ -519,7 +511,7 @@ class AssistantPromptBuilderTest {
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
         when(attemptViews.findRecentAttemptViews(eq(runId), anyInt())).thenReturn(List.of(RuntimeViewMapper.node(exec)));
 
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
 
         assertTrue(composed.contains("NODE_EXECUTIONS"), "timeline block must emit: " + composed);
         assertTrue(composed.contains("node-2"), composed);
@@ -558,7 +550,7 @@ class AssistantPromptBuilderTest {
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
         when(attemptViews.findRecentAttemptViews(eq(runId), anyInt())).thenReturn(List.of(RuntimeViewMapper.node(exec)));
 
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
 
         assertTrue(composed.contains("claude-sonnet-5"), "effectiveModel must appear: " + composed);
         assertTrue(composed.contains("sess-42"), composed);
@@ -601,7 +593,7 @@ class AssistantPromptBuilderTest {
         when(workspace.findNodeLog(runId, failedExecId, 0L))
                 .thenReturn(new NodeLogResult("checkout: repository not found", 0L, false));
 
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
 
         assertTrue(composed.contains("NODE_LOG"), composed);
         assertTrue(composed.contains("repository not found"), "failed node log must be inlined: " + composed);
@@ -624,7 +616,7 @@ class AssistantPromptBuilderTest {
         when(attemptViews.findRecentAttemptViews(eq(runId), anyInt())).thenReturn(List.of(RuntimeViewMapper.node(old), RuntimeViewMapper.node(current)));
         when(attemptViews.findLatestAttemptView(runId, "ai")).thenReturn(Optional.of(RuntimeViewMapper.node(current)));
         when(workspace.findNodeLog(runId, current.getId(), 0L)).thenReturn(new NodeLogResult("current progress", 0L, false));
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
         assertTrue(composed.contains("current progress"));
         assertTrue(composed.contains("\"currentLine\":false"));
         verify(workspace, never()).findNodeLog(runId, old.getId(), 0L);
@@ -657,13 +649,13 @@ class AssistantPromptBuilderTest {
             public boolean shouldSkipRun(String hash) { return seen.contains(hash); }
             public void recordRun(String hash) { seen.add(hash); }
         };
-        String old = builder.build(List.of(), debugSelection(runId, first.getId()), user, dedup);
-        String current = builder.build(List.of(), debugSelection(runId, second.getId()), user, dedup);
+        String old = builder.build(debugSelection(runId, first.getId()), user, dedup);
+        String current = builder.build(debugSelection(runId, second.getId()), user, dedup);
         assertTrue(old.contains("old selected log"));
         assertTrue(old.contains("\"currentLine\":false"));
         assertTrue(current.contains("new selected log"));
         assertTrue(current.contains("\"selection\":\"selected\""));
-        String revisited = builder.build(List.of(), debugSelection(runId, first.getId()), user, dedup);
+        String revisited = builder.build(debugSelection(runId, first.getId()), user, dedup);
         assertTrue(revisited.contains("old selected log"), "returning to an earlier selection must replace the latest context");
     }
 
@@ -675,7 +667,7 @@ class AssistantPromptBuilderTest {
         when(authorizationService.requireRunViewSnapshot(runId, user)).thenReturn(RuntimeViewMapper.run(
                 RunEntity.builder().id(runId).debugMode(true).status(RunStatus.FAILED).currentNodeId("ai").build()));
         when(attemptViews.findAttemptView(foreign, runId)).thenReturn(Optional.empty());
-        String composed = builder.build(List.of(), debugSelection(runId, foreign), user);
+        String composed = builder.build(debugSelection(runId, foreign), user);
         assertTrue(composed.contains("SELECTED_ATTEMPT_UNAVAILABLE"));
         verify(workspace, never()).findNodeLog(any(), any(), anyLong());
         verify(attemptViews, never()).findLatestAttemptView(any(), any());
@@ -707,7 +699,7 @@ class AssistantPromptBuilderTest {
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
 
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
 
         assertFalse(composed.contains("BEGIN RSA PRIV"), "a key cut by the cap must not leak its head: " + composed);
         assertTrue(composed.contains("REDACTED"), "the straddling key must be replaced before the cap: " + composed);
@@ -741,7 +733,7 @@ class AssistantPromptBuilderTest {
         when(attemptViews.findRecentAttemptViews(eq(runId), anyInt()))
                 .thenReturn(List.of(RuntimeViewMapper.node(exec)));
 
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
 
         assertFalse(composed.contains("BEGIN RSA PRIV"), "PEM head must not survive the 400-char cap: " + composed);
         assertFalse(composed.contains("sk-ant-"), "a partially capped sk- key must not leak: " + composed);
@@ -789,7 +781,7 @@ class AssistantPromptBuilderTest {
         when(workspace.findNodeLog(runId, failedExecId, 0L))
                 .thenReturn(new NodeLogResult(log, 0L, false));
 
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
 
         assertFalse(composed.contains(leakedBodyFragment), "tail-first would leave the cut-open key visible: " + composed);
         assertTrue(composed.contains("REDACTED"), "redact must run before the tail window: " + composed);
@@ -818,7 +810,7 @@ class AssistantPromptBuilderTest {
                 .path("reports/out.md").sizeBytes(42L).versionNo(1).createdAt(Instant.now())
                 .build())));
 
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
 
         assertTrue(composed.contains("ARTIFACTS_LIST"), composed);
         assertTrue(composed.contains("reports/out.md"), "artifact path must appear: " + composed);
@@ -859,7 +851,7 @@ class AssistantPromptBuilderTest {
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(events, null, false)));
 
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
 
         assertTrue(composed.contains("failure-first"), "selection marker must appear: " + composed);
         assertTrue(composed.contains("node_execution_failed"), "failure event must survive selection: " + composed);
@@ -896,7 +888,7 @@ class AssistantPromptBuilderTest {
         when(readViews.findAuditPage(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(RuntimeViewMapper.auditPage(new AuditQueryResult(List.of(), null, false)));
 
-        String composed = builder.build(List.of(), runContext(runId), user);
+        String composed = builder.build(runContext(runId), user);
 
         assertTrue(composed.contains("FLOW_NODES"), "flow structure block must emit: " + composed);
         assertTrue(composed.contains("ACP_TIMEOUT"), composed);
@@ -907,8 +899,6 @@ class AssistantPromptBuilderTest {
         assertWellFormedFences(composed);
     }
 
-    // -------------------- history re-feed: per-message cap, total cap, redaction --------------------
-
     /** A context with no entity_ids: no run/project authorization, no page_data. */
     private static ChatContext noRunContext(String message) {
         return new ChatContext(message,
@@ -916,38 +906,12 @@ class AssistantPromptBuilderTest {
     }
 
     @Test
-    void appendHistoryTotalCapDropsOldestAndKeepsRecent() {
-        User user = user();
-        // 20 messages of ~5 KiB each (~100 KiB) >> HISTORY_TOTAL_MAX_CHARS (32 KiB).
-        List<AssistantChatMessageEntity> history = new java.util.ArrayList<>();
-        for (int i = 0; i < 20; i++) {
-            history.add(AssistantChatMessageEntity.builder()
-                    .id(UUID.randomUUID()).conversationId(UUID.randomUUID())
-                    .role(i % 2 == 0 ? "user" : "agent")
-                    .content("msg-" + i + "-marker " + "x".repeat(5000))
-                    .createdAt(Instant.now()).build());
-        }
-        String composed = builder.build(history, noRunContext("status?"), user);
-
-        assertTrue(composed.contains("…[older messages truncated]"), composed);
-        // most recent message survives...
-        assertTrue(composed.contains("msg-19-marker"), composed);
-        // ...the oldest is dropped.
-        assertFalse(composed.contains("msg-0-marker"), composed);
-    }
-
-    @Test
-    void appendHistoryPerMessageCapTruncatesOversizedMessage() {
-        User user = user();
-        String big = "start-marker " + "y".repeat(6000) + " end-marker"; // > 4 KiB per-message cap
-        List<AssistantChatMessageEntity> history = List.of(AssistantChatMessageEntity.builder()
-                .id(UUID.randomUUID()).conversationId(UUID.randomUUID())
-                .role("user").content(big).createdAt(Instant.now()).build());
-        String composed = builder.build(history, noRunContext("hi"), user);
-
-        assertTrue(composed.contains("start-marker"), composed);
-        assertTrue(composed.contains("…[truncated]"), composed);
-        assertFalse(composed.contains("end-marker"), composed);
+    void longCurrentQuestionAppearsOnceWithoutReplay() {
+        String question = "Привет 🌳".repeat(10000) + " unique-marker";
+        String composed = builder.build(noRunContext(question), user());
+        assertTrue(composed.contains(question));
+        assertEquals(1, countOccurrences(composed, "unique-marker"));
+        assertFalse(composed.contains("CONVERSATION SO FAR"));
     }
 
     @Test
@@ -955,24 +919,10 @@ class AssistantPromptBuilderTest {
         User user = user();
         ChatContext context = noRunContext(
                 "here use this key sk-ant-abcdefghijklmnopqrstuvwxyz for the agent");
-        String composed = builder.build(List.of(), context, user);
+        String composed = builder.build(context, user);
 
         assertTrue(composed.contains("[REDACTED:api_key]"), composed);
         assertFalse(composed.contains("sk-ant-abcdef"), "user-message secret must be redacted: " + composed);
-    }
-
-    @Test
-    void historySecretIsRedactedBeforeReFeed() {
-        User user = user();
-        List<AssistantChatMessageEntity> history = List.of(AssistantChatMessageEntity.builder()
-                .id(UUID.randomUUID()).conversationId(UUID.randomUUID())
-                .role("user")
-                .content("my token=sk-ant-abcdefghijklmnopqrstuvwxyz got leaked")
-                .createdAt(Instant.now()).build());
-        String composed = builder.build(history, noRunContext("help"), user);
-
-        assertFalse(composed.contains("sk-ant-abcdef"), "history secret must be redacted: " + composed);
-        assertTrue(composed.contains("[REDACTED:"), composed);
     }
 
     private static final class SimpleDedup implements ContextDedup {

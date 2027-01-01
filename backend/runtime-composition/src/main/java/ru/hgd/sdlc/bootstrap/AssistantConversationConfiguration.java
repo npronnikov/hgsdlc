@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.hgd.sdlc.adapters.persistence.assistant.AssistantPageAccessBridge;
 import org.springframework.context.annotation.Bean;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Configuration;
@@ -21,7 +22,7 @@ import ru.hgd.sdlc.application.settings.port.out.WorkerSettingQueries;
 
 @Configuration(proxyBeanMethods = false)
 @Import({AssistantOwnedConversationConfiguration.class, AssistantExecutionOwnerConfiguration.class,
-        AssistantOwnerRoutingBridge.class})
+        AssistantOwnerRoutingBridge.class, AssistantPageAccessBridge.class})
 public class AssistantConversationConfiguration {
     @Bean
     AssistantChatRetentionPolicy assistantChatRetentionPolicy(WorkerSettingQueries settings, SettingsNormalizer normalizer) {

@@ -24,6 +24,7 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import ru.hgd.sdlc.application.assistant.port.in.AssistantContexts;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -47,6 +48,10 @@ public class WorkerAssistantConversationClient {
     WorkerAssistantConversationClient(ObjectMapper mapper, HttpServletRequest caller) {
         this.mapper = mapper;
         this.caller = caller;
+    }
+
+    public AssistantContexts.Preview preview(OwnerAddress owner, ChatContext context) {
+        return read(owner, null, "preview", context, null, AssistantContexts.Preview.class);
     }
 
     public Reply chat(OwnerAddress owner, UUID id, ChatContext context, String key) {
@@ -114,7 +119,8 @@ public class WorkerAssistantConversationClient {
                 || !("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme()))) {
             throw unavailable();
         }
-        String path = WorkerAssistantConversationRequest.PATH.replace("{id}", id.toString()) + action;
+        String path = "preview".equals(action) ? WorkerAssistantConversationRequest.PREVIEW
+                : WorkerAssistantConversationRequest.PATH.replace("{id}", id.toString()) + action;
         var payload = new WorkerAssistantConversationRequest(owner.identity().workerId(),
                 owner.identity().incarnationId(), context, key);
         try {

@@ -137,36 +137,45 @@ public class AcpProcessLauncher {
 
     StartedAcpProcess startRun(String agent, Path root, UUID id, Path stderr, Duration timeout) {
         try (var writer = enterWriter(id)) {
-            return launch(agent, root, id, Map.of(), stderr, timeout, true, List.of(), null, null);
+            return launch(agent, root, id, Map.of(), stderr, timeout, Launch.RUN, List.of(), null, null);
         }
     }
 
     StartedAcpProcess startJudge(String agent, Path root, UUID id, Path stderr, List<Path> inputs) {
         try (var writer = enterWriter(id)) {
-            return launch(agent, root, id, Map.of(), stderr, DEFAULT_HANDSHAKE_TIMEOUT, false, inputs, null, null);
+            return launch(agent, root, id, Map.of(), stderr, DEFAULT_HANDSHAKE_TIMEOUT,
+                    Launch.TRANSIENT, inputs, null, null);
         }
     }
 
     public StartedAcpProcess startTransient(String agent, Path root, UUID id, Map<String, String> environment,
             Duration timeout) {
         try (var writer = enterWriter(id)) {
-            return launch(agent, root, id, environment, null, timeout, false, List.of(), null, null);
+            return launch(agent, root, id, environment, null, timeout, Launch.TRANSIENT, List.of(), null, null);
         }
     }
 
     StartedAcpProcess startWithModel(String agent, Path root, UUID id, Path stderr, List<Path> inputs, String model) {
         try (var writer = enterWriter(id)) {
-            return launch(agent, root, id, Map.of(), stderr, DEFAULT_HANDSHAKE_TIMEOUT, inputs.isEmpty(), inputs,
-                    null, model);
+            return launch(agent, root, id, Map.of(), stderr, DEFAULT_HANDSHAKE_TIMEOUT,
+                    inputs.isEmpty() ? Launch.RUN : Launch.TRANSIENT, inputs, null, model);
         }
     }
 
     StartedAcpProcess startProbe(String agent, Path root, UUID id, Map<String, String> environment,
             Duration timeout, AgentModelCatalog candidate) {
         try (var writer = enterWriter(id)) {
-            return launch(agent, root, id, environment, null, timeout, false, List.of(), candidate, null);
+            return launch(agent, root, id, environment, null, timeout, Launch.TRANSIENT, List.of(), candidate, null);
         }
     }
+
+    public StartedAcpProcess startAssistant(String agent, Path root, UUID id, Duration timeout) {
+        try (var writer = enterWriter(id)) {
+            return launch(agent, root, id, Map.of(), null, timeout, Launch.ASSISTANT, List.of(), null, null);
+        }
+    }
+
+    private enum Launch { RUN, ASSISTANT, TRANSIENT }
 
     RunActivityRegistry.Permit enterWriter(UUID contextId) {
         try {
@@ -178,8 +187,9 @@ public class AcpProcessLauncher {
 
     private StartedAcpProcess launch(String codingAgent, Path workspaceRoot, UUID contextId,
             Map<String, String> environment, Path stderrDumpPath,
-            Duration initializationTimeout, boolean run, List<Path> inputs,
+            Duration initializationTimeout, Launch launch, List<Path> inputs,
             AgentModelCatalog candidate, String model) {
+        boolean run = launch == Launch.RUN;
         String command = settings.getRuntimeAgentLaunchCommand(codingAgent);
         Process process = null;
         AcpClientSideConnection connection = null;
@@ -192,7 +202,9 @@ public class AcpProcessLauncher {
                 materializeTransientSettings(agent, workspaceRoot);
                 builder.environment().putAll(environment);
             }
-            if (run || !inputs.isEmpty() || profile.usesProfile() || "qwen".equals(agent) || "gigacode".equals(agent)) {
+            // A local Claude assistant needs its own projects directory, just as a Run does.
+            if (run || !inputs.isEmpty() || profile.usesProfile() || "qwen".equals(agent) || "gigacode".equals(agent)
+                    || launch == Launch.ASSISTANT && "claude".equals(agent)) {
                 Map<String, String> overrides = new HashMap<>();
                 sessionMeta = configureRunStorage(builder.environment(), overrides, agent, workspaceRoot.toAbsolutePath().normalize());
                 builder.environment().putAll(overrides);

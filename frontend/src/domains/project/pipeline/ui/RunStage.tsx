@@ -11,6 +11,7 @@
 import { useRef, useState } from 'react';
 import { Alert, Button, Input, Space, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { useRunAssistant } from '@domains/assistant';
 import { GateClarificationPanel } from '@domains/runtime/gate';
 import {
   HumanFormViewer,
@@ -98,6 +99,8 @@ export function RunStage(props: RunStageProps): JSX.Element {
   const gateActions = useGateActions();
   const clarificationGateId = currentGate?.gate_kind === 'ai_clarification'
     ? currentGate.gate_id : activeRun?.queued_gate_id;
+  useRunAssistant(activeRunId, Boolean(activeRun), showsInlineGatePanel && hasHumanGate
+    && !gatePermissionsLoading && !gatePermissionsError ? currentGate?.gate_id ?? null : null);
   const panelIdentity = gateDraftIdentity || JSON.stringify([activeRunId, currentGate?.gate_id, currentGate?.gate_kind]);
   const retainedPanel = useRef({ identity: panelIdentity, granted: false });
   if (retainedPanel.current.identity !== panelIdentity) {

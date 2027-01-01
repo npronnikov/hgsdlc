@@ -5,7 +5,6 @@
 ## ВЫПОЛНЕННАЯ ЗАДАЧА
 {NODE_INSTRUCTION}
 
-{CHAT_HISTORY_SECTION}
 ## ТЕКУЩИЙ ВОПРОС
 {QUESTION}
 

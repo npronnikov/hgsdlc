@@ -11,6 +11,8 @@ public final class AcpClientErrors {
     private static final Map<String, String> ERROR_MESSAGES = Map.ofEntries(
             Map.entry("ACP_ASSISTANT_FAILED", "Assistant failed to respond. Please try again."),
             Map.entry("ACP_ASSISTANT_BUSY", "Assistant is busy. Please retry shortly."),
+            Map.entry("ACP_ASSISTANT_SESSION_UNAVAILABLE", "Could not restore the assistant session. No question was sent."),
+            Map.entry("ACP_ASSISTANT_CHECKPOINT_FAILED", "Could not confirm the assistant session state. The question may have been processed."),
             Map.entry("ACP_TURN_ALREADY_ACTIVE", "A response is already being generated for this conversation."),
             Map.entry("ACP_SESSION_MISSING", "Assistant session expired. Please retry."),
             Map.entry("ACP_SESSION_MISMATCH", "The agent returned a different session than requested."),

@@ -18,13 +18,15 @@ public interface GateChatStore extends GateChatHistory {
     UUID resolveOwnedConversation(Identity owner, RunEntity run, GateInstanceEntity gate, UUID ownerUserId,
             Runnable requireAccess);
 
-    Optional<UUID> findBoundConversationId(UUID gateId, UUID runId, String workerId);
+    Optional<UUID> findBoundConversationId(UUID gateId, UUID runId, String workerId, UUID userId);
 
-    void writeMessage(UUID conversationId, String role, String content);
+    Optional<String> acceptQuestion(UUID id, UUID userId, String question, String key);
+    void recordAnswer(UUID id, String answer, String key, boolean error);
+    void deleteByRunIds(Collection<UUID> runs);
 
     // No-op for an empty / unknown gate set.
     void deleteByGateIds(Collection<UUID> gateIds);
 
     // Bulk gateId -> active chat backlink for a gate list; soft-deleted conversations read as absent.
-    Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds);
+    Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds, UUID userId);
 }

@@ -8,6 +8,7 @@ import java.util.UUID;
 
 record WorkerAssistantConversationRequest(String workerId, UUID incarnationId, ChatContext context,
                                           String idempotencyKey) {
+    static final String PREVIEW = "/internal/worker/assistant/preview";
     static final String PATH = "/internal/worker/assistant/conversations/{id}/";
 
     OwnerIdentity identity() {

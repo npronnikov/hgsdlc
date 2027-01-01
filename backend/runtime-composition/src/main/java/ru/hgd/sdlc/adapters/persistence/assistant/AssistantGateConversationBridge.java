@@ -29,13 +29,16 @@ public class AssistantGateConversationBridge implements GateConversationAccess {
     }
 
     @Override
-    public boolean active(UUID conversationId) {
-        return conversations.active(conversationId);
+    public Optional<UUID> findCurrent(UUID gateId, UUID userId) {
+        return jdbc.queryForList("""
+                SELECT c.id FROM assistant_conversations c JOIN gate_conversation_link l ON l.conversation_id=c.id
+                WHERE l.gate_id=? AND c.owner_user_id=? AND c.active_context_key=? AND c.conversation_kind='GATE'
+                """, UUID.class, gateId, userId, "gate:" + gateId).stream().findFirst();
     }
 
     @Override
-    public UUID create(UUID ownerUserId, String title, Instant now) {
-        return conversations.create(ownerUserId, title, now);
+    public UUID create(UUID ownerUserId, UUID gateId, String title, Instant now) {
+        return conversations.create(ownerUserId, gateId, title, now);
     }
 
     @Override
@@ -44,8 +47,18 @@ public class AssistantGateConversationBridge implements GateConversationAccess {
     }
 
     @Override
-    public void append(UUID conversationId, String role, String content) {
-        conversations.append(conversationId, role, content);
+    public Optional<String> acceptQuestion(UUID id, UUID userId, String question, String key) {
+        return conversations.acceptQuestion(id, userId, question, key);
+    }
+
+    @Override
+    public void recordAnswer(UUID id, String answer, String key, boolean error) {
+        conversations.recordAnswer(id, answer, key, error);
+    }
+
+    @Override
+    public void deleteByRunIds(Collection<UUID> runs) {
+        conversations.deleteByRunIds(runs);
     }
 
     @Override
@@ -62,16 +75,16 @@ public class AssistantGateConversationBridge implements GateConversationAccess {
     }
 
     @Override
-    public Optional<UUID> findBoundConversationId(UUID gateId, UUID runId, String workerId) {
+    public Optional<UUID> findBoundConversationId(UUID gateId, UUID runId, String workerId, UUID userId) {
         return jdbc.queryForList("""
                 SELECT c.id FROM assistant_conversations c JOIN gate_conversation_link l ON l.conversation_id=c.id
                 WHERE l.gate_id=? AND c.bound_run_id=? AND c.worker_id=?
-                    AND c.conversation_kind='GATE' AND c.deleted_at IS NULL
-                """, UUID.class, gateId, runId, workerId).stream().findFirst();
+                    AND c.conversation_kind='GATE' AND c.owner_user_id=? AND c.active_context_key=?
+                """, UUID.class, gateId, runId, workerId, userId, "gate:" + gateId).stream().findFirst();
     }
 
     @Override
-    public Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds) {
+    public Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds, UUID userId) {
         if (gateIds == null || gateIds.isEmpty()) {
             return Map.of();
         }
@@ -79,9 +92,10 @@ public class AssistantGateConversationBridge implements GateConversationAccess {
                 select l.gateId, c.id, c.title
                 from GateConversationLink l
                 join AssistantConversationEntity c on c.id = l.conversationId
-                where l.gateId in :gateIds and c.deletedAt is null
+                where l.gateId in :gateIds and c.deletedAt is null and c.ownerUserId = :owner
                 """, Object[].class)
                 .setParameter("gateIds", gateIds)
+                .setParameter("owner", userId)
                 .getResultList().stream()
                 .collect(Collectors.toMap(row -> (UUID) row[0], row -> new GateChatInfoView((UUID) row[1], (String) row[2])));
     }

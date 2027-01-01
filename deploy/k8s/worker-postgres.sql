@@ -25,7 +25,8 @@ GRANT USAGE ON SCHEMA public TO hgsdlc_worker;
 -- Execution transactions and owner-local cleanup. Business row mutation remains fenced by
 -- worker_id, incarnation, work version and the accepted command/attempt in the application.
 GRANT SELECT, INSERT, UPDATE ON
-  artifact_versions, assistant_chat_messages, assistant_conversations, assistant_proposals,
+  artifact_versions, assistant_agent_sessions, assistant_chat_messages, assistant_context_turns,
+  assistant_conversations, assistant_proposals,
   debug_continuations, external_gate_callback, external_gate_execution,
   failure_snapshot_operations, gate_instances, gate_review_comments, gate_review_cycles,
   gate_review_replies, gate_review_slots, idempotency_keys, node_executions, run_repositories
@@ -158,6 +159,8 @@ BEGIN
     OR has_column_privilege('hgsdlc_worker', 'public.run_workers', 'schedule_leader', 'UPDATE')
     OR has_column_privilege('hgsdlc_worker', 'public.runs', 'worker_id', 'UPDATE')
     OR has_table_privilege('hgsdlc_worker', 'public.runs', 'DELETE, TRUNCATE')
+    OR has_table_privilege('hgsdlc_worker', 'public.assistant_agent_sessions', 'DELETE, TRUNCATE')
+    OR has_table_privilege('hgsdlc_worker', 'public.assistant_context_turns', 'DELETE, TRUNCATE')
     OR has_table_privilege('hgsdlc_worker', 'public.run_schedules', 'INSERT, DELETE, TRUNCATE')
     OR has_column_privilege('hgsdlc_worker', 'public.run_schedules', 'next_fire_at', 'UPDATE')
     OR has_column_privilege('hgsdlc_worker', 'public.run_schedules', 'pending_fire_at', 'UPDATE')

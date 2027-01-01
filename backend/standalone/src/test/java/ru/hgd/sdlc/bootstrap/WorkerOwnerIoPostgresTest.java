@@ -98,6 +98,26 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
     @LocalServerPort int apiPort;
 
     @Test
+    void simultaneousTabsResolveTheSamePersonalPageAcrossLogins() throws Exception {
+        String credential = "Bearer " + loginFresh("admin", "admin");
+        String page = "draft:BENCHMARK:" + UUID.randomUUID();
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            java.util.concurrent.Callable<UUID> open = () -> {
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                return createConversation(credential, page);
+            };
+            var one = executor.submit(open);
+            var two = executor.submit(open);
+            start.countDown();
+            UUID id = one.get(20, TimeUnit.SECONDS);
+            assertThat(two.get(20, TimeUnit.SECONDS)).isEqualTo(id);
+            String nextLogin = "Bearer " + loginFresh("admin", "admin");
+            assertThat(createConversation(nextLogin, page)).isEqualTo(id);
+        }
+    }
+
+    @Test
     void splitApiKeepsHistoryWhenNoWorkerCanAcceptTheFirstTurn() throws Exception {
         String credential = "Bearer " + loginFresh("admin", "admin");
         UUID conversation = createConversation(credential);
@@ -222,10 +242,10 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
 
     private void twoFirstTurnsCanBindOnlyOneRun(String credential, Identity owner, AssistantAcpPort acp)
             throws Exception {
-        UUID conversation = createConversation(credential);
         var project = createProject(initGitRemoteRepoOnce().toUri().toString());
         var first = seedRun(project.getId(), owner.workerId());
         var second = seedRun(project.getId(), owner.workerId());
+        UUID conversation = createConversation(credential, "run:" + first);
         when(acp.ask(anyString(), anyString(), nullable(String.class))).thenReturn("Owner response");
         var start = new CountDownLatch(1);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -234,10 +254,10 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
             start.countDown();
             int firstStatus = one.get(20, TimeUnit.SECONDS);
             int secondStatus = two.get(20, TimeUnit.SECONDS);
-            assertThat(List.of(firstStatus, secondStatus)).containsExactlyInAnyOrder(200, 409);
+            assertThat(List.of(firstStatus, secondStatus)).containsExactly(200, 409);
             assertThat(jdbcTemplate.queryForObject("""
                     SELECT bound_run_id FROM assistant_conversations WHERE id = ?
-                    """, UUID.class, conversation)).isEqualTo(firstStatus == 200 ? first : second);
+                    """, UUID.class, conversation)).isEqualTo(first);
         }
         verify(acp, times(1)).ask(eq(conversation.toString()), anyString(),
                 nullable(String.class));
@@ -323,7 +343,13 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private UUID createConversation(String credential) throws Exception {
-        var created = mockMvc.perform(post("/api/assistant/conversations").header("Authorization", credential))
+        return createConversation(credential, "draft:BENCHMARK:" + UUID.randomUUID());
+    }
+
+    private UUID createConversation(String credential, String page) throws Exception {
+        var created = mockMvc.perform(post("/api/assistant/conversations").header("Authorization", credential)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("context_key", page))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         return UUID.fromString(objectMapper.readTree(created).path("data").path("id").asText());
     }

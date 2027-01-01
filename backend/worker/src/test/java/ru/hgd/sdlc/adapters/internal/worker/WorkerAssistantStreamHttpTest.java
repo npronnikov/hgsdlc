@@ -18,6 +18,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantContexts;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerIdentity;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalText;
@@ -57,7 +58,7 @@ class WorkerAssistantStreamHttpTest {
         var acp = mock(AssistantAcpPort.class);
         when(acp.tryAcquireUserTurn(user.getId().toString())).thenReturn(true);
         when(acp.acquire(conversation.toString())).thenReturn(new TurnContext(null, true));
-        when(history.buildPromptWithHistory(eq(conversation), eq(user), any(ChatContext.class), eq(true), isNull()))
+        when(history.buildPrompt(eq(conversation), eq(user), any(ChatContext.class), isNull()))
                 .thenReturn("Composed prompt");
         when(acp.askStreaming(eq(conversation.toString()), eq("Composed prompt"), isNull(), any()))
                 .thenAnswer(call -> {
@@ -69,6 +70,7 @@ class WorkerAssistantStreamHttpTest {
             context.getEnvironment().getPropertySources()
                     .addFirst(new MapPropertySource("role", Map.of("hgsdlc.application.role", "worker")));
             context.registerBean(AssistantConversationAccess.class, () -> access);
+            context.registerBean(AssistantContexts.class, () -> mock(AssistantContexts.class));
             context.registerBean(AssistantTurnHistory.class, () -> history);
             context.registerBean(AssistantAcpPort.class, () -> acp);
             context.registerBean(AssistantProposalText.class, () -> text -> text);

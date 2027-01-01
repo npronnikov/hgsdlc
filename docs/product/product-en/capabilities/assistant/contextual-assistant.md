@@ -4,49 +4,54 @@ title: Contextual chat and change proposals
 group: AI assistant
 order: 31
 status: implemented
-last_updated: 2026-09-25
+last_updated: 2027-01-01
 id: AST-001
 domain: assistant
 ---
 
 # Contextual chat and change proposals
 
-Open the assistant panel when you need help with the current screen. For example, you can discuss a Flow and receive a proposed change. You decide whether to apply it: accepted edits go into a draft that still needs to be reviewed and saved.
+Select **AI Assistant** to open your personal chat for the current page or object. The panel opens on the right, or over the page on a narrow screen. The heading identifies the page or object you are discussing.
 
 ## Who can use it
 
-The assistant is available to all signed-in users within their data access scope. Applying Flow changes is additionally restricted by catalog editor permissions.
+The assistant uses data you have permission to access. The panel is unavailable in auditor mode and on the AI clarification page.
 
-## How it works
+## Continuing a conversation
 
-1. Open the floating assistant panel.
-2. Start a new conversation or return to a conversation for the current screen.
-3. Select an available model and ask a question. The assistant receives the page context with known secret fields masked.
-4. Read the response. It appears progressively and is saved in history.
-5. If a proposal to change the Flow appears, review its card and accept or reject the edits.
-6. Check the accepted changes in the Flow editor. They are not saved yet: save the draft and publish the reviewed version separately.
+Choose a model if several are available, type your question and select **Send**. Your first question starts an agent session. For follow-up questions, the platform restores the saved session and sends current page data. It does not append the transcript from chat history to each request.
 
-## Conversation context
+- The console, audit and artifacts for one Run share a chat. Selecting a different step changes the data for your next question. Another Run has its own conversation.
+- Opening a Human Gate card switches the panel to your private chat for that Gate. Other participants have their own chats. You can attach a diff excerpt to your question. The discussion stays separate from the step’s working session. Return to the graph to resume the Run chat. Once the Gate closes, you can read your history if you still have access.
+- A new form has its own chat. When you save the form, the chat moves to the new object unless you already have a chat for that object.
 
-- Regular assistant conversations are grouped by the screen's `contextKey`.
-- Users can switch between conversations for the current screen and all their conversations.
-- Human Gate conversations appear in the same interface as a separate group; a closed Human Gate is read-only.
+If you see a **New session** marker, you can still read earlier messages. The agent picks up the conversation from the marker.
 
-## Things to consider
+## What the agent receives
 
-- Known secret fields are masked. Arbitrary secrets in task text or source code may enter the context; consider the agent and model provider settings.
-- If sending fails, first check the saved conversation history, then decide whether to resend the message.
-- A timeout or interrupted response stream leaves previously saved history available.
-- A proposal does not bypass permissions or the catalog lifecycle.
+Select **Context** in the panel header.
 
-## Parameters and result
+- **Before your first question**, you can preview the request with your draft question and page data. The preview does not call the agent. The platform refreshes page data when you send the question, so the request may change.
+- **After sending**, you can inspect saved request snapshots, timestamps, status and any replies. The latest request is expanded. Open an earlier one to check which instructions, data and file excerpts it contained at the time.
 
-- Parameters: message, page context, selected conversation and model.
-- Result: a saved response and, if present, a proposed Flow change.
+When available, the snapshot also shows the model, input and output token counts, tool calls and their status. **Materials available to the agent** lists the files the agent could open. A file can appear on that list even if the agent never read it.
 
-## Where to find it
+The panel shows the exchange between the platform and the agent. The agent may compress its history. Its internal memory is not visible here. The platform masks known secret fields, but keys embedded in free text or code may still be visible. Check the material before sending.
 
-- In the interface: the floating assistant panel on authenticated pages.
+## Closing or clearing the chat
+
+**Close** hides the panel. Reopening it on the same page restores your draft and reading position. Signing out clears local drafts. Your saved conversation remains available when you sign back in, subject to your permissions and the retention period.
+
+**Clear chat** asks for confirmation. If the agent is still responding, select **Stop reply** first. Clearing the chat makes the previous conversation and snapshots inaccessible and removes the draft and any attached diff. Your model selection stays in place. Your next question starts a new session.
+
+## If something goes wrong
+
+- If the agent could not restore the session, your question was not sent. Try again or clear the chat to start a new session.
+- If the connection dropped or the agent’s state could not be saved, your question may have reached the agent. Check the chat history and **Context** before resending.
+
+## Change proposals
+
+If you see a Flow change proposal card, review it and accept or decline the edits. Applying changes requires catalog editor permissions. Review and save the draft in the Flow editor. Publish the reviewed version separately.
 
 ## Further reading
 

@@ -112,10 +112,10 @@ public class GateReadQueries implements GateReadUseCase {
 
     @Override
     @Transactional(readOnly = true)
-    public List<GateWithChatResult> findGatesWithChatByRunId(UUID runId) {
+    public List<GateWithChatResult> findGatesWithChatByRunId(UUID runId, User user) {
         List<GateInstanceEntity> gates = gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId);
         Map<UUID, GateChatInfoView> chatByGateId = chatBacklinks.findChatInfoByGateIds(
-                gates.stream().map(GateInstanceEntity::getId).toList());
+                gates.stream().map(GateInstanceEntity::getId).toList(), user.getId());
         return gates.stream()
                 .map(gate -> {
                     GateChatInfoView chat = chatByGateId.get(gate.getId());

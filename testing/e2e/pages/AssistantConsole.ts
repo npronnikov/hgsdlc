@@ -3,7 +3,7 @@ import { TESTIDS } from '../../../frontend/src/shared/testids/testids';
 import { diagnosticBody, GateCheck } from '../lib/gate-ask';
 
 /**
- * Page object for the global floating AI-assistant overlay (AssistantOverlay).
+ * Page object for the personal assistant sidebar (AssistantOverlay).
  *
  * Drives the chat window purely through TESTIDS.assistant.* — the frozen
  * contract consumed by the assistant e2e specs. Real model turns are slow, so
@@ -35,58 +35,14 @@ export class AssistantConsole {
     return (await this.window().count()) > 0;
   }
 
-  /**
-   * Start a fresh conversation (stub-mode "New chat" button) and wait for it to
-   * be ready: input cleared and no message bubbles. This guards the next ask()
-   * against racing the overlay's async load of the previous (newest) conversation
-   * on open() — the root cause of cross-test conversation pollution.
-   */
-  async newChat(): Promise<void> {
-    await this.page.getByTestId(TESTIDS.assistant.newChat).click();
-    const inputSel = `[data-testid="${TESTIDS.assistant.input}"]`;
-    await this.page.waitForFunction(
-      (sel) => {
-        const ta = document.querySelector(sel) as HTMLTextAreaElement | HTMLInputElement | null;
-        if (!ta) return false;
-        return ta.value === '' && document.querySelectorAll('[data-testid^="assistant-bubble-"]').length === 0;
-      },
-      inputSel,
-      { timeout: 10000 },
-    );
-  }
-
-  /** Delete the active conversation (header trash button). */
-  async deleteConversation(): Promise<void> {
-    await this.page.getByTestId(TESTIDS.assistant.clear).click();
-  }
-
-  /** The conversation Select (chats + run-gate rows); visible on every screen
-   *  except the standalone gate pages (former forced gate mode). */
-  conversationSelect() {
-    return this.page.getByTestId(TESTIDS.assistant.convoSelect);
-  }
-
-  /** Open the conversation Select dropdown (portal-rendered options). */
-  async openConversations(): Promise<void> {
-    await this.conversationSelect().click();
-  }
-
-  /** Pick a selector row (a chat or a gate row) by visible label. */
-  async pickConversationRow(label: string): Promise<void> {
-    await this.openConversations();
-    await this.optionRow(label).click();
-  }
-
-  private optionRow(label: string) {
-    return this.page
-      .locator('.ant-select-dropdown .ant-select-item-option', { hasText: label })
-      .first();
-  }
-
-  /** Toggle "Show all chats"/"Chats for this screen" in the selector footer. */
-  async toggleAllChats(): Promise<void> {
-    await this.openConversations();
-    await this.page.getByTestId(TESTIDS.assistant.scopeToggle).click();
+  async clear(confirm: boolean): Promise<void> {
+    const ids = TESTIDS.assistant;
+    await this.page.getByTestId(ids.clear).click();
+    await this.page.getByTestId(confirm ? ids.clearConfirm : ids.clearCancel).click();
+    if (confirm) {
+      await expect(this.page.getByTestId(ids.empty)).toBeVisible();
+      await expect(this.page.getByTestId(ids.input)).toHaveValue('');
+    }
   }
 
   /** Type into the input textarea. */

@@ -27,6 +27,7 @@ import ru.hgd.sdlc.domain.assistant.AssistantProposalEntity;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -282,7 +283,9 @@ class AssistantProposalControllerTest {
 
     private UUID createConversation(String token) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/assistant/conversations")
-                        .header("Authorization", "Bearer " + token))
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("context_key", "flow-editor:" + UUID.randomUUID()))))
                 .andExpect(status().isOk())
                 .andReturn();
         return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())

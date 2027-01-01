@@ -1,3 +1,4 @@
+import { useAssistantDraftSave } from '@domains/assistant';
 /**
  * useCatalogEditor — generic state-каркас редактора каталога (skill/subagent).
  *
@@ -58,6 +59,7 @@ export function useCatalogEditor<Snapshot>(
 ): CatalogEditorCoreApi<Snapshot> {
   const { strategy, resourceIdParam, isCreateRoute } = options;
   const { t } = useTranslation();
+  const bindDraft = useAssistantDraftSave();
   const { user } = useAuth();
   const canManageCatalog = canEditCatalog(user);
   const s = strategy;
@@ -245,6 +247,7 @@ export function useCatalogEditor<Snapshot>(
         publish, release, baseVersion: baseVersionValue, resourceVersion: resourceVersionRef.current,
       });
       applySnapshot(snapshot);
+      if (isCreateRoute) await bindDraft(s.toLoadedFields(snapshot).resourceId);
       await loadVersions(currentResourceId);
       setPublishDialogOpen(false);
       return true;
@@ -258,7 +261,7 @@ export function useCatalogEditor<Snapshot>(
       }
       return false;
     }
-  }, [applySnapshot, latestPublishedVersion, loadVersions, s, t]);
+  }, [applySnapshot, latestPublishedVersion, loadVersions, s, t, isCreateRoute, bindDraft]);
 
   // === start new / draft ==============================================
   const startCreate = useCallback((): void => {

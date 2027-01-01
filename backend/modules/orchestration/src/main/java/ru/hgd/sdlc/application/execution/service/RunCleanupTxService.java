@@ -151,6 +151,7 @@ public class RunCleanupTxService {
             }
         }
         clearRunReferences(runIds, now);
+        gateChatStore.deleteByRunIds(runIds);
         if (!gateIds.isEmpty()) {
             gateChatStore.deleteByGateIds(gateIds);
         }

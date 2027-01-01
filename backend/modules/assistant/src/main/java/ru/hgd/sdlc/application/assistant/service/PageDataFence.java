@@ -2,8 +2,7 @@ package ru.hgd.sdlc.application.assistant.service;
 
 public final class PageDataFence {
 
-    public static final int PER_BLOCK_CEILING = 24 * 1024;
-    public static final int TOTAL_PAGE_DATA_BUDGET = 48 * 1024;
+    public static final int TOTAL_PAGE_DATA_BUDGET = Integer.MAX_VALUE;
 
     private static final String PAGE_DATA_CLOSE = "</page_data>";
 
@@ -21,13 +20,9 @@ public final class PageDataFence {
         if (budget.exhausted()) {
             return;
         }
-        // Redact BEFORE capping: a secret straddling the cap boundary must be fully replaced first.
-        String cappedBody = body == null ? "{}" : redactBody(body);
-        if (cappedBody.length() > PER_BLOCK_CEILING) {
-            cappedBody = AssistantContextRender.capHead(cappedBody, PER_BLOCK_CEILING);
-        }
-        String hash = ContextDedup.blockHash(source, id, cappedBody);
-        if (dedup != null && dedup.shouldSkip(hash, cappedBody.length())) {
+        String redactedBody = body == null ? "{}" : redactBody(body);
+        String hash = ContextDedup.blockHash(source, id, redactedBody);
+        if (dedup != null && dedup.shouldSkip(hash, redactedBody.length())) {
             return;
         }
         // Escape attribute values and fenced body so attacker-controlled content
@@ -39,12 +34,12 @@ public final class PageDataFence {
                 + "\" id=\""
                 + escapeAttr(id == null ? "" : id)
                 + "\">";
-        String fenced = open + escapeBody(cappedBody) + PAGE_DATA_CLOSE;
+        String fenced = open + escapeBody(redactedBody) + PAGE_DATA_CLOSE;
         if (fenced.length() <= budget.remaining()) {
             blocks.append(fenced).append('\n');
             budget.consume(fenced.length());
             if (dedup != null) {
-                dedup.record(hash, cappedBody.length());
+                dedup.record(hash, redactedBody.length());
             }
             return;
         }

@@ -8,7 +8,7 @@
 // eslint.config.js). Pure module-level state — no React, no api — so it lives in
 // the model layer and both domains can import it.
 
-import type { ChatChange } from './pageContext';
+import type { ChatChange, DerivedPageContext } from './pageContext';
 
 /**
  * Live editor snapshot published by the Flow Editor. `currentYaml` is the
@@ -27,10 +27,6 @@ const EMPTY: FlowEditorLiveSnapshot = {
   selectedNodeId: null,
   validationErrors: [],
 };
-
-// Client-side cap on the live YAML we ship to the backend (the backend re-caps
-// via PageDataFence, but this keeps the request body small up front).
-const LIVE_YAML_CAP = 16_000;
 
 let snapshot: FlowEditorLiveSnapshot = EMPTY;
 
@@ -52,20 +48,18 @@ export function getFlowEditorLiveState(): FlowEditorLiveSnapshot {
 /**
  * Build the `changes` payload for the assistant chat request from the live
  * snapshot. Returns [] when there is nothing live to send (no editor mounted,
- * or an empty editor). Head-caps the YAML so a single request stays bounded.
+ * or an empty editor).
  */
-export function buildFlowEditorChanges(): ChatChange[] {
+export function buildFlowEditorChanges(page?: DerivedPageContext): ChatChange[] {
   const snap = snapshot;
+  const flow = page?.entity_ids.find(e => e.type === 'FLOW')?.id;
+  if (flow && flow.split('@')[0] !== snap.flowId?.split('@')[0]) return [];
   if (!snap.currentYaml && !snap.flowId) {
     return [];
   }
-  const yaml = snap.currentYaml;
-  const cappedYaml = yaml.length > LIVE_YAML_CAP
-    ? yaml.slice(0, LIVE_YAML_CAP) + '…[truncated]'
-    : yaml;
   return [
     {
-      currentYaml: cappedYaml,
+      currentYaml: snap.currentYaml,
       selectedNodeId: snap.selectedNodeId,
       validationErrors: snap.validationErrors,
     },

@@ -1,83 +1,133 @@
 import { expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { test } from '../../fixtures/assistant-test';
 import { World } from '../../fixtures/api-world';
 import { AssistantConsole } from '../../pages/AssistantConsole';
 import { RunConsolePage } from '../../pages/RunConsolePage';
 import { TESTIDS } from '../../../../frontend/src/shared/testids/testids';
-import { chooseAntSelectOption } from '../../lib/antd';
 import { GateCheck, verifyGateHistory } from '../../lib/gate-ask';
-import { randomUUID } from 'node:crypto';
 
-/**
- * Единственный стабильный (стаб-агент) e2e ассистента: главный сценарий,
- * показывающий, что чат есть и работает. Гоняется в обычном CI e2e (профиль
- * `e2e` → StubAcpRuntimeAdapter), без реального coding-агента.
- *
- * flow-editor UI-smoke: на странице редактирования flow оверлей открывается,
- * окно/input/send видны (чат присутствует на этой странице). Полный ход тут
- * не делается — regular (page-context) чат не застаблен: AssistantAcpSessionStore
- * сам спавнит реальный CLI агента (bash -lc), мимо StubAcpRuntimeAdapter. Этот
- * путь покрывают shelved real-agent specs (e2e/shelved/assistant-real-agent/).
- *
- * gate-ask (полный ход): ран с AI-нодой доходит до approval-гейта. На run-странице
- * панель больше не переключается целиком в gate-режим — селектор чатов виден
- * всегда, а живой гейт это авто-выбранная строка группы «Run gates» (виртуальная,
- * пока нет разговора: label = node_id гейта). Оператор спрашивает → canned-ответ
- * стаба непустой и персистится в чате гейта. GateAskService идёт через
- * StubAcpRuntimeAdapter.executeAskTurn; ему достаточно STUB_SESSION_ID на AI-ноде,
- * чтобы resolveAskSessionContext нашёл upstream-сессию.
- */
-test('assistant: чат есть и работает — flow-editor UI + gate-ask ход', async ({ page, request }) => {
+const ids = TESTIDS.assistant;
+
+test('Редактор восстанавливает сессию ACP без повторной передачи истории и очищает её по подтверждению', async ({ page, request }) => {
+  const world = new World(request);
+  await world.withProject();
+  await world.importFlow('ai-gate-smoke');
+  const flow = (world.flowCanonicalName ?? '').split('@')[0];
+  const assistant = new AssistantConsole(page);
+  await page.goto(`/#/flows/${flow}`);
+  await assistant.open();
+  const marker = `test-memory-${randomUUID()}`;
+  const firstQuestion = 'длинный вопрос '.repeat(1600) + marker;
+  const input = page.getByTestId(ids.input);
+  const responses = page.getByTestId(ids.bubble('assistant'));
+  await expect(input).toBeEnabled();
+  await assistant.fill(firstQuestion);
+  await assistant.send();
+  await expect(responses.first()).not.toBeEmpty({ timeout: 20000 });
+  await expect(input).toBeEnabled();
+  await page.reload();
+  await assistant.open();
+  await expect(page.getByTestId(ids.bubble('user'))).toHaveText(firstQuestion);
+  await assistant.fill('test-memory-recall');
+  await assistant.send();
+  await expect(responses).toHaveCount(2, { timeout: 20000 });
+  await expect(responses.last()).toContainText(marker, { timeout: 20000 });
+  await expect(responses.last()).not.toContainText('Unexpected replay');
+  await expect(input).toBeEnabled();
+  await page.getByTestId(ids.context).click();
+  const prompts = page.getByTestId(ids.contextPrompt);
+  await expect(prompts).toHaveCount(2);
+  await expect(prompts.first()).toContainText('test-memory-recall');
+  await expect(prompts.first()).not.toContainText(marker);
+  await expect(prompts.first()).not.toContainText('CONVERSATION SO FAR');
+  await expect(prompts.last()).toContainText(firstQuestion);
+  await expect(page.getByTestId(ids.contextInputTokens).first()).toHaveText('321');
+  await expect(page.getByTestId(ids.contextOutputTokens).first()).toHaveText('54');
+  await expect(page.getByTestId(ids.contextTools).first()).toContainText('read:completed');
+  await expect(page.getByTestId(ids.contextFiles).first()).toContainText('SKILL.md');
+  await page.getByTestId(ids.contextBack).click();
+  await assistant.fill('черновик');
+  await assistant.clear(false);
+  await expect(input).toHaveValue('черновик');
+  await assistant.clear(true);
+  await page.reload();
+  await assistant.open();
+  await expect(input).toBeEnabled();
+  await expect(page.getByTestId(ids.empty)).toBeVisible();
+  await assistant.fill('test-memory-recall');
+  await assistant.send();
+  await expect(responses.first()).not.toBeEmpty({ timeout: 20000 });
+  await expect(responses.first()).not.toContainText(marker);
+});
+
+test('Вопрос из открытой карточки Gate остаётся в личном чате Gate', async ({ page, request }) => {
   const world = new World(request);
   const assistant = new AssistantConsole(page);
-  let flowId = '';
-  let gateId = '';
-  const question = `Что было изменено в этом ране? ${randomUUID()}`;
-  let reply = '';
+  await world.withProject();
+  await world.importFlow('ai-gate-smoke');
+  await world.launchRun();
+  await world.waitForGate('human_approval', 60000);
+  const gateId = await world.currentGateId();
+  await new RunConsolePage(page).open(world.runId!);
+  await page.getByTestId(TESTIDS.run.centerTab('gate')).click();
+  await assistant.open();
+  await expect(page.getByTestId(ids.input)).toBeEnabled();
+  const question = 'данные '.repeat(3000) + `Что было изменено в этом ране? ${randomUUID()}`;
+  const reply = await assistant.askGate(gateId, question);
+  expect(reply.trim().length).toBeGreaterThan(0);
+  const history = new GateCheck(`GET /api/gates/${gateId}/chat`, 10000);
+  history.stage = 'history-request';
+  const res = await request.get(`/api/gates/${gateId}/chat`, {
+    headers: world.authHeaders(), timeout: history.remaining(),
+  }).catch((error: Error) => { throw history.error(error.message.split('\n')[0]); });
+  await verifyGateHistory(res, gateId, question, reply);
+  await page.getByTestId(ids.context).click();
+  await expect(page.getByTestId(ids.contextPrompt)).toContainText(question);
+  await page.getByTestId(ids.contextBack).click();
+  await page.getByTestId(TESTIDS.run.centerTab('graph')).click();
+  await expect(page.getByTestId(ids.empty)).toBeVisible();
+  await page.getByTestId(TESTIDS.run.centerTab('gate')).click();
+  await expect(page.getByTestId(ids.bubble('user'))).toHaveText(question);
+  await assistant.clear(true);
+  await page.reload();
+  await page.getByTestId(TESTIDS.run.centerTab('gate')).click();
+  await assistant.open();
+  await expect(page.getByTestId(ids.input)).toBeEnabled();
+  await expect(page.getByTestId(ids.empty)).toBeVisible();
+});
 
-  await test.step('Дано: создан проект и flow ai-gate-smoke', async () => {
-    await world.withProject();
-    await world.importFlow('ai-gate-smoke');
-    flowId = (world.flowCanonicalName ?? '').split('@')[0];
-  });
-
-  await test.step('Когда открыт редактор flow — оверлей ассистента открывается, окно/input/send видны', async () => {
-    await page.goto(`/#/flows/${flowId}`);
-    await assistant.open();
-    await expect(page.getByTestId(TESTIDS.assistant.window)).toBeVisible();
-    await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
-    await expect(page.getByTestId(TESTIDS.assistant.send)).toBeVisible();
-    await assistant.close();
-  });
-
-  await test.step('И когда ран дошёл до approval-гейта — селектор чатов виден, гейт-строка авто-выбрана, ход отвечает', async () => {
-    await world.launchRun();
-    await world.waitForGate('human_approval', 60000);
-    gateId = await world.currentGateId();
-    await new RunConsolePage(page).open(world.runId!);
-    await assistant.open();
-    await expect(page.getByTestId(TESTIDS.assistant.convoSelect)).toBeVisible();
-    const sessionSelect = page.getByTestId(TESTIDS.assistant.sessionSelect);
-    await expect(sessionSelect).toBeVisible({ timeout: 15000 });
-    await chooseAntSelectOption(page, sessionSelect, 'ai-refine');
-    reply = await assistant.askGate(gateId, question);
-    expect(reply.trim().length, 'ответ ассистента непустой').toBeGreaterThan(0);
-  });
-
-  await test.step('Тогда гейт-строка видна в группе Run gates селектора, ход персистирован в чате гейта', async () => {
-    await assistant.openConversations();
-    await expect(
-      page.locator('.ant-select-dropdown .ant-select-item-option', {
-        hasText: /approval-review|Ревью работы агента/,
-      }),
-    ).toBeVisible();
-    await page.keyboard.press('Escape');
-
-    const history = new GateCheck(`GET /api/gates/${gateId}/chat`, 10000);
-    history.stage = 'history-request';
-    const res = await request.get(`/api/gates/${gateId}/chat`, {
-      headers: world.authHeaders(), timeout: history.remaining(),
-    }).catch((error: Error) => { throw history.error(error.message.split('\n')[0]); });
-    await verifyGateHistory(res, gateId, question, reply);
-  });
+test('Rework продолжает сессию ноды и оставляет личную переписку на прежнем Gate', async ({ page, request }) => {
+  test.setTimeout(120000);
+  const world = new World(request);
+  await world.withProject();
+  await world.importFlow('gate-rework');
+  await world.launchRun();
+  const first = await world.waitForGate('human_approval', 60000);
+  const marker = `test-memory-${randomUUID()}`;
+  const assistant = new AssistantConsole(page);
+  await new RunConsolePage(page).open(world.runId!);
+  await page.getByTestId(TESTIDS.run.centerTab('gate')).click();
+  await assistant.open();
+  await expect(page.getByTestId(ids.input)).toBeEnabled();
+  const reply = await assistant.askGate(first, marker);
+  const instruction = 'Дополните описание файла Alpha.txt';
+  await world.requestRework({ instruction, sessionPolicy: 'resume_previous_session' });
+  const next = await world.waitForGate(gate => gate?.gate_kind === 'human_approval' && gate.gate_id !== first, 60000);
+  const events = await world.listAudit();
+  const decision = events.find(event => event.event_type === 'gate_rework_requested');
+  expect(JSON.stringify(decision?.payload ?? {})).toContain(instruction);
+  expect(JSON.stringify(events)).not.toContain(marker);
+  const closed = await request.get(`/api/gates/${first}/chat`, { headers: world.authHeaders() });
+  expect(closed.headers()['x-chat-read-only']).toBe('true');
+  await verifyGateHistory(closed, first, marker, reply);
+  await page.reload();
+  await page.getByTestId(TESTIDS.run.centerTab('gate')).click();
+  await assistant.open();
+  await expect(page.getByTestId(ids.empty)).toBeVisible();
+  await expect(page.getByTestId(ids.input)).toBeEnabled();
+  const answer = await assistant.askGate(next, 'test-memory-recall');
+  expect(answer).toContain('No saved marker');
+  await world.approve();
+  await world.waitForStatus('completed', 30000);
 });

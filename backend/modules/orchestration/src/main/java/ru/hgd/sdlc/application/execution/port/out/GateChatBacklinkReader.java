@@ -7,5 +7,5 @@ import java.util.Map;
 import java.util.UUID;
 
 public interface GateChatBacklinkReader {
-    Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds);
+    Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds, UUID userId);
 }

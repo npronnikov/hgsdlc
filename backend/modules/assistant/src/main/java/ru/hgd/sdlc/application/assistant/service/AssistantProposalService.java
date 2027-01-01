@@ -7,20 +7,23 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
 import ru.hgd.sdlc.application.assistant.model.AssistantChangedEvent;
+import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
 import ru.hgd.sdlc.application.assistant.model.AssistantWireEvent;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantProposalEvents;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantProposals;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantEventPublisher;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantPageAccess;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalText;
 import ru.hgd.sdlc.domain.assistant.AssistantProposalEntity;
 import ru.hgd.sdlc.domain.assistant.ProposalKind;
 import ru.hgd.sdlc.domain.assistant.ProposalStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
@@ -43,6 +46,18 @@ public class AssistantProposalService implements AssistantProposalText, Assistan
     private final AssistantConversationRepository conversationRepository;
     private final AssistantEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
+    private final AssistantPageAccess pageAccess;
+
+    private boolean readable(UUID id, UUID owner) {
+        var row = conversationRepository.findById(id);
+        if (row.isEmpty() || !owner.equals(row.get().getOwnerUserId())) return false;
+        try {
+            pageAccess.requireView(owner, row.get().getContextKey());
+            return true;
+        } catch (ForbiddenException | NotFoundException | ValidationException denied) {
+            return false;
+        }
+    }
 
     /** Renders valid proposal fences as ordinary Markdown; malformed fences remain intact. */
     @Override
@@ -70,7 +85,7 @@ public class AssistantProposalService implements AssistantProposalText, Assistan
     @Transactional(readOnly = true)
     public List<AssistantProposalEntity> list(UUID ownerUserId, UUID conversationId) {
         // LC-1: a soft-deleted conversation reads as absent, so its proposals are not listed either.
-        if (conversationRepository.findById(conversationId).isEmpty()) {
+        if (!readable(conversationId, ownerUserId)) {
             return List.of();
         }
         return proposalRepository.findByOwnerUserIdAndConversationId(ownerUserId, conversationId);
@@ -80,7 +95,8 @@ public class AssistantProposalService implements AssistantProposalText, Assistan
     // gap (the bus has no replay buffer, so a frame published while disconnected is lost).
     @Transactional(readOnly = true)
     public List<AssistantProposalEntity> listPending(UUID ownerUserId) {
-        return proposalRepository.findPendingByOwnerUserId(ownerUserId);
+        return proposalRepository.findPendingByOwnerUserId(ownerUserId).stream()
+                .filter(p -> readable(p.getConversationId(), ownerUserId)).toList();
     }
 
     // Missing OR foreign reads as 404 (no cross-tenant leak); a second decision is a 409.
@@ -90,7 +106,7 @@ public class AssistantProposalService implements AssistantProposalText, Assistan
                 .filter(p -> callerUserId.equals(p.getOwnerUserId()))
                 .orElseThrow(() -> new NotFoundException("Proposal not found: " + proposalId));
         // LC-1: a proposal of a soft-deleted conversation is unreachable — read as absent, no SSE.
-        if (conversationRepository.findById(proposal.getConversationId()).isEmpty()) {
+        if (!readable(proposal.getConversationId(), callerUserId)) {
             throw new NotFoundException("Conversation not found: " + proposal.getConversationId());
         }
         if (proposal.getStatus() != ProposalStatus.PENDING) {
@@ -109,7 +125,7 @@ public class AssistantProposalService implements AssistantProposalText, Assistan
     public Optional<AssistantWireEvent> eventFor(AssistantChangedEvent change) {
         return proposalRepository.findById(change.proposalId())
                 .filter(p -> change.ownerUserId().equals(p.getOwnerUserId()))
-                .filter(p -> conversationRepository.findById(p.getConversationId()).isPresent())
+                .filter(p -> readable(p.getConversationId(), change.ownerUserId()))
                 .map(p -> {
                     if (p.getStatus() != ProposalStatus.PENDING) {
                         return new AssistantWireEvent(AssistantEventType.PROPOSAL_DECIDED, decidedEventJson(p));

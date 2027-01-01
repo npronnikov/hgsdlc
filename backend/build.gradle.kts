@@ -348,7 +348,8 @@ val postgresTests: Map<String, List<String>> = mapOf(
     ),
     ":standalone" to listOf(
         "ApiCatalogClusterPostgresTest", "ApiCatalogRepairPostgresTest", "ApiRoleContextTest",
-        "ApiRoleHttpTest", "AssistantCleanupProducerPostgresTest", "AuditReadSelectionPostgresTest",
+        "ApiRoleHttpTest", "AssistantCleanupProducerPostgresTest", "AssistantPersonalChatMigrationPostgresTest",
+        "AuditReadSelectionPostgresTest",
         "BenchmarkCommandReceiptsPostgresTest", "CatalogCommandFailoverPostgresTest", "CatalogOperationLeasePostgresTest",
         "CatalogPublicationGuardPostgresTest", "ExternalGateJournalPostgresTest", "ExternalGateOwnershipPostgresTest",
         "FailureSnapshotRetryIntegrationTest", "GateChatBindingPostgresTest", "GateConversationOwnerHttpTest",

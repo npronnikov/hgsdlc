@@ -159,10 +159,14 @@ The worker uses exact launch tickets to confirm exit and releases the ACP
 registration after that confirmation. Failures to persist diagnostic process
 state do not retain confirmed process slots. The `acp-deferred-cleanup` job
 retries outstanding cleanup, including Final Judge slot releases.
-Assistant and Gate conversations acquire a process for one request and confirm
-its termination before releasing the turn. Assistant restores conversation
-history from the database, and a Gate request targeting an existing AI session
-uses the saved session identifier with `session/load`.
+Each user's Assistant or Gate chat has its own ACP session. The first request
+uses `session/new`. Each subsequent request starts a process, restores the
+agent's encrypted checkpoint from the database and calls `session/load`.
+After confirming process termination, the worker saves the new checkpoint
+before removing the temporary workspace. The chat transcript serves the UI.
+The next prompt includes the new question and current page data without
+replaying that transcript. A Gate discussion never resumes a node's session.
+An unconfirmed checkpoint blocks continuation until the user clears the chat.
 
 The Final Judge of a benchmark uses one managed `WorkerRunProcesses.Task` for
 its ACP turn, including all internal session retries. The task confirms exit

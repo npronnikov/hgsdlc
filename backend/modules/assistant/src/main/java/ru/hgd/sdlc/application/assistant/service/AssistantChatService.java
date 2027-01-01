@@ -13,12 +13,11 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStor
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantPromptConstruction;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
-import ru.hgd.sdlc.application.auth.port.in.SessionIdentityQueries;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantPageAccess;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 import ru.hgd.sdlc.domain.assistant.ConversationKind;
-import ru.hgd.sdlc.domain.auth.AuthSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -37,11 +36,6 @@ import java.util.UUID;
 @Slf4j
 @Service
 public class AssistantChatService implements AssistantTurnHistory, AssistantChats {
-
-    /** Max prior messages re-fed to the agent as context on each new turn. */
-    public static final int HISTORY_TURNS_FED = 20;
-
-    public static final int MAX_CONVERSATIONS_PER_USER = 20;
 
     public static final int MAX_CONTEXT_KEY_LENGTH = 120;
 
@@ -63,46 +57,31 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
     private final AssistantConversationRepository conversationRepository;
     private final AssistantChatMessageRepository chatMessageRepository;
     private final AssistantPromptConstruction assistantPromptBuilder;
-    private final SessionIdentityQueries authSessionRepository;
+    private final AssistantPageAccess pageAccess;
     private final AssistantChatRetentionPolicy retentionPolicy;
     private final AssistantProposalService assistantProposalService;
     private final AssistantConversationOwnerStore conversationOwners;
     private final AssistantConversationCleanup ownedCleanup;
 
-    // Striped per-owner lock: serialize count-check-save so the cap survives same-owner TOCTOU (#11, single-instance).
-    // Fixed preallocated stripe array instead of a per-key map — the old ConcurrentMap<UUID,Object> grew by one
-    // monitor per distinct owner with no removal path and outlived user deletion (leak wf_68069663 #8). The same
-    // owner always maps to the same stripe → mutual exclusion per owner is preserved; distinct owners occasionally
-    // share a stripe, which only over-serializes and costs no memory.
-    static final int LOCK_STRIPE_COUNT = 64;
-    private final Object[] createConversationLockStripes = preallocateLockStripes();
-
     public AssistantChatService(AssistantConversationRepository conversationRepository,
             AssistantChatMessageRepository chatMessageRepository, @Nullable AssistantPromptConstruction assistantPromptBuilder,
-            SessionIdentityQueries authSessionRepository, AssistantChatRetentionPolicy retentionPolicy,
+            AssistantPageAccess pageAccess, AssistantChatRetentionPolicy retentionPolicy,
             AssistantProposalService assistantProposalService, AssistantConversationOwnerStore conversationOwners,
             AssistantConversationCleanup ownedCleanup) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.assistantPromptBuilder = assistantPromptBuilder;
-        this.authSessionRepository = authSessionRepository;
+        this.pageAccess = pageAccess;
         this.retentionPolicy = retentionPolicy;
         this.assistantProposalService = assistantProposalService;
         this.conversationOwners = conversationOwners;
         this.ownedCleanup = ownedCleanup;
     }
 
-    private static Object[] preallocateLockStripes() {
-        Object[] stripes = new Object[LOCK_STRIPE_COUNT];
-        for (int i = 0; i < LOCK_STRIPE_COUNT; i++) {
-            stripes[i] = new Object();
-        }
-        return stripes;
-    }
-
     @Transactional(readOnly = true)
     public ConversationPage listConversations(UUID ownerUserId, Integer limit, Cursor before, String contextKey) {
-        String key = TextUtil.trimToNull(contextKey);
+        String key = requireValidContextKey(contextKey);
+        pageAccess.requireView(ownerUserId, key);
         int pageSize = limit == null ? DEFAULT_CONVERSATION_LIMIT : limit;
         int fetchSize = pageSize + 1;
         List<AssistantConversationEntity> rows = before == null
@@ -112,46 +91,61 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
         return pageOf(rows, pageSize, c -> new Cursor(c.getUpdatedAt(), c.getId()));
     }
 
-    // LC-2: the chat is bound to the caller's auth session (bearer token) so the sweep can retire it
-    // when that session expires or is revoked; a null/unknown token simply leaves the chat unbound.
     @Transactional
-    public AssistantConversationEntity createConversation(UUID ownerUserId, String authToken, String contextKey) {
+    public AssistantConversationEntity createConversation(UUID ownerUserId, String contextKey) {
         String key = requireValidContextKey(contextKey);
-        // Serialize count-check-save per owner: cap must survive same-owner TOCTOU (#11).
-        // Stripe = floorMod(hash, N): constant memory, same owner → same stripe (leak fix wf_68069663 #8).
-        Object lock = createConversationLockStripes[
-                Math.floorMod(ownerUserId.hashCode(), LOCK_STRIPE_COUNT)];
-        synchronized (lock) {
-            // The cap counts ASSISTANT conversations only; GATE chats must not exhaust a user's budget.
-            long active = conversationRepository.countByOwnerUserIdAndConversationKind(
-                    ownerUserId, ConversationKind.ASSISTANT);
-            if (active >= MAX_CONVERSATIONS_PER_USER) {
-                throw new ConflictException(
-                        "Conversation limit reached (" + MAX_CONVERSATIONS_PER_USER
-                                + ") — delete an existing conversation first");
-            }
-            UUID authSessionId = authSessionRepository.findByToken(authToken)
-                    .map(AuthSession::getId)
-                    .orElse(null);
-            Instant now = Instant.now();
-            return conversationRepository.save(AssistantConversationEntity.builder()
-                    .id(UUID.randomUUID())
-                    .ownerUserId(ownerUserId)
-                    .title(PLACEHOLDER_TITLE)
-                    .conversationKind(ConversationKind.ASSISTANT)
-                    .contextKey(key)
-                    .authSessionId(authSessionId)
-                    .createdAt(now)
-                    .updatedAt(now)
-                    .build());
-        }
+        pageAccess.requireView(ownerUserId, key);
+        conversationOwners.lockUser(ownerUserId);
+        return current(ownerUserId, key).orElseGet(() -> newConversation(ownerUserId, key));
     }
 
-    // contextKey wire contract: <=120 chars, ^[a-zA-Z0-9][a-zA-Z0-9:_-]*$; blank reads as absent.
+    private Optional<AssistantConversationEntity> current(UUID ownerUserId, String key) {
+        return conversationRepository.findFirstPageByOwnerUserId(ownerUserId, ConversationKind.ASSISTANT, key, 1)
+                .stream().findFirst();
+    }
+
+    private AssistantConversationEntity newConversation(UUID ownerUserId, String key) {
+        Instant now = Instant.now();
+        return conversationRepository.save(AssistantConversationEntity.builder()
+                .id(UUID.randomUUID()).ownerUserId(ownerUserId).title(PLACEHOLDER_TITLE)
+                .conversationKind(ConversationKind.ASSISTANT).contextKey(key)
+                .createdAt(now).updatedAt(now).build());
+    }
+
+    @Override
+    @Transactional
+    public void bindDraft(UUID id, UUID ownerUserId, String contextKey) {
+        String target = requireValidContextKey(contextKey);
+        pageAccess.requireView(ownerUserId, target);
+        conversationOwners.lockUser(ownerUserId);
+        conversationOwners.lock(id, ownerUserId).orElseThrow(() -> new NotFoundException("Draft not found"));
+        var chat = requireAssistantKind(id, ownerUserId);
+        String draft = chat.getContextKey();
+        if (target.equals(draft)) return;
+        String prefix = draft == null || !draft.startsWith("draft:") ? "" : switch (draft.split(":")[1]) {
+            case "FLOW_EDITOR" -> "flow-editor:";
+            case "SUBAGENT_EDITOR" -> "subagent-editor:";
+            case "SKILL_EDITOR" -> "skill-editor:";
+            case "BENCHMARK" -> "benchmark:";
+            default -> "";
+        };
+        if (prefix.isEmpty() || !target.startsWith(prefix) || current(ownerUserId, target).isPresent()) {
+            throw new ConflictException("Cannot bind this draft to the selected page");
+        }
+        chat.setContextKey(target);
+        chat.setUpdatedAt(Instant.now());
+        conversationRepository.save(chat);
+    }
+
+    // Legacy clients may omit the page key.
     private static String requireValidContextKey(String raw) {
         String key = TextUtil.trimToNull(raw);
-        if (key == null) {
-            return null;
+        if (key == null || key.equals("overview")) {
+            // Legacy callers without page metadata open the overview, never an unfiltered list.
+            return "screen:OVERVIEW";
+        }
+        if (key.startsWith("gate:")) {
+            throw new ValidationException("Gate chat requires the Gate endpoint");
         }
         if (key.length() > MAX_CONTEXT_KEY_LENGTH) {
             throw new ValidationException("context_key must be at most " + MAX_CONTEXT_KEY_LENGTH + " characters");
@@ -175,30 +169,30 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
         return messagePageOf(rows, pageSize);
     }
 
-    // LC-1 soft-delete: the row and its messages stay for audit; every read (list, messages, rename,
-    // idempotency entry) treats the conversation as gone.
-    @Transactional
-    public void deleteConversation(UUID conversationId, UUID ownerUserId) {
-        requireOwnedConversation(conversationId, ownerUserId);
-        // #6: drop the gate link too — a link to a soft-deleted conversation must not resurrect the chat;
-        // the next gate-ask recreates a fresh one (binding self-heal).
-        conversationRepository.deleteById(conversationId);
-        conversationRepository.deleteGateLinksByConversationId(conversationId);
+    @Override
+    @Transactional(readOnly = true)
+    public AssistantConversationEntity requireReadableConversation(UUID conversationId, User user) {
+        return requireOwnedConversation(conversationId, user.getId());
     }
 
-    // LC-2: chats die with their auth session (logout/expiry) and after the retention window (0 = forever).
+    @Transactional
+    public void deleteConversation(UUID conversationId, UUID ownerUserId) {
+        conversationOwners.lockUser(ownerUserId);
+        var previous = requireAssistantKind(conversationId, ownerUserId);
+        conversationRepository.deleteById(conversationId);
+        if (previous.getContextKey() != null) {
+            newConversation(ownerUserId, previous.getContextKey());
+        }
+    }
+
     @Transactional
     public int sweepExpiredConversations() {
         Instant now = Instant.now();
         int days = retentionPolicy.retentionDays();
         Instant cutoff = days > 0 ? now.minus(Duration.ofDays(days)) : null;
-        var removed = ownedCleanup.expire(now, cutoff);
-        int bySession = removed.bySession();
-        int byRetention = removed.byRetention();
-        if (bySession > 0 || byRetention > 0) {
-            log.info("assistant_chat_sweep bySession={} byRetention={}", bySession, byRetention);
-        }
-        return bySession + byRetention;
+        int removed = ownedCleanup.expire(now, cutoff);
+        if (removed > 0) log.info("assistant_chat_sweep byRetention={}", removed);
+        return removed;
     }
 
     // Throws NotFoundException for missing OR not-owned (no cross-tenant leak). Call FIRST so a non-owner can't reset another tenant's dedup.
@@ -209,6 +203,7 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
         if (!ownerUserId.equals(conversation.getOwnerUserId())) {
             throw new NotFoundException("Conversation not found: " + conversationId);
         }
+        pageAccess.requireView(ownerUserId, conversation.getContextKey());
         return conversation;
     }
 
@@ -224,7 +219,7 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
         return conversation;
     }
 
-    // Owner-checked rename. Allowed for any kind (an owner may relabel their gate chat). Blank/over-long titles are rejected.
+    // Legacy rename is scoped to the current owner and page.
     @Transactional
     public AssistantConversationEntity renameConversation(UUID conversationId, UUID ownerUserId, String title) {
         AssistantConversationEntity conversation = requireOwnedConversation(conversationId, ownerUserId);
@@ -342,50 +337,34 @@ public class AssistantChatService implements AssistantTurnHistory, AssistantChat
         return chatMessageRepository.findKeyedUserTurnId(conversationId, idempotencyKey).orElse(null);
     }
 
-    // includeHistory re-feeds the thread ONLY on a cold/missing/dead ACP session (warm session holds it server-side).
     @Transactional
     @Override
-    public String buildPromptWithHistory(
-            UUID conversationId,
-            User user,
-            ChatContext context,
-            boolean includeHistory,
-            ContextDedup dedup
-    ) {
-        AssistantConversationEntity conversation = requireOwnedConversation(conversationId, user.getId());
-        List<AssistantChatMessageEntity> recent = chatMessageRepository
-                .findTop20ByConversationIdOrderByCreatedAtDesc(conversationId);
-        List<AssistantChatMessageEntity> chronological = reverse(recent);
+    public String buildPrompt(UUID conversationId, User user, ChatContext context, ContextDedup dedup) {
+        var conversation = requireOwnedConversation(conversationId, user.getId());
+        if (PLACEHOLDER_TITLE.equals(conversation.getTitle())) {
+            String title = TextUtil.trimToNull(SecretRedactor.redact(context.message()));
+            if (title != null) {
+                conversation.setTitle(TextUtil.truncate(title, TITLE_MAX_LENGTH));
+                conversation.setUpdatedAt(Instant.now());
+                conversationRepository.save(conversation);
+            }
+        }
+        return compose(user, context, dedup);
+    }
 
-        maybeSetTitleFromFirstMessage(conversation, chronological, context.message());
+    @Override
+    public String preview(User user, ChatContext context) {
+        return compose(user, context, null);
+    }
 
-        List<AssistantChatMessageEntity> historyForPrompt = includeHistory ? chronological : Collections.emptyList();
+    private String compose(User user, ChatContext context, ContextDedup dedup) {
         if (assistantPromptBuilder == null) {
             throw new RunWorkerUnavailableException("The assigned assistant worker is unavailable");
         }
-        var built = assistantPromptBuilder
-                .buildWithCounts(historyForPrompt, context, user, dedup);
-        log.debug("assistant_prompt_build conv={} inlined={} deduped={}",
-                conversationId, built.inlinedBlocks(), built.dedupedBlocks());
+        var built = assistantPromptBuilder.buildWithCounts(context, user, dedup);
+        log.debug("assistant_prompt_build inlined={} deduped={}", built.inlinedBlocks(), built.dedupedBlocks());
         return built.prompt() + "\n\nReply in ordinary chat Markdown. Include requested YAML directly in a fenced "
                 + "yaml block. Do not emit assistant-proposal blocks in this conversation.";
-    }
-
-    private void maybeSetTitleFromFirstMessage(
-            AssistantConversationEntity conversation,
-            List<AssistantChatMessageEntity> history,
-            String message
-    ) {
-        if (!history.isEmpty()) {
-            return;
-        }
-        String titleSource = TextUtil.trimToNull(message);
-        if (titleSource == null || !PLACEHOLDER_TITLE.equals(conversation.getTitle())) {
-            return;
-        }
-        conversation.setTitle(TextUtil.truncate(titleSource, TITLE_MAX_LENGTH));
-        conversation.setUpdatedAt(Instant.now());
-        conversationRepository.save(conversation);
     }
 
     private void touchConversationUpdatedAt(UUID conversationId) {

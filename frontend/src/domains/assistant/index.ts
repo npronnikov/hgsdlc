@@ -14,3 +14,5 @@ export type { AssistantProposal, FlowEditPayload, FlowEditDelta } from './model'
 
 export { setBenchmarkLiveState } from './model/benchmarkLiveState';
 export type { BenchmarkLiveContext } from './model/pageContext';
+export { useRunAssistant, useClosedAssistantGate } from './hooks/useRunAssistant';
+export { useAssistantDraftSave } from './hooks/useAssistantPage';

@@ -19,6 +19,7 @@ public interface AssistantTurnHistory {
 
     String saveAgentReply(UUID conversationId, String agentContent, boolean errorFlag, String idempotencyKey);
 
-    String buildPromptWithHistory(UUID conversationId, User user, ChatContext context, boolean includeHistory,
-            ContextDedup dedup);
+    String buildPrompt(UUID conversationId, User user, ChatContext context, ContextDedup dedup);
+
+    String preview(User user, ChatContext context);
 }

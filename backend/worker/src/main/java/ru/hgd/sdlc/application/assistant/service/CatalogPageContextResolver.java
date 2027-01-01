@@ -25,7 +25,6 @@ public class CatalogPageContextResolver implements PageContextResolver {
     private static final int LIST_CAP = 20;
     private static final int DESC_CAP = 200;
     private static final int TAGS_CAP = 5;
-    private static final int CONTENT_CAP = 16 * 1024;
 
     private final FlowQueryUseCase flowQueryUseCase;
     private final SkillQueryUseCase skillQueryUseCase;
@@ -184,9 +183,7 @@ public class CatalogPageContextResolver implements PageContextResolver {
             m.put("riskLevel", v.getRiskLevel());
             m.put("startNodeId", v.getStartNodeId());
             m.put("tags", AssistantContextRender.capTags(v.getTags(), TAGS_CAP));
-            // YAML is structured: keep the HEAD (a truncated tail is invalid YAML). The
-            // capHead marker "…[truncated]" signals the cut. tailOf is reserved for NODE_LOG.
-            m.put("flowYaml", AssistantContextRender.redactCapped(v.getFlowYaml(), CONTENT_CAP));
+            m.put("flowYaml", SecretRedactor.redact(v.getFlowYaml()));
             blocks.add(new AssistantPageContextService.ContextBlock("FLOW", flowId, AssistantContextRender.json(objectMapper, m)));
         }
 
@@ -202,7 +199,7 @@ public class CatalogPageContextResolver implements PageContextResolver {
             u.put("flowId", unsavedId);
             u.put("selectedNodeId", live.selectedNodeId());
             u.put("validationErrors", live.validationErrors());
-            u.put("currentYaml", AssistantContextRender.redactCapped(live.currentYaml(), CONTENT_CAP));
+            u.put("currentYaml", SecretRedactor.redact(live.currentYaml()));
             blocks.add(new AssistantPageContextService.ContextBlock(
                     "FLOW_UNSAVED", unsavedId, AssistantContextRender.json(objectMapper, u)));
         }
@@ -239,7 +236,7 @@ public class CatalogPageContextResolver implements PageContextResolver {
         m.put("status", v.getStatus() == null ? null : v.getStatus().name());
         m.put("lifecycleStatus", v.getLifecycleStatus() == null ? null : v.getLifecycleStatus().name());
         m.put("tags", AssistantContextRender.capTags(v.getTags(), TAGS_CAP));
-        m.put("skillMarkdown", AssistantContextRender.redactCapped(v.getSkillMarkdown(), CONTENT_CAP));
+        m.put("skillMarkdown", SecretRedactor.redact(v.getSkillMarkdown()));
         return List.of(new AssistantPageContextService.ContextBlock("SKILL", skillId, AssistantContextRender.json(objectMapper, m)));
     }
 
@@ -262,7 +259,7 @@ public class CatalogPageContextResolver implements PageContextResolver {
         m.put("lifecycleStatus", v.getLifecycleStatus() == null ? null : v.getLifecycleStatus().name());
         m.put("tags", AssistantContextRender.capTags(v.getTags(), TAGS_CAP));
         // Subagent definition is structured content (YAML/markdown-like): keep HEAD.
-        m.put("definitionContent", AssistantContextRender.redactCapped(v.getDefinitionContent(), CONTENT_CAP));
+        m.put("definitionContent", SecretRedactor.redact(v.getDefinitionContent()));
         return List.of(new AssistantPageContextService.ContextBlock("SUBAGENT", subagentId, AssistantContextRender.json(objectMapper, m)));
     }
 

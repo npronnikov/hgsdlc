@@ -35,18 +35,20 @@ public class AssistantConversationPersistenceEntity {
     @Column(length = 120)
     private String title;
 
-    // ASSISTANT chats carry the page context they were opened on (run:{id}, gate:{id}, screen:X, ...); GATE rows keep null.
+    // Personal page key, including gate:{id} for Gate conversations.
     @Column(name = "context_key", length = 120)
     private String contextKey;
 
-    // ASSISTANT counts toward the per-user conversation cap; GATE does not and is read-only from the assistant surface.
     @Enumerated(EnumType.STRING)
     @Column(name = "conversation_kind", nullable = false)
     private ConversationKind conversationKind;
 
-    // LC-2: no FK — sessions die on logout/expiry, the sweeper resolves liveness by id instead.
+    // Legacy column. Login sessions no longer own personal conversations.
     @Column(name = "auth_session_id", updatable = false)
     private UUID authSessionId;
+
+    @Column(name = "new_session_at", updatable = false)
+    private Instant newSessionAt;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -62,13 +64,13 @@ public class AssistantConversationPersistenceEntity {
         return AssistantConversationPersistenceEntity.builder()
                 .id(value.getId()).ownerUserId(value.getOwnerUserId()).title(value.getTitle()).contextKey(value.getContextKey())
                 .conversationKind(value.getConversationKind()).authSessionId(value.getAuthSessionId()).createdAt(value.getCreatedAt()).updatedAt(value.getUpdatedAt())
-                .deletedAt(value.getDeletedAt()).build();
+                .newSessionAt(value.getNewSessionAt()).deletedAt(value.getDeletedAt()).build();
     }
 
     public AssistantConversationEntity toDomain() {
         return AssistantConversationEntity.builder()
                 .id(id).ownerUserId(ownerUserId).title(title).contextKey(contextKey)
                 .conversationKind(conversationKind).authSessionId(authSessionId).createdAt(createdAt).updatedAt(updatedAt)
-                .deletedAt(deletedAt).build();
+                .newSessionAt(newSessionAt).deletedAt(deletedAt).build();
     }
 }

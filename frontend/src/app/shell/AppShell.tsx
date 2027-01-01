@@ -46,6 +46,7 @@ import {
 } from '@shared/index';
 import { hasCompletePermissions } from '@shared/auth/types';
 import { getGateReturnDestination } from '@shared/lib/runRoutes';
+import { AssistantOverlay } from '@domains/assistant';
 import { routeMeta } from './routeMeta';
 import { VersionModal } from './versionModal';
 
@@ -341,6 +342,31 @@ export function AppShell(): JSX.Element {
     };
   }, [logoAnimation]);
 
+  // Keep the page mounted during panel open, resize, close and module retry.
+  // AuditorScopeFilter excludes assistant APIs, including the event stream.
+  const content = (
+    <Content className="hg-content">
+      {(!hasCompletePermissions(user?.permissions) || permissionsLoading || permissionsError) && <Alert type={permissionsLoading ? 'info' : 'error'} showIcon message={permissionsError || t('auth.permissionsUnavailable')}
+        action={<Button loading={permissionsLoading} onClick={() => void refreshUser()}>{t('common.retry')}</Button>} />}
+      {/* Suspense ограничен областью контента: при ленивой загрузке страницы
+          сам каркас (Sider/Header) остаётся смонтированным, поэтому страницы
+          монтируются один раз (иначе boundary над AppShell перемонтировал
+          весь каркас и эффекты страниц срабатывали дважды). */}
+      <Suspense
+        fallback={(
+          <div style={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}>
+            <Spin size="large" />
+          </div>
+        )}
+      >
+        {/* Аудитор, открывший чужой маршрут по прямой ссылке, возвращается в журнал */}
+        {auditorOnly && !location.pathname.startsWith('/user-activity')
+          ? <Navigate to="/user-activity" replace />
+          : <Outlet key={user?.username} context={{ confirmLogout } satisfies ShellOutletContext} />}
+      </Suspense>
+    </Content>
+  );
+
   return (
     <>
       <Layout className={`hg-layout${entering ? ' entering' : ''}`}>
@@ -537,26 +563,12 @@ export function AppShell(): JSX.Element {
               <div id="hg-header-actions-root" className="hg-header-actions" />
             </div>
           </Header>
-          <Content className="hg-content">
-            {(!hasCompletePermissions(user?.permissions) || permissionsLoading || permissionsError) && <Alert type={permissionsLoading ? 'info' : 'error'} showIcon message={permissionsError || t('auth.permissionsUnavailable')}
-              action={<Button loading={permissionsLoading} onClick={() => void refreshUser()}>{t('common.retry')}</Button>} />}
-            {/* Suspense ограничен областью контента: при ленивой загрузке страницы
-                сам каркас (Sider/Header) остаётся смонтированным, поэтому страницы
-                монтируются один раз (иначе boundary над AppShell перемонтировал
-                весь каркас и эффекты страниц срабатывали дважды). */}
-            <Suspense
-              fallback={(
-                <div style={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}>
-                  <Spin size="large" />
-                </div>
-              )}
-            >
-              {/* Аудитор, открывший чужой маршрут по прямой ссылке, возвращается в журнал */}
-              {auditorOnly && !location.pathname.startsWith('/user-activity')
-                ? <Navigate to="/user-activity" replace />
-                : <Outlet context={{ confirmLogout } satisfies ShellOutletContext} />}
-            </Suspense>
-          </Content>
+          {auditorOnly ? content : (
+            <AssistantOverlay username={user?.username} pageTitle={isHumanGateRoute ? humanGateTitle : title}
+              hidden={isHumanGateRoute && (location.pathname === '/gate-clarification' || gateKindFromQuery === 'ai_clarification')}>
+              {content}
+            </AssistantOverlay>
+          )}
         </Layout>
       </Layout>
       <VersionModal open={versionModalOpen} onClose={() => setVersionModalOpen(false)} />

@@ -4,12 +4,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore.Binding;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantOwnerRouting;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore.Binding;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -36,6 +37,28 @@ public class AssistantConversationOwnership implements AssistantConversationAcce
         this.routing = routing;
         this.transaction = new TransactionTemplate(transactions);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    @Override
+    public OwnerAddress previewOwner(ChatContext context, User user) {
+        AssistantTurnInput.validateContext(context);
+        UUID run = requestedRun(null, context, user);
+        if (run != null) routing.requireRunView(run, user);
+        return transaction.execute(status -> {
+            OwnerIdentity owner = run == null ? routing.selectUnboundOwner() : routing.lockRunOwner(run);
+            return routing.requireCurrentOwner(owner, run != null);
+        });
+    }
+
+    @Override
+    public void requirePreviewOwner(ChatContext context, User user, OwnerIdentity addressed) {
+        AssistantTurnInput.validateContext(context);
+        if (!routing.acceptsLocal(addressed)) throw unavailable();
+        UUID run = requestedRun(null, context, user);
+        if (run != null) {
+            routing.requireRunView(run, user);
+            if (!routing.ownsRun(run, addressed)) throw unavailable();
+        }
     }
 
     @Override
@@ -135,6 +158,7 @@ public class AssistantConversationOwnership implements AssistantConversationAcce
     private UUID requestedRun(String contextKey, ChatContext context, User user) {
         Set<UUID> runIds = new LinkedHashSet<>();
         if (contextKey != null) {
+            requireMatchingPage(contextKey, context);
             int divider = contextKey.indexOf(':');
             if (divider >= 0) {
                 addRun(runIds, contextKey.substring(0, divider), contextKey.substring(divider + 1), user);
@@ -150,11 +174,56 @@ public class AssistantConversationOwnership implements AssistantConversationAcce
         if (runIds.size() > 1) {
             throw new ConflictException("Conversation context identifies more than one Run");
         }
+        if (contextKey != null && !runIds.isEmpty() && !contextKey.startsWith("run:")) {
+            throw new ConflictException("Run context requires its own conversation");
+        }
         return runIds.stream().findFirst().orElse(null);
     }
 
+    // Match identifiers before routing and once more on the worker. Otherwise a generic chat could
+    // retain protected data while subsequent checks would only authorize the generic page.
+    private static void requireMatchingPage(String key, ChatContext context) {
+        var ui = context.ui();
+        var screen = ui == null ? null : ui.screen();
+        if (screen != null && key.startsWith("screen:") && !key.equals("screen:" + screen)) {
+            throw pageMismatch();
+        }
+        // Benchmark report and evidence resolvers also read IDs straight from the UI route.
+        if (screen == AssistantScreen.BENCHMARK) {
+            String route = ui.route();
+            String[] page = key.split(":", 3);
+            boolean matches = switch (page[0]) {
+                case "benchmark" -> "/benchmark/new".equals(route) || ("/benchmark/" + page[1]).equals(route);
+                case "benchmark-run" -> ("/benchmark/runs/" + page[1]).equals(route);
+                case "benchmark-case" -> ("/benchmark/runs/" + page[1] + "/cases/" + page[2]).equals(route);
+                case "draft" -> key.startsWith("draft:BENCHMARK:") && "/benchmark/new".equals(route);
+                default -> key.equals("screen:BENCHMARK") && "/benchmark".equals(route);
+            };
+            if (!matches) throw pageMismatch();
+        }
+        if (context.entityIds() == null) return;
+        for (var entry : context.entityIds()) {
+            if (entry == null || entry.type() == null || entry.id() == null) continue;
+            String value = entry.id().trim();
+            boolean matches = switch (entry.type().trim().toUpperCase(Locale.ROOT)) {
+                case "PROJECT" -> key.equals((screen == AssistantScreen.AUTONOMY
+                        ? "project-autonomy:" : "project-settings:") + value);
+                case "BENCHMARK" -> key.equals("benchmark:" + value);
+                case "BENCHMARK_RUN" -> key.equals("benchmark-run:" + value)
+                        || key.startsWith("benchmark-case:" + value + ":");
+                case "BENCHMARK_CASE" -> key.startsWith("benchmark-case:") && key.endsWith(":" + value);
+                default -> true;
+            };
+            if (!matches) throw pageMismatch();
+        }
+    }
+
+    private static ConflictException pageMismatch() {
+        return new ConflictException("The selected page does not match this conversation");
+    }
+
     private void addRun(Set<UUID> runs, String type, String value, User user) {
-        switch (type.toLowerCase(Locale.ROOT)) {
+        switch (type.trim().toLowerCase(Locale.ROOT)) {
             case "run" -> runs.add(contextId(value));
             case "gate" -> runs.add(routing.requireGateRun(contextId(value), user));
             default -> { }

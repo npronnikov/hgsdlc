@@ -70,26 +70,25 @@ public class AssistantController {
                         c.getTitle(),
                         kindCode(c.getConversationKind()),
                         c.getContextKey(),
-                        c.getUpdatedAt() == null ? null : c.getUpdatedAt().toString()))
+                        c.getUpdatedAt() == null ? null : c.getUpdatedAt().toString(), c.getNewSessionAt()))
                 .toList();
         return cursorResponse(items, page.nextCursor());
     }
 
     @PostMapping("/conversations")
     public CreateConversationResponse createConversation(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestBody(required = false) CreateConversationRequest request,
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
         var conv = chatService.createConversation(
-                user.getId(), bearerToken(authorization), request == null ? null : request.contextKey());
+                user.getId(), request == null ? null : request.contextKey());
         return new CreateConversationResponse(
                 conv.getId().toString(),
                 conv.getTitle(),
                 kindCode(conv.getConversationKind()),
                 conv.getContextKey(),
                 conv.getCreatedAt() == null ? null : conv.getCreatedAt().toString(),
-                conv.getUpdatedAt() == null ? null : conv.getUpdatedAt().toString());
+                conv.getUpdatedAt() == null ? null : conv.getUpdatedAt().toString(), conv.getNewSessionAt());
     }
 
     @GetMapping("/conversations/{id}/messages")
@@ -109,6 +108,13 @@ public class AssistantController {
                         m.getCreatedAt() == null ? null : m.getCreatedAt().toString()))
                 .toList();
         return cursorResponse(items, page.nextCursor());
+    }
+
+    @PostMapping("/conversations/{id}/bind")
+    public ResponseEntity<Void> bindDraft(@PathVariable UUID id, @RequestBody CreateConversationRequest request,
+            Authentication authentication) {
+        chatService.bindDraft(id, ((User) authentication.getPrincipal()).getId(), request.contextKey());
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/conversations/{id}")
@@ -132,7 +138,7 @@ public class AssistantController {
                 conv.getTitle(),
                 kindCode(conv.getConversationKind()),
                 conv.getContextKey(),
-                conv.getUpdatedAt() == null ? null : conv.getUpdatedAt().toString());
+                conv.getUpdatedAt() == null ? null : conv.getUpdatedAt().toString(), conv.getNewSessionAt());
     }
 
     // -------------------- chat (non-stream fallback) --------------------
@@ -198,13 +204,6 @@ public class AssistantController {
                 new RunWorkerUnavailableException("The assigned assistant worker is unavailable"));
     }
 
-    private static String bearerToken(String authorization) {
-        if (authorization == null || !authorization.startsWith("Bearer ")) {
-            return null;
-        }
-        return authorization.substring("Bearer ".length());
-    }
-
     // Stable wire token for the frontend (icon selection); never null — a legacy/missing kind reads as ASSISTANT.
     private static String kindCode(ru.hgd.sdlc.domain.assistant.ConversationKind kind) {
         return kind == ru.hgd.sdlc.domain.assistant.ConversationKind.GATE ? "GATE" : "ASSISTANT";
@@ -256,7 +255,8 @@ public class AssistantController {
             @JsonProperty("kind") String kind,
             @JsonProperty("context_key") String contextKey,
             @JsonProperty("created_at") String createdAt,
-            @JsonProperty("updated_at") String updatedAt
+            @JsonProperty("updated_at") String updatedAt,
+            @JsonProperty("new_session_at") Instant newSessionAt
     ) {}
 
     public record ConversationListItem(
@@ -264,7 +264,8 @@ public class AssistantController {
             @JsonProperty("title") String title,
             @JsonProperty("kind") String kind,
             @JsonProperty("context_key") String contextKey,
-            @JsonProperty("updated_at") String updatedAt
+            @JsonProperty("updated_at") String updatedAt,
+            @JsonProperty("new_session_at") Instant newSessionAt
     ) {}
 
     public record RenameConversationRequest(@JsonProperty("title") String title) {}

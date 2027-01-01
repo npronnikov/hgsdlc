@@ -80,7 +80,7 @@ class WorkerGateConversationHttpTest {
         when(sessions.authenticateSession(token)).thenReturn(new AuthQueryUseCase.AuthenticatedSession(actor, null));
         var base = "/internal/worker/runs/" + runId + "/gates/" + gateId;
         String body = """
-                {"worker_id":"%s","incarnation_id":"%s","question":"why","session_id":"active"}
+                {"worker_id":"%s","incarnation_id":"%s","question":"why"}
                 """;
         mvc.perform(post(base + "/ask").contentType(MediaType.APPLICATION_JSON)
                         .header(VERSION_HEADER, "2").content(body.formatted(identity.workerId(), identity.incarnationId())))
@@ -110,7 +110,7 @@ class WorkerGateConversationHttpTest {
         mvc.perform(post(base + "/models").contentType(MediaType.APPLICATION_JSON).content(body.formatted(identity.workerId(), identity.incarnationId()))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.message").value("Gate access revoked"));
-        var command = new GateAskCommand("why", null, null, "active");
+        var command = new GateAskCommand("why", null, null, null, null);
         when(commands.askGate(runId, gateId, command, null, actor)).thenReturn(new GateAskResult("worker answer"));
         mvc.perform(post(base + "/ask").contentType(MediaType.APPLICATION_JSON).content(body.formatted(identity.workerId(), identity.incarnationId()))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))

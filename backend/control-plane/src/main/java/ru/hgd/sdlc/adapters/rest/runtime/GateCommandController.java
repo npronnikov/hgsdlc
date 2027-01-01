@@ -54,7 +54,7 @@ public class GateCommandController {
     public List<RuntimeController.GateSummaryResponse> listGates(@PathVariable UUID runId,
             @AuthenticationPrincipal User user) {
         authorization.requireRunViewSnapshot(runId, user);
-        return gateReads.findGatesWithChatViews(runId).stream().map(mapper::toGateSummaryResponse).toList();
+        return gateReads.findGatesWithChatViews(runId, user).stream().map(mapper::toGateSummaryResponse).toList();
     }
 
     @GetMapping("/runs/{runId}/gates/current")

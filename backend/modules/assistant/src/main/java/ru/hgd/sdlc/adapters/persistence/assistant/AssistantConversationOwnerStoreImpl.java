@@ -26,6 +26,11 @@ public class AssistantConversationOwnerStoreImpl implements AssistantConversatio
     }
 
     @Override
+    public void lockUser(UUID userId) {
+        jdbc.queryForObject("SELECT id FROM users WHERE id = :id FOR UPDATE", Map.of("id", userId), UUID.class);
+    }
+
+    @Override
     public Optional<Binding> find(UUID conversationId, UUID userId) {
         return read(FIND, conversationId, userId);
     }

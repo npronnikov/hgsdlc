@@ -8,7 +8,5 @@ import java.util.UUID;
 public interface AssistantConversationCleanup {
     void delete(Collection<UUID> conversations, Instant now);
 
-    Expired expire(Instant now, Instant retentionCutoff);
-
-    record Expired(int bySession, int byRetention) {}
+    int expire(Instant now, Instant retentionCutoff);
 }

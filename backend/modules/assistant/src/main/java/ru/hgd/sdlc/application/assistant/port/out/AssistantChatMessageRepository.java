@@ -12,8 +12,6 @@ public interface AssistantChatMessageRepository {
 
     List<AssistantChatMessageEntity> findByConversationIdOrderByCreatedAtAsc(UUID conversationId);
 
-    List<AssistantChatMessageEntity> findTop20ByConversationIdOrderByCreatedAtDesc(UUID conversationId);
-
     // Idempotency replay: prior SUCCESS agent reply for the turn keyed by idempotencyKey; error-flagged replies excluded so retry re-runs the agent.
     Optional<String> findAgentReplyByConversationIdAndIdempotencyKey(UUID conversationId, String idempotencyKey);
 

@@ -6,12 +6,9 @@ import ru.hgd.sdlc.domain.execution.GateConversationLink;
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
-public interface GateConversationLinkJpaRepository extends JpaRepository<GateConversationLink, UUID>, GateConversationLinkCleanup {
-    Optional<GateConversationLink> findByGateId(UUID gateId);
-
+public interface GateConversationLinkJpaRepository extends JpaRepository<GateConversationLink, GateConversationLink.Key>, GateConversationLinkCleanup {
     List<GateConversationLink> findByGateIdIn(Collection<UUID> gateIds);
 
     @Override

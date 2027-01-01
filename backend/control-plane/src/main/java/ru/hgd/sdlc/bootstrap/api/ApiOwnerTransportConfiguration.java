@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunOwnerDebugContinuation;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateConversation;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerTakeover;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.GatePromptPreview;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationReceipts;
@@ -64,8 +65,13 @@ public class ApiOwnerTransportConfiguration {
             }
 
             @Override
-            public GateChatModelStateResult getGateChatModelState(UUID runId, UUID gateId, String sessionId, String authorization) {
-                return owner.models(runId, gateId, sessionId, authorization);
+            public GatePromptPreview preview(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor) {
+                return owner.preview(runId, gateId, command, authorization);
+            }
+
+            @Override
+            public GateChatModelStateResult getGateChatModelState(UUID runId, UUID gateId, String authorization, User actor) {
+                return owner.models(runId, gateId, authorization);
             }
         };
     }

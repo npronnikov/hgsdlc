@@ -110,12 +110,12 @@ class FlowDebugPageContextResolverTest {
     }
 
     @Test
-    void noRunStillSuppliesDraftAndCapsYaml() {
-        draft.setFlowYaml("x".repeat(10_000));
+    void noRunStillSuppliesTheEntireDraftYaml() {
+        String yaml = "я".repeat(40_000) + "end-of-document";
+        draft.setFlowYaml(yaml);
         ChatContext context = new ChatContext("q", null, List.of(new ChatContext.EntityId("FLOW", "flow")));
         String json = body(context, "FLOW_DEBUG_DRAFT");
-        assertTrue(json.contains("…[truncated]"));
-        assertTrue(json.length() < 9000);
+        assertTrue(json.contains(yaml));
         verifyNoInteractions(query);
     }
 

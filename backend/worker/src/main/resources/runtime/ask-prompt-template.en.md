@@ -5,7 +5,6 @@ You are answering questions about the coding task you just completed.
 ## TASK THAT WAS EXECUTED
 {NODE_INSTRUCTION}
 
-{CHAT_HISTORY_SECTION}
 ## CURRENT QUESTION
 {QUESTION}
 

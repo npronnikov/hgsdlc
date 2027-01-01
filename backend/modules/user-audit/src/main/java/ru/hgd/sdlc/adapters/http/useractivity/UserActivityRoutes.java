@@ -142,7 +142,8 @@ public final class UserActivityRoutes {
             "runs/{}/artifacts", "runs/{}/artifacts/{}/content", "runs/{}/audit/{}", "runs/{}/audit/query",
             "gates/{}/changes", "gates/{}/diff", "gates/{}/chat", "gates/{}/clarification",
             "runtime/gates/{}/review", "runtime/gates/{}/review-comments",
-            "assistant/conversations/{}/messages", "benchmark/runs/{}/cases/{}/evaluations/{}/log",
+            "assistant/conversations/{}/messages", "assistant/conversations/{}/context",
+            "benchmark/runs/{}/cases/{}/evaluations/{}/log",
             "benchmark/runs/{}/report", "benchmark/baskets/{}",
             "flows/{}", "flows/{}/versions/{}", "skills/{}", "skills/{}/versions/{}", "skills/{}/versions/{}/files",
             "subagents/{}", "subagents/{}/versions/{}", "projects/{}", "app-logs/stream");
@@ -266,6 +267,7 @@ public final class UserActivityRoutes {
             Map.entry("runtime/gates/{}/review", "review"),
             Map.entry("runtime/gates/{}/review-comments", "review-comments"),
             Map.entry("assistant/conversations/{}/messages", "messages"),
+            Map.entry("assistant/conversations/{}/context", "context"),
             Map.entry("skills/{}/versions/{}/files", "files"),
             Map.entry("skills/{}/versions/{}/files/content", "file"),
             Map.entry("benchmark/runs/{}/cases/{}/evaluations/{}/log", "log"),

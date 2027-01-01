@@ -97,7 +97,7 @@ class AssistantControllerTest {
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
         var ndjson = new AssistantNdjson(objectMapper);
         var proposals = new AssistantProposalService(proposalRepository, conversationRepository,
-                new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper);
+                new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper, org.mockito.Mockito.mock(ru.hgd.sdlc.application.assistant.port.out.AssistantPageAccess.class));
         streamHandler = new AssistantStreamHandler(ndjson, chatService, proposals);
         var turns = new AssistantTurnExecution(adapter, chatService, streamHandler,
                 mock(ru.hgd.sdlc.application.assistant.port.out.AssistantTurnAuthorization.class),
@@ -124,7 +124,7 @@ class AssistantControllerTest {
         // No idempotency replay / no racing reservation: the turn always runs.
         when(chatService.findIdempotentReply(any(), any())).thenReturn(Optional.empty());
         when(chatService.persistOwnedUserMessage(any(), any(), anyString(), any())).thenReturn(Optional.empty());
-        when(chatService.buildPromptWithHistory(any(), any(), any(), anyBoolean(), any()))
+        when(chatService.buildPrompt(any(), any(), any(), any()))
                 .thenReturn("composed prompt");
     }
 

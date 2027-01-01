@@ -1,12 +1,12 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,8 +23,12 @@ import ru.hgd.sdlc.application.execution.port.in.GateChatHistory;
 import ru.hgd.sdlc.application.execution.port.in.GateConversationActions;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
-import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.application.execution.result.GatePromptPreview;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
@@ -49,14 +53,32 @@ public class GateConversationController {
     }
 
     @GetMapping("/gates/{gateId}/chat")
-    public List<ChatMessageResponse> getGateChat(
-            @PathVariable UUID gateId,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireGateRespondSnapshot(gateId, user);
-        return history.findMessagesByGateId(gateId).stream()
-                .map(message -> new ChatMessageResponse(message.id(), message.role(), message.content(), message.createdAt()))
-                .toList();
+    public ResponseEntity<List<ChatMessageResponse>> getGateChat(
+            @PathVariable UUID gateId, @AuthenticationPrincipal User user) {
+        var gate = authorizationService.requireGateRespondSnapshot(gateId, user);
+        var chat = history.history(gateId, user.getId());
+        var response = ResponseEntity.ok().header("X-Chat-Read-Only",
+                Boolean.toString(gate.closedAt() != null || gate.gateKind() == GateKind.AI_CLARIFICATION));
+        if (chat.conversationId() != null) response.header("X-Conversation-Id", chat.conversationId().toString());
+        return response.body(chat.messages().stream()
+                .map(m -> new ChatMessageResponse(m.id(), chat.conversationId(), m.role(), m.content(), m.createdAt()))
+                .toList());
+    }
+
+    @DeleteMapping("/gates/{gateId}/chat/{conversationId}")
+    public ResponseEntity<Void> reset(@PathVariable UUID gateId, @PathVariable UUID conversationId,
+            @AuthenticationPrincipal User user) {
+        requireAssistantMutationAccess(gateId, user);
+        history.reset(gateId, user.getId(), conversationId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/gates/{gateId}/chat/preview")
+    public GatePromptPreview preview(@PathVariable UUID gateId, @RequestBody GateAskRequest request,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @AuthenticationPrincipal User user) {
+        var gate = requireAssistantMutationAccess(gateId, user);
+        return conversation.preview(gate.runId(), gateId, toGateAskCommand(request, null), authorization, user);
     }
 
     @GetMapping("/gates/{gateId}/chat/models")
@@ -67,7 +89,8 @@ public class GateConversationController {
             @AuthenticationPrincipal User user
     ) {
         var gate = authorizationService.requireGateRespondSnapshot(gateId, user);
-        GateChatModelStateResult result = conversation.getGateChatModelState(gate.runId(), gateId, sessionId, authorization);
+        rejectSessionId(sessionId);
+        GateChatModelStateResult result = conversation.getGateChatModelState(gate.runId(), gateId, authorization, user);
         return toGateChatModelsResponse(result);
     }
 
@@ -75,11 +98,14 @@ public class GateConversationController {
     public AskResponse askGate(
             @PathVariable UUID gateId,
             @RequestBody GateAskRequest request,
+            @RequestHeader(name = "Idempotency-Key", required = false) String key,
+            @RequestParam(name = "session_id", required = false) String sessionId,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
+        rejectSessionId(sessionId);
         var gate = requireAssistantMutationAccess(gateId, user);
-        GateAskResult result = conversation.askGate(gate.runId(), gateId, toGateAskCommand(request), authorization, user);
+        GateAskResult result = conversation.askGate(gate.runId(), gateId, toGateAskCommand(request, key), authorization, user);
         return new AskResponse(result.answer());
     }
 
@@ -87,11 +113,14 @@ public class GateConversationController {
     public ResponseEntity<StreamingResponseBody> askGateStream(
             @PathVariable UUID gateId,
             @RequestBody GateAskRequest request,
+            @RequestHeader(name = "Idempotency-Key", required = false) String key,
+            @RequestParam(name = "session_id", required = false) String sessionId,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
         var gate = requireAssistantMutationAccess(gateId, user);
-        var command = toGateAskCommand(request);
+        rejectSessionId(sessionId);
+        var command = toGateAskCommand(request, key);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body(outputStream -> conversation.streamGateAsk(
                 gate.runId(), gateId, command, authorization, user,
                 event -> {
@@ -108,26 +137,32 @@ public class GateConversationController {
 
     private GateView requireAssistantMutationAccess(UUID gateId, User user) {
         assistantAccess.requireAssistantMutationAccess(gateId, user);
-        return authorizationService.requireGateRespondSnapshot(gateId, user);
+        var gate = authorizationService.requireGateRespondSnapshot(gateId, user);
+        if (gate.closedAt() != null || gate.gateKind() == GateKind.AI_CLARIFICATION) {
+            throw new UnprocessableEntityException("This gate does not allow assistant questions");
+        }
+        return gate;
     }
 
-    private GateAskCommand toGateAskCommand(GateAskRequest request) {
-        return new GateAskCommand(request.question(), request.selectedDiff(), request.model(), request.sessionId());
+    private GateAskCommand toGateAskCommand(GateAskRequest request, String key) {
+        rejectSessionId(request.sessionId());
+        return new GateAskCommand(request.question(), request.selectedDiff(), request.model(), request.conversationId(), key);
+    }
+
+    private void rejectSessionId(String sessionId) {
+        if (sessionId != null) throw new ValidationException("Gate chat does not accept session_id");
     }
 
     private GateChatModelsResponse toGateChatModelsResponse(GateChatModelStateResult result) {
         return new GateChatModelsResponse(
                 result.availableModels().stream()
                         .map(model -> new ModelResponse(model.modelId(), model.name(), model.description())).toList(),
-                result.currentModelId(),
-                result.availableSessions().stream().map(session -> new GateChatSessionResponse(
-                        session.sessionId(), session.nodeExecutionId(), session.nodeId(), session.attemptNo(),
-                        session.startedAt(), session.label())).toList(),
-                result.currentSessionId(), result.dedicatedSession());
+                result.currentModelId(), true);
     }
 
     public record ChatMessageResponse(
             @JsonProperty("id") UUID id,
+            @JsonProperty("conversation_id") UUID conversationId,
             @JsonProperty("role") String role,
             @JsonProperty("content") String content,
             @JsonProperty("created_at") Instant createdAt
@@ -136,19 +171,7 @@ public class GateConversationController {
     public record GateChatModelsResponse(
             @JsonProperty("available_models") List<ModelResponse> availableModels,
             @JsonProperty("current_model_id") String currentModelId,
-            @JsonProperty("available_sessions") List<GateChatSessionResponse> availableSessions,
-            @JsonProperty("current_session_id") String currentSessionId,
-            @JsonInclude(JsonInclude.Include.NON_DEFAULT)
             @JsonProperty("dedicated_session") boolean dedicatedSession
-    ) {}
-
-    public record GateChatSessionResponse(
-            @JsonProperty("session_id") String sessionId,
-            @JsonProperty("node_execution_id") UUID nodeExecutionId,
-            @JsonProperty("node_id") String nodeId,
-            @JsonProperty("attempt_no") int attemptNo,
-            @JsonProperty("started_at") Instant startedAt,
-            @JsonProperty("label") String label
     ) {}
 
     public record ModelResponse(
@@ -161,6 +184,7 @@ public class GateConversationController {
             @JsonProperty("question") String question,
             @JsonProperty("selected_diff") String selectedDiff,
             @JsonProperty("model") String model,
+            @JsonProperty("conversation_id") UUID conversationId,
             @JsonProperty("session_id") String sessionId
     ) {}
 

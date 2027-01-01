@@ -27,11 +27,6 @@ public class AssistantChatMessageRepositoryImpl implements AssistantChatMessageR
     }
 
     @Override
-    public List<AssistantChatMessageEntity> findTop20ByConversationIdOrderByCreatedAtDesc(UUID conversationId) {
-        return repository.findTop20ByConversationIdOrderByCreatedAtDesc(conversationId).stream().map(AssistantChatMessagePersistenceEntity::toDomain).toList();
-    }
-
-    @Override
     public Optional<String> findAgentReplyByConversationIdAndIdempotencyKey(UUID conversationId, String idempotencyKey) {
         if (idempotencyKey == null) {
             return Optional.empty();

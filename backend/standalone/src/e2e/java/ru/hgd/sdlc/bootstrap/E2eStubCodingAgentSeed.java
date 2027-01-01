@@ -7,8 +7,10 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.event.EventListener;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CheckState;
 import ru.hgd.sdlc.application.execution.service.CodingAgentCheckService;
+import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.io.ClassPathResource;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
 import java.io.IOException;
@@ -51,6 +53,12 @@ public class E2eStubCodingAgentSeed implements ApplicationRunner {
         }
         systemSettingStore.updateWorkspaceRoot(workspaceRoot.toString(), E2E_SEED_ACTOR);
         systemSettingStore.updateRuntimeCodingAgent(configuredCodingAgent, E2E_SEED_ACTOR);
+        // The assistant launches a separate ACP process even when Run execution is stubbed.
+        Path stub = new ClassPathResource("assistant-acp.cjs").getFile().toPath().toRealPath();
+        String agent = systemSettingStore.getRuntimeCodingAgent();
+        if (!CodingAgents.isSupported(agent)) throw new IllegalArgumentException("Unknown E2E coding agent");
+        String command = "node '" + stub.toString().replace("'", "'\\''") + "' " + agent;
+        systemSettingStore.updateRuntimeAgentLaunchCommand(agent, command, E2E_SEED_ACTOR);
     }
 
     @EventListener(ApplicationReadyEvent.class)

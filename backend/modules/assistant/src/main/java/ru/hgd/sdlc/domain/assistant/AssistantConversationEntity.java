@@ -18,14 +18,15 @@ public class AssistantConversationEntity {
 
     private String title;
 
-    // ASSISTANT chats carry the page context they were opened on (run:{id}, gate:{id}, screen:X, ...); GATE rows keep null.
+    // The active page key is unique per owner, including gate:{id}.
     private String contextKey;
 
-    // ASSISTANT counts toward the per-user conversation cap; GATE does not and is read-only from the assistant surface.
     private ConversationKind conversationKind;
 
-    // LC-2: no FK — sessions die on logout/expiry, the sweeper resolves liveness by id instead.
+    // Legacy value. Retention is independent of the login session.
     private UUID authSessionId;
+
+    private Instant newSessionAt;
 
     private Instant createdAt;
 

@@ -4,6 +4,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.assistant.JdbcAssistantAgentSessions;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationRepositoryImpl;
@@ -21,7 +22,7 @@ import ru.hgd.sdlc.application.assistant.port.in.GateConversationRecords;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantGateLinks;
 
 @Configuration(proxyBeanMethods = false)
-@Import({AssistantConversationOwnerStoreImpl.class, AssistantConversationCleanupImpl.class})
+@Import({JdbcAssistantAgentSessions.class, AssistantConversationOwnerStoreImpl.class, AssistantConversationCleanupImpl.class})
 public class AssistantOwnedPersistenceConfiguration {
     @Bean
     GateConversationRecords gateConversationRecords(AssistantConversationRepository conversations,

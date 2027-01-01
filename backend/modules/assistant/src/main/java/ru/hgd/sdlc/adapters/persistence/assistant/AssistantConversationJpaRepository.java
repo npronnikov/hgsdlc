@@ -22,7 +22,7 @@ public interface AssistantConversationJpaRepository extends JpaRepository<Assist
 
     @Query("select c from AssistantConversationEntity c where c.ownerUserId = :owner and c.deletedAt is null "
             + "and c.conversationKind = :kind "
-            + "and (:contextKey is null or c.contextKey = :contextKey) "
+            + "and c.contextKey = :contextKey "
             + "order by c.updatedAt desc, c.id desc")
     List<AssistantConversationPersistenceEntity> findFirstPageByOwnerUserId(
             @Param("owner") UUID ownerUserId,
@@ -32,7 +32,7 @@ public interface AssistantConversationJpaRepository extends JpaRepository<Assist
 
     @Query("select c from AssistantConversationEntity c where c.ownerUserId = :owner and c.deletedAt is null "
             + "and c.conversationKind = :kind "
-            + "and (:contextKey is null or c.contextKey = :contextKey) "
+            + "and c.contextKey = :contextKey "
             + "and (c.updatedAt < :before or (c.updatedAt = :before and c.id < :beforeId)) "
             + "order by c.updatedAt desc, c.id desc")
     List<AssistantConversationPersistenceEntity> findPageByOwnerUserIdBefore(

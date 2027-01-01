@@ -81,7 +81,7 @@ class AssistantStreamHandlerTest {
         when(proposalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
         var proposals = new AssistantProposalService(proposalRepository, conversationRepository,
-                new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper);
+                new LocalAssistantEventPublisher(new AssistantEventBus()), objectMapper, org.mockito.Mockito.mock(ru.hgd.sdlc.application.assistant.port.out.AssistantPageAccess.class));
         handler = new AssistantStreamHandler(new AssistantNdjson(objectMapper), chatService, proposals);
     }
 

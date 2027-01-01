@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.service.GateAskService;
 import ru.hgd.sdlc.application.execution.port.in.GateConversationUseCase;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.GatePromptPreview;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.domain.auth.User;
@@ -36,8 +37,13 @@ public class WorkerGateConversationConfiguration {
             }
 
             @Override
-            public GateChatModelStateResult getGateChatModelState(UUID gateId, String sessionId) {
-                return asks.getChatModelState(gateId, sessionId);
+            public GatePromptPreview preview(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor) {
+                return asks.preview(runId, gateId, command, actor);
+            }
+
+            @Override
+            public GateChatModelStateResult getGateChatModelState(UUID runId, UUID gateId, String authorization, User actor) {
+                return asks.getChatModelState(runId, gateId, actor);
             }
         };
     }

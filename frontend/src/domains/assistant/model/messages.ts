@@ -4,6 +4,21 @@ export interface ChatMessage {
   id: string;
   role: ChatRole;
   text: string;
+  createdAt?: string;
+}
+
+export interface ContextItem {
+  prompt: string;
+  answer: string | null;
+  status: string;
+  created_at: string;
+  model?: string | null;
+  details?: {
+    files: string[];
+    tools: string[];
+    inputTokens: number | null;
+    outputTokens: number | null;
+  } | null;
 }
 
 // LC-3: pages grow into the past — an older page fetched by cursor must land
@@ -14,8 +29,7 @@ export function prependOlderMessages(cached: ChatMessage[], olderPage: ChatMessa
   return [...olderPage.filter((m) => !seen.has(m.id)), ...cached];
 }
 
-// Backend wire token (AssistantController kindCode): ASSISTANT is a normal chat,
-// GATE is a read-only gate chat surfaced in the same list.
+// Backend wire token (AssistantController kindCode).
 export type ConversationKind = 'ASSISTANT' | 'GATE';
 
 // Shared by api + ui (lives here so ui needn't cross into api); updated_at is snake_case JSON.
@@ -23,7 +37,8 @@ export interface ConversationSummary {
   id: string;
   title: string | null;
   kind: ConversationKind;
-  // Привязка к странице; null/absent = общий чат (у GATE-разговоров всегда null).
+  // Only a row with an exact page binding may open in the assistant.
   context_key?: string | null;
   updated_at: string;
+  new_session_at?: string | null;
 }

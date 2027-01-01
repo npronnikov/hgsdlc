@@ -1,3 +1,4 @@
+import { useRunAssistant } from '@domains/assistant';
 /**
  * GraphCenterPanel — центральная "graph"-карточка композитора FlowDebugger с
  * табами и заголовком (Card flow-debugger-center-card,
@@ -62,6 +63,8 @@ export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
   } = props;
 
   const { t } = useTranslation();
+  useRunAssistant(selectedRunId, Boolean(run),
+    centerTab === 'gate' && run?.current_gate?.gate_kind !== 'ai_clarification' ? run?.current_gate?.gate_id ?? null : null);
 
   // Keep-alive для табов code/gate (как у DraftsTab ниже): панель после первого открытия
   // остаётся смонтированной и скрывается CSS — размонтирование HumanGatePanel теряло бы

@@ -7,14 +7,12 @@ import ru.hgd.sdlc.application.authz.port.in.AuthorizationViews;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantPromptConstruction;
-import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.execution.result.RuntimeViews.GateView;
 import ru.hgd.sdlc.domain.project.Project;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -29,30 +27,28 @@ public class AssistantPromptBuilder implements AssistantPromptConstruction {
     private final AssistantPageContextService pageContextService;
     private final AuthorizationViews authorizationService;
 
-    public String build(List<AssistantChatMessageEntity> history, ChatContext context, User user) {
-        return buildWithCounts(history, context, user, null).prompt();
+    public String build(ChatContext context, User user) {
+        return buildWithCounts(context, user, null).prompt();
     }
 
     // Non-null dedup skips unchanged <page_data> blocks on a warm ACP session; null keeps always-emit behavior.
     public String build(
-            List<AssistantChatMessageEntity> history,
             ChatContext context,
             User user,
             ContextDedup dedup
     ) {
-        return buildWithCounts(history, context, user, dedup).prompt();
+        return buildWithCounts(context, user, dedup).prompt();
     }
 
     // Wraps dedup in a pass-through counter; null dedup yields 0/0 (the always-emit overload is not counted).
     @Override
     public BuildResult buildWithCounts(
-            List<AssistantChatMessageEntity> history,
             ChatContext context,
             User user,
             ContextDedup dedup
     ) {
         CountingContextDedup counter = dedup == null ? null : new CountingContextDedup(dedup);
-        String prompt = compose(history, context, user, counter);
+        String prompt = compose(context, user, counter);
         return new BuildResult(
                 prompt,
                 counter == null ? 0 : counter.inlined,
@@ -104,7 +100,6 @@ public class AssistantPromptBuilder implements AssistantPromptConstruction {
     }
 
     private String compose(
-            List<AssistantChatMessageEntity> history,
             ChatContext context,
             User user,
             ContextDedup dedup
@@ -129,7 +124,8 @@ public class AssistantPromptBuilder implements AssistantPromptConstruction {
 
         // STEP 2: fetch (already-authorized) + STEP 3 redact + STEP 4 fence + STEP 5 cap.
         runContextFetcher.fetchRunBlocks(blocks, authorized, user, screen, budget, gateByRun, emittedProjectIds, dedup,
-                screen == AssistantScreen.FLOW_DEBUG ? context.changes().stream().filter(c -> c != null).findFirst().orElse(null) : null);
+                screen == AssistantScreen.FLOW_DEBUG || screen == AssistantScreen.RUN_CONSOLE
+                        ? context.changes().stream().filter(c -> c != null).findFirst().orElse(null) : null);
         for (Project project : authorized.projectsById().values()) {
             if (project == null || !emittedProjectIds.add(project.getId())) {
                 continue;
@@ -147,7 +143,7 @@ public class AssistantPromptBuilder implements AssistantPromptConstruction {
             }
         }
 
-        return promptAssembler.assemble(history, context, workingContext(authorized, gateByRun), blocks, dedup,
+        return promptAssembler.assemble(context, workingContext(authorized, gateByRun), blocks, dedup,
                 authorizationService.canViewAppLogs(user));
     }
 

@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.port.out;
 
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.GatePromptPreview;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 
@@ -14,5 +15,7 @@ public interface RunOwnerGateConversation {
     void streamAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization,
             Consumer<GateAskStreamEvent> events);
 
-    GateChatModelStateResult models(UUID runId, UUID gateId, String sessionId, String authorization);
+    GatePromptPreview preview(UUID runId, UUID gateId, GateAskCommand command, String authorization);
+
+    GateChatModelStateResult models(UUID runId, UUID gateId, String authorization);
 }

@@ -936,11 +936,8 @@ export function FlowEditorPage(): JSX.Element {
     syncYamlEditorValue(viewYaml);
   }, [showYaml, isEditing, rawFlowYaml, buildFlowYaml, syncYamlEditorValue]);
 
-  // Publish the LIVE (unsaved) editor snapshot into the assistant store so the AI
-  // assistant sees the current edits, not the persisted flow (P1-4). Recompute the
-  // serialized yaml each render and gate the effect on its value so it only fires
-  // when the graph/meta/selection/validation actually changed. Cleared on unmount.
-  const liveFlowYaml = buildFlowYaml();
+  // The graph can lag behind Monaco while auto-apply is pending or the draft is invalid.
+  const liveFlowYaml = showYaml ? yamlEditorValue : buildFlowYaml();
   useEffect(() => {
     setFlowEditorLiveState({
       flowId: flowMeta.flowId || flowId || null,

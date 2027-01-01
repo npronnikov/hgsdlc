@@ -13,15 +13,15 @@ import java.util.List;
 import java.util.UUID;
 
 public interface GateReadUseCase extends CurrentGateReadUseCase, GateReadViews {
-    List<GateWithChatResult> findGatesWithChatByRunId(UUID runId);
+    List<GateWithChatResult> findGatesWithChatByRunId(UUID runId, User user);
 
     List<GateInstanceEntity> findGateInbox(User user);
 
     InputGatePermissionsResult findInputGatePermissions(UUID gateId, User user);
 
     @Transactional(readOnly = true)
-    default List<GateChatView> findGatesWithChatViews(UUID runId) {
-        return findGatesWithChatByRunId(runId).stream().map(RuntimeViewMapper::gateChat).toList();
+    default List<GateChatView> findGatesWithChatViews(UUID runId, User user) {
+        return findGatesWithChatByRunId(runId, user).stream().map(RuntimeViewMapper::gateChat).toList();
     }
 
     @Transactional(readOnly = true)

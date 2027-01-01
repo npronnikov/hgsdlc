@@ -11,16 +11,23 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantAgentSessions;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantAgentSessions.State;
+import ru.hgd.sdlc.application.execution.exception.AcpClientErrors;
+import ru.hgd.sdlc.domain.execution.TokenUsage;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.application.applogs.service.AppLogTailService;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
+import ru.hgd.sdlc.application.assistant.model.AssistantTurnDetails;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantLimits;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
+import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -31,6 +38,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collections;
@@ -38,10 +46,12 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Component
@@ -50,6 +60,8 @@ public class AssistantAcpSessionStore {
 
     private static final long HANDSHAKE_TIMEOUT_SECONDS = 240;
     private static final Duration SET_MODEL_TIMEOUT = Duration.ofSeconds(60);
+    private static final Pattern BENCHMARK_LOG = Pattern.compile(
+            "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-(?:stdout|stderr)-(?:[0-9]+|tail)\\.txt");
 
     // Memory bound for one conversation's dedup offsets (wf_68069663 leak #10): record() adds an
     // entry per distinct context-block hash on EVERY turn with no expiry, so a long-lived active
@@ -57,7 +69,7 @@ public class AssistantAcpSessionStore {
     // "hundreds of distinct blocks per turn x a long conversation tail". Trade-off: evicting the
     // oldest hash only means that if that exact block reappears later it is re-sent once (one
     // duplicate context block) — harmless; blocks that keep reappearing are never evicted (LRU).
-    private static final int MAX_DEDUP_OFFSET_ENTRIES = 4096;
+    static final int MAX_DEDUP_OFFSET_ENTRIES = 4096;
 
     private static final AcpTurnListener READ_ONLY_LISTENER = () -> AcpTurnPolicy.ASK_AGENT;
 
@@ -70,6 +82,13 @@ public class AssistantAcpSessionStore {
     private final WorkerRegistrationSession worker;
     private final AssistantConversationLookup conversations;
     private final RunActivityRegistry activities;
+
+    private AssistantAgentSessions agentSessions;
+
+    @Autowired
+    void setAgentSessions(AssistantAgentSessions agentSessions) {
+        this.agentSessions = agentSessions;
+    }
 
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final Map<String, SessionDedupState> dedupStates = new ConcurrentHashMap<>();
@@ -118,44 +137,140 @@ public class AssistantAcpSessionStore {
     }
 
     public String ask(String sessionKey, String message, String model) {
-        StringBuilder collected = new StringBuilder();
-        AcpTurnListener collector = new AcpTurnListener() {
-            @Override
-            public AcpTurnPolicy turnPolicy() {
-                return READ_ONLY_LISTENER.turnPolicy();
-            }
-
-            @Override
-            public void onMessage(String chunk) {
-                if (chunk != null) {
-                    collected.append(chunk);
-                }
-            }
-        };
-        askStreaming(sessionKey, message, model, collector);
-        return collected.toString();
+        return prompt(sessionKey, message, model, READ_ONLY_LISTENER).text();
     }
 
     public String askStreaming(String sessionKey, String message, String model, AcpTurnListener listener) {
-        try (var writer = enterWorkspaceWriter(sessionKey)) {
-            return prompt(getOrCreate(sessionKey), message, model, listener);
+        return prompt(sessionKey, message, model, listener).stopReason();
+    }
+
+    private AcpClientSideConnection.PromptTurnResult prompt(
+            String key, String message, String model, AcpTurnListener listener) {
+        try (var writer = enterWorkspaceWriter(key)) {
+            Session session = getOrCreate(key);
+            Origin origin = session.getOrigin();
+            applyModel(session, model == null ? origin.model() : model);
+            var timeout = limits().turnTimeout();
+            String id = session.getSessionId();
+            if (agentSessions == null) {
+                return session.getConnection().prompt(id, message, AcpTurnPolicy.ASK_AGENT, listener, timeout);
+            }
+            UUID conversation = UUID.fromString(key);
+            var capture = new AnswerCapture(listener == null ? READ_ONLY_LISTENER : listener, availableFiles(session));
+            // Do not register an empty native session if preparation has already failed.
+            // A rejected revision cannot own, send, or finish the competing writer's prompt.
+            if (!origin.loaded()) agentSessions.start(conversation, origin.agent(), id);
+            agentSessions.beforePrompt(conversation, id, session.getCurrentModelId(), message, origin.revision());
+            AcpClientSideConnection.PromptTurnResult result;
+            try {
+                result = session.getConnection().prompt(id, message, AcpTurnPolicy.ASK_AGENT, capture, timeout);
+            } catch (RuntimeException failure) {
+                finishPrompt(conversation, id, capture.partial.toString(), false, capture);
+                // A transport failure after submission leaves the agent's progress unknown.
+                // The normal ACP timeout message recommends retrying, which is unsafe here.
+                switch (AcpClientErrors.errorCode(failure)) {
+                    case "ACP_TIMEOUT", "ACP_IO_FAILED", "ACP_PROCESS_TERMINATED" -> throw checkpointFailure();
+                }
+                throw failure;
+            }
+            try {
+                // Capture only after the agent has flushed and stopped. The outer Turn
+                // still owns the workspace writer and the process task throughout.
+                if (!sessions.remove(key, session)) throw checkpointFailure();
+                dedupStates.remove(key);
+                close(session, () -> checkpoint(conversation, session));
+            } catch (RuntimeException failure) {
+                finishPrompt(conversation, id, result.text(), false, capture);
+                throw checkpointFailure();
+            }
+            finishPrompt(conversation, id, result.text(), true, capture);
+            return result;
         }
     }
 
-    private String prompt(Session s, String message, String model, AcpTurnListener listener) {
-        touch(s);
-        applyModel(s, model);
+    private void checkpoint(UUID conversation, Session session) {
+        var checkpoint = new AssistantSessionCheckpoint(session.getWorkspace(), session.getOrigin().agent(),
+                session.getSessionId());
+        var connection = session.getConnection();
         try {
-            String stopReason = s.getConnection()
-                    .prompt(s.getSessionId(), message, AcpTurnPolicy.ASK_AGENT, listener, limits().turnTimeout())
-                    .stopReason();
-            return stopReason;
-        } catch (AcpRuntimeException ex) {
-            log.warn("assistant turn failed [{}]: {}", ex.getMessage(), ex.toString());
-            throw ex;
-        } catch (Exception ex) {
-            log.error("assistant turn failed: {}", ex.getMessage(), ex);
-            throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant turn failed: " + ex.getMessage());
+            agentSessions.checkpoint(conversation, session.getSessionId(), checkpoint.capture(
+                    connection.agentName(), connection.agentVersion(), session.getDedup()));
+        } catch (IOException failure) {
+            throw checkpointFailure();
+        }
+    }
+
+    private void finishPrompt(UUID conversation, String sessionId, String answer, boolean success, AnswerCapture capture) {
+        try {
+            agentSessions.finishPrompt(conversation, sessionId, answer, success, capture.details());
+        } catch (RuntimeException failure) {
+            // The final transaction may have committed. Never repeat it or resubmit the question.
+            throw checkpointFailure();
+        }
+    }
+
+    private static AcpRuntimeException checkpointFailure() {
+        String code = "ACP_ASSISTANT_CHECKPOINT_FAILED";
+        return new AcpRuntimeException(code, AcpClientErrors.safeMessageForCode(code));
+    }
+
+    private static AcpRuntimeException unavailable() {
+        String code = "ACP_ASSISTANT_SESSION_UNAVAILABLE";
+        return new AcpRuntimeException(code, AcpClientErrors.safeMessageForCode(code));
+    }
+
+    // On success the connection already returns the complete text. Keep a partial
+    // response for interrupted streams without replaying any chunks to the caller.
+    @RequiredArgsConstructor
+    private static final class AnswerCapture implements AcpTurnListener {
+        private static final Set<String> KINDS = Set.of("read", "edit", "delete", "move", "search", "execute",
+                "think", "fetch", "switch_mode", "other");
+        private static final Set<String> STATUSES = Set.of("pending", "in_progress", "completed", "failed");
+        private final AcpTurnListener delegate;
+        private final List<String> files;
+        private final StringBuffer partial = new StringBuffer();
+        private final Map<String, Tool> tools = new LinkedHashMap<>();
+        private Long inputTokens;
+        private Long outputTokens;
+
+        private record Tool(String kind, String status) {}
+
+        @Override public AcpTurnPolicy turnPolicy() { return delegate.turnPolicy(); }
+        @Override public void onMessage(String chunk) {
+            if (chunk != null) partial.append(chunk);
+            delegate.onMessage(chunk);
+        }
+        @Override public void onThought(String chunk) { delegate.onThought(chunk); }
+        @Override public void onUsage(TokenUsage usage, String source) {
+            // ACP may repeat the same turn usage in a notification and the final reply.
+            if (usage != null && usage.known() && !Boolean.TRUE.equals(usage.details().get("cumulative"))
+                    && usage.inputTokens() >= 0 && usage.outputTokens() >= 0) {
+                synchronized (this) {
+                    inputTokens = usage.inputTokens();
+                    outputTokens = usage.outputTokens();
+                }
+            }
+            delegate.onUsage(usage, source);
+        }
+        @Override public void onToolCall(String id, String title, String kind, String status) {
+            recordTool(id, kind, status);
+            delegate.onToolCall(id, title, kind, status);
+        }
+        @Override public void onToolCallUpdate(String id, String status) {
+            recordTool(id, null, status);
+            delegate.onToolCallUpdate(id, status);
+        }
+
+        private synchronized void recordTool(String id, String kind, String status) {
+            if (id == null || id.isBlank()) return;
+            Tool previous = tools.getOrDefault(id, new Tool("other", "unknown"));
+            tools.put(id, new Tool(kind != null && KINDS.contains(kind) ? kind : previous.kind(),
+                    status != null && STATUSES.contains(status) ? status : previous.status()));
+        }
+
+        synchronized AssistantTurnDetails details() {
+            return new AssistantTurnDetails(files,
+                    tools.values().stream().map(t -> t.kind() + ":" + t.status()).toList(), inputTokens, outputTokens);
         }
     }
 
@@ -166,10 +281,14 @@ public class AssistantAcpSessionStore {
         }
     }
 
-    /** Models reported by the live session; empty until the session spawns on the first turn. */
+    /** Remember the selection across process restarts without loading a checkpoint or starting an agent. */
     public AssistantChatModels chatModels(String sessionKey) {
         Session s = sessionKey == null ? null : sessions.get(sessionKey);
         if (s == null || !s.getConnection().isAlive()) {
+            if (sessionKey != null && agentSessions != null) {
+                return new AssistantChatModels(List.of(),
+                        agentSessions.selectedModel(UUID.fromString(sessionKey)).orElse(null));
+            }
             return AssistantChatModels.empty();
         }
         return new AssistantChatModels(
@@ -200,7 +319,12 @@ public class AssistantAcpSessionStore {
         }
         try {
             appLogTailService.writeWorkspaceSnapshot(s.getWorkspace());
-            skillMaterializer.materializeAdminSkillsInto(skillsDir(s.getWorkspace()));
+            s.getOrigin().providedFiles().add("logs/app.log");
+            String agent = s.getOrigin().agent() == null ? agentName() : s.getOrigin().agent();
+            skillMaterializer.materializeAdminSkillsInto(skillsDir(s.getWorkspace(), agent));
+            for (String stem : PageSkillResolver.ADMIN_ONLY_STEMS) {
+                s.getOrigin().providedFiles().add(skillFile(agent, stem));
+            }
         } catch (RuntimeException ex) {
             log.debug("assistant admin artifacts refresh failed: {}", ex.toString());
         }
@@ -216,6 +340,7 @@ public class AssistantAcpSessionStore {
         Session session = sessions.get(sessionKey);
         if (session == null || !session.getConnection().isAlive()) return;
         Path root = session.getWorkspace().resolve("benchmark-context");
+        session.getOrigin().providedFiles().removeIf(file -> file.startsWith("benchmark-context/"));
         try {
             // Files.walk does not follow symbolic links. Never write through an agent-created link.
             if (Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
@@ -229,6 +354,9 @@ public class AssistantAcpSessionStore {
                 if (!file.getKey().matches("[a-zA-Z0-9._-]+")) throw new IllegalArgumentException("Invalid artifact name");
                 Files.writeString(root.resolve(file.getKey()), file.getValue(),
                         java.nio.charset.StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
+                if ("index.json".equals(file.getKey()) || BENCHMARK_LOG.matcher(file.getKey()).matches()) {
+                    session.getOrigin().providedFiles().add("benchmark-context/" + file.getKey());
+                }
             }
         } catch (IOException ex) {
             // Fail the turn rather than expose a stale snapshot after a failed replacement.
@@ -236,8 +364,38 @@ public class AssistantAcpSessionStore {
         }
     }
 
-    private Path skillsDir(Path workspace) {
-        return workspace.resolve("." + agentName()).resolve("skills");
+    private static Path skillsDir(Path workspace, String agent) {
+        return workspace.resolve("." + agent).resolve("skills");
+    }
+
+    private static String skillFile(String agent, String stem) {
+        return "." + agent + "/skills/" + stem + "/SKILL.md";
+    }
+
+    // Enumerate only the platform's skills before launching the agent. Its workspace
+    // later contains private runtime files and may contain arbitrary agent-chosen names.
+    private static Set<String> publishedSkills(Path skills, String agent) {
+        Set<String> files = ConcurrentHashMap.newKeySet();
+        if (!Files.isDirectory(skills)) return files;
+        try (var paths = Files.list(skills)) {
+            paths.map(path -> path.getFileName().toString())
+                    .filter(stem -> stem.matches("[a-z0-9][a-z0-9_-]*") && !PageSkillResolver.ADMIN_ONLY_STEMS.contains(stem))
+                    .forEach(stem -> files.add(skillFile(agent, stem)));
+        } catch (IOException | java.io.UncheckedIOException ignored) {
+            // Metadata is optional when the materializer cannot publish all of its skills.
+        }
+        return files;
+    }
+
+    private static List<String> availableFiles(Session session) {
+        return session.getOrigin().providedFiles().stream().filter(name -> {
+            Path file = session.getWorkspace().resolve(name);
+            try {
+                return Files.isRegularFile(file) && Files.isReadable(file) && file.equals(file.toRealPath());
+            } catch (IOException ignored) {
+                return false;
+            }
+        }).sorted().toList();
     }
 
     private String agentName() {
@@ -386,7 +544,7 @@ public class AssistantAcpSessionStore {
         }
         sessions.put(key, created);
         log.info("assistant_session_spawned conversation={} workspace={}", key, created.getWorkspace());
-        return new Entry(created, true);
+        return new Entry(created, !created.getOrigin().loaded());
     }
 
     private SessionDedupState dedupStateFor(String key) {
@@ -397,6 +555,7 @@ public class AssistantAcpSessionStore {
         AcpClientSideConnection.SessionModelState models = raw.models();
         return new Session(
                 raw.connection(),
+                raw.origin(),
                 raw.sessionId(),
                 raw.workspace(),
                 raw.process(),
@@ -413,29 +572,48 @@ public class AssistantAcpSessionStore {
         Process process = null;
         AcpClientSideConnection connection = null;
         Path workspace = null;
+        String agent = agentName();
+        State previous = agentSessions == null ? null : agentSessions.find(UUID.fromString(key)).orElse(null);
+        if (previous != null && !agent.equals(previous.agent())) throw unavailable();
         try {
-            String agent = agentName();
             workspace = createWorkspace(key);
+            var dedup = dedupStateFor(key);
+            dedup.clear();
+            String bridge = previous == null ? "" : new AssistantSessionCheckpoint(workspace, agent, previous.sessionId())
+                    .restore(previous.state(), dedup);
+            Path skills = skillsDir(workspace, agent);
             try {
                 // закрытые скиллы сюда не входят: они приезжают per-turn через
                 // refreshAdminArtifacts под гейтом canViewAppLogs
-                skillMaterializer.materializeInto(skillsDir(workspace));
+                skillMaterializer.materializeInto(skills);
             } catch (RuntimeException ex) {
                 log.debug("assistant page-skill materialize failed: {}", ex.toString());
             }
+            Set<String> providedFiles = publishedSkills(skills, agent);
             // A mute-but-alive agent (npx stuck downloading, waiting on login) must fail into the
             // cleanup path instead of blocking the store monitor forever. Capped below turnTimeout:
             // a second full turn budget would push spawn+prompt past the async request-timeout.
             Duration handshakeTimeout = Duration.ofSeconds(
                     Math.min(limits().turnTimeout().toSeconds(), HANDSHAKE_TIMEOUT_SECONDS));
             UUID contextId = conversationActivityId(UUID.fromString(key));
-            started = processLauncher.startTransient(
-                    agent, workspace, contextId, Map.of(), handshakeTimeout);
+            started = processLauncher.startAssistant(agent, workspace, contextId, handshakeTimeout);
             process = started.process();
             connection = started.connection();
-            AcpClientSideConnection.SessionResult created = connection.newSession(workspace, handshakeTimeout);
-            return new RawSession(connection, created.sessionId(), created.models(), workspace, process);
+            if (previous != null && (!connection.supportsSessionLoad()
+                    || !bridge.isEmpty() && !bridge.equals(connection.agentName()))) {
+                throw unavailable();
+            }
+            var resolved = previous == null ? connection.newSession(workspace, handshakeTimeout)
+                    : connection.loadSession(workspace, previous.sessionId(), handshakeTimeout);
+            if (resolved.sessionId() == null || resolved.sessionId().isBlank()
+                    || previous != null && !previous.sessionId().equals(resolved.sessionId())) {
+                throw unavailable();
+            }
+            var origin = new Origin(agent, previous != null, previous == null ? null : previous.model(),
+                    previous == null ? 0 : previous.revision(), providedFiles);
+            return new RawSession(connection, resolved.sessionId(), resolved.models(), workspace, process, origin);
         } catch (Exception ex) {
+            dedupStates.remove(key);
             if (ex instanceof AcpProcessLauncher.ManagedStopUnconfirmed pending) {
                 throw new PendingAssistantCleanup(pending, workspace);
             }
@@ -451,8 +629,10 @@ public class AssistantAcpSessionStore {
             if (workspace != null) {
                 deleteQuiet(workspace);
             }
-            log.error("assistant session create failed: {}", ex.getMessage(), ex);
-            throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant session failed: " + ex.getMessage());
+            log.warn("assistant session initialization failed agent={} loading={} cause={}",
+                    agent, previous != null, ex.getClass().getSimpleName());
+            if (previous != null) throw unavailable();
+            throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant session failed");
         }
     }
 
@@ -468,7 +648,13 @@ public class AssistantAcpSessionStore {
         Path root = Path.of(worker.workspaceRoot()).toRealPath();
         Path conversations = checkedDirectory(root.resolve("assistant"));
         Path conversation = checkedDirectory(conversations.resolve(UUID.fromString(key).toString()));
-        return Files.createTempDirectory(conversation, "session-");
+        // Preserve the per-chat cwd across processes. Never enter a leftover directory.
+        Path workspace = conversation.resolve("session");
+        if (workspace.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            return Files.createDirectory(workspace,
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        }
+        return Files.createDirectory(workspace);
     }
 
     private static Path checkedDirectory(Path path) throws IOException {
@@ -576,6 +762,10 @@ public class AssistantAcpSessionStore {
     }
 
     private void closeQuiet(Session session) {
+        close(session, null);
+    }
+
+    private void close(Session session, Runnable afterStop) {
         UUID slot = session.getCapacityOwner();
         Path workspace = session.getWorkspace();
         Process process = session.getProcess();
@@ -586,19 +776,27 @@ public class AssistantAcpSessionStore {
                 processLauncher.stop(started);
             } catch (AcpProcessLauncher.ManagedStopUnconfirmed pending) {
                 processLauncher.deferCleanup(pending.started(), () -> finishCleanup(slot, workspace));
+                if (afterStop != null) throw checkpointFailure();
                 return;
             }
-        } else {
-            closeUnmanaged(process, connection);
+        } else if (!closeUnmanaged(process, connection) && afterStop != null) {
+            finishCleanup(slot, workspace);
+            throw checkpointFailure();
         }
-        finishCleanup(slot, workspace);
+        try {
+            if (afterStop != null) afterStop.run();
+        } finally {
+            finishCleanup(slot, workspace);
+        }
     }
 
-    private void closeUnmanaged(Process process, AcpClientSideConnection connection) {
+    private boolean closeUnmanaged(Process process, AcpClientSideConnection connection) {
+        boolean stopped = true;
         if (process != null) {
             try {
                 processManager.destroyProcessTree(process);
             } catch (Exception ex) {
+                stopped = false;
                 log.debug("assistant process tree destroy failed: {}", ex.getMessage());
             }
         }
@@ -608,6 +806,7 @@ public class AssistantAcpSessionStore {
             } catch (Exception ignored) {
             }
         }
+        return stopped && (process == null || !process.isAlive());
     }
 
     private void finishCleanup(UUID slot, Path workspace) {
@@ -652,6 +851,7 @@ public class AssistantAcpSessionStore {
         UUID getCapacityOwner() { return capacitySlot.getAndSet(null); }
         void setCapacityOwner(UUID owner) { capacitySlot.set(owner); }
         private final AcpClientSideConnection connection;
+        private final Origin origin;
         private final String sessionId;
         private final Path workspace;
         private final Process process;
@@ -667,13 +867,20 @@ public class AssistantAcpSessionStore {
     private record Entry(Session session, boolean freshlyCreated) {
     }
 
+    record Origin(String agent, boolean loaded, String model, long revision, Set<String> providedFiles) {}
+
     record RawSession(
             AcpClientSideConnection connection,
             String sessionId,
             AcpClientSideConnection.SessionModelState models,
             Path workspace,
-            Process process
+            Process process,
+            Origin origin
     ) {
+        RawSession(AcpClientSideConnection connection, String id, AcpClientSideConnection.SessionModelState models,
+                Path workspace, Process process) {
+            this(connection, id, models, workspace, process, new Origin(null, false, null, 0, ConcurrentHashMap.newKeySet()));
+        }
     }
 
     static final class SessionDedupState {

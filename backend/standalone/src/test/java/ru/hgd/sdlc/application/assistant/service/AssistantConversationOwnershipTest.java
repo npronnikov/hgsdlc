@@ -5,30 +5,31 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
-import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerIdentity;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerAddress;
+import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess.OwnerIdentity;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore.Binding;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.service.AssistantExecutionOwnerAccess;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission.PlacementRequirements;
 import ru.hgd.sdlc.application.execution.service.WorkerPlacementService;
-import ru.hgd.sdlc.application.execution.service.AssistantExecutionOwnerAccess;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
-import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.net.URI;
 import java.time.Instant;
@@ -162,6 +163,65 @@ class AssistantConversationOwnershipTest {
                 .isInstanceOf(ConflictException.class).hasMessage("Conversation is already bound to another context");
         verify(store, never()).bind(any(), any(), any());
         verify(registry, never()).lockCurrentIncarnation(any());
+    }
+
+    @Test
+    void aPageOutsideTheRunCannotRememberItsProtectedData() {
+        when(chats.requireAssistantKind(conversationId, user.getId())).thenReturn(
+                AssistantConversationEntity.builder().contextKey("screen:OVERVIEW").build());
+
+        assertThatThrownBy(() -> ownership.bind(conversationId, user, context)).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> ownership.requireLocal(conversationId, user, assistantOwner(owner), context))
+                .isInstanceOf(ConflictException.class);
+        verify(store, never()).bind(any(), any(), any());
+        verify(registry, never()).lockCurrentIncarnation(any());
+    }
+
+    @Test
+    void protectedEntityIdsCannotBeRoutedToTheOverviewOrAnUnrelatedProject() {
+        var project = UUID.randomUUID();
+        for (String type : List.of(" RUN ", " project ", "BENCHMARK", "BENCHMARK_RUN", "BENCHMARK_CASE")) {
+            var question = new ChatContext("Check", null, List.of(new ChatContext.EntityId(type, project.toString())));
+            rejectPage("screen:OVERVIEW", question);
+            rejectPage("project-settings:" + UUID.randomUUID(), question);
+        }
+        rejectPage("project-settings:" + project, new ChatContext("Check", null, List.of(
+                new ChatContext.EntityId("PROJECT", project.toString()),
+                new ChatContext.EntityId("PROJECT", UUID.randomUUID().toString()))));
+        verify(store, never()).bind(any(), any(), any());
+        verify(registry, never()).lockCurrentIncarnation(any());
+    }
+
+    @Test
+    void benchmarkEvidenceRouteAndBothIdsMustMatchTheStoredPage() {
+        var benchmark = UUID.randomUUID();
+        var scenario = UUID.randomUUID();
+        var route = "/benchmark/runs/" + benchmark + "/cases/" + scenario;
+        var ui = new ChatContext.UiContext(AssistantScreen.BENCHMARK, route, "view", null);
+        var key = "benchmark-case:" + benchmark + ":" + scenario;
+        rejectPage("screen:OVERVIEW", new ChatContext("Check", ui, List.of()));
+        rejectPage("benchmark-run:" + benchmark, new ChatContext("Check", ui, List.of()));
+        rejectPage("benchmark-case:" + benchmark + ":" + UUID.randomUUID(), new ChatContext("Check", ui, List.of()));
+        rejectPage(key, new ChatContext("Check", ui, List.of(
+                new ChatContext.EntityId("BENCHMARK_RUN", UUID.randomUUID().toString()))));
+        rejectPage(key, new ChatContext("Check", ui, List.of(
+                new ChatContext.EntityId("BENCHMARK_CASE", UUID.randomUUID().toString()))));
+
+        var personal = new Binding(WORKER_ID, null);
+        when(store.find(conversationId, user.getId())).thenReturn(Optional.of(personal));
+        when(store.lock(conversationId, user.getId())).thenReturn(Optional.of(personal));
+        var matching = new ChatContext("Check", ui, List.of(
+                new ChatContext.EntityId("BENCHMARK_RUN", benchmark.toString()),
+                new ChatContext.EntityId("BENCHMARK_CASE", scenario.toString())));
+        assertThat(ownership.bind(conversationId, user, matching).identity()).isEqualTo(assistantOwner(owner));
+    }
+
+    private void rejectPage(String key, ChatContext question) {
+        when(chats.requireAssistantKind(conversationId, user.getId()))
+                .thenReturn(AssistantConversationEntity.builder().contextKey(key).build());
+        assertThatThrownBy(() -> ownership.bind(conversationId, user, question)).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> ownership.requireLocal(conversationId, user, assistantOwner(owner), question))
+                .isInstanceOf(ConflictException.class);
     }
 
     @Test

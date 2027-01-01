@@ -11,14 +11,16 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantAgentSessions;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.application.execution.result.GateChatInfoView;
 import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.StandaloneTestEnvironment;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -34,6 +36,9 @@ class GateChatStoreImplTest {
 
     @Autowired
     private GateChatStore gateChatStore;
+
+    @Autowired
+    private AssistantAgentSessions sessions;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -214,7 +219,7 @@ class GateChatStoreImplTest {
                         + "VALUES (?, ?, 'agent', 'second', ?)",
                 UUID.randomUUID(), conversationId, Timestamp.from(newer));
 
-        List<GateChatMessageView> history = gateChatStore.findMessagesByGateId(gateId);
+        List<GateChatMessageView> history = gateChatStore.history(gateId, ownerUserId).messages();
 
         Assertions.assertEquals(2, history.size());
         Assertions.assertEquals("first", history.get(0).content());
@@ -222,11 +227,65 @@ class GateChatStoreImplTest {
     }
 
     @Test
+    void gateHistoryReplayAndResetAreIsolatedForTwoOwners() {
+        UUID gateId = UUID.randomUUID();
+        UUID firstOwner = ownerUserId;
+        UUID first = resolveOwnedConversation(gateId, null, "review");
+        gateChatStore.acceptQuestion(first, firstOwner, "private question", "first");
+        gateChatStore.recordAnswer(first, "private answer", "first", false);
+        Assertions.assertEquals("private answer", gateChatStore.acceptQuestion(
+                first, firstOwner, "private question", "first").orElseThrow());
+
+        ownerUserId = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO users (id, username, display_name, created_at) VALUES (?, ?, 'Reviewer', now())",
+                ownerUserId, "gate-chat-owner-" + ownerUserId);
+        Assertions.assertNull(gateChatStore.history(gateId, ownerUserId).conversationId());
+        Assertions.assertTrue(gateChatStore.findChatInfoByGateIds(List.of(gateId), ownerUserId).isEmpty());
+        UUID second = resolveOwnedConversation(gateId, null, "review");
+        Assertions.assertNotEquals(first, second);
+        Assertions.assertTrue(gateChatStore.history(gateId, ownerUserId).messages().isEmpty());
+        Assertions.assertThrows(ConflictException.class,
+                () -> gateChatStore.reset(gateId, ownerUserId, first));
+        gateChatStore.acceptQuestion(second, ownerUserId, "second question", "first");
+        gateChatStore.reset(gateId, firstOwner, first);
+        var replacement = gateChatStore.history(gateId, firstOwner);
+        Assertions.assertNotNull(replacement.conversationId());
+        Assertions.assertNotEquals(first, replacement.conversationId());
+        Assertions.assertTrue(replacement.messages().isEmpty());
+        Assertions.assertThrows(ConflictException.class,
+                () -> gateChatStore.reset(gateId, firstOwner, first));
+        Assertions.assertEquals("second question", gateChatStore.history(gateId, ownerUserId).messages().getFirst().content());
+        Assertions.assertEquals(second, gateChatStore.findChatInfoByGateIds(List.of(gateId), ownerUserId)
+                .get(gateId).conversationId());
+    }
+
+    @Test
+    void resetBlocksRunningTurnsUntilWorkerIncarnationIsReplaced() {
+        UUID gateId = UUID.randomUUID();
+        UUID chat = resolveOwnedConversation(gateId, null, "review");
+        sessions.start(chat, "test", "native-session");
+        sessions.beforePrompt(chat, "native-session", null, "in progress", 0);
+        Assertions.assertEquals(owner.incarnationId(), jdbcTemplate.queryForObject(
+                "SELECT sending_incarnation_id FROM assistant_agent_sessions WHERE conversation_id=?", UUID.class, chat));
+        jdbcTemplate.update("UPDATE run_workers SET state='UNREACHABLE' WHERE worker_id=?", owner.workerId());
+        Assertions.assertThrows(ConflictException.class, () -> gateChatStore.reset(gateId, ownerUserId, chat));
+        Assertions.assertEquals(chat, gateChatStore.history(gateId, ownerUserId).conversationId());
+
+        jdbcTemplate.update("UPDATE run_workers SET incarnation_id=?, state='READY' WHERE worker_id=?",
+                UUID.randomUUID(), owner.workerId());
+        gateChatStore.reset(gateId, ownerUserId, chat);
+        Assertions.assertNotEquals(chat, gateChatStore.history(gateId, ownerUserId).conversationId());
+        Assertions.assertThrows(ConflictException.class, () -> sessions.finishPrompt(chat, "native-session", "late", true));
+        Assertions.assertEquals(0, count("assistant_agent_sessions"));
+        Assertions.assertEquals(0, count("assistant_context_turns"));
+    }
+
+    @Test
     void deleteByGateIdsSoftDeletesConversationAndKeepsMessages() {
         UUID gateId = UUID.randomUUID();
         UUID conversationId = resolveOwnedConversation(gateId, null, "review");
-        gateChatStore.writeMessage(conversationId, "user", "hello");
-        gateChatStore.writeMessage(conversationId, "agent", "hi");
+        gateChatStore.acceptQuestion(conversationId, ownerUserId, "hello", null);
+        gateChatStore.recordAnswer(conversationId, "hi", null, false);
 
         gateChatStore.deleteByGateIds(List.of(gateId));
 
@@ -250,7 +309,7 @@ class GateChatStoreImplTest {
     void rollbackRetainsGateBindingHistoryAndDoesNotEnqueueOwnerCleanup() {
         UUID gateId = UUID.randomUUID();
         UUID conversation = resolveOwnedConversation(gateId, null, "review");
-        gateChatStore.writeMessage(conversation, "user", "retained question");
+        gateChatStore.acceptQuestion(conversation, ownerUserId, "retained question", null);
 
         new TransactionTemplate(transactions).executeWithoutResult(status -> {
             gateChatStore.deleteByGateIds(List.of(gateId));
@@ -261,7 +320,7 @@ class GateChatStoreImplTest {
 
         Assertions.assertEquals(0, count("workspace_cleanup_jobs"));
         Assertions.assertEquals(1, count("gate_conversation_link"));
-        Assertions.assertEquals(List.of("retained question"), gateChatStore.findMessagesByGateId(gateId).stream()
+        Assertions.assertEquals(List.of("retained question"), gateChatStore.history(gateId, ownerUserId).messages().stream()
                 .map(GateChatMessageView::content).toList());
         Assertions.assertEquals(conversation, resolveOwnedConversation(gateId, null, "review"));
     }
@@ -277,7 +336,7 @@ class GateChatStoreImplTest {
         UUID second = resolveOwnedConversation(gateId, null, "review");
 
         Assertions.assertNotEquals(first, second, "a soft-deleted gate chat must not be reused");
-        Assertions.assertEquals(1, count("gate_conversation_link"));
+        Assertions.assertEquals(second, gateChatStore.history(gateId, ownerUserId).conversationId());
         Integer linkToSecond = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM gate_conversation_link WHERE conversation_id = ?",
                 Integer.class, second);
@@ -288,7 +347,7 @@ class GateChatStoreImplTest {
     void deleteByGateIdsIsNoOpForEmptyAndUnknownGateSet() {
         UUID gateId = UUID.randomUUID();
         UUID conversationId = resolveOwnedConversation(gateId, null, "review");
-        gateChatStore.writeMessage(conversationId, "user", "persisted");
+        gateChatStore.acceptQuestion(conversationId, ownerUserId, "persisted", null);
 
         // Empty set: no-op.
         gateChatStore.deleteByGateIds(List.of());
@@ -315,7 +374,7 @@ class GateChatStoreImplTest {
                 Timestamp.from(Instant.now()), deletedId);
 
         Map<UUID, GateChatInfoView> chatInfo = gateChatStore.findChatInfoByGateIds(
-                List.of(gateWithChat, gateWithDeletedChat, gateWithoutChat));
+                List.of(gateWithChat, gateWithDeletedChat, gateWithoutChat), ownerUserId);
 
         Assertions.assertEquals(1, chatInfo.size());
         GateChatInfoView active = chatInfo.get(gateWithChat);
@@ -324,7 +383,7 @@ class GateChatStoreImplTest {
         Assertions.assertEquals("Review the change", active.title());
         Assertions.assertNull(chatInfo.get(gateWithDeletedChat));
         Assertions.assertNull(chatInfo.get(gateWithoutChat));
-        Assertions.assertEquals(Map.of(), gateChatStore.findChatInfoByGateIds(List.of()));
+        Assertions.assertEquals(Map.of(), gateChatStore.findChatInfoByGateIds(List.of(), ownerUserId));
     }
 
     private UUID resolveOwnedConversation(UUID gateId, String snapshot, String nodeId) {

@@ -1,3 +1,4 @@
+import { useAssistantDraftSave } from '@domains/assistant';
 /**
  * useFlowPublication — срез публикации/депрекации/organization-conflict.
  *
@@ -106,6 +107,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
   } = deps;
 
   const { navigateAfterEdit, onSaved } = deps;
+  const bindDraft = useAssistantDraftSave();
   const { t } = useTranslation();
   const [publishDialogOpen, setPublishDialogOpen] = useState<boolean>(false);
   const [publishVariant, setPublishVariant] = useState<'minor' | 'major'>('minor');
@@ -355,7 +357,8 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
       }
       // First-save in create-mode: переход на канонический URL.
       if (isCreateMode && savedFlowId) {
-        navigateAfterEdit(`/flows/${encodeURIComponent(savedFlowId)}`, { replace: true });
+        await bindDraft(savedFlowId);
+        if (ownsSave()) navigateAfterEdit(`/flows/${encodeURIComponent(savedFlowId)}`, { replace: true });
       }
       return true;
     } catch (err) {
@@ -376,7 +379,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     canManageCatalog, flowMeta, isCreateMode, flowId, resourceVersion,
     baseVersion, flowVersion, buildFlowYaml, setFlowMeta, setFlowVersion,
     setCurrentStatus, currentStatus, setBaseVersion, setResourceVersion,
-    setRawFlowYaml, loadFlowVersions, navigateAfterEdit, onSaved, t,
+    setRawFlowYaml, loadFlowVersions, navigateAfterEdit, onSaved, bindDraft, t,
     publicationOwner, authorityEpoch, confirmDialog,
     logicalFlowId, deps.validateBeforeSave,
   ]);

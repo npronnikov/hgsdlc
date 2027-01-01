@@ -15,7 +15,7 @@ describe('benchmark assistant page context', () => {
       { type: 'BENCHMARK_RUN', id: run }, { type: 'BENCHMARK_CASE', id: caseId },
     ]);
     const keys = ['/benchmark', '/benchmark/new', '/benchmark/definition', `/benchmark/runs/${run}`, route]
-      .map((path) => deriveContextKey(derivePageContext(path, '')));
+      .map((path) => deriveContextKey(derivePageContext(path, ''), 'draftId'));
     expect(new Set(keys).size).toBe(5);
     expect(keys.every((key) => key && key.length <= 120)).toBe(true);
   });

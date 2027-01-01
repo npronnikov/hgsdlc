@@ -7,6 +7,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { act, cleanup, fireEvent, render as renderWithTestingLibrary, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider, Modal } from 'antd';
 import { i18n } from '@shared/i18n';
+import { setFlowEditorLiveState } from '@domains/assistant';
 import { PermissionVisibilityContext } from '@shared/rbac/PermissionVisibility';
 import { PermissionModalProvider } from '@shared/rbac/PermissionModal';
 import { FlowEditorPage } from './FlowEditorPage';
@@ -443,10 +444,12 @@ describe('FlowEditorPage graph canvas', () => {
     testState.editor = buildEditor('TB', { showYaml: true, importFlowYaml });
     const { rerender } = render(<FlowEditorPage />);
     act(() => (testState.monacoProps.at(-1)?.onChange as (value: string) => void)('old route text'));
+    expect(setFlowEditorLiveState).toHaveBeenLastCalledWith(expect.objectContaining({ currentYaml: 'old route text' }));
     testState.flowId = 'flow-b';
     testState.editor = buildEditor('TB', { showYaml: true, importFlowYaml, buildFlowYaml: () => 'flow B draft' });
     rerender(<FlowEditorPage />);
     expect(testState.monacoProps.at(-1)?.defaultValue).toBe('flow B draft');
+    expect(setFlowEditorLiveState).toHaveBeenLastCalledWith(expect.objectContaining({ currentYaml: 'flow B draft' }));
     act(() => vi.advanceTimersByTime(1000));
     expect(importFlowYaml).not.toHaveBeenCalled();
   });
@@ -519,6 +522,7 @@ describe('FlowEditorPage graph canvas', () => {
       importFlowYaml, buildFlowYaml: () => 'actor B snapshot' });
     rerender(<FlowEditorPage />);
     expect(testState.monacoProps.at(-1)?.defaultValue).toBe('actor B snapshot');
+    expect(setFlowEditorLiveState).toHaveBeenLastCalledWith(expect.objectContaining({ currentYaml: 'actor B snapshot' }));
     act(() => vi.advanceTimersByTime(1000));
     expect(importFlowYaml).not.toHaveBeenCalled();
   });

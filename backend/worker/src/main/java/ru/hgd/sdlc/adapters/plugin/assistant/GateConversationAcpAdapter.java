@@ -22,6 +22,11 @@ public class GateConversationAcpAdapter implements GateConversationAcp {
     }
 
     @Override
+    public String mask(String prompt) {
+        return ru.hgd.sdlc.application.assistant.service.SecretRedactor.redact(prompt);
+    }
+
+    @Override
     public String prompt(UUID conversationId, String prompt, String model, AcpTurnListener listener) {
         if (!activeConversations.add(conversationId)) {
             throw new AcpRuntimeException("ACP_TURN_ALREADY_ACTIVE", "Another turn is active in this Gate conversation");
@@ -38,7 +43,9 @@ public class GateConversationAcpAdapter implements GateConversationAcp {
         var models = conversationId == null ? assistant.chatModelCatalog()
                 : assistant.chatModels(conversationId.toString());
         if (conversationId != null && models.availableModels().isEmpty()) {
-            models = assistant.chatModelCatalog();
+            var catalog = assistant.chatModelCatalog();
+            models = new ru.hgd.sdlc.application.assistant.model.AssistantChatModels(catalog.availableModels(),
+                    models.currentModelId() == null ? catalog.currentModelId() : models.currentModelId());
         }
         return new AcpSessionModels(models.availableModels().stream()
                 .map(model -> new AcpModelInfo(model.modelId(), model.name(), model.description())).toList(),

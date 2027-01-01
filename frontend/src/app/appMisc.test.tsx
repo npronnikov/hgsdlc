@@ -47,10 +47,6 @@ vi.mock('@app/shell', async () => {
   const { Outlet } = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
   return { AppShell: () => <Outlet /> };
 });
-vi.mock('@domains/assistant', () => ({
-  AssistantOverlay: ({ hidden = false }: { hidden?: boolean }) => (hidden ? null : <div>Assistant overlay</div>),
-}));
-
 const page = (label: string) => () => <div>{label}</div>;
 
 vi.mock('@domains/auth', () => ({ LoginPage: page('Login page') }));
@@ -333,24 +329,6 @@ describe('Catalog access RBAC (v2 guards)', () => {
       setUser(['ADMIN']);
       renderAt('/user-activity');
       expect(await screen.findByText('User activity page')).toBeInTheDocument();
-    });
-  });
-
-  describe('assistant overlay', () => {
-    it('is not mounted for the auditor: assistant API is closed for the role on the server', async () => {
-      setUser(['AUDITOR']);
-      renderAt('/');
-
-      expect(await screen.findByText('User activity page')).toBeInTheDocument();
-      expect(screen.queryByText('Assistant overlay')).not.toBeInTheDocument();
-    });
-
-    it('stays mounted for the other roles', async () => {
-      setUser(['ADMIN']);
-      renderAt('/');
-
-      expect(await screen.findByText('Overview page')).toBeInTheDocument();
-      expect(screen.getByText('Assistant overlay')).toBeInTheDocument();
     });
   });
 

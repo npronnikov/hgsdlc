@@ -171,6 +171,9 @@ public class AcpClientSideConnection implements AutoCloseable {
                     LoadSessionResult.class,
                     timeout
             ));
+            if (result.sessionId() != null && !sessionId.equals(result.sessionId())) {
+                throw new AcpRuntimeException("ACP_SESSION_MISMATCH", "ACP session/load returned another session");
+            }
             return new SessionResult(sessionId, modelsOf(result.models(), result.configOptions()));
         } finally {
             replaying = false;
@@ -179,6 +182,14 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     public String agentName() {
         return agentInfo == null ? "" : agentInfo.path("name").asText();
+    }
+
+    public String agentVersion() {
+        return agentInfo == null ? "" : agentInfo.path("version").asText();
+    }
+
+    public boolean supportsSessionLoad() {
+        return agentCapabilities != null && agentCapabilities.path("loadSession").booleanValue();
     }
 
     public JsonNode request(String method, Map<String, ?> params, Duration timeout) {
@@ -194,7 +205,7 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     private void prepareMcp(List<AcpMcpServer> servers, boolean loading) {
         if (servers.isEmpty()) return;
-        if (loading && (agentCapabilities == null || !agentCapabilities.path("loadSession").booleanValue())) {
+        if (loading && !supportsSessionLoad()) {
             throw new AcpRuntimeException("MCP_CONFIG_MATERIALIZATION_FAILED", "ACP agent does not support session/load");
         }
         if (servers.stream().anyMatch(AcpMcpServer::http)
@@ -622,7 +633,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     private void verifyCompletionSupport() {
         if (qwenFamily()) return; // The status RPC is probed before any model work.
         String name = agentName();
-        String version = agentInfo == null ? "" : agentInfo.path("version").asText();
+        String version = agentVersion();
         if ("claude".equals(codingAgent) && name.contains("claude") && versionAtLeast(version, 0, 59, 0)) return;
         if ("codex".equals(codingAgent) && name.contains("codex") && versionAtLeast(version, 2, 6, 0)) return;
         throw AcpCompletionBarrier.error("UNSUPPORTED", "No verified AI completion contract for " + codingAgent
@@ -729,7 +740,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record LoadSessionResult(SessionModelState models, List<ConfigOption> configOptions) {
+    record LoadSessionResult(String sessionId, SessionModelState models, List<ConfigOption> configOptions) {
     }
 
     record SetSessionModelParams(String sessionId, String modelId) {

@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.assistant.service;
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
-import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantTurns;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnArtifacts;
@@ -66,10 +65,10 @@ public class AssistantTurnExecution implements AssistantTurns {
             accepted = true;
             String reply;
             try (var turn = assistantAcpPort.openTurn(id.toString())) {
-                Warmth warmth = resolveWarmth(id.toString(), user);
+                ContextDedup dedup = assistantAcpPort.acquire(id.toString()).dedup();
                 refreshAdminArtifacts(user, id.toString());
                 assistantAcpPort.replaceBenchmarkArtifacts(id.toString(), benchmarkFiles(context, user));
-                String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
+                String composed = chatService.buildPrompt(id, user, context, dedup);
                 reply = assistantAcpPort.ask(id.toString(), composed, context.model());
             }
             String persisted = chatService.saveAgentReply(id, reply, idemKey);
@@ -127,10 +126,10 @@ public class AssistantTurnExecution implements AssistantTurns {
                     return;
                 }
                 try (var turn = assistantAcpPort.openTurn(sessionKey)) {
-                    Warmth warmth = resolveWarmth(sessionKey, user);
+                    ContextDedup dedup = assistantAcpPort.acquire(sessionKey).dedup();
                     refreshAdminArtifacts(user, sessionKey);
                     assistantAcpPort.replaceBenchmarkArtifacts(sessionKey, benchmarkFiles(context, user));
-                    String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
+                    String composed = chatService.buildPrompt(id, user, context, dedup);
                     // Finish the process scope before streamTurn persists the reply and writes its terminal line.
                     streamHandler.streamTurn(new AssistantStreamHandler.StreamTurnRequest(
                         out,
@@ -191,12 +190,6 @@ public class AssistantTurnExecution implements AssistantTurns {
         assistantAcpPort.releaseUserTurn(user.getId().toString());
     }
 
-    // Warmth is derived from the same acquire() that resolves the session, narrowing the TOCTOU to the acquire→ask window (#6).
-    private Warmth resolveWarmth(String sessionKey, User user) {
-        TurnContext turnContext = assistantAcpPort.acquire(sessionKey);
-        return new Warmth(turnContext.freshlyCreated(), turnContext.dedup());
-    }
-
     // Свежесть лог-артефактов в воркспейсе ассистента (срез лога + закрытый скилл):
     // обновляется перед каждым user-turn, строго под гейтом canViewAppLogs — иначе
     // пользователь без operator-прав получит логи платформы через ассистента.
@@ -238,5 +231,4 @@ public class AssistantTurnExecution implements AssistantTurns {
         return context.entityIds() == null ? 0 : context.entityIds().size();
     }
 
-    private record Warmth(boolean includeHistory, ContextDedup dedup) {}
 }

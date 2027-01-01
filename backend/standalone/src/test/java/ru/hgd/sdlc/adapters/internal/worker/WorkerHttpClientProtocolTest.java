@@ -142,7 +142,7 @@ class WorkerHttpClientProtocolTest {
                     new WorkerHttpClient(queue, routes, mapper).readTree(runId, null, AUTH))
                     .isInstanceOf(AuthException.class);
             case GATE -> assertThatThrownBy(() -> new WorkerGateConversationClient(queue, routes, mapper,
-                    session -> Duration.ofSeconds(2)).models(runId, UUID.randomUUID(), null, AUTH))
+                    () -> Duration.ofSeconds(2)).models(runId, UUID.randomUUID(), AUTH))
                     .isInstanceOf(GateWorkerCallException.class);
             case ASSISTANT -> assertThatThrownBy(() ->
                     new WorkerAssistantConversationClient(mapper, caller).models(

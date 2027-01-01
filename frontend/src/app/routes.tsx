@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes, useMatch, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { lazyWithRetry } from '@shared/lib/lazyWithRetry';
 import {
   RequireAuth,
@@ -8,11 +8,8 @@ import {
   RequireRunList,
   RequireBenchmark,
   LandingRedirect,
-  isAuditor,
-  useAuth,
 } from '@shared/index';
 import { AppShell } from '@app/shell';
-import { AssistantOverlay } from '@domains/assistant';
 import { FirstRunSetupEntry } from '@domains/platform/first-run';
 
 // Code-splitting: каждая страница в свой чанк (Monaco/Mermaid/ReactFlow едут
@@ -64,16 +61,7 @@ function LegacyProjectRulesRedirect(): JSX.Element {
   return <Navigate to={`/projects/${projectId}/settings`} replace />;
 }
 
-// API ассистента закрыт для аудитора на сервере (AuditorScopeFilter): не монтируется
-// ни кнопка, ни фоновая подписка на события, иначе она переподключается по 403 бесконечно.
-function ShellAssistant({ hidden }: { hidden: boolean }): JSX.Element | null {
-  const { user } = useAuth();
-  if (isAuditor(user)) return null;
-  return <AssistantOverlay hidden={hidden} />;
-}
-
 export function AppRoutes(): JSX.Element {
-  const clarificationRoute = useMatch('/gate-clarification');
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
@@ -84,7 +72,6 @@ export function AppRoutes(): JSX.Element {
         element={
           <RequireAuth>
             <AppShell />
-            <ShellAssistant hidden={Boolean(clarificationRoute)} />
           </RequireAuth>
         }
       >

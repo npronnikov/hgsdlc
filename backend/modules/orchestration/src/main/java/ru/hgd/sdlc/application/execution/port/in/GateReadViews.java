@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 public interface GateReadViews extends CurrentGateViewQuery {
-    List<GateChatView> findGatesWithChatViews(UUID runId);
+    List<GateChatView> findGatesWithChatViews(UUID runId, User user);
     List<GateView> findGateInboxViews(User user);
     InputGatePermissionsResult findInputGatePermissions(UUID gateId, User user);
 }

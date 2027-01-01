@@ -29,6 +29,7 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
+import ru.hgd.sdlc.application.execution.result.GatePromptPreview;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
@@ -74,7 +75,11 @@ class ApiGateCommandHttpTest {
             UUID gateId = UUID.randomUUID();
             createInputGate(context, runId, gateId);
             UUID conversationId = addChat(context, gateId);
-            context.getBean(GateChatStore.class).writeMessage(conversationId, "agent", "Persisted owner reply");
+            var chats = context.getBean(GateChatStore.class);
+            UUID userId = context.getBean(UserRepository.class).findByUsername("gate_test_admin").orElseThrow().getId();
+            String savedKey = UUID.randomUUID().toString();
+            assertThat(chats.acceptQuestion(conversationId, userId, "Earlier question", savedKey)).isEmpty();
+            chats.recordAnswer(conversationId, "Persisted owner reply", savedKey, false);
             var mapper = context.getBean(ObjectMapper.class);
             var http = new TestRestTemplate();
             String base = "http://127.0.0.1:" + context.getWebServer().getPort();
@@ -82,7 +87,9 @@ class ApiGateCommandHttpTest {
             var headers = login(http, mapper, base, "gate_test_admin", UUID.randomUUID().toString());
             assertThat(http.getForEntity(gate + "/chat", String.class).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
             var history = get(http, mapper, gate + "/chat", headers);
-            assertThat(history.at("/0/content").asText()).isEqualTo("Persisted owner reply");
+            assertThat(history.at("/0/content").asText()).isEqualTo("Earlier question");
+            assertThat(history.at("/1/content").asText()).isEqualTo("Persisted owner reply");
+            assertThat(history.at("/1/conversation_id").asText()).isEqualTo(conversationId.toString());
 
             var workers = context.getBean(WorkerRegistryRepository.class);
             var identity = workers.findByWorkerId("gate-test-worker").orElseThrow().registration().identity();
@@ -104,9 +111,12 @@ class ApiGateCommandHttpTest {
                         body = streamBody.getBytes(StandardCharsets.UTF_8);
                         contentType = MediaType.APPLICATION_NDJSON_VALUE;
                     } else {
-                        body = mapper.writeValueAsBytes(path.endsWith("/models")
-                                ? new GateChatModelStateResult(List.of(), null, List.of(), null, true)
-                                : new GateAskResult("Owner answer"));
+                        body = mapper.writeValueAsBytes(switch (path.substring(path.lastIndexOf('/') + 1)) {
+                            case "models" -> new GateChatModelStateResult(List.of(), "model");
+                            case "preview" -> new GatePromptPreview("Owner preview");
+                            case "ask" -> new GateAskResult("Owner answer");
+                            default -> throw new AssertionError("Unexpected Gate operation " + path);
+                        });
                         contentType = MediaType.APPLICATION_JSON_VALUE;
                     }
                     request.getResponseHeaders().set(HttpHeaders.CONTENT_TYPE, contentType);
@@ -117,22 +127,41 @@ class ApiGateCommandHttpTest {
             owner.start();
             try {
                 bringWorkerOnline(context, owner);
-                assertThat(get(http, mapper, gate + "/chat/models", headers).path("dedicated_session").asBoolean()).isTrue();
-                var ask = new HttpEntity<>("{\"question\":\"Explain this gate\"}", headers);
-                var response = http.postForEntity(gate + "/ask", ask, String.class);
+                var models = get(http, mapper, gate + "/chat/models", headers);
+                assertThat(models.path("dedicated_session").asBoolean()).isTrue();
+                assertThat(models.path("current_model_id").asText()).isEqualTo("model");
+                assertThat(models.has("session_id")).isFalse();
+                String body = """
+                        {"question":"Explain this gate","selected_diff":"+change","conversation_id":"%s"}
+                        """.formatted(conversationId);
+                var preview = http.postForEntity(gate + "/chat/preview", new HttpEntity<>(body, headers), String.class);
+                assertThat(preview.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(mapper.readTree(preview.getBody()).at("/data/prompt").asText()).isEqualTo("Owner preview");
+                String askKey = UUID.randomUUID().toString();
+                headers.set("Idempotency-Key", askKey);
+                var response = http.postForEntity(gate + "/ask", new HttpEntity<>(body, headers), String.class);
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
                 assertThat(mapper.readTree(response.getBody()).at("/data/answer").asText()).isEqualTo("Owner answer");
-                var stream = http.postForEntity(gate + "/ask/stream", ask, String.class);
+                String streamKey = UUID.randomUUID().toString();
+                headers.set("Idempotency-Key", streamKey);
+                var stream = http.postForEntity(gate + "/ask/stream", new HttpEntity<>(body, headers), String.class);
                 assertThat(stream.getStatusCode()).isEqualTo(HttpStatus.OK);
                 assertThat(stream.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_NDJSON);
                 assertThat(stream.getBody()).isEqualTo(streamBody);
-                assertThat(credentials).containsExactlyElementsOf(java.util.Collections.nCopies(3, headers.getFirst(HttpHeaders.AUTHORIZATION)));
-                assertThat(requests).hasSize(3).allSatisfy(payload -> {
+                assertThat(credentials).containsExactlyElementsOf(java.util.Collections.nCopies(4, headers.getFirst(HttpHeaders.AUTHORIZATION)));
+                assertThat(requests).hasSize(4).allSatisfy(payload -> {
                     assertThat(payload.path("worker_id").asText()).isEqualTo(identity.workerId());
                     assertThat(payload.path("incarnation_id").asText()).isEqualTo(identity.incarnationId().toString());
+                    assertThat(payload.has("session_id")).isFalse();
                 });
                 assertThat(requests.stream().filter(payload -> payload.has("question")))
-                        .allSatisfy(payload -> assertThat(payload.path("question").asText()).isEqualTo("Explain this gate"));
+                        .hasSize(3).allSatisfy(payload -> {
+                            assertThat(payload.path("question").asText()).isEqualTo("Explain this gate");
+                            assertThat(payload.path("selected_diff").asText()).isEqualTo("+change");
+                            assertThat(payload.path("conversation_id").asText()).isEqualTo(conversationId.toString());
+                        });
+                assertThat(requests.stream().filter(payload -> payload.hasNonNull("idempotency_key"))
+                        .map(payload -> payload.path("idempotency_key").asText())).containsExactly(askKey, streamKey);
             } finally {
                 owner.stop(0);
             }
@@ -458,7 +487,9 @@ class ApiGateCommandHttpTest {
         var run = context.getBean(ExecutionRunRepository.class).findById(gate.getRunId()).orElseThrow();
         var chats = context.getBean(GateChatStore.class);
         UUID conversationId = chats.resolveOwnedConversation(identity, run, gate, owner, () -> {});
-        assertThat(chats.findBoundConversationId(gateId, run.getId(), identity.workerId())).contains(conversationId);
+        assertThat(chats.findBoundConversationId(gateId, run.getId(), identity.workerId(), owner)).contains(conversationId);
+        var other = context.getBean(UserRepository.class).findByUsername("gate_test_qa").orElseThrow().getId();
+        assertThat(chats.findBoundConversationId(gateId, run.getId(), identity.workerId(), other)).isEmpty();
 
         // The API reads history and admits input while the replacement owner is still offline.
         var replacement = new WorkerRegistryRepository.Registration(

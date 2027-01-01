@@ -222,8 +222,10 @@ export function derivePageContext(pathname: string, search: string): DerivedPage
 }
 
 // PURE: context_key — приоритет GATE > RUN > entity-редактора (по экрану) > screen:{SCREEN};
-// UNKNOWN → null (общий чат, туда же попадают все старые чаты с NULL ключа).
-export function deriveContextKey(page: DerivedPageContext): string | null {
+// A page without a stable identity must never resolve to an unfiltered conversation list.
+export function deriveContextKey(page: DerivedPageContext, draftId?: string): string | null {
+  if (page.screen === AssistantScreen.Unknown) return null;
+  if (page.mode === 'create') return draftId ? `draft:${page.screen}:${draftId}` : null;
   const idOf = (type: string): string | undefined =>
     page.entity_ids.find((e) => e.type === type)?.id;
 
@@ -234,11 +236,11 @@ export function deriveContextKey(page: DerivedPageContext): string | null {
     if (runId) return `benchmark-run:${runId}`;
     const benchmarkId = idOf('BENCHMARK');
     if (benchmarkId) return `benchmark:${benchmarkId}`;
-    return page.mode === 'create' ? 'benchmark:new' : 'screen:BENCHMARK';
+    return 'screen:BENCHMARK';
   }
 
   const gateId = idOf('GATE');
-  if (gateId) return `gate:${gateId}`;
+  if (page.screen === AssistantScreen.HumanGate) return gateId ? `gate:${gateId}` : null;
 
   const runId = idOf('RUN');
   if (runId) return `run:${runId}`;
@@ -261,6 +263,5 @@ export function deriveContextKey(page: DerivedPageContext): string | null {
       : `project-settings:${projectId}`;
   }
 
-  if (page.screen === AssistantScreen.Unknown) return null;
   return `screen:${page.screen}`;
 }

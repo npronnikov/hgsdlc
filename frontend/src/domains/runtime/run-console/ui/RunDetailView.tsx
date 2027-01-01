@@ -1,3 +1,4 @@
+import { useRunAssistant } from '@domains/assistant';
 import { followMenuLinkOnEnter } from '@shared/lib/pageNavigation';
 import React, {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
@@ -397,6 +398,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const centerColumnStyle = hasResizableCenterPanels && infoPanelHeightPx != null && Number.isFinite(infoPanelHeightPx)
     ? { '--run-console-info-panel-height': `${infoPanelHeightPx}px` }
     : undefined;
+
+  useRunAssistant(runId, Boolean(run),
+    centerTab === 'gate' && !clarificationGateId && !isRunCleared ? displayedGateId : null,
+    selectedNodeId, selectedNodeExecution?.node_execution_id);
 
   if (!run) {
     return <Card loading={loading} />;

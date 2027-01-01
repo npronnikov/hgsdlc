@@ -230,6 +230,10 @@ val e2e by sourceSets.creating {
     runtimeClasspath += sourceSets.main.get().output
 }
 
+tasks.named<Copy>(e2e.processResourcesTaskName) {
+    from(rootProject.file("../testing/e2e/fixtures/assistant-acp.cjs"))
+}
+
 configurations[e2e.implementationConfigurationName].extendsFrom(configurations.implementation.get())
 configurations[e2e.runtimeOnlyConfigurationName].extendsFrom(configurations.runtimeOnly.get())
 

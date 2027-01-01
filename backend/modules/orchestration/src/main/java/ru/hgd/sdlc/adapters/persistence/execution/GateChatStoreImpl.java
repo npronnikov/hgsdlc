@@ -8,17 +8,17 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.execution.port.out.GateConversationAccess;
-import ru.hgd.sdlc.application.execution.port.out.GateChatBacklinkReader;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.GateChatBacklinkReader;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
-import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.GateConversationAccess;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.result.GateChatInfoView;
-import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
+import ru.hgd.sdlc.application.execution.result.GateChatPage;
 import ru.hgd.sdlc.domain.execution.GateConversationLink;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -49,18 +49,10 @@ public class GateChatStoreImpl implements GateChatStore, GateChatBacklinkReader 
 
     // Caller holds the owner/Run/Gate locks. It also repairs links to soft-deleted conversations.
     private UUID resolveOrCreateConversation(UUID gateId, UUID ownerUserId, String flowSnapshotJson, String nodeId) {
-        Optional<GateConversationLink> existingLinkToGate = linkRepository.findByGateId(gateId);
-        if (existingLinkToGate.isPresent()) {
-            UUID conversationId = existingLinkToGate.get().getConversationId();
-            boolean isNotDeleted = conversations.active(conversationId);
-            if (isNotDeleted) {
-                return conversationId;
-            }
-            linkRepository.delete(existingLinkToGate.get());
-            linkRepository.flush();
-        }
+        var current = conversations.findCurrent(gateId, ownerUserId);
+        if (current.isPresent()) return current.get();
         Instant now = Instant.now();
-        UUID conversationId = conversations.create(ownerUserId, resolveChatTitle(flowSnapshotJson, nodeId), now);
+        UUID conversationId = conversations.create(ownerUserId, gateId, resolveChatTitle(flowSnapshotJson, nodeId), now);
         linkRepository.save(GateConversationLink.builder()
                 .gateId(gateId)
                 .conversationId(conversationId)
@@ -101,8 +93,8 @@ public class GateChatStoreImpl implements GateChatStore, GateChatBacklinkReader 
 
     @Override
     @Transactional(readOnly = true)
-    public Optional<UUID> findBoundConversationId(UUID gateId, UUID runId, String workerId) {
-        return conversations.findBoundConversationId(gateId, runId, workerId);
+    public Optional<UUID> findBoundConversationId(UUID gateId, UUID runId, String workerId, UUID userId) {
+        return conversations.findBoundConversationId(gateId, runId, workerId, userId);
     }
 
     private String resolveChatTitle(String flowSnapshotJson, String nodeId) {
@@ -143,16 +135,36 @@ public class GateChatStoreImpl implements GateChatStore, GateChatBacklinkReader 
     }
 
     @Override
-    public void writeMessage(UUID conversationId, String role, String content) {
-        conversations.append(conversationId, role, content);
+    public Optional<String> acceptQuestion(UUID id, UUID userId, String question, String key) {
+        return conversations.acceptQuestion(id, userId, question, key);
+    }
+
+    @Override
+    public void recordAnswer(UUID id, String answer, String key, boolean error) {
+        conversations.recordAnswer(id, answer, key, error);
+    }
+
+    @Override
+    public void deleteByRunIds(Collection<UUID> runs) {
+        conversations.deleteByRunIds(runs);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<GateChatMessageView> findMessagesByGateId(UUID gateId) {
-        return linkRepository.findByGateId(gateId)
-                .map(link -> conversations.messages(link.getConversationId()))
-                .orElse(List.of());
+    public GateChatPage history(UUID gateId, UUID userId) {
+        return conversations.findCurrent(gateId, userId)
+                .map(id -> new GateChatPage(id, conversations.messages(id)))
+                .orElseGet(() -> new GateChatPage(null, List.of()));
+    }
+
+    @Override
+    public void reset(UUID gateId, UUID userId, UUID expectedId) {
+        var current = conversations.findCurrent(gateId, userId)
+                .filter(expectedId::equals)
+                .orElseThrow(() -> new ConflictException("The Gate chat changed"));
+        conversations.delete(List.of(current));
+        linkRepository.deleteByConversationId(current);
+        resolveOrCreateConversation(gateId, userId, null, null);
     }
 
     @Override
@@ -170,7 +182,7 @@ public class GateChatStoreImpl implements GateChatStore, GateChatBacklinkReader 
 
     @Override
     @Transactional(readOnly = true)
-    public Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds) {
-        return conversations.findChatInfoByGateIds(gateIds);
+    public Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds, UUID userId) {
+        return conversations.findChatInfoByGateIds(gateIds, userId);
     }
 }

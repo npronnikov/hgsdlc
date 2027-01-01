@@ -276,6 +276,26 @@ class AcpClientSideConnectionTest {
     }
 
     @Test
+    void explicitMismatchedLoadResponseIsNeverAcceptedAsTheRequestedSession() throws Exception {
+        var process = new ScriptedAcpProcess(objectMapper, List.of(
+                """
+                {"protocolVersion":1,"agentCapabilities":{"loadSession":true}}
+                """, """
+                {"sessionId":"another-session"}
+                """));
+        var timeout = Duration.ofSeconds(2);
+        try (var connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            connection.initialize(timeout);
+            assertTrue(connection.supportsSessionLoad());
+            var failure = assertThrows(AcpRuntimeException.class,
+                    () -> connection.loadSession(workspaceRoot, "requested-session", timeout));
+            assertEquals("ACP_SESSION_MISMATCH", failure.getErrorCode());
+        }
+        process.assertNoFailure();
+        assertEquals(2, process.requests().size());
+    }
+
+    @Test
     void checksMcpCapabilitiesBeforeSendingAndKeepsEmptySessionsCompatible() throws Exception {
         var process = new ScriptedAcpProcess(objectMapper, List.of(
                 """

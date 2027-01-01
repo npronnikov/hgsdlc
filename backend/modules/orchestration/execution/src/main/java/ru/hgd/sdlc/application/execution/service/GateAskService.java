@@ -4,69 +4,51 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
+import ru.hgd.sdlc.application.authz.port.in.RunAccess;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
-import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
+import ru.hgd.sdlc.application.execution.exception.AcpClientErrors;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
-import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
-import ru.hgd.sdlc.application.authz.port.in.RunAccess;
+import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.GateAssistantMutationAccess;
-import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
-import ru.hgd.sdlc.application.execution.support.AcpRuntimeSnapshots;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.port.out.GateConversationAcp;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
-import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 import ru.hgd.sdlc.application.execution.result.GateChatModelInfoResult;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
-import ru.hgd.sdlc.application.execution.result.GateChatSessionInfoResult;
-import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
-import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.result.GatePromptPreview;
 import ru.hgd.sdlc.application.settings.port.out.GateAskSettings;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
-import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
-import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.time.Duration;
-import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.stream.Collectors;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 @Service
 public class GateAskService {
@@ -80,41 +62,14 @@ public class GateAskService {
     private final ExecutionRunRepository runRepository;
     private final GateChatStore gateChatStore;
     private final UserIdentityQueries userRepository;
-    private final AcpProcessLifecyclePort acpProcesses;
-    private final AcpRuntimePort acpRuntimePort;
-    private final WorkspacePort workspacePort;
     private final GateAskSettings settingsService;
     private final ObjectMapper objectMapper;
-    private final RunWorkspacePaths runWorkspacePaths;
     private final String enTemplate;
     private final String ruTemplate;
-
-    private GateConversationAcp gateConversationAcp;
-
-    @Autowired
-    void setGateConversationAcp(GateConversationAcp gateConversationAcp) {
-        this.gateConversationAcp = gateConversationAcp;
-    }
-    private WorkerRegistrationSession registration;
-    private RunAccess authorizationService;
-    private GateAssistantMutationAccess gateReviews;
-    private RunActivityRegistry runActivities;
-    private ObjectProvider<OwnedRunDispatcher> runDispatcher;
-
-    @Autowired
-    void configureGateBinding(WorkerRegistrationSession registration, RunAccess authorizationService,
-            @Lazy GateAssistantMutationAccess gateReviews) {
-        this.registration = registration;
-        this.authorizationService = authorizationService;
-        this.gateReviews = gateReviews;
-    }
-
-    @Autowired
-    void configureRunWorkspaceAdmission(RunActivityRegistry activities,
-            ObjectProvider<OwnedRunDispatcher> dispatcher) {
-        this.runActivities = activities;
-        this.runDispatcher = dispatcher;
-    }
+    private final GateConversationAcp acp;
+    private final WorkerRegistrationSession registration;
+    private final RunAccess authorizationService;
+    private final GateAssistantMutationAccess gateReviews;
 
     public GateAskService(
             ExecutionGateInstanceRepository gateInstanceRepository,
@@ -122,12 +77,12 @@ public class GateAskService {
             ExecutionRunRepository runRepository,
             GateChatStore gateChatStore,
             UserIdentityQueries userRepository,
-            AcpProcessLifecyclePort acpProcesses,
-            AcpRuntimePort acpRuntimePort,
-            WorkspacePort workspacePort,
+            GateConversationAcp acp,
+            WorkerRegistrationSession registration,
+            RunAccess authorizationService,
+            @Lazy GateAssistantMutationAccess gateReviews,
             @Lazy GateAskSettings settingsService,
             ObjectMapper objectMapper,
-            RunWorkspacePaths runWorkspacePaths,
             @Value("classpath:runtime/ask-prompt-template.en.md") Resource enTemplateResource,
             @Value("classpath:runtime/ask-prompt-template.ru.md") Resource ruTemplateResource
     ) {
@@ -136,203 +91,130 @@ public class GateAskService {
         this.runRepository = runRepository;
         this.gateChatStore = gateChatStore;
         this.userRepository = userRepository;
-        this.acpProcesses = acpProcesses;
-        this.acpRuntimePort = acpRuntimePort;
-        this.workspacePort = workspacePort;
+        this.acp = acp;
+        this.registration = registration;
+        this.authorizationService = authorizationService;
+        this.gateReviews = gateReviews;
         this.settingsService = settingsService;
         this.objectMapper = objectMapper;
-        this.runWorkspacePaths = runWorkspacePaths;
         this.enTemplate = readResource(enTemplateResource);
         this.ruTemplate = readResource(ruTemplateResource);
     }
 
     public GateAskResult ask(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor) {
-        return withGateAskProcess(gateId, command.sessionId(), context -> executeAsk(gateId, context,
-                command.question(), command.selectedDiff(), command.model(), event -> {}, true, actor));
+        return execute(runId, gateId, command, actor, event -> {}, true);
     }
 
     public void streamAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor,
             Consumer<GateAskStreamEvent> events) {
-        withGateAskProcess(gateId, command.sessionId(), context -> executeAsk(gateId, context,
-                command.question(), command.selectedDiff(), command.model(), events, false, actor));
+        execute(runId, gateId, command, actor, events, false);
     }
 
-    public GateChatModelStateResult getChatModelState(UUID runId, UUID gateId, String sessionId, String authorization) {
-        return getChatModelState(gateId, sessionId);
+    public GatePromptPreview preview(UUID runId, UUID gateId, GateAskCommand command, User actor) {
+        var gate = requireGate(runId, gateId, actor, true);
+        return new GatePromptPreview(buildPrompt(requireRun(runId), gate, command));
     }
 
-    private GateAskResult executeAsk(
-            UUID gateId,
-            AskSessionContext context,
-            String question,
-            String selectedDiff,
-            String model,
-            Consumer<GateAskStreamEvent> eventConsumer,
-            boolean throwOnError,
-            User actor
-    ) {
-        NodeExecutionEntity gateExecution = context.gateExecution();
-        RunEntity run = context.run();
-        String sessionId = context.sessionId();
+    public GateChatModelStateResult getChatModelState(UUID runId, UUID gateId, User actor) {
+        requireGate(runId, gateId, actor, false);
+        var id = gateChatStore.findBoundConversationId(gateId, runId,
+                requireLocalGateWorker().identity().workerId(), actor.getId());
+        AcpSessionModels models = acp.models(id.orElse(null));
+        return new GateChatModelStateResult(models.availableModels().stream()
+                .map(model -> new GateChatModelInfoResult(model.modelId(), model.name(), model.description())).toList(),
+                models.currentModelId());
+    }
 
-        UUID conversationId = resolveOwnedGateConversation(context, actor);
-        List<GateChatMessageView> history = gateChatStore.findMessagesByGateId(gateId);
-
-        String nodeInstruction = resolveNodeInstruction(run, gateExecution.getNodeId());
-        String prompt = buildPrompt(nodeInstruction, history, question, selectedDiff, sessionId == null);
-        if (sessionId == null) {
-            return executeTurn(conversationId, question, eventConsumer, throwOnError,
-                    listener -> new AskTurn(gateConversationAcp.prompt(conversationId, prompt, model, listener), null),
-                    () -> gateConversationAcp.cancel(conversationId), () -> {});
+    private GateInstanceEntity requireGate(UUID runId, UUID gateId, User actor, boolean mutation) {
+        authorizationService.requireAuthenticated(actor, "Authentication is required for Gate Ask");
+        var gate = gateInstanceRepository.findById(gateId)
+                .filter(row -> runId.equals(row.getRunId()))
+                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+        if (gate.getGateKind() == GateKind.AI_CLARIFICATION) {
+            throw new UnprocessableEntityException("Ask Agent is unavailable for AI clarification gates");
         }
-
-        Path askRoot = resolveAskRoot(run, gateId);
-        UUID askId = UUID.randomUUID();
-        Path promptPath = askRoot.resolve(askId + ".prompt.md");
-        Path stdoutPath = askRoot.resolve(askId + ".stdout.log");
-        Path stderrPath = askRoot.resolve(askId + ".stderr.log");
-
-        try {
-            workspacePort.createDirectories(askRoot);
-            workspacePort.writeString(promptPath, prompt, StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            throw new UnprocessableEntityException("Failed to write ask prompt: " + ex.getMessage());
+        authorizationService.requireGateRespond(gateId, actor);
+        if (mutation) {
+            if (gate.getClosedAt() != null || !RunReadQueryService.OPEN_GATE_STATUSES.contains(gate.getStatus())) {
+                throw new ConflictException("This gate is closed");
+            }
+            gateReviews.requireAssistantMutationAccess(gateId, actor);
         }
-
-        String codingAgent = resolveCodingAgent(run);
-        Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-        return executeTurn(conversationId, question, eventConsumer, throwOnError, listener -> {
-            AcpTurnResult result = acpRuntimePort.executeAskTurn(new AcpRuntimePort.AskTurnRequest(
-                    AcpRuntimeSnapshots.run(run),
-                    gateId,
-                    codingAgent,
-                    runWorkspaceRoot,
-                    prompt,
-                    stdoutPath,
-                    stderrPath,
-                    model,
-                    sessionId
-            ), listener);
-            return new AskTurn(result.stopReason(), result.text());
-        }, null, () -> cancelAskTurn(run, gateId, codingAgent, runWorkspaceRoot, sessionId));
+        return gate;
     }
 
-    private GateAskResult executeTurn(UUID conversationId, String question, Consumer<GateAskStreamEvent> events,
-            boolean throwOnError, Function<AcpTurnListener, AskTurn> prompt, Runnable cancelWhileStreaming,
-            Runnable cancelAfterFailure) {
+    private RunEntity requireRun(UUID runId) {
+        return runRepository.findById(runId).orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+    }
+
+    private GateAskResult execute(UUID runId, UUID gateId, GateAskCommand command, User actor,
+            Consumer<GateAskStreamEvent> events, boolean throwOnError) {
+        var gate = requireGate(runId, gateId, actor, true);
+        var run = requireRun(runId);
+        String question = command.question();
+        String key = TextUtil.trimToNull(command.idempotencyKey());
+        if (question == null || question.isBlank() || (key != null && key.length() > 120)) {
+            throw new ValidationException("Invalid Gate question or idempotency key");
+        }
+        String prompt = buildPrompt(run, gate, command);
+        var local = requireLocalGateWorker();
+        UUID id = gateChatStore.resolveOwnedConversation(local.identity(), run, gate, actor.getId(), () -> {
+            var current = userRepository.findById(actor.getId()).filter(User::isEnabled)
+                    .orElseThrow(() -> new ForbiddenException("The Gate user is no longer available"));
+            authorizationService.requireGateRespond(gateId, current);
+            gateReviews.requireAssistantMutationAccess(gateId, current);
+        });
+        if (command.conversationId() != null && !id.equals(command.conversationId())) {
+            throw new ConflictException("The Gate chat changed");
+        }
+        var replay = gateChatStore.acceptQuestion(id, actor.getId(), question, key);
+        if (replay.isPresent()) {
+            emit(events, new GateAskStreamEvent("message", replay.get()));
+            emit(events, new GateAskStreamEvent("done", Map.of("stop_reason", "end_turn")));
+            return new GateAskResult(replay.get());
+        }
         StringBuilder answer = new StringBuilder();
         AcpTurnListener listener = new StreamingAskTurnListener(event -> {
             try {
                 emit(events, event);
             } catch (RuntimeException failure) {
-                if (cancelWhileStreaming != null && isStreamWriteFailure(failure)) {
-                    cancelWhileStreaming.run();
-                }
+                if (isStreamWriteFailure(failure)) acp.cancel(id);
                 throw failure;
             }
         }, answer);
+        String stopReason;
         try {
-            AskTurn result = prompt.apply(listener);
-            String finalAnswer = TextUtil.trimToNull(answer.toString());
-            if (finalAnswer == null) {
-                finalAnswer = TextUtil.trimToNull(result.text());
-            }
-            if (finalAnswer == null) {
-                finalAnswer = EMPTY_ASK_AGENT_RESPONSE;
-            }
-            saveUserMessage(conversationId, question);
-            saveAgentMessage(conversationId, finalAnswer);
-            emit(events, new GateAskStreamEvent("done", Map.of("stop_reason", result.stopReason())));
-            return new GateAskResult(finalAnswer);
+            stopReason = acp.prompt(id, prompt, command.model(), listener);
         } catch (AcpProcessLimitReachedException ex) {
             Map<String, Object> details = ex.getDetails();
-            saveUserMessage(conversationId, question);
             emit(events, new GateAskStreamEvent("capacity", Map.of(
                     "error_code", CapacityUnavailableException.ERROR_CODE,
-                    "message", ex.getMessage(),
-                    "details", details,
-                    "retry_after_seconds", 10
-            )));
-            if (throwOnError) {
-                throw new CapacityUnavailableException(ex.getMessage(), details);
-            }
+                    "message", ex.getMessage(), "details", details, "retry_after_seconds", 10)));
+            if (throwOnError) throw new CapacityUnavailableException(ex.getMessage(), details);
             return new GateAskResult(ex.getMessage());
         } catch (RuntimeException ex) {
-            boolean streamWriteFailure = isStreamWriteFailure(ex)
-                    || cancelWhileStreaming != null && ex instanceof AcpRuntimeException acp
-                    && "ACP_CLIENT_GONE".equals(acp.getErrorCode());
-            if (streamWriteFailure) {
-                cancelAfterFailure.run();
-            }
-            String message = streamWriteFailure
-                    ? "Ask agent stream write failed: " + rootCauseMessage(ex)
-                    : ex instanceof AcpRuntimeException
-                    ? ex.getMessage()
-                    : "Ask agent execution failed: " + ex.getMessage();
-            saveUserMessage(conversationId, question);
-            String persisted = persistAskError(conversationId, answer, message);
-            if (!streamWriteFailure) {
-                emit(events, new GateAskStreamEvent("error", Map.of("message", message)));
+            boolean disconnected = isStreamWriteFailure(ex) || ex instanceof AcpRuntimeException failure
+                    && "ACP_CLIENT_GONE".equals(failure.getErrorCode());
+            String message = disconnected ? "Ask agent stream write failed" : AcpClientErrors.safeErrorMessage(ex);
+            String partial = TextUtil.trimToNull(answer.toString());
+            String persisted = partial == null ? message : partial + "\n\n" + message;
+            gateChatStore.recordAnswer(id, persisted, key, true);
+            if (!disconnected) {
+                emit(events, new GateAskStreamEvent("error", Map.of(
+                        "code", AcpClientErrors.errorCode(ex), "message", message)));
             }
             if (throwOnError) {
+                if (ex instanceof AcpRuntimeException) throw AcpClientErrors.rewrapForClient(ex);
+                if (ex instanceof ConflictException) throw ex;
                 throw new UnprocessableEntityException(message);
             }
             return new GateAskResult(persisted);
         }
-    }
-
-    public GateChatModelStateResult getChatModelState(UUID gateId, String selectedSessionId) {
-        return withGateAskProcess(gateId, selectedSessionId, context -> loadChatModelState(gateId, context));
-    }
-
-    private GateChatModelStateResult loadChatModelState(UUID gateId, AskSessionContext context) {
-        List<NodeExecutionEntity> availableExecutions = findAvailableAiSessionExecutions(context.run());
-        AcpSessionModels models = context.sessionId() == null
-                ? gateConversationAcp.models(gateChatStore.findBoundConversationId(gateId, context.run().getId(),
-                        requireLocalGateWorker().identity().workerId()).orElse(null))
-                : acpRuntimePort.loadSessionModels(new AcpRuntimePort.SessionModelsRequest(
-                        AcpRuntimeSnapshots.run(context.run()), gateId, resolveCodingAgent(context.run()),
-                        runWorkspacePaths.resolveRunWorkspaceRoot(context.run()), context.sessionId()));
-        return new GateChatModelStateResult(
-                models.availableModels().stream()
-                        .map(model -> new GateChatModelInfoResult(
-                                model.modelId(),
-                                model.name(),
-                                model.description()
-                        ))
-                        .toList(),
-                models.currentModelId(),
-                toSessionInfo(availableExecutions.stream()
-                        .filter(execution -> !context.reservedSessionIds().contains(
-                                TextUtil.trimToNull(execution.getAgentSessionId())))
-                        .toList()),
-                context.sessionId(),
-                true
-        );
-    }
-
-    // No @Transactional here: these are self-invoked (proxy never sees them) and protected
-    // (annotation-based TX is public-only) — the writes run in GateChatStoreImpl's own TX.
-    protected void saveUserMessage(UUID conversationId, String question) {
-        gateChatStore.writeMessage(conversationId, "user", question);
-    }
-
-    protected void saveAgentMessage(UUID conversationId, String answer) {
-        gateChatStore.writeMessage(conversationId, "agent", answer);
-    }
-
-    private UUID resolveOwnedGateConversation(AskSessionContext context, User actor) {
-        authorizationService.requireAuthenticated(actor, "Authentication is required for Gate Ask");
-        var local = requireLocalGateWorker();
-        UUID gateId = context.gate().getId();
-        var run = context.run();
-        return gateChatStore.resolveOwnedConversation(local.identity(), run, context.gate(),
-                resolveGateOwnerUserId(gateId, run), () -> {
-                    var current = userRepository.findById(actor.getId())
-                            .orElseThrow(() -> new ForbiddenException("The Gate user is no longer available"));
-                    authorizationService.requireGateRespond(gateId, current);
-                    gateReviews.requireAssistantMutationAccess(gateId, current);
-                });
+        String text = TextUtil.trimToNull(answer.toString());
+        String finalAnswer = text == null ? EMPTY_ASK_AGENT_RESPONSE : text;
+        gateChatStore.recordAnswer(id, finalAnswer, key, false);
+        emit(events, new GateAskStreamEvent("done", Map.of("stop_reason", stopReason == null ? "end_turn" : stopReason)));
+        return new GateAskResult(finalAnswer);
     }
 
     private WorkerRegistrationSession requireLocalGateWorker() {
@@ -342,56 +224,24 @@ public class GateAskService {
         return registration;
     }
 
-    private UUID resolveGateOwnerUserId(UUID gateId, RunEntity run) {
-        return userRepository.findByUsername(run.getCreatedBy())
-                .map(User::getId)
-                .orElseGet(() -> userRepository.findAllByOrderByCreatedAtAsc().stream()
-                        .findFirst()
-                        .map(User::getId)
-                        .orElseThrow(() -> new IllegalStateException(
-                                "No users exist to own a gate conversation for gate " + gateId)));
-    }
+    private static final java.util.regex.Pattern PLACEHOLDER = java.util.regex.Pattern.compile(
+            "[{](WORKSPACE_ACCESS|NODE_INSTRUCTION|QUESTION|SELECTED_DIFF_SECTION)[}]");
 
-    private String buildPrompt(
-            String nodeInstruction,
-            List<GateChatMessageView> history,
-            String question,
-            String selectedDiff,
-            boolean dedicated
-    ) {
+    private String buildPrompt(RunEntity run, GateInstanceEntity gate, GateAskCommand command) {
+        var execution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
+                .filter(row -> run.getId().equals(row.getRunId()) && gate.getNodeId().equals(row.getNodeId()))
+                .orElseThrow(() -> new NotFoundException("Gate attempt not found"));
         boolean russian = "ru".equals(settingsService.getPromptLanguage());
-        String template = russian ? ruTemplate : enTemplate;
-        String workspaceAccess;
-        if (dedicated) {
-            workspaceAccess = russian ? "Используй приведённый контекст. Файлы запуска недоступны."
-                    : "Use the supplied context. The Run files are unavailable.";
-        } else {
-            workspaceAccess = russian ? "У тебя есть полный доступ к файлам проекта для справки."
-                    : "You have full access to the project files for reference.";
-        }
-
-        return template
-                .replace("{WORKSPACE_ACCESS}", workspaceAccess)
-                .replace("{NODE_INSTRUCTION}", nodeInstruction == null ? "" : nodeInstruction)
-                .replace("{CHAT_HISTORY_SECTION}", buildChatHistorySection(history, russian))
-                .replace("{QUESTION}", question == null ? "" : question)
-                .replace("{SELECTED_DIFF_SECTION}", buildSelectedDiffSection(selectedDiff, russian));
-    }
-
-    private String buildChatHistorySection(List<GateChatMessageView> history, boolean russian) {
-        if (history == null || history.isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        sb.append(russian ? "## ИСТОРИЯ ДИАЛОГА\n" : "## CONVERSATION SO FAR\n");
-        for (GateChatMessageView msg : history) {
-            String roleLabel = "user".equals(msg.role())
-                    ? (russian ? "Пользователь" : "User")
-                    : (russian ? "Агент" : "Agent");
-            sb.append(roleLabel).append(": ").append(msg.content()).append("\n\n");
-        }
-        sb.append("\n");
-        return sb.toString();
+        String workspace = russian ? "Используй приведённый контекст. Файлы запуска недоступны."
+                : "Use the supplied context. The Run files are unavailable.";
+        var values = Map.of("WORKSPACE_ACCESS", workspace,
+                "NODE_INSTRUCTION", resolveNodeInstruction(run, execution.getNodeId()),
+                "QUESTION", command.question() == null ? "" : command.question(),
+                "SELECTED_DIFF_SECTION", buildSelectedDiffSection(command.selectedDiff(), russian));
+        // A placeholder in the user's text or in a diff must remain literal.
+        String prompt = PLACEHOLDER.matcher(russian ? ruTemplate : enTemplate)
+                .replaceAll(match -> java.util.regex.Matcher.quoteReplacement(values.get(match.group(1))));
+        return acp.mask(prompt);
     }
 
     private String buildSelectedDiffSection(String selectedDiff, boolean russian) {
@@ -402,19 +252,6 @@ public class GateAskService {
                 ? "## ВЫДЕЛЕННЫЙ ФРАГМЕНТ (пользователь спрашивает именно об этом)\n"
                 : "## SELECTED CODE FRAGMENT (user is asking about this specifically)\n";
         return header + "```\n" + selectedDiff + "\n```\n\n";
-    }
-
-    private String resolveCodingAgent(RunEntity run) {
-        try {
-            FlowModel flowModel = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
-            String agent = flowModel.getCodingAgent();
-            if (agent != null && !agent.isBlank()) {
-                return agent.trim().toLowerCase(java.util.Locale.ROOT);
-            }
-        } catch (JsonProcessingException ex) {
-            log.warn("Failed to parse flow snapshot for coding agent resolution, run {}", run.getId());
-        }
-        return settingsService.getRuntimeCodingAgent();
     }
 
     private String resolveNodeInstruction(RunEntity run, String nodeId) {
@@ -434,11 +271,6 @@ public class GateAskService {
         }
     }
 
-    private Path resolveAskRoot(RunEntity run, UUID gateId) {
-        Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-        return runWorkspaceRoot.resolve(".hgsdlc").resolve("ask").resolve(gateId.toString());
-    }
-
     private String readResource(Resource resource) {
         try (var stream = resource.getInputStream()) {
             return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
@@ -447,152 +279,9 @@ public class GateAskService {
         }
     }
 
-    private List<NodeExecutionEntity> findAvailableAiSessionExecutions(RunEntity run) {
-        if (run.getClearedAt() != null) {
-            return List.of();
-        }
-        return nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId()).stream()
-                .filter(execution -> NodeExecutionStatus.SUCCEEDED == execution.getStatus())
-                .filter(execution -> NodeKind.AI.equals(execution.getNodeKind()))
-                .filter(execution -> TextUtil.trimToNull(execution.getAgentSessionId()) != null)
-                .toList();
-    }
-
-    private List<GateChatSessionInfoResult> toSessionInfo(List<NodeExecutionEntity> executions) {
-        return executions.stream()
-                .map(execution -> {
-                    String sessionId = TextUtil.trimToNull(execution.getAgentSessionId());
-                    String shortSessionId = sessionId == null || sessionId.length() <= 8
-                            ? sessionId
-                            : sessionId.substring(0, 8);
-                    String label = execution.getNodeId()
-                            + " · attempt " + execution.getAttemptNo()
-                            + (shortSessionId == null ? "" : " · " + shortSessionId);
-                    return new GateChatSessionInfoResult(
-                            sessionId,
-                            execution.getId(),
-                            execution.getNodeId(),
-                            execution.getAttemptNo(),
-                            execution.getStartedAt(),
-                            label
-                    );
-                })
-                .toList();
-    }
-
-    private NodeExecutionEntity selectAvailableAiSessionExecution(
-            List<NodeExecutionEntity> availableExecutions,
-            String selectedSessionId
-    ) {
-        String requested = TextUtil.trimToNull(selectedSessionId);
-        return availableExecutions.stream()
-                .filter(execution -> requested.equals(TextUtil.trimToNull(execution.getAgentSessionId())))
-                .findFirst()
-                .orElseThrow(() -> new UnprocessableEntityException("Gate ask session is not available for this gate"));
-    }
-
-    private <T> T withGateAskProcess(UUID gateId, String selectedSessionId, Function<AskSessionContext, T> operation) {
-        GateInstanceEntity gate = gateInstanceRepository.findById(gateId)
-                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
-
-        if (gate.getGateKind() == GateKind.AI_CLARIFICATION) {
-            throw new UnprocessableEntityException("Ask Agent is unavailable for AI clarification gates");
-        }
-
-        RunEntity run = runRepository.findById(gate.getRunId())
-                .orElseThrow(() -> new NotFoundException("Run not found: " + gate.getRunId()));
-        if (TextUtil.trimToNull(selectedSessionId) == null) {
-            return operation.apply(resolveAskSessionContext(gate, run, null, true));
-        }
-        RunActivityRegistry.Permit writer;
-        try {
-            writer = runActivities.awaitIdleAndEnter(run.getId(), Duration.ofSeconds(5));
-        } catch (InterruptedException stopped) {
-            Thread.currentThread().interrupt();
-            throw new ConflictException("The run's workspace is busy");
-        } catch (RunActivityRegistry.RunStoppingException busy) {
-            throw new ConflictException("The run's workspace is busy");
-        }
-        try (writer) {
-            if (run.getClearedAt() != null) {
-                throw new UnprocessableEntityException("Gate ask session is unavailable because the Run workspace was cleared");
-            }
-            if (!acpProcesses.tryAcquireGateAskProcess(run.getId())) {
-                throw new ConflictException("The run's ACP process is busy");
-            }
-            try {
-                return operation.apply(resolveAskSessionContext(gate, run, selectedSessionId, false));
-            } finally {
-                acpProcesses.releaseGateAskProcess(run.getId());
-            }
-        } finally {
-            // A gate answer can become queued during this request. Wake after releasing
-            // the workspace writer, including the case where slot release woke a scanner
-            // too early to admit the next tick.
-            try {
-                runDispatcher.ifAvailable(dispatcher -> dispatcher.wake(run.getId()));
-            } catch (RuntimeException failure) {
-                log.warn("Failed to wake run {} after its Gate Ask request", run.getId(), failure);
-            }
-        }
-    }
-
-    private AskSessionContext resolveAskSessionContext(GateInstanceEntity gate, RunEntity run,
-            String selectedSessionId, boolean dedicated) {
-        NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
-                .orElseThrow(() -> new NotFoundException("NodeExecution not found: " + gate.getNodeExecutionId()));
-        Set<String> reserved = reservedSessionIds(run);
-        if (dedicated) {
-            return new AskSessionContext(gate, gateExecution, run, null, reserved);
-        }
-
-        NodeExecutionEntity upstreamExecution = selectAvailableAiSessionExecution(
-                findAvailableAiSessionExecutions(run), selectedSessionId);
-        String sessionId = TextUtil.trimToNull(upstreamExecution.getAgentSessionId());
-        if (reserved.contains(sessionId)) {
-            throw new UnprocessableEntityException("The agent session is reserved for AI clarification");
-        }
-        return new AskSessionContext(gate, gateExecution, run, sessionId, reserved);
-    }
-
-    private Set<String> reservedSessionIds(RunEntity run) {
-        if (run.getStatus() != RunStatus.WAITING_GATE && run.getStatus() != RunStatus.QUEUED
-                && run.getStatus() != RunStatus.RUNNING) {
-            return Set.of();
-        }
-        return nodeExecutionRepository.findByRunIdAndStatusInOrderByStartedAtDesc(
-                        run.getId(), List.of(NodeExecutionStatus.WAITING_GATE, NodeExecutionStatus.RUNNING)).stream()
-                .filter(execution -> execution.getClarificationStateJson() != null)
-                .map(NodeExecutionEntity::getAgentSessionId)
-                .map(TextUtil::trimToNull)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toUnmodifiableSet());
-    }
-
     private void emit(Consumer<GateAskStreamEvent> consumer, GateAskStreamEvent event) {
         if (consumer != null) {
             consumer.accept(event);
-        }
-    }
-
-    private String persistAskError(UUID conversationId, StringBuilder answer, String message) {
-        String partial = TextUtil.trimToNull(answer.toString());
-        String persisted = partial == null ? message : partial + "\n\n" + message;
-        saveAgentMessage(conversationId, persisted);
-        return persisted;
-    }
-
-    private void cancelAskTurn(RunEntity run, UUID gateId, String codingAgent, Path runWorkspaceRoot, String sessionId) {
-        try {
-            acpRuntimePort.cancelTurn(new AcpRuntimePort.CancelTurnRequest(
-                    AcpRuntimeSnapshots.run(run),
-                    gateId,
-                    codingAgent,
-                    runWorkspaceRoot,
-                    sessionId
-            ));
-        } catch (RuntimeException cancelEx) {
-            log.warn("Failed to cancel ACP ask turn after stream write failure, run {}", run.getId(), cancelEx);
         }
     }
 
@@ -609,27 +298,6 @@ public class GateAskService {
             current = current.getCause();
         }
         return false;
-    }
-
-    private String rootCauseMessage(Throwable ex) {
-        Throwable current = ex;
-        Throwable root = ex;
-        while (current != null) {
-            root = current;
-            current = current.getCause();
-        }
-        return root.getMessage() == null ? ex.getMessage() : root.getMessage();
-    }
-
-    private record AskTurn(String stopReason, String text) {}
-
-    private record AskSessionContext(
-            GateInstanceEntity gate,
-            NodeExecutionEntity gateExecution,
-            RunEntity run,
-            String sessionId,
-            Set<String> reservedSessionIds
-    ) {
     }
 
     private final class StreamingAskTurnListener implements AcpTurnListener {

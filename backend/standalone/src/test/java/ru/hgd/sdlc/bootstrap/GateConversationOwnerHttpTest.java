@@ -28,7 +28,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateChatModelInfoResult;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
-import ru.hgd.sdlc.application.execution.result.GateChatSessionInfoResult;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.testing.postgres.TestPostgres;
 
@@ -42,7 +41,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -64,7 +62,7 @@ import static org.mockito.Mockito.when;
 @DirtiesContext
 class GateConversationOwnerHttpTest {
     private static final String ASK = """
-            {"question":"explain this","selected_diff":"+code","model":"chosen","session_id":"active-session"}
+            {"question":"explain this","selected_diff":"+code","model":"chosen"}
             """;
     private static final String MESSAGE = "{\"type\":\"message\",\"data\":\"first chunk\"}";
     private static final byte[] LARGE_MESSAGE = ("{\"type\":\"message\",\"data\":\"" + "x".repeat(16_384) + "\"}\n")
@@ -114,12 +112,11 @@ class GateConversationOwnerHttpTest {
                 var body = json.readTree(exchange.getRequestBody());
                 assertThat(body.path("worker_id").asText()).isEqualTo(identity.workerId());
                 assertThat(body.path("incarnation_id").asText()).isEqualTo(identity.incarnationId().toString());
-                assertThat(body.path("session_id").asText()).isEqualTo("active-session");
+                assertThat(body.has("session_id")).isFalse();
                 String path = exchange.getRequestURI().getPath();
                 if (path.endsWith("/models")) {
                     var data = new GateChatModelStateResult(List.of(new GateChatModelInfoResult("chosen", "Chosen", "")),
-                            "chosen", List.of(new GateChatSessionInfoResult("active-session", UUID.randomUUID(), "ai", 1,
-                                    Instant.EPOCH, "Active")), "active-session");
+                            "chosen");
                     byte[] response = json.writeValueAsBytes(data);
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(200, response.length);
@@ -177,10 +174,10 @@ class GateConversationOwnerHttpTest {
             var asked = http.postForEntity(gatePath + "/ask", new HttpEntity<>(ASK, headers), String.class);
             assertThat(asked.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(json.readTree(asked.getBody()).at("/data/answer").asText()).isEqualTo("owner answer");
-            var models = http.exchange(gatePath + "/chat/models?session_id=active-session", HttpMethod.GET,
+            var models = http.exchange(gatePath + "/chat/models", HttpMethod.GET,
                     new HttpEntity<>(headers), String.class);
             assertThat(models.getStatusCode()).isEqualTo(HttpStatus.OK);
-            assertThat(json.readTree(models.getBody()).at("/data/current_session_id").asText()).isEqualTo("active-session");
+            assertThat(json.readTree(models.getBody()).at("/data/current_session_id").isMissingNode()).isTrue();
             assertThat(json.readTree(models.getBody()).at("/data/available_models/0/model_id").asText()).isEqualTo("chosen");
 
             var request = HttpRequest.newBuilder(URI.create(http.getRootUri() + gatePath + "/ask/stream"))

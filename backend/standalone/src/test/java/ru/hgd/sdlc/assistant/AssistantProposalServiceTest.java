@@ -60,9 +60,9 @@ class AssistantProposalServiceTest {
         when(proposalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         conversationRepository = mock(AssistantConversationRepository.class);
         when(conversationRepository.findById(any()))
-                .thenAnswer(inv -> Optional.of(mock(AssistantConversationEntity.class)));
+                .thenAnswer(inv -> Optional.of(AssistantConversationEntity.builder().ownerUserId(owner).build()));
         eventBus = new AssistantEventBus();
-        service = new AssistantProposalService(proposalRepository, conversationRepository, new LocalAssistantEventPublisher(eventBus), objectMapper);
+        service = new AssistantProposalService(proposalRepository, conversationRepository, new LocalAssistantEventPublisher(eventBus), objectMapper, org.mockito.Mockito.mock(ru.hgd.sdlc.application.assistant.port.out.AssistantPageAccess.class));
 
         owner = UUID.randomUUID();
         conversationId = UUID.randomUUID();

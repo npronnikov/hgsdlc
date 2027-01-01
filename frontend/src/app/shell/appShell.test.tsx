@@ -1,5 +1,6 @@
 // Слитный сьют: 2 исходных файлов (рецепт merge-suites v2 + канонический мок-харнесс).
 
+import type { PropsWithChildren } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -13,16 +14,37 @@ import i18n from '@shared/i18n/index';
 // слияния. Spread реала + точечные override с семантикой исходного version-сьюта.
 const apiRequestMock = vi.hoisted(() => vi.fn());
 
+const roles = vi.hoisted(() => [] as string[]);
+vi.mock('@domains/assistant', () => ({
+  AssistantOverlay: ({ children }: PropsWithChildren) => <div data-testid="assistant-overlay">{children}</div>,
+}));
+
 vi.mock('@shared/index', async () => {
   const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
   return {
     ...actual,
     apiRequest: apiRequestMock,
     message: { success: vi.fn(), error: vi.fn(), errorFrom: vi.fn() },
-    useAuth: () => ({ user: { username: 'tester', permissions: { benchmark: true } },
+    useAuth: () => ({ user: { username: 'tester', roles, permissions: { benchmark: true } },
       logout: vi.fn(), refreshUser: vi.fn(), permissionsLoading: false, permissionsError: null }),
     useThemeMode: () => ({ isDark: false, toggleMode: vi.fn() }),
   };
+});
+
+it('redirects auditors to the journal without mounting the assistant', async () => {
+  roles.push('AUDITOR');
+  try {
+    render(<MemoryRouter initialEntries={['/overview']}>
+      <Routes><Route element={<AppShell />}>
+        <Route path="/overview" element={<div>Overview</div>} />
+        <Route path="/user-activity" element={<div>Journal page</div>} />
+      </Route></Routes>
+    </MemoryRouter>);
+    expect(await screen.findByText('Journal page')).toBeInTheDocument();
+    expect(screen.queryByTestId('assistant-overlay')).not.toBeInTheDocument();
+  } finally {
+    roles.pop();
+  }
 });
 
 it('shows benchmark, run, and case breadcrumbs with working parent links', async () => {
@@ -35,6 +57,7 @@ it('shows benchmark, run, and case breadcrumbs with working parent links', async
   </MemoryRouter>);
 
   expect(await screen.findByRole('link', { name: 'BM-96E94D56' })).toBeInTheDocument();
+  expect(screen.getByTestId('assistant-overlay')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Benchmark Run BM-12519547' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Case 1' })).toHaveAttribute('href', '/benchmark/runs/12519547-a8f2-4de3-866c-25bce05bc17e/cases/2f111025-84ad-4cd6-a329-e3e89a7864a8');
   // jsdom cannot create browser tabs; preserve routing while suppressing its native navigation stub.

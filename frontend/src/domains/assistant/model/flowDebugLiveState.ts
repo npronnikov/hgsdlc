@@ -33,7 +33,7 @@ export function buildFlowDebugChanges(context: DerivedPageContext): ChatChange[]
     draftDirty: page.draftDirty,
     tab: page.tab,
     ...(yaml === undefined ? {} : {
-      currentYaml: yaml.length > 16_000 ? yaml.slice(0, 16_000) + '…[truncated]' : yaml,
+      currentYaml: yaml,
     }),
   }];
 }

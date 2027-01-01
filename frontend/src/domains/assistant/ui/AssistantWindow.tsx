@@ -1,263 +1,117 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Rnd } from 'react-rnd';
-import { Button, theme } from 'antd';
-import { ClearOutlined, CloseOutlined, SafetyOutlined } from '@ant-design/icons';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Alert, Button, Input, Modal, Spin } from 'antd';
+import { ArrowLeftOutlined, ClearOutlined, LockOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
-import { AssistantMessageList } from './AssistantMessageList';
+import { useAssistantChat, useConversationProposals } from '../hooks';
+import type { AssistantPage } from '../hooks/useAssistantPage';
+import type { useAssistantSplit } from '../hooks/useAssistantSplit';
+import { AssistantContext } from './AssistantContext';
 import { AssistantInput } from './AssistantInput';
-import { AssistantToolbar } from './AssistantToolbar';
-import { AssistantConversationBar } from './AssistantConversationBar';
-import {
-  useAssistantChat,
-  useAssistantMode,
-  useAssistantPageContext,
-  useConversationProposals,
-  useRunGateRows,
-  isGateOpenForChat,
-} from '../hooks';
-import type { AssistantMode, AssistantScope } from '../hooks';
-import { deriveContextKey } from '../model';
-import { setChatNoneContext } from '../hooks/assistantThreadStore';
+import { AssistantMessageList } from './AssistantMessageList';
+import { AssistantSidebar } from './AssistantSidebar';
+import { AssistantModelSelect } from './AssistantToolbar';
 
-const WIDTH = 380;
-const HEIGHT = 540;
+export interface AssistantWindowProps {
+  layout: ReturnType<typeof useAssistantSplit>;
+  pageId: string;
+  onClose: () => void;
+  page: AssistantPage;
+  hidden?: boolean;
+}
 
-const SCOPE_STORAGE_KEY = 'hg-assistant-scope';
-
-const readStoredScope = (): AssistantScope => {
-  try {
-    return localStorage.getItem(SCOPE_STORAGE_KEY) === 'all' ? 'all' : 'context';
-  } catch {
-    return 'context';
-  }
-};
-
-// react-rnd is uncontrolled (default geometry only); the wrapper passes page clicks through (pointer-events:none).
-export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Element {
+export function AssistantWindow({ onClose, page, hidden, layout, pageId }: AssistantWindowProps) {
   const { t } = useTranslation();
-  const { token } = theme.useToken();
-  const assistantMode = useAssistantMode();
-  const pageCtx = useAssistantPageContext();
-  const contextKey = useMemo(() => deriveContextKey(pageCtx), [pageCtx]);
-  // The empty panel's draft lives under the context key — set the namespace
-  // before any threadKey read (declared above useAssistantChat's effects).
-  useEffect(() => {
-    setChatNoneContext(contextKey);
-  }, [contextKey]);
-  // The scope choice outlives the window: closing/reopening keeps "All chats".
-  const [scope, setScope] = useState<AssistantScope>(readStoredScope);
-  useEffect(() => {
-    try {
-      localStorage.setItem(SCOPE_STORAGE_KEY, scope);
-    } catch {
-      // private mode — the pick just doesn't survive
-    }
-  }, [scope]);
+  const chat = useAssistantChat(page, !hidden);
+  const proposals = useConversationProposals(chat.ready && !page.gateId ? chat.id : null);
+  const readingPosition = useRef<{ key: string; top: number }>();
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [contextOpen, setContextOpen] = useState(false);
+  const canClear = chat.ready && !!chat.id && !!(chat.messages.length || chat.error) && !chat.readOnly &&
+    !chat.isTyping && !chat.clearing && !proposals.decidingId;
+  const disabled = chat.isTyping || chat.clearing || chat.readOnly;
+  useLayoutEffect(() => {
+    setContextOpen(false);
+    setConfirmId(null);
+  }, [chat.id, hidden]);
 
-  // Автономные gate-страницы (/human-gate…) форсят gate-режим без селектора; на
-  // run-страницах режим выбирается строкой селектора (гейт-строка → gate-движок).
-  const standaloneGate = assistantMode.mode === 'gate';
-  const gateRows = useRunGateRows({
-    enabled: assistantMode.gateTab,
-    runId: assistantMode.runId,
-    currentGateId: assistantMode.currentGateId,
-  });
-  const gateRowSelected = !standaloneGate && !!gateRows.selectedGateId;
-  const mode: AssistantMode = standaloneGate ? 'gate' : gateRowSelected ? 'gate' : 'chat';
-  const gateId = standaloneGate ? assistantMode.gateId : gateRows.selectedGateId;
-
-  const chat = useAssistantChat({
-    mode,
-    gateId,
-    runId: assistantMode.runId,
-    resolving: assistantMode.resolving,
-    pageCtx,
-    contextKey,
-    scope,
-    listEnabled: !standaloneGate,
-  });
-
-  const isChat = mode === 'chat';
-  // FEAT-1: proposal cards for the active conversation (chat mode only).
-  const proposals = useConversationProposals(isChat ? chat.activeConversationId : null);
-  // In chat mode the trash button deletes the active conversation; in gate
-  // mode it stays "clear local view" (unchanged behavior).
-  const clearLabel = isChat ? t('assistant.delete_conversation') : t('assistant.clear');
-  // Гейт-строка закрыта → вход запрещён, read_only-баннер.
-  const selectedGateRow = gateRowSelected
-    ? gateRows.rows.find((r) => r.gateId === gateRows.selectedGateId) ?? null
-    : null;
-  const gateReadOnly = !!selectedGateRow && !isGateOpenForChat(selectedGateRow.status);
-  const sendDisabled = chat.isTyping || assistantMode.resolving || !chat.ready || gateReadOnly;
-
-  // Выбор строки чата/нового чата снимает гейт-строку (панель возвращается в chat-режим).
-  const selectConversation = useCallback(
-    (id: string) => {
-      gateRows.selectGate(null);
-      chat.selectConversation(id);
-    },
-    [gateRows, chat],
-  );
-  const newChat = useCallback(() => {
-    gateRows.selectGate(null);
-    void chat.newChat();
-  }, [gateRows, chat]);
-
-  // a11y (#23): return focus to the launcher button when the window closes, so
-  // keyboard users aren't dropped onto the body after the input unmounts.
-  const closeAndRefocus = useCallback(() => {
-    onClose();
-    requestAnimationFrame(() => {
-      const launcher = document.querySelector<HTMLElement>(
-        `[data-testid="${TESTIDS.assistant.launcher}"]`,
-      );
-      (launcher?.querySelector('button') ?? launcher)?.focus();
-    });
-  }, [onClose]);
-
+  if (hidden) return null;
   return (
-    <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 1030 }}>
-      <div style={{ pointerEvents: 'auto' }}>
-        <Rnd
-          default={{
-            x: Math.max(16, window.innerWidth - WIDTH - 32),
-            y: Math.max(16, window.innerHeight - HEIGHT - 32),
-            width: WIDTH,
-            height: HEIGHT,
-          }}
-          bounds="window"
-          minWidth={320}
-          minHeight={360}
-          dragHandleClassName="assistant-drag-handle"
-        >
-          <div
-            role="dialog"
-            aria-modal="false"
-            aria-label={t('assistant.title')}
-            data-testid={TESTIDS.assistant.window}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              height: '100%',
-              background: token.colorBgElevated,
-              border: `1px solid ${token.colorBorderSecondary}`,
-              borderRadius: token.borderRadiusLG,
-              boxShadow: token.boxShadowSecondary,
-              overflow: 'hidden',
-            }}
-          >
-            <header
-              className="assistant-drag-handle"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '8px 12px',
-                borderBottom: `1px solid ${token.colorBorderSecondary}`,
-                cursor: 'move',
-                userSelect: 'none',
-                fontWeight: 600,
-              }}
-            >
-              <span>{t('assistant.title')}</span>
-              <span style={{ display: 'flex', gap: 4 }}>
-                <Button
-                  size="small"
-                  type="text"
-                  data-testid={TESTIDS.assistant.clear}
-                  icon={<ClearOutlined />}
-                  aria-label={clearLabel}
-                  onClick={chat.clear}
-                  onMouseDown={(e) => e.stopPropagation()}
-                />
-                <Button
-                  size="small"
-                  type="text"
-                  data-testid={TESTIDS.assistant.close}
-                  icon={<CloseOutlined />}
-                  aria-label={t('common.close')}
-                  onClick={closeAndRefocus}
-                  onMouseDown={(e) => e.stopPropagation()}
-                />
-              </span>
-            </header>
-
-            {!standaloneGate && (
-              <AssistantConversationBar
-                conversations={chat.conversations}
-                activeId={gateRowSelected ? null : chat.activeConversationId}
-                loading={chat.conversationsLoading}
-                disabled={chat.isTyping}
-                onSelect={selectConversation}
-                onNew={newChat}
-                onRename={chat.renameConversation}
-                hasMore={chat.hasMoreConversations}
-                loadingMore={chat.loadingMoreConversations}
-                onLoadMore={chat.loadMoreConversations}
-                gateRows={gateRows.rows}
-                activeGateId={gateRows.selectedGateId}
-                onSelectGate={gateRows.selectGate}
-                scope={scope}
-                onScopeChange={setScope}
-              />
-            )}
-
-            <AssistantMessageList
-              messages={chat.messages}
-              isTyping={chat.isTyping}
-              error={chat.error}
-              activeThreadKey={chat.activeThreadKey}
-              hasMore={chat.hasMoreMessages}
-              loadingMore={chat.loadingMoreMessages}
-              onLoadMore={chat.loadMoreMessages}
-              proposals={proposals.pending}
-              decidingProposalId={proposals.decidingId}
-              onDecideProposal={(id, action) => {
-                void proposals.decide(id, action);
-              }}
-            />
-
-            <AssistantToolbar
-              mode={mode}
-              model={chat.model}
-              modelOptions={chat.modelOptions}
-              onModelChange={chat.setModel}
-              session={chat.session}
-              sessionOptions={chat.sessionOptions}
-              dedicatedSession={chat.dedicatedSession}
-              onSessionChange={chat.setSession}
-              selectorsReady={chat.selectorsReady}
-              contextHint={chat.contextHint}
-              disabled={sendDisabled}
-            />
-
-            {gateReadOnly && (
-              <div
-                data-testid={TESTIDS.assistant.readOnly}
-                style={{
-                  padding: '6px 12px',
-                  fontSize: token.fontSizeSM,
-                  color: token.colorTextTertiary,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                <SafetyOutlined />
-                {t('assistant.read_only')}
+    <AssistantSidebar layout={layout} controls={pageId} onClose={onClose} actions={
+      <>
+        {contextOpen && (
+          <Button type="text" icon={<ArrowLeftOutlined />} data-testid={TESTIDS.assistant.contextBack}
+            autoFocus title={t('assistant.back')} aria-label={t('assistant.back')} onClick={() => setContextOpen(false)} />
+        )}
+        <strong title={page.title} data-testid={TESTIDS.assistant.pageTitle}>{page.title}</strong>
+        {!contextOpen && (
+          <Button type="text" onClick={() => setContextOpen(true)}
+            disabled={!chat.ready || chat.clearing} data-testid={TESTIDS.assistant.context}>
+            {t('assistant.context')}
+          </Button>
+        )}
+        <Button type="text" icon={<ClearOutlined />} onClick={() => setConfirmId(chat.id)}
+          disabled={!canClear} loading={chat.clearing}
+          aria-label={t('assistant.clear')} data-testid={TESTIDS.assistant.clear}
+          title={t(chat.isTyping ? 'assistant.stopFirst' : 'assistant.clear')} />
+      </>
+    }>
+      {!chat.ready ? (
+        chat.error ? <Alert type="error" message={chat.error}
+          action={<Button onClick={chat.refresh}>{t('common.retry')}</Button>} /> : <Spin />
+      ) : contextOpen ? <AssistantContext page={page} chat={chat} /> : (
+        <>
+          <AssistantMessageList
+            readingPosition={readingPosition}
+            messages={chat.messages}
+            newSessionAt={chat.newSessionAt}
+            isTyping={chat.isTyping}
+            error={chat.error}
+            activeThreadKey={chat.id || page.key}
+            hasMore={!!chat.nextCursor}
+            loadingMore={chat.loadingMore}
+            onLoadMore={chat.loadMore}
+            proposals={proposals.pending}
+            decidingProposalId={proposals.decidingId}
+            onDecideProposal={(id, action) => { void proposals.decide(id, action); }}
+          />
+          <footer className="assistant-dock">
+            {chat.readOnly && (
+              <div className="assistant-context" data-testid={TESTIDS.assistant.readOnly}>
+                <LockOutlined /> {t('assistant.read_only')}
               </div>
             )}
-
+            {page.gateId && !chat.readOnly && (
+              <details key={chat.id} className="assistant-diff">
+                <summary>{t(chat.selectedDiff ? 'assistant.diffAttached' : 'assistant.addDiff')}</summary>
+                <Input.TextArea aria-label={t('assistant.addDiff')} value={chat.selectedDiff} disabled={disabled}
+                  autoSize={{ minRows: 2, maxRows: 5 }} onChange={event => chat.setSelectedDiff(event.target.value)} />
+              </details>
+            )}
             <AssistantInput
               onSend={chat.send}
-              disabled={sendDisabled}
+              onStop={chat.isTyping ? chat.stop : undefined}
+              disabled={disabled}
               draft={chat.draft}
               onDraftChange={chat.setDraft}
+              modelSelect={<AssistantModelSelect chat={chat} disabled={disabled} isGate={!!page.gateId} />}
             />
-          </div>
-        </Rnd>
-      </div>
-    </div>
+          </footer>
+        </>
+      )}
+      <Modal destroyOnHidden open={canClear && confirmId === chat.id} title={t('assistant.confirmClear')}
+        onCancel={() => setConfirmId(null)} footer={[
+          <Button key="cancel" data-testid={TESTIDS.assistant.clearCancel} onClick={() => setConfirmId(null)}>
+            {t('common.cancel')}
+          </Button>,
+          <Button key="clear" danger type="primary" data-testid={TESTIDS.assistant.clearConfirm} onClick={() => {
+            if (confirmId) void chat.clear(confirmId);
+            setConfirmId(null);
+            setContextOpen(false);
+          }}>{t('assistant.clear')}</Button>,
+        ]}>
+        {t('assistant.clearHelp')}
+      </Modal>
+    </AssistantSidebar>
   );
 }

@@ -8,6 +8,9 @@ import java.util.UUID;
 public interface AssistantConversationOwnerStore extends AssistantDatabaseClock {
     record Binding(String workerId, UUID runId) {}
 
+    /** Serialize first creation and draft binding across API instances. */
+    void lockUser(UUID userId);
+
     Optional<Binding> find(UUID conversationId, UUID userId);
 
     Optional<Binding> lock(UUID conversationId, UUID userId);

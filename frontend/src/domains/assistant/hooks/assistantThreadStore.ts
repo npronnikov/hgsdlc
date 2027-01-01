@@ -1,29 +1,19 @@
-import type { AssistantMode } from './useAssistantMode';
-
 /** sessionStorage key prefix for per-thread draft persistence (#19). */
 export const DRAFT_PREFIX = 'hg-assistant-draft:';
 
-export const nowIso = (): string => new Date().toISOString();
-
 export const isAbort = (e: unknown): boolean => (e as Error)?.name === 'AbortError';
 
-// The empty panel's key is namespaced by the window's page context, so a draft
-// typed on one screen never leaks into the "new chat" of another.
-let chatNoneContext: string | null = null;
-
-/** Refreshes the empty-panel namespace; AssistantWindow calls it on page change. */
-export function setChatNoneContext(contextKey: string | null): void {
-  chatNoneContext = contextKey;
+export function draftKey(owner: string, contextKey: string, id: string | null) {
+  return JSON.stringify([owner, contextKey, id]);
 }
 
-// Shared key (gate:<gateId> | conversationId) for the message cache, draft store, and closure-race guard.
-export function threadKey(
-  mode: AssistantMode,
-  gateId: string | null,
-  conversationId: string | null,
-): string {
-  if (mode === 'gate') return gateId ? `gate:${gateId}` : 'gate:__none__';
-  return conversationId ?? `chat:none@${chatNoneContext ?? 'global'}`;
+export function forgetUserDrafts(owner: string) {
+  const prefix = DRAFT_PREFIX + JSON.stringify([owner]).slice(0, -1) + ',';
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith(prefix)) sessionStorage.removeItem(key);
+    }
+  } catch { /* Storage can be disabled. */ }
 }
 
 export function readDraft(key: string): string | null {
@@ -38,7 +28,7 @@ export function writeDraft(key: string, value: string): void {
   try {
     sessionStorage.setItem(DRAFT_PREFIX + key, value);
   } catch {
-    // quota exceeded / private mode — in-memory map still holds the draft.
+    // quota exceeded / private mode — the mounted composer still holds the draft.
   }
 }
 

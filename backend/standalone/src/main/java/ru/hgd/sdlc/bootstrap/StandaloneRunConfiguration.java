@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.port.in.GateConversationActions;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.GatePromptPreview;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.service.GateAskService;
@@ -39,9 +40,13 @@ class StandaloneRunConfiguration {
             }
 
             @Override
-            public GateChatModelStateResult getGateChatModelState(UUID runId, UUID gateId, String sessionId,
-                    String authorization) {
-                return asks.getChatModelState(runId, gateId, sessionId, authorization);
+            public GatePromptPreview preview(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor) {
+                return asks.preview(runId, gateId, command, actor);
+            }
+
+            @Override
+            public GateChatModelStateResult getGateChatModelState(UUID runId, UUID gateId, String authorization, User actor) {
+                return asks.getChatModelState(runId, gateId, actor);
             }
         };
     }

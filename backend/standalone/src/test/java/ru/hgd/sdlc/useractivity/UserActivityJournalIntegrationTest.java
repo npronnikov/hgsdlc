@@ -890,8 +890,9 @@ class UserActivityJournalIntegrationTest {
     void cursorPaginationWalksNewestFirstWithoutDuplicates() throws Exception {
         String username = newUser("FLOW_CONFIGURATOR", null);
         String token = login(username, PASSWORD);
-        renameConversation(token, createConversation(token), "first");
-        renameConversation(token, createConversation(token), "second");
+        // A second create on the same page reuses its personal chat. Exercise two distinct audited entities.
+        renameConversation(token, createConversation(token, "screen:OVERVIEW"), "first");
+        renameConversation(token, createConversation(token, "screen:PROJECTS"), "second");
         awaitEvent(UserActivityType.USER_MUTATION, "assistant.conversations.rename", 2);
 
         // выборка задана пользователем и поиском — эти фильтры контекста открыты только аудитору
@@ -1435,9 +1436,14 @@ class UserActivityJournalIntegrationTest {
     }
 
     private String createConversation(String token) throws Exception {
+        return createConversation(token, "overview");
+    }
+
+    private String createConversation(String token, String contextKey) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/assistant/conversations")
                         .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"context_key\":\"overview\"}"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("context_key", contextKey))))
                 .andExpect(status().isOk()).andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("id").asText();
     }
