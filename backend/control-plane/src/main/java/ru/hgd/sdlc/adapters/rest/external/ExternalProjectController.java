@@ -19,7 +19,8 @@ public class ExternalProjectController {
     @GetMapping("/api/external/v1/projects")
     public ExternalPage<ExternalProjectQuery.Item> list(@AuthenticationPrincipal ApiKeyPrincipal principal,
             @RequestParam(required = false) String search, @RequestParam(defaultValue = "25") int limit,
-            @RequestParam(required = false) String cursor) {
-        return projects.list(access.actor(principal), search, limit, cursor);
+            @RequestParam(required = false) String cursor,
+            @RequestParam(name = "include_repo_urls", defaultValue = "false") boolean includeRepoUrls) {
+        return projects.list(access.actor(principal), search, limit, cursor, includeRepoUrls);
     }
 }

@@ -21,6 +21,10 @@ paths:
         - $ref: '#/components/parameters/Search'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
+        - name: include_repo_urls
+          in: query
+          description: Include clone URLs without credentials for repositories of visible projects when available.
+          schema: {type: boolean, default: false}
       responses:
         '200':
           description: Projects sorted by name and ID
@@ -1838,6 +1842,9 @@ components:
                 type: string
               default_branch:
                 type: [string, 'null']
+              repo_url:
+                type: string
+                description: Optional HTTPS or Git SSH remote. Omitted if unsafe or unavailable.
         allowed_actions:
           type: array
           items:

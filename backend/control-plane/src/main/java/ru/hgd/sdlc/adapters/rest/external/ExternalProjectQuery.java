@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.external;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Comparator;
@@ -24,7 +25,8 @@ public class ExternalProjectQuery {
         this.mapper = mapper;
     }
 
-    public record Repository(String alias, @JsonProperty("default_branch") String defaultBranch) {}
+    public record Repository(String alias, @JsonProperty("default_branch") String defaultBranch,
+            @JsonProperty("repo_url") @JsonInclude(JsonInclude.Include.NON_NULL) String repoUrl) {}
     public record Item(UUID id, String name, List<Repository> repositories,
                        @JsonProperty("allowed_actions") List<String> allowedActions) {}
 
@@ -33,7 +35,8 @@ public class ExternalProjectQuery {
                 .filter(p -> actor.includes(p.getId())).toList();
     }
 
-    public ExternalPage<Item> list(ExternalActor actor, String search, int limit, String cursor) {
+    public ExternalPage<Item> list(ExternalActor actor, String search, int limit, String cursor,
+            boolean includeRepoUrls) {
         String filter = search == null ? "" : search.strip().toLowerCase(Locale.ROOT);
         var sorted = visibleProjects(actor).stream()
                 .filter(project -> project.getName().toLowerCase(Locale.ROOT).contains(filter))
@@ -45,7 +48,9 @@ public class ExternalProjectQuery {
         var ids = page.items().stream().map(Project::getId).toList();
         var byProject = repositories.findByProjectIdInOrderByProjectIdAscAliasAsc(ids).stream()
                 .collect(Collectors.groupingBy(ProjectRepositoryEntity::getProjectId,
-                        Collectors.mapping(repo -> new Repository(repo.getAlias(), repo.getDefaultBranch()), Collectors.toList())));
+                        Collectors.mapping(repo -> new Repository(repo.getAlias(), repo.getDefaultBranch(),
+                                includeRepoUrls ? ExternalRepositoryUrl.visible(repo.getRepoUrl()) : null),
+                                Collectors.toList())));
         var items = page.items().stream().map(p -> new Item(p.getId(), p.getName(),
                 byProject.getOrDefault(p.getId(), List.of()), actions(p, actor))).toList();
         return new ExternalPage<>(items, page.nextCursor());

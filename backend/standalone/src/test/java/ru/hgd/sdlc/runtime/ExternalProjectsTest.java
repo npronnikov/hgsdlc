@@ -44,6 +44,21 @@ class ExternalProjectsTest extends RuntimeIntegrationTestBase {
         assertThat(first.at("/items/0/id").asText()).isEqualTo(visible.getId().toString());
         assertThat(first.at("/items/0/allowed_actions").toString()).contains("start_run");
         assertThat(first.path("next_cursor").isNull()).isTrue();
+        assertThat(first.at("/items/0/repositories/0").has("repo_url")).isFalse();
+        for (boolean include : new boolean[]{true, false}) {
+            var request = get("/api/external/v1/projects")
+                    .header("Authorization", "ApiKey " + key.plaintext())
+                    .param("include_repo_urls", Boolean.toString(include));
+            var json = mockMvc.perform(request).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsByteArray();
+            var data = objectMapper.readTree(json).path("data");
+            var repo = data.at("/items/0/repositories/0");
+            assertThat(repo.has("repo_url")).isEqualTo(include);
+            if (include) {
+                assertThat(repo.path("repo_url").asText()).isEqualTo("https://example.invalid/visible.git");
+            }
+            assertThat(data.toString()).doesNotContain("foreign.git", key.plaintext());
+        }
         member.setTeamRole(TeamRole.PRODUCT_OWNER);
         member.setRole(Role.PRODUCT_OWNER);
         member.setRoles(Set.of(Role.PRODUCT_OWNER));
