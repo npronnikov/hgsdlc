@@ -2,6 +2,8 @@ package ru.hgd.sdlc.adapters.rest.external;
 
 import java.util.UUID;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.auth.port.in.UserIdentityQueries;
 import ru.hgd.sdlc.application.authz.port.in.RunAccess;
 import ru.hgd.sdlc.application.execution.port.in.RuntimeReadViews;
@@ -67,6 +69,14 @@ public class ExternalApiAccess {
             throw new NotFoundException("Run not found");
         }
         return run;
+    }
+
+    // Keep the access snapshot out of the command's persistence context. The stop service
+    // must read the latest status under the Run lock, even if a worker just finished.
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public void requireRunOperate(ExternalActor actor, UUID runId) {
+        requireRun(actor, runId);
+        runs.requireRunOperateSnapshot(runId, actor.requireUser());
     }
 
     public GateView requireGate(ExternalActor actor, UUID gateId) {

@@ -55,6 +55,7 @@ class ExternalApiAccessTest {
         }
         assertThat(authorized("POST", "/gates/" + a + "/approve")).isFalse();
         assertThat(authorized("POST", run)).isFalse();
+        assertThat(authorized("POST", run + "/cancel")).isFalse();
         assertThat(authorized("GET", "/runs/launch")).isFalse();
         when(key.getKeyType()).thenReturn(ApiKeyActor.Type.USER);
         assertThat(authorized("GET", "/projects")).isTrue();

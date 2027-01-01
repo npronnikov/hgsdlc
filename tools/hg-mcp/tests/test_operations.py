@@ -8,7 +8,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from hg_mcp.client import HgClient
-from hg_mcp.operations import command_payload
+from hg_mcp.operations import command_payload, command_result
 from hg_mcp.server import build_server
 
 LAUNCH = "/runs/launch"
@@ -118,6 +118,11 @@ async def test_accepted_command_is_never_polled_or_repeated(mock_hg):
     assert calls == ["GET", "POST"]
 
 
+def test_gate_acceptance_still_requires_gate_id():
+    with pytest.raises(ToolError, match="OUTCOME_UNKNOWN"):
+        command_result("/gates/g/approve", 202, {"run_id": str(uuid4()), "status": "STOPPING"})
+
+
 async def test_revocation_between_attempts(mock_hg):
     calls = []
 
@@ -196,7 +201,7 @@ def test_transport_replay_does_not_change_operation():
 
 
 @pytest.mark.parametrize("operation", [
-    "start_run", "submit_input", "answer_clarification", "approve", "request_rework",
+    "start_run", "cancel_run", "submit_input", "answer_clarification", "approve", "request_rework",
     "start_review", "add_review_comment", "submit_review_decision",
 ])
 async def test_system_is_rejected_before_first_command(operation, mock_hg):
@@ -209,7 +214,7 @@ async def test_system_is_rejected_before_first_command(operation, mock_hg):
     descriptors = json.loads(Path(__file__).with_name("test_tools_snapshot.json").read_text(encoding="utf-8"))
     schema = next(tool["inputSchema"] for tool in descriptors if tool["name"] == operation)
     args = {
-        "project_id": str(uuid4()), "flow_canonical_name": "demo", "feature_request": "Test",
+        "run_id": str(uuid4()), "project_id": str(uuid4()), "flow_canonical_name": "demo", "feature_request": "Test",
         "expected_gate_version": 1, "gate_id": str(uuid4()), "instruction": "Test",
         "artifacts": [{"artifact_key": "spec", "path": "spec.md", "scope": "run", "text": "Hi"}],
         "answers": {"confirm": False}, "reviewed_artifact_version_ids": [],

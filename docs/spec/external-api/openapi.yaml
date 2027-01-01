@@ -319,6 +319,63 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /runs/{run_id}/cancel:
+    post:
+      operationId: cancel_run
+      x-key-types: [USER]
+      summary: Stop a specific run
+      description: |
+        Requires a USER key in project scope and current permission to operate this run.
+        A run already stopping or finished keeps its status. A replay returns the original
+        HTTP status and data. Use get_run for the latest status after 202 or a lost reply.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200':
+          description: The run has finished, possibly before cancellation took effect.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required: [run_id, status]
+                    properties:
+                      run_id: {type: string, format: uuid}
+                      status: {type: string, enum: [CANCELLED, COMPLETED, FAILED]}
+        '202':
+          description: Stop requested or already in progress. Check get_run for the outcome.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required: [run_id, status]
+                    properties:
+                      run_id: {type: string, format: uuid}
+                      status: {type: string, const: STOPPING}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /runs/{run_id}/events:
     get:
       operationId: list_run_events

@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.rest.external;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -13,11 +14,14 @@ import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationMapper;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.port.in.RunCancellationViews;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationViews;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueries;
 import ru.hgd.sdlc.application.project.port.in.ProjectRepositoryQueries;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -33,9 +37,14 @@ public class ExternalRuntimeController {
 
     private final ExternalApiAccess access;
     private final RunCreationViews ownedCreation;
+    private final RunCancellationViews cancellation;
+    private final OperationGateway gateway;
 
     public ExternalRuntimeController(ProjectQueries projectRepository, ProjectRepositoryQueries projectRepositoryRefRepository,
-            RunCreationMapper mapper, RunCreationViews ownedCreation, ExternalApiAccess access) {
+            RunCreationMapper mapper, RunCreationViews ownedCreation, ExternalApiAccess access,
+            RunCancellationViews cancellation, OperationGateway gateway) {
+        this.cancellation = cancellation;
+        this.gateway = gateway;
         this.access = access;
         this.projectRepository = projectRepository;
         this.projectRepositoryRefRepository = projectRepositoryRefRepository;
@@ -75,6 +84,26 @@ public class ExternalRuntimeController {
     }
 
     public record SystemLaunch(@JsonProperty("run_id") UUID runId) {}
+
+    @PostMapping("/runs/{runId}/cancel")
+    @Idempotent(scope = "runs.external.cancel")
+    public ResponseEntity<Cancellation> cancelRun(@PathVariable UUID runId,
+            @AuthenticationPrincipal ApiKeyPrincipal principal,
+            @RequestBody(required = false) CancellationRequest request) {
+        var actor = access.actor(principal);
+        var user = actor.requireUser();
+        var receipt = IdempotencyAspect.delegatedRequest(Cancellation.class);
+        var result = gateway.command(receipt, () -> access.requireRunOperate(actor, runId), () -> runId, id -> {
+            var run = cancellation.cancelRunView(id, user);
+            int status = run.status() == RunStatus.STOPPING ? 202 : 200;
+            return new OperationGateway.Response<>(status, new Cancellation(run.id(), run.status()));
+        });
+        return ResponseEntity.status(result.status()).body(result.body());
+    }
+
+    public record CancellationRequest() implements StrictRequest {}
+
+    public record Cancellation(@JsonProperty("run_id") UUID runId, RunStatus status) {}
 
     private CreateRunCommand prepareCommand(ExternalLaunchRequest request) {
         Project project = projectRepository.findById(request.projectId())
@@ -133,9 +162,11 @@ public class ExternalRuntimeController {
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
             @JsonProperty("run_model") String runModel,
             @JsonProperty("external_gate_bindings") Map<String, String> externalGateBindings
-    ) {
+    ) implements StrictRequest {}
+
+    interface StrictRequest {
         @JsonAnySetter
-        public void rejectUnknownField(String name, Object value) {
+        default void rejectUnknownField(String name, Object value) {
             throw new UnsupportedRequestFieldException(name);
         }
     }

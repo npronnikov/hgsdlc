@@ -78,7 +78,7 @@ class ActivityJournalCoverageIntegrationTest {
                             + UserActivityRoutes.shape(prefix + path));
                 }
             }));
-            assertThat(expected).hasSize(23);
+            assertThat(expected).hasSize(24);
             var registered = new TreeSet<String>();
             var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
             mappings.getHandlerMethods().forEach((info, handler) -> {

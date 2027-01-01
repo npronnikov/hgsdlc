@@ -15,6 +15,18 @@ def command_payload(invocation_id: UUID, payload: dict) -> tuple[dict[str, str],
 
 
 def command_result(path: str, status: int, data: dict) -> dict:
+    if path.startswith("/runs/") and path.endswith("/cancel"):
+        state = data.get("status")
+        if data.get("run_id") != path.split("/")[2]:
+            raise unknown(path)
+        if status == 202 and state == "STOPPING":
+            return {
+                "run_id": data["run_id"], "status": state,
+                "message": "Остановка выполняется. Проверьте итоговый статус через get_run.",
+            }
+        if status == 200 and state in ("CANCELLED", "COMPLETED", "FAILED"):
+            return {"run_id": data["run_id"], "status": state}
+        raise unknown(path)
     if status == 202:
         if not data.get("gate_id") or not data.get("run_id") or data.get("accepted", True) is not True:
             raise unknown(path)

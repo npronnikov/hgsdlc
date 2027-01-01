@@ -5,7 +5,7 @@ last_updated: 2026-12-31
 
 # Дизайн API-ключей
 
-[Контракт настроек](spec.md) определяет выпуск, срок и отзыв. [Таблица External API](../../product/product-ru/capabilities/integrations/webhooks-external-api.md) связывает 23 инструмента MCP с маршрутами и правами для прямого HTTP.
+[Контракт настроек](spec.md) определяет выпуск, срок и отзыв. [Таблица External API](../../product/product-ru/capabilities/integrations/webhooks-external-api.md) связывает 24 инструмента MCP с маршрутами и правами для прямого HTTP.
 
 ## Запись и аутентификация
 

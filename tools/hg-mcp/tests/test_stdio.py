@@ -32,7 +32,7 @@ async def test_offline_listing():
     async with hg_session("fixture-key") as session:
         response = await session.list_tools()
         assert "list_projects" in {item.name for item in response.tools}
-        assert len({item.name for item in response.tools}) == len(response.tools) == 23
+        assert len({item.name for item in response.tools}) == len(response.tools) == 24
         assert "fixture-key" not in response.model_dump_json()
 
 

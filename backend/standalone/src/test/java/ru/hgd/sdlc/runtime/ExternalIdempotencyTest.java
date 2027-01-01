@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import ru.hgd.sdlc.domain.auth.ApiKeyActor;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -81,7 +82,10 @@ class ExternalIdempotencyTest extends RuntimeIntegrationTestBase {
             assertThat(first).isEqualTo(launch(secret, body, operation, 201));
             assertThat(ids.add(first.path("run_id").asText())).isTrue();
             launch(secret, body.replace("Fixture request", "Changed request"), operation, 409);
-            cancellation.cancelRun(UUID.fromString(first.path("run_id").asText()), null);
+            var runId = UUID.fromString(first.path("run_id").asText());
+            cancellation.cancelRun(runId, null);
+            // STOPPING still blocks the next launch on this branch until the worker finishes.
+            waitForRunStatus(runId, Duration.ofSeconds(30), RunStatus.CANCELLED, RunStatus.COMPLETED, RunStatus.FAILED);
             keys.updateApiKeyProjects(key.key().getId(), java.util.Set.of(other.getId().toString()));
             launch(secret, body, operation, 403);
             keys.revokeApiKey(key.key().getId());

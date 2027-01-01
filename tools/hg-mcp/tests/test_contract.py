@@ -30,6 +30,7 @@ EXPECTED = {
     "list_subagents": ("GET", "/subagents"),
     "list_rules": ("GET", "/rules"),
     "start_run": ("POST", "/runs/launch"),
+    "cancel_run": ("POST", "/runs/{run_id}/cancel"),
     "list_runs": ("GET", "/projects/{project_id}/runs"),
     "get_run": ("GET", "/runs/{run_id}"),
     "get_log": ("GET", "/runs/{run_id}/nodes/{node_execution_id}/log"),
@@ -66,7 +67,7 @@ def operation_map(spec):
             assert operation_id not in registered, operation_id
             assert EXPECTED[operation_id] == (method.upper(), route)
             registered[operation_id] = operation
-    assert len(registered) == len(EXPECTED) == 23
+    assert len(registered) == len(EXPECTED) == 24
     assert set(registered) == set(EXPECTED)
     assert all(operation["x-key-types"] == (
         ["USER", "SYSTEM"] if name in SYSTEM else ["USER"]
@@ -230,7 +231,9 @@ def test_input_descriptors(spec, operations, offline):
             wire["properties"]["mode"] = source["properties"]["mode"]
         if tool.name == "start_run":
             assert {"project_id", "flow_canonical_name", "feature_request"} <= set(source["required"])
-        if EXPECTED[tool.name][0] == "POST" and tool.name != "start_run":
+        if tool.name == "cancel_run":
+            assert all(key in tool.description for key in ("202", "STOPPING", "get_run", "OUTCOME_UNKNOWN"))
+        elif EXPECTED[tool.name][0] == "POST" and tool.name != "start_run":
             assert all(key in tool.description for key in ("202", "get_gate", "get_run"))
         assert "get_gate_command" not in tool.description
         compare_types(spec, source, wire, source, tool.name)
@@ -262,6 +265,16 @@ SAMPLE_LAUNCH = {
 
 def validate_wire(spec, schema, value):
     Draft202012Validator({**schema, "components": spec["components"]}, format_checker=FormatChecker()).validate(value)
+
+
+def test_cancel_status_matches_http_response(spec, operations):
+    responses = operations["cancel_run"]["responses"]
+    for status, states in [("200", ["CANCELLED", "FAILED", "COMPLETED"]), ("202", ["STOPPING"])]:
+        schema = responses[status]["content"]["application/json"]["schema"]
+        for state in states:
+            validate_wire(spec, schema, {"data": {"run_id": RUN, "status": state}})
+        invalid = "STOPPING" if status == "200" else "CANCELLED"
+        assert not Draft202012Validator(schema).is_valid({"data": {"run_id": RUN, "status": invalid}})
 
 
 @pytest.mark.parametrize(("name", "status", "user", "system"), [
@@ -335,6 +348,8 @@ def arguments_for(tool, *, full):
 
 def http_body(name, arguments):
     body = {key: value for key, value in arguments.items() if key != "gate_id"}
+    if name == "cancel_run":
+        return {}
     if name == "start_review":
         body.setdefault("initial_verdict", "APPROVE")
     if name == "submit_input":
@@ -379,7 +394,11 @@ async def test_minimum_and_full_call(name, full, mock_hg, monkeypatch, tmp_path,
             data = SAMPLE_RUN
         if name == "start_run":
             data = SAMPLE_LAUNCH
-        if status == 202:
+        if name == "cancel_run":
+            data = {"run_id": RUN, "status": "STOPPING" if status == 202 else "CANCELLED"}
+            schema = operation["responses"][str(status)]["content"]["application/json"]["schema"]
+            validate_wire(spec, schema, {"data": data})
+        elif status == 202:
             data = {"accepted": True, "gate_id": GATE, "run_id": RUN}
         return httpx.Response(status, json={"data": data})
 
@@ -389,6 +408,11 @@ async def test_minimum_and_full_call(name, full, mock_hg, monkeypatch, tmp_path,
         reply = await connection.call_tool(name, args)
         assert not reply.isError, (name, reply.structuredContent)
         assert reply.structuredContent == json.loads(reply.content[0].text)
+        if name == "cancel_run":
+            assert reply.structuredContent["run_id"] == RUN
+            assert reply.structuredContent["status"] == ("STOPPING" if full else "CANCELLED")
+            if full:
+                assert "get_run" in reply.structuredContent["message"]
         if name.startswith("list_"):
             assert reply.structuredContent["next_cursor"] is None
         if name == "get_artifact":

@@ -13,6 +13,8 @@ class HgError(ToolError):
 
 
 def unknown(path: str) -> HgError:
+    if path.endswith("/cancel"):
+        return HgError("OUTCOME_UNKNOWN", "Исход остановки неизвестен. Проверьте этот запуск через get_run.")
     check = "list_runs и get_run" if path == "/runs/launch" else "get_gate и get_run"
     return HgError(
         "OUTCOME_UNKNOWN",

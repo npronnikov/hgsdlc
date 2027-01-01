@@ -208,3 +208,62 @@ async def test_log_positions_are_opaque(mock_hg):
         for invalid in ({"source": "../workspace"}, {"offset": -1}, {"offset": True}):
             assert (await session.call_tool("get_log", {**args, **invalid})).isError
     assert queries == [{"source": "stderr", "offset": value} for value in ("0", "11", "11")]
+
+
+async def test_invalid_cancel_id_never_reaches_hg(mock_hg):
+    def unexpected(request):
+        pytest.fail("invalid run_id reached HTTP")
+
+    mock_hg(unexpected)
+    async with create_connected_server_and_client_session(build_server()) as session:
+        for args in ({}, {"run_id": "bad-id"}, {"run_id": str(uuid4()), "project_id": str(uuid4())}):
+            reply = await session.call_tool("cancel_run", args)
+            assert reply.isError and reply.structuredContent["code"] == "INVALID_ARGUMENT"
+
+
+@pytest.mark.parametrize("state", ["CANCELLED", "FAILED", "COMPLETED"])
+async def test_cancel_returns_actual_final_state(mock_hg, state):
+    run_id = str(uuid4())
+    data = {"run_id": run_id, "status": state}
+
+    def handler(request):
+        if request.url.path.endswith("/projects"):
+            return httpx.Response(200, json={"data": {"items": [], "next_cursor": None}})
+        assert request.url.path == f"/api/external/v1/runs/{run_id}/cancel"
+        return httpx.Response(200, json={"data": data})
+
+    mock_hg(handler)
+    async with create_connected_server_and_client_session(build_server()) as session:
+        reply = await session.call_tool("cancel_run", {"run_id": run_id})
+        assert not reply.isError and reply.structuredContent == data
+
+
+@pytest.mark.parametrize("failure", ["timeout", "503", "wrong_id", "missing_status", "wrong_status"])
+async def test_cancel_uncertain_outcome_sends_one_post(mock_hg, failure):
+    run_id = str(uuid4())
+    sent = []
+
+    def handler(request):
+        if request.url.path.endswith("/projects"):
+            return httpx.Response(200, json={"data": {"items": [], "next_cursor": None}})
+        sent.append(request.method)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("lost", request=request)
+        if failure == "503":
+            return httpx.Response(503)
+        data = {"run_id": run_id, "status": "STOPPING"}
+        if failure == "wrong_id":
+            data["run_id"] = str(uuid4())
+        elif failure == "missing_status":
+            del data["status"]
+        else:
+            data["status"] = "CANCELLED"
+        return httpx.Response(202, json={"data": data})
+
+    mock_hg(handler)
+    async with create_connected_server_and_client_session(build_server()) as session:
+        reply = await session.call_tool("cancel_run", {"run_id": run_id})
+        assert reply.isError and reply.structuredContent["code"] == "OUTCOME_UNKNOWN"
+        assert not reply.structuredContent["retryable"]
+        assert "get_run" in reply.structuredContent["message"]
+    assert sent == ["POST"]

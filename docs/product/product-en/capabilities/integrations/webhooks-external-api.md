@@ -46,7 +46,7 @@ A `SYSTEM` launch response (201) contains only `run_id`. Given a Run ID in an al
 
 ### Routes and access
 
-MCP exposes 23 tools with a `USER` key. The Key column lists the key types for direct HTTP. See [OpenAPI](../../../../spec/external-api/openapi.yaml) for request and response schemas. Project operations require permission for the specific resource and action, including the assigned review role.
+MCP exposes 24 tools with a `USER` key. The Key column lists the key types for direct HTTP. See [OpenAPI](../../../../spec/external-api/openapi.yaml) for request and response schemas. Project operations require permission for the specific resource and action, including the assigned review role.
 
 | MCP tool | HTTP under `/api/external/v1` | Key |
 |---|---|---|
@@ -58,6 +58,7 @@ MCP exposes 23 tools with a `USER` key. The Key column lists the key types for d
 | `start_run` | `POST /runs/launch` | `USER`, `SYSTEM` |
 | `list_runs` | `GET /projects/{project_id}/runs` | `USER` |
 | `get_run` | `GET /runs/{run_id}` | `USER`, `SYSTEM` |
+| `cancel_run` | `POST /runs/{run_id}/cancel` | `USER` |
 | `list_run_events` | `GET /runs/{run_id}/events` | `USER` |
 | `get_log` | `GET /runs/{run_id}/nodes/{node_execution_id}/log` | `USER` |
 | `list_gate_inbox` | `GET /gates/inbox` | `USER` |
@@ -80,13 +81,15 @@ MCP exposes 23 tools with a `USER` key. The Key column lists the key types for d
 2. Find an assignment in `list_gate_inbox` and open `get_gate`. Check `allowed_actions` and `gate_version`. For `submit_input` copy keys and paths from `input.contracts`, use `scope=run` and supply either `text` or `content_base64` per file. Match `answer_clarification` answers to `clarification.original_form`.
 3. [Inspect the gate files](../artifacts/workspace-code-artifacts.md) before deciding. Supply `reviewed_artifact_version_ids` to `approve`, including `[]` when there are no files. Give `request_rework` an instruction and `keep_changes`. Setting it to `false` can discard edits.
 4. For role review, `start_review` opens the cycle with an initial verdict. Select the path and repository’s `review_head_sha` from `list_gate_changes` for `get_gate_diff`. Use an empty SHA for Run files. Include `expected_gate_version` for working tree changes and Run files. Check the selection and slot version before commenting. Vote with the current cycle version and assigned role. Other roles may still need to vote after `submit_review_decision`.
-5. `202 Accepted` confirms queue admission. The worker can still reject the command. Read `get_gate` and `get_run` again. A `200` on a comment, clarification answer or vote confirms that action. Check the resulting Run status separately.
+5. For gate commands, `202 Accepted` confirms queue admission. The worker can still reject the command. Read `get_gate` and `get_run` again. A `200` on a comment, clarification answer or vote confirms that action. Check the resulting Run status separately.
 
 ### Retries and lost responses
 
 Every external POST requires a UUID in `Idempotency-Key`. To retry within the receipt lifetime, reuse the API key, UUID, URL and request body. Use a fresh UUID for a different operation. On a version conflict, reload the gate and check the files and permissions again.
 
-MCP can retry a command once within the same invocation using the same UUID. On `OUTCOME_UNKNOWN` first check `list_runs`, `get_run`, `get_gate` or `list_review_comments`. Another MCP call creates a separate command. If the outcome is still uncertain, ask an operator to reconcile it.
+To stop one run, pass its UUID as `run_id` to `cancel_run`. The key must cover the project and its user must have permission to operate that run. HTTP 200 returns the actual status of `CANCELLED`, `COMPLETED` or `FAILED`. After HTTP 202 (`STOPPING`) or a lost response, check `get_run` with that ID. MCP sends cancellation once.
+
+MCP can retry other commands once within the same invocation using the same UUID. On `OUTCOME_UNKNOWN` first check `list_runs`, `get_run`, `get_gate` or `list_review_comments`. Another MCP call creates a separate command. If the outcome is still uncertain, ask an operator to reconcile it.
 
 ### Moving to typed keys
 

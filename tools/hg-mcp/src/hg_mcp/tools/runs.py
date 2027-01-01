@@ -129,6 +129,16 @@ def register(server: FastMCP, client: HgClient) -> None:
         }
         return await client.send_command("/runs/launch", {k: v for k, v in body.items() if v is not None})
 
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def cancel_run(run_id: UUID) -> dict[str, Any]:
+        """Stop the specific Flow run identified by run_id. Returns its actual status.
+
+        Cancellation can finish asynchronously. On HTTP 202 (STOPPING), check get_run
+        for the final status. If the reply is lost (OUTCOME_UNKNOWN), check get_run
+        with the same run_id before any further action. Never retry automatically.
+        """
+        return await client.send_command(f"/runs/{run_id}/cancel", {}, protected=False)
+
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def list_runs(
         project_id: UUID,

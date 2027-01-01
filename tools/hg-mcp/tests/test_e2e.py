@@ -228,6 +228,41 @@ async def workflow(user, approver, qa, sa, run_id, relay, folder):
     assert (await call(user, "list_run_events", run_id=run_id))["items"]
 
 
+async def cancel_at_gate(user, other, approver, relay, launch, neighbor):
+    target = (await call(user, "start_run", **launch))["run_id"]
+    assert target != neighbor
+    await transition(user, target)
+    before = (await call(user, "get_run", run_id=neighbor))["current_gate"]["gate_id"]
+    await call(other, "cancel_run", run_id=target, error="HG_HTTP_404")
+    await call(approver, "cancel_run", run_id=target, error="HG_HTTP_403")
+    await call(user, "cancel_run", run_id=str(uuid4()), error="HG_HTTP_404")
+    start = len(relay.writes)
+    reply = await call(user, "cancel_run", run_id=target)
+    assert len(relay.writes) == start + 1 and relay.writes[-1][2] == 202
+    assert reply["run_id"] == target and reply["status"] == "STOPPING" and "get_run" in reply["message"]
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        current = await call(user, "get_run", run_id=target)
+        if current["status"] == "CANCELLED":
+            break
+        assert current["status"] == "STOPPING", ("cancel_run", current["status"])
+        await asyncio.sleep(0.5)
+    else:
+        raise AssertionError(("cancel_run", "TIMEOUT"))
+    # Replay the original HTTP request after the worker finishes, using the same scoped receipt.
+    operation, body, _ = relay.writes[-1]
+    async with httpx.AsyncClient(trust_env=False) as http:
+        replay = await http.post(f"{relay.origin}/api/external/v1/runs/{target}/cancel", content=body,
+                                 headers={"Authorization": "ApiKey " + os.environ["HG_API_KEY"],
+                                          "Idempotency-Key": operation, "Content-Type": "application/json"})
+        assert replay.status_code == 202
+        assert replay.json()["data"] == {"run_id": target, "status": "STOPPING"}
+    assert await call(user, "cancel_run", run_id=target) == {"run_id": target, "status": "CANCELLED"}
+    assert relay.writes[-1][2] == 200
+    adjacent = await call(user, "get_run", run_id=neighbor)
+    assert adjacent["status"] == "WAITING_GATE" and adjacent["current_gate"]["gate_id"] == before
+
+
 async def exercise(relay, folder):
     base = relay.origin
     proxy = f"http://127.0.0.1:{relay.server_port}"
@@ -248,7 +283,7 @@ async def exercise(relay, folder):
         await call(system, "start_run", **launch, error="USER_KEY_REQUIRED")
         assert not relay.writes
         async with connect(key, proxy, folder) as original:
-            assert len((await original.list_tools()).tools) == 23
+            assert len((await original.list_tools()).tools) == 24
             assert {p["id"] for p in (await call(original, "list_projects"))["items"]} == {a, b}
             assert {p["id"] for p in (await call(other, "list_projects"))["items"]} == {c}
             for session in (original, other):
@@ -275,14 +310,21 @@ async def exercise(relay, folder):
         assert repeated != extra[0]["run_id"] and relay.writes[-1][0] != relay.writes[-2][0]
         assert len((await call(user, "list_runs", project_id=b, created_by="me"))["items"]) == 2
         await transition(user, repeated, finished=True)
+        await cancel_at_gate(user, other, approver, relay, dict(launch, project_id=b), run_id)
         ci_run_id = await system_check(base, dict(launch, project_id=b), os.environ["HG_TEST_S_KEY"])
         ci_gate = await transition(user, ci_run_id)
         ci_approval = await fill(user, ci_run_id, ci_gate, relay)
         assert "approve" in (await call(approver, "get_gate", gate_id=ci_approval["gate_id"]))["allowed_actions"]
         await workflow(user, approver, qa, sa, run_id, relay, folder)
         fixture("verify", run_id=run_id, ci_run_id=ci_run_id)
+        assert await call(user, "cancel_run", run_id=run_id) == {"run_id": run_id, "status": "COMPLETED"}
+        writes = len(relay.writes)
+        relay.loss = 1
+        await call(user, "cancel_run", run_id=ci_run_id, error="OUTCOME_UNKNOWN")
+        assert len(relay.writes) == writes + 1 and relay.writes[-1][2] == 202
+        assert (await call(user, "get_run", run_id=ci_run_id))["status"] in {"STOPPING", "CANCELLED"}
         fixture("revoke")
-        assert len((await user.list_tools()).tools) == 23
+        assert len((await user.list_tools()).tools) == 24
         await call(user, "list_projects", error="HG_HTTP_401")
         fixture("delete_user")
         await call(other, "list_projects", error="HG_HTTP_401")

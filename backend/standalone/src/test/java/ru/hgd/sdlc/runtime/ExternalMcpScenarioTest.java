@@ -229,7 +229,8 @@ class ExternalMcpScenarioTest extends RuntimeIntegrationTestBase {
         assertThat(run.getProjectId()).isEqualTo(project);
         assertThat(run.getCreatedBy()).isEqualTo(author.getUsername());
         assertThat(runRepository.findByProjectIdOrderByCreatedAtDesc(project)).hasSize(1);
-        assertThat(runRepository.findByProjectIdOrderByCreatedAtDesc(ciProject)).hasSize(3);
+        assertThat(runRepository.findByProjectIdOrderByCreatedAtDesc(ciProject)).hasSize(4)
+                .filteredOn(r -> r.getStatus() == RunStatus.CANCELLED).hasSize(1);
         verifyCreation(runId, k, author.getId(), "HUMAN");
         verifyCreation(ciRunId, s, s, "SYSTEM");
         var ci = waitForRunStatus(ciRunId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);

@@ -292,6 +292,27 @@
   },
   {
     "annotations": {
+      "readOnlyHint": false
+    },
+    "description": "Stop the specific Flow run identified by run_id. Returns its actual status.\n\n        Cancellation can finish asynchronously. On HTTP 202 (STOPPING), check get_run\n        for the final status. If the reply is lost (OUTCOME_UNKNOWN), check get_run\n        with the same run_id before any further action. Never retry automatically.\n        ",
+    "inputSchema": {
+      "properties": {
+        "run_id": {
+          "format": "uuid",
+          "title": "Run Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "title": "cancel_runArguments",
+      "type": "object"
+    },
+    "name": "cancel_run"
+  },
+  {
+    "annotations": {
       "destructiveHint": false,
       "readOnlyHint": false
     },
